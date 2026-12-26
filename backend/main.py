@@ -14,6 +14,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from openai import AsyncOpenAI
 import psycopg
+import httpx
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field, model_validator
 
@@ -21,6 +22,9 @@ APP_NAME = "OMNIA AI API"
 MODEL = os.getenv("OPENAI_MODEL", "gpt-6-luna")
 API_KEY = os.getenv("OPENAI_API_KEY", "")
 DATABASE_URL = os.getenv("DATABASE_URL", "")
+TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
+TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
+TELEGRAM_ALLOWED_USER_IDS = {x.strip() for x in os.getenv("TELEGRAM_ALLOWED_USER_IDS", "").split(",") if x.strip()}
 LOGIN_PASSWORD = os.getenv("OMNIA_LOGIN_PASSWORD", "")
 SESSION_SECRET = os.getenv("OMNIA_SESSION_SECRET", "")
 SESSION_MAX_AGE = int(os.getenv("OMNIA_SESSION_MAX_AGE", "604800"))
@@ -294,6 +298,44 @@ async def run_agent(request: AgentRequest, _: None = Depends(require_session)) -
         raise HTTPException(status_code=502, detail="Agent request failed") from exc
 
 
+
+@app.post("/v1/telegram/webhook")
+async def telegram_webhook(request: Request, secret_token: str | None = Header(default=None, alias="X-Telegram-Bot-Api-Secret-Token")) -> dict[str, bool]:
+    if not TELEGRAM_BOT_TOKEN or len(TELEGRAM_WEBHOOK_SECRET) < 16 or not TELEGRAM_ALLOWED_USER_IDS:
+        raise HTTPException(status_code=503, detail="Telegram integration is not fully configured")
+    if not secret_token or not hmac.compare_digest(secret_token, TELEGRAM_WEBHOOK_SECRET):
+        raise HTTPException(status_code=403, detail="Invalid webhook secret")
+    update = await request.json()
+    message = update.get("message") or update.get("edited_message") or {}
+    sender = message.get("from") or {}
+    chat = message.get("chat") or {}
+    text = message.get("text")
+    if not text or not chat.get("id"):
+        return {"ok": True}
+    if str(sender.get("id", "")) not in TELEGRAM_ALLOWED_USER_IDS:
+        raise HTTPException(status_code=403, detail="Telegram user is not allowed")
+    if not API_KEY:
+        raise HTTPException(status_code=503, detail="AI provider key is not configured")
+    try:
+        async with AsyncOpenAI(api_key=API_KEY, timeout=40.0, max_retries=1) as client:
+            result = await client.responses.create(
+                model=MODEL,
+                instructions="Ты OMNIA AI 3.0 — личный ИИ создателя. Отвечай по-русски, честно и конкретно. Разделяй факты и предположения. Не утверждай, что инструменты работают, если они не подключены.",
+                max_output_tokens=MAX_OUTPUT_TOKENS,
+                input=text[:8000],
+            )
+        answer = (result.output_text or "Не удалось сформировать ответ.")[:4000]
+        async with httpx.AsyncClient(timeout=15.0) as http:
+            response = await http.post(
+                "https://api.telegram.org/bot" + TELEGRAM_BOT_TOKEN + "/sendMessage",
+                json={"chat_id": chat["id"], "text": answer},
+            )
+            response.raise_for_status()
+        return {"ok": True}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="Telegram reply could not be delivered") from exc
+
+
 @app.get("/v1/tools")
 async def tools_status(_: None = Depends(require_session)) -> dict[str, object]:
     return {
@@ -302,7 +344,7 @@ async def tools_status(_: None = Depends(require_session)) -> dict[str, object]:
         "device_memory_context": True,
         "specialist_agents": ["coordinator", "researcher", "analyst"],
         "image_analysis": True,
-        "telegram": False,
+        "telegram": bool(TELEGRAM_BOT_TOKEN and len(TELEGRAM_WEBHOOK_SECRET) >= 16 and TELEGRAM_ALLOWED_USER_IDS),
         "push_notifications": False,
         "scheduled_automation": False,
         "persistent_server_memory": bool(DATABASE_URL),
