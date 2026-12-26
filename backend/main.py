@@ -720,6 +720,15 @@ async def push_public_key(_: None = Depends(require_session)) -> dict[str, str]:
     return {"public_key": VAPID_PUBLIC_KEY}
 
 
+@app.get("/v1/push/status")
+def push_status(_: None = Depends(require_session)) -> dict[str, object]:
+    if not push_configured():
+        return {"configured": False, "subscriptions": 0}
+    with push_connection() as conn:
+        count = conn.execute("SELECT COUNT(*) AS total FROM omnia_push_subscriptions").fetchone()["total"]
+    return {"configured": True, "subscriptions": count}
+
+
 @app.post("/v1/push/subscribe")
 def push_subscribe(request: PushSubscriptionRequest, _: None = Depends(require_session)) -> dict[str, bool]:
     if not push_configured():
