@@ -404,8 +404,8 @@ async def analyze_image(request: ImageAnalysisRequest, http_request: Request, _:
             result = await client.responses.create(
                 model=MODEL,
                 instructions="Ты визуальный аналитик OMNIA AI 3.0. Отвечай по-русски. Описывай только видимое; не угадывай личность людей, диагнозы или скрытые обстоятельства. Помечай неопределённость.",
-                max_output_tokens=MAX_OUTPUT_TOKENS,
-                input=[{"role":"user","content":[{"type":"input_text","text":request.prompt},{"type":"input_image","image_url":data_url,"detail":"high"}]}],
+                max_output_tokens=min(MAX_OUTPUT_TOKENS, 600),
+                input=[{"role":"user","content":[{"type":"input_text","text":request.prompt},{"type":"input_image","image_url":data_url,"detail":"low"}]}],
             )
         reply = (result.output_text or "").strip()
         if not reply:
@@ -427,6 +427,9 @@ async def analyze_image(request: ImageAnalysisRequest, http_request: Request, _:
     except Exception as exc:
         import logging
         logging.getLogger("omnia.vision").exception("Image analysis provider request failed")
+        from openai import RateLimitError
+        if isinstance(exc, RateLimitError):
+            raise HTTPException(status_code=429, detail="Облачная модель временно достигла лимита обработки токенов. Снимок уменьшен для экономии лимита; повторите позже.") from exc
         raise HTTPException(status_code=502, detail="Не удалось выполнить анализ изображения. Проверьте доступность модели и повторите запрос.") from exc
 
 
