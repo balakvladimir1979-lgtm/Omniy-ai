@@ -6,6 +6,38 @@ const store = {
 const config = () => store.read("omnia.server", {url:""});
 const token = () => localStorage.getItem("omnia.session") || "";
 function setStatus(text) { $("connection").textContent = text; }
+function showApplication(authenticated) {
+  $("login-screen").hidden = authenticated;
+  document.querySelector("main").hidden = !authenticated;
+  document.querySelector("footer").hidden = !authenticated;
+}
+$("login-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const url = $("login-server-url").value.trim().replace(/\\/$/, "");
+  const password = $("login-password").value;
+  $("login-button").disabled = true;
+  $("login-error").textContent = "Проверяю пароль…";
+  try {
+    const response = await fetch(url + "/v1/session", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({password})
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || "Не удалось войти");
+    store.write("omnia.server", {url});
+    localStorage.setItem("omnia.session", data.access_token);
+    $("login-password").value = "";
+    $("server-url").value = url;
+    $("server-state").textContent = "Сервер подключён. Сессия действует ограниченное время.";
+    setStatus("ИИ подключён");
+    showApplication(true);
+  } catch (error) {
+    $("login-error").textContent = error.message || "Ошибка подключения";
+  } finally {
+    $("login-button").disabled = false;
+  }
+});
 function renderMessages() {
   const messages = store.read("omnia.messages", []);
   $("messages").innerHTML = "";
@@ -125,6 +157,7 @@ $("logout-button").addEventListener("click", () => {
   localStorage.removeItem("omnia.session");
   $("server-state").textContent = "Сессия завершена на этом устройстве.";
   setStatus("Не подключён");
+  showApplication(false);
 });
 $("clear-button").addEventListener("click", () => {
   if (!confirm("Удалить сообщения и заметки OMNIA на этом устройстве?")) return;
@@ -141,5 +174,6 @@ $("install-button").addEventListener("click", async () => {
   installPrompt = null; $("install-button").hidden = true;
 });
 if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {}));
-if (token()) setStatus("Сессия сохранена");
+if (token()) { setStatus("Сессия сохранена"); showApplication(true); }
+else showApplication(false);
 renderMessages(); renderMemory();
