@@ -68,6 +68,7 @@ async function performLogin(event) {
     syncServerReminders();
     refreshTelegramStatus();
     refreshModulesStatus();
+    refreshPushStatus();
     cachePushPublicKey();
   } catch (error) {
     $("login-error").textContent = error.name === "AbortError"
@@ -458,7 +459,7 @@ if ("serviceWorker" in navigator) window.addEventListener("load", () =>
     .then(registration => { readyServiceWorker = registration; })
     .catch(() => {})
 );
-if (token()) { setStatus("Сессия сохранена"); showApplication(true); syncPersistentMemory(); syncChatHistory(); syncServerReminders(); refreshTelegramStatus(); refreshModulesStatus(); cachePushPublicKey(); }
+if (token()) { setStatus("Сессия сохранена"); showApplication(true); syncPersistentMemory(); syncChatHistory(); syncServerReminders(); refreshTelegramStatus(); refreshModulesStatus(); refreshPushStatus(); cachePushPublicKey(); }
 else showApplication(false);
 renderMessages(); renderMemory();
 
@@ -591,6 +592,21 @@ function vapidKeyBytes(value) {
   const raw = atob((value + padding).replace(/-/g, "+").replace(/_/g, "/"));
   return Uint8Array.from([...raw].map(char => char.charCodeAt(0)));
 }
+async function refreshPushStatus() {
+  if (!config().url || !token()) return;
+  try {
+    const response = await fetch(config().url.replace(/\/$/, "") + "/v1/push/status", {
+      headers:{"Authorization":"Bearer " + token()}
+    });
+    if (!response.ok) return;
+    const data = await response.json();
+    const active = Boolean(data.configured && data.subscriptions > 0 && Notification.permission === "granted");
+    store.write("omnia.push.enabled", active);
+    if (active) $("notification-state").textContent = "Фоновые push-уведомления подключены.";
+    else if (!data.configured) $("notification-state").textContent = "Сервер push-уведомлений ещё не настроен.";
+    else $("notification-state").textContent = "Push-подписка на этом телефоне не активна. Нажмите «Разрешить уведомления».";
+  } catch {}
+}
 async function cachePushPublicKey() {
   if (!config().url || !token()) return;
   try {
@@ -655,7 +671,7 @@ function scheduleReminder(item) {
     item.done = true;
     const all = reminderItems().map(x => x.id === item.id ? item : x);
     store.write("omnia.reminders", all);
-    if (!item.serverId || !store.read("omnia.push.enabled", false)) notifyReminder(item);
+    if (!item.serverId || !store.read("omnia.push.enabled", false) || Notification.permission !== "granted") notifyReminder(item);
     renderReminders();
     return;
   }
@@ -667,7 +683,7 @@ function scheduleReminder(item) {
     if (current.at > Date.now()) { scheduleReminder(current); return; }
     current.done = true;
     store.write("omnia.reminders", all);
-    if (!current.serverId || !store.read("omnia.push.enabled", false)) notifyReminder(current);
+    if (!current.serverId || !store.read("omnia.push.enabled", false) || Notification.permission !== "granted") notifyReminder(current);
     renderReminders();
   }, Math.min(delay, 2147480000));
   reminderTimers.set(item.id, timer);
