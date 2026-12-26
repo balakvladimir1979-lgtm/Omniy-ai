@@ -217,7 +217,6 @@ async function imageToDataUrl(file) {
 const chatForm = $("chat-form");
 const chatImageInput = $("chat-image");
 const chatImageName = $("chat-image-name");
-const nativeCameraInput = $("native-camera-input");
 let selectedImageFile = null;
 function selectImage(file) {
   if (!file) return;
@@ -230,16 +229,11 @@ function selectImage(file) {
   $("camera-state").textContent = "Фото готово. Добавьте вопрос и нажмите «Отправить».";
   document.querySelector(".media-menu")?.removeAttribute("open");
 }
-nativeCameraInput?.addEventListener("change", () => {
-  selectImage(nativeCameraInput.files?.[0]);
-});
-
-
 chatImageInput?.addEventListener("change", () => selectImage(chatImageInput.files?.[0]));
 chatForm?.addEventListener("submit", async event => {
   event.preventDefault();
   const prompt = $("prompt").value.trim();
-  const file = selectedImageFile || chatImageInput?.files?.[0] || nativeCameraInput?.files?.[0] || null;
+  const file = selectedImageFile || chatImageInput?.files?.[0] || null;
   if (!prompt && !file) {
     $("prompt").focus();
     setStatus("Напишите вопрос или прикрепите фото");
@@ -247,7 +241,6 @@ chatForm?.addEventListener("submit", async event => {
   }
   $("prompt").value = "";
   if (chatImageInput) chatImageInput.value = "";
-  if (nativeCameraInput) nativeCameraInput.value = "";
   selectedImageFile = null;
   if (chatImageName) chatImageName.textContent = "Фото не выбрано";
   await sendChat(prompt || "Проанализируй фото: подробно опиши видимые объекты, надписи и детали. Отдели факты от предположений.", file);
