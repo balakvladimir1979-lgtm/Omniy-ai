@@ -151,17 +151,40 @@ function renderMemory() {
 }
 async function syncPersistentMemory() {
   if (!config().url || !token()) return;
+  const base = config().url.replace(/\/$/, "");
   try {
-    const response = await fetch(config().url.replace(/\/$/, "") + "/v1/memory", {
+    let localItems = store.read("omnia.memory", []);
+    for (const item of localItems.filter(entry => !entry.serverId)) {
+      const saved = await fetch(base + "/v1/memory", {
+        method: "POST",
+        headers: {"Content-Type":"application/json","Authorization":"Bearer " + token()},
+        body: JSON.stringify({text:item.text})
+      });
+      if (!saved.ok) continue;
+      const data = await saved.json();
+      item.serverId = data.item.id;
+      store.write("omnia.memory", localItems);
+    }
+    const response = await fetch(base + "/v1/memory", {
       headers: {"Authorization":"Bearer " + token()}
     });
-    if (!response.ok) return;
+    if (!response.ok) {
+      $("server-state").textContent = "Сервер подключён, но синхронизация памяти пока не подтверждена.";
+      return;
+    }
     const data = await response.json();
-    const localOnly = store.read("omnia.memory", []).filter(item => !item.serverId);
+    const localOnly = localItems.filter(item => !item.serverId);
     const remote = (data.items || []).map(item => ({text:item.text,at:Date.parse(item.created_at),serverId:item.id}));
-    store.write("omnia.memory", [...remote, ...localOnly].slice(0,200));
+    const knownIds = new Set(remote.map(item => String(item.serverId)));
+    const merged = [...remote, ...localOnly].filter((item,index,array) =>
+      item.serverId ? knownIds.has(String(item.serverId)) && array.findIndex(x => String(x.serverId) === String(item.serverId)) === index : true
+    );
+    store.write("omnia.memory", merged.slice(0,200));
+    $("server-state").textContent = "Сервер подключён. Память синхронизирована с базой данных.";
     renderMemory();
-  } catch {}
+  } catch {
+    $("server-state").textContent = "Сервер подключён, но синхронизация памяти не удалась. Локальные заметки сохранены.";
+  }
 }
 $("memory-form").addEventListener("submit", async event => {
   event.preventDefault();
