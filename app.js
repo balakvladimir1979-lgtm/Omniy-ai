@@ -141,10 +141,14 @@ function renderMemory() {
       const item = next[index];
       if (item?.serverId && config().url && token()) {
         try {
-          await fetch(config().url.replace(/\/$/, "") + "/v1/memory/" + encodeURIComponent(item.serverId), {
+          const response = await fetch(config().url.replace(/\/$/, "") + "/v1/memory/" + encodeURIComponent(item.serverId), {
             method:"DELETE", headers:{"Authorization":"Bearer " + token()}
           });
-        } catch {}
+          if (!response.ok && response.status !== 404) throw new Error("Сервер не подтвердил удаление заметки.");
+        } catch (error) {
+          $("server-state").textContent = error.message || "Не удалось удалить заметку из серверной памяти.";
+          return;
+        }
       }
       next.splice(index, 1);
       store.write("omnia.memory", next); renderMemory();
@@ -593,10 +597,14 @@ function renderReminders() {
       reminderTimers.delete(item.id);
       if (item.serverId && config().url && token()) {
         try {
-          await fetch(config().url.replace(/\/$/, "") + "/v1/reminders/" + encodeURIComponent(item.serverId), {
+          const response = await fetch(config().url.replace(/\/$/, "") + "/v1/reminders/" + encodeURIComponent(item.serverId), {
             method:"DELETE", headers:{"Authorization":"Bearer " + token()}
           });
-        } catch {}
+          if (!response.ok && response.status !== 404) throw new Error("Сервер не подтвердил удаление напоминания.");
+        } catch (error) {
+          $("notification-state").textContent = error.message || "Не удалось удалить напоминание с сервера.";
+          return;
+        }
       }
       store.write("omnia.reminders", reminderItems().filter(x => x.id !== item.id));
       renderReminders();
