@@ -126,6 +126,12 @@
         <button id="server-connect" class="primary" type="submit">Подключить ИИ</button>
       </form>
       <p id="server-state" class="hint">Сервер ещё не настроен.</p>
+      <div class="agent-card">
+        <strong>Подключение Telegram</strong>
+        <p id="telegram-state" class="hint">Проверка подключения…</p>
+        <button id="telegram-connect" class="secondary" type="button">Настроить Telegram webhook</button>
+        <p class="hint">Для работы нужны TELEGRAM_BOT_TOKEN и TELEGRAM_ALLOWED_USER_IDS в переменных Railway. Секреты не вводите в чат.</p>
+      </div>
       <button id="logout-button" class="secondary" type="button">Выйти из учётной сессии</button>
       <button id="install-button" class="secondary" hidden>Установить OMNIA на телефон</button>
       <button id="clear-button" class="danger">Очистить локальные данные</button>
