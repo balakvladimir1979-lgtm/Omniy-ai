@@ -431,13 +431,24 @@ async def analyze_image(request: ImageAnalysisRequest, http_request: Request, _:
         if isinstance(exc, RateLimitError):
             body = getattr(exc, "body", None)
             error_info = body.get("error", body) if isinstance(body, dict) else {}
-            error_code = error_info.get("code") or error_info.get("type") if isinstance(error_info, dict) else None
+            error_code = (error_info.get("code") or error_info.get("type")) if isinstance(error_info, dict) else None
+            provider_message = error_info.get("message", "") if isinstance(error_info, dict) else ""
             headers = getattr(getattr(exc, "response", None), "headers", {}) or {}
             retry_after = headers.get("retry-after")
             if error_code == "insufficient_quota":
-                detail = "Лимит или баланс API исчерпан. Проверьте оплату и ограничения проекта OpenAI API; повторные отправки фото сейчас не помогут."
+                detail = "Баланс или квота API исчерпаны. Проверьте оплату и лимиты проекта OpenAI API. Код не может снять это ограничение."
+            elif error_code == "rate_limit_exceeded":
+                import re
+                wait_match = re.search(r"try again in ([^.]+)", provider_message, re.IGNORECASE)
+                wait_text = wait_match.group(1).strip() if wait_match else ""
+                if "requests per day" in provider_message.lower() or "rpd" in provider_message.lower():
+                    detail = "Дневной лимит запросов к модели исчерпан." + (f" По ответу API повторить можно примерно через {wait_text}." if wait_text else " Дождитесь обновления дневного лимита или увеличьте его в настройках API.")
+                elif "tokens per min" in provider_message.lower() or "tpm" in provider_message.lower():
+                    detail = "Временный лимит токенов в минуту исчерпан." + (f" По ответу API повторить можно примерно через {wait_text}." if wait_text else " Подождите и повторите запрос позже.")
+                else:
+                    detail = "OpenAI временно ограничил частоту запросов к модели." + (f" Повторить можно примерно через {wait_text}." if wait_text else " Попробуйте позже.")
             else:
-                detail = "Облачная модель временно перегружена лимитом запросов/токенов. Подождите и отправьте фото ещё раз."
+                detail = "Облачная модель временно ограничила запрос. Повторите позже."
             response_headers = {"Retry-After": str(retry_after)} if retry_after else None
             raise HTTPException(status_code=429, detail=detail, headers=response_headers) from exc
         raise HTTPException(status_code=502, detail="Не удалось выполнить анализ изображения. Проверьте доступность модели и повторите запрос.") from exc
