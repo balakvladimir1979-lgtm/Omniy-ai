@@ -59,3 +59,30 @@ def test_mobile_javascript_is_served():
     response = client.get("/app.js")
     assert response.status_code == 200
     assert "server-form" in response.text
+
+
+def test_login_rate_limit(monkeypatch):
+    from collections import defaultdict, deque
+    monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct")
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-secret-long-enough")
+    monkeypatch.setattr(main, "LOGIN_RATE_LIMIT", 2)
+    monkeypatch.setattr(main, "RATE_LIMIT_BUCKETS", defaultdict(deque))
+    payload = {"password": "correct"}
+    assert client.post("/v1/session", json=payload).status_code == 200
+    assert client.post("/v1/session", json=payload).status_code == 200
+    assert client.post("/v1/session", json=payload).status_code == 429
+
+
+def test_chat_rate_limit(monkeypatch):
+    from collections import defaultdict, deque
+    monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct")
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-secret-long-enough")
+    monkeypatch.setattr(main, "API_KEY", "")
+    monkeypatch.setattr(main, "CHAT_RATE_LIMIT", 1)
+    monkeypatch.setattr(main, "RATE_LIMIT_BUCKETS", defaultdict(deque))
+    login = client.post("/v1/session", json={"password": "correct"})
+    token = login.json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    payload = {"messages": [{"role": "user", "content": "Привет"}]}
+    assert client.post("/v1/chat", headers=headers, json=payload).status_code == 503
+    assert client.post("/v1/chat", headers=headers, json=payload).status_code == 429
