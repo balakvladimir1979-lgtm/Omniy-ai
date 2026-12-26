@@ -228,3 +228,12 @@ footer{text-align:center;color:#71839a;font-size:10px;padding:10px 0 18px}
 .compact-media #camera-state{flex:1 1 100%;margin:0;font-size:11px}
 .compact-media #chat-image-name{flex:1 1 100%;font-size:11px;margin:0}
 .compact-media .live-camera-preview{flex:1 1 100%;margin:0}
+
+
+/* One compact attachment menu for camera and gallery, without duplicate controls. */
+.compact-media{gap:6px;padding:6px 8px}
+.media-menu-items{min-width:210px;max-width:min(260px,calc(100vw - 32px))}
+.media-choice{width:100%;min-height:42px}
+.compact-media #camera-state{font-size:10px;line-height:1.35}
+.compact-media #chat-image-name{font-size:10px}
+#view-chat .compact-media{margin:7px 0;padding:6px 8px}
