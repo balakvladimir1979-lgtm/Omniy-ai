@@ -27,7 +27,7 @@ MODEL = os.getenv("OPENAI_MODEL", "gpt-6-luna")
 API_KEY = os.getenv("OPENAI_API_KEY", "")
 
 # Multi-provider model router. Credentials are read only from server environment.
-PROVIDER_ORDER = [x.strip().lower() for x in os.getenv("OMNIA_PROVIDER_ORDER", "openai,openrouter,gemini,anthropic,groq,mistral,deepseek").split(",") if x.strip()]
+PROVIDER_ORDER = [x.strip().lower() for x in os.getenv("OMNIA_PROVIDER_ORDER", "openrouter,openai,gemini,anthropic,groq,mistral,deepseek").split(",") if x.strip()]
 PROVIDER_CONFIG = {
     "openai": {"key": API_KEY, "model": MODEL, "kind": "responses"},
     "openrouter": {"key": os.getenv("OPENROUTER_API_KEY", ""), "model": os.getenv("OPENROUTER_MODEL", "anthropic/claude-sonnet-5.6"), "base_url": "https://openrouter.ai/api/v1"},
