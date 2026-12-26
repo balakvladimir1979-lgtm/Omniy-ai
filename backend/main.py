@@ -662,7 +662,7 @@ async def diagnose_model(_: None = Depends(require_session)) -> dict[str, str]:
             result = await client.responses.create(
                 model=MODEL,
                 instructions="Ответь ровно одним словом: ГОТОВО",
-                max_output_tokens=8,
+                max_output_tokens=32,
                 input="Проверка соединения OMNIA AI.",
             )
         return {"status": "ok", "model": MODEL, "reply": result.output_text or ""}
