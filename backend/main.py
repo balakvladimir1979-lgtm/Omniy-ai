@@ -174,17 +174,27 @@ async def health() -> dict[str, object]:
     database_ready = False
     if DATABASE_URL:
         try:
-            with psycopg.connect(DATABASE_URL, connect_timeout=4) as conn:
-                conn.execute("SELECT 1")
+            with memory_connection() as conn:
+                probe = conn.execute(
+                    "INSERT INTO omnia_memory (text) VALUES (%s) RETURNING id",
+                    ("__omnia_database_health_probe__",),
+                ).fetchone()
+                found = conn.execute("SELECT text FROM omnia_memory WHERE id = %s", (probe["id"],)).fetchone()
+                if not found or found["text"] != "__omnia_database_health_probe__":
+                    raise RuntimeError("Database read-back check failed")
+                conn.execute("DELETE FROM omnia_memory WHERE id = %s", (probe["id"],))
             database_ready = True
         except Exception:
             database_ready = False
+    worker = getattr(app.state, "reminder_worker_task", None)
+    worker_running = bool(worker and not worker.done())
     return {"status": "ok", "service": APP_NAME, "model_configured": bool(API_KEY),
             "login_configured": bool(len(LOGIN_PASSWORD) >= 12 and len(SESSION_SECRET.encode("utf-8")) >= 32),
             "persistent_memory_configured": bool(DATABASE_URL),
             "persistent_memory_ready": database_ready,
             "push_configured": push_configured(),
-            "scheduled_automation_configured": bool(DATABASE_URL and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY and VAPID_SUBJECT)}
+            "scheduled_automation_configured": bool(DATABASE_URL and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY and VAPID_SUBJECT),
+            "scheduled_automation_running": worker_running}
 
 
 @app.post("/v1/session")
