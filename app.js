@@ -238,8 +238,16 @@ $("memory-form").addEventListener("submit", async event => {
   $("memory-text").value = ""; renderMemory();
 });
 document.querySelectorAll(".tab").forEach(button => button.addEventListener("click", () => {
-  document.querySelectorAll(".tab").forEach(tab => tab.classList.toggle("active", tab === button));
-  document.querySelectorAll(".view").forEach(view => view.hidden = view.id !== "view-" + button.dataset.view);
+  document.querySelectorAll(".tab").forEach(tab => {
+    const active = tab === button;
+    tab.classList.toggle("active", active);
+    if (active) tab.setAttribute("aria-current", "page");
+    else tab.removeAttribute("aria-current");
+  });
+  document.querySelectorAll(".view").forEach(view => {
+    view.hidden = view.id !== "view-" + button.dataset.view;
+  });
+  window.scrollTo({top:0, behavior:window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth"});
 }));
 $("server-form").addEventListener("submit", async event => {
   event.preventDefault();
