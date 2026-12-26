@@ -175,7 +175,7 @@ async function imageToDataUrl(file) {
   if (window.createImageBitmap) {
     try {
       const bitmap = await createImageBitmap(file);
-      const scale = Math.min(1, 1920 / Math.max(bitmap.width, bitmap.height));
+      const scale = Math.min(1, 1024 / Math.max(bitmap.width, bitmap.height));
       const canvas = document.createElement("canvas");
       canvas.width = Math.max(1, Math.round(bitmap.width * scale));
       canvas.height = Math.max(1, Math.round(bitmap.height * scale));
@@ -183,7 +183,7 @@ async function imageToDataUrl(file) {
       if (!context) throw new Error("Не удалось подготовить снимок.");
       context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
       bitmap.close?.();
-      return canvas.toDataURL("image/jpeg", 0.82);
+      return canvas.toDataURL("image/jpeg", 0.72);
     } catch (error) {
       if (error instanceof Error && error.message.includes("подготовить")) throw error;
     }
