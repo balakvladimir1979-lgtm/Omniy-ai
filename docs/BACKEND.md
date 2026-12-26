@@ -1,37 +1,17 @@
-# OMNIA AI backend (scaffold)
+# OMNIA AI backend
 
-This directory contains the first server-side chat API scaffold. It is separate from the static mobile interface.
+## Required server secrets
+- `OPENAI_API_KEY`: provider key; server-side only.
+- `OMNIA_LOGIN_PASSWORD`: password used by the mobile app to request a session.
+- `OMNIA_SESSION_SECRET`: long random secret used to sign expiring sessions (use at least 32 random bytes).
+- `OPENAI_MODEL`: model name available to your API project.
+- `OMNIA_ALLOWED_ORIGINS`: comma-separated exact HTTPS origins. Configure this after the mobile site has its final URL.
 
-## Endpoints
+Never put any of these values in `app.js`, HTML, the manifest, or a public repository. Use your hosting provider's secret-variable panel. Use HTTPS in production. Do not expose the backend publicly until secrets, allowed origins, usage limits and monitoring are configured.
 
-- `GET /health`: service status and booleans indicating whether required configuration exists. It never returns secret values.
-- `POST /v1/chat`: sends a bounded conversation history to the configured OpenAI model through the Responses API. Requires an HTTP Bearer access token.
+## API
+- `GET /health`: reports service and configuration booleans; never returns secrets.
+- `POST /v1/session`: accepts `{"password":"..."}`, returns a signed bearer session. Sessions expire after `OMNIA_SESSION_MAX_AGE` seconds (default 7 days).
+- `POST /v1/chat`: requires that session in the Authorization header and accepts up to 20 user/assistant messages, each up to 8,000 characters.
 
-## Required environment variables
-
-- `OPENAI_API_KEY`: provider key, stored only in the server environment.
-- `OMNIA_ACCESS_TOKEN`: long random server access token.
-- `OPENAI_MODEL`: model name; defaults to `gpt-6-luna`.
-- `OMNIA_ALLOWED_ORIGINS`: comma-separated exact browser origins. Leave unset only when browser CORS access is not needed.
-
-Never put provider keys or the server access token in `app.js`, HTML, the manifest, or any other public client file. Do not commit a real `.env`.
-
-## Local run
-
-From the `backend` directory:
-
-```sh
-python -m venv .venv
-# Activate the virtual environment, then:
-pip install -r requirements.txt
-# Set the environment variables in your shell.
-uvicorn main:app --host 127.0.0.1 --port 8000
-```
-
-OpenAPI documentation is available at `/docs` while the server is running.
-
-## Security and integration status
-
-This is a starting API, not a production-ready public service. Before connecting the phone UI, implement real user authentication/session issuance, rate limiting, usage limits, request logging without secrets, and deployment-specific CORS. A shared static Bearer token must not be embedded in the mobile website. The mobile interface is deliberately not wired to this endpoint yet.
-
-No provider key, account credential, or deployment secret is included in this repository. No service is deployed by this commit.
+The mobile app stores its session on the device. Anyone with access to an unlocked device may be able to use it; sign out or clear app data on shared devices. The single-password login is a first-launch private deployment arrangement, not multi-user identity management. Add per-account identity, rate limiting/quotas and persistent server-side conversation storage before broader release.
