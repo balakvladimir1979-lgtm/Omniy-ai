@@ -45,7 +45,7 @@ PROVIDER_CONFIG = {
 OPENROUTER_MODELS = [
     item.strip() for item in os.getenv(
         "OPENROUTER_MODELS",
-        os.getenv("OPENROUTER_MODEL", "anthropic/claude-sonnet-4.6,google/gemini-3.7-flash,qwen/qwen3.7-flash,particle-ai/particle-1:free,nvidia/nemotron-3.5-super-vl:free,nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free,google/gemma-4-26b-a4b-it:free,google/gemma-4-31b-it:free")
+        os.getenv("OPENROUTER_MODEL", "google/gemma-4-31b-it:free,nvidia/nemotron-3.5-super-vl:free,particle-ai/particle-1:free,anthropic/claude-sonnet-4.6")
     ).split(",") if item.strip()
 ]
 
