@@ -100,6 +100,12 @@ function renderMessages() {
     const p = document.createElement("p");
     p.textContent = item.text;
     el.append(name, p);
+    if (item.hasImage) {
+      const attachment = document.createElement("small");
+      attachment.className = "message-attachment";
+      attachment.textContent = "📎 Изображение отправлено на анализ";
+      el.append(attachment);
+    }
     $("messages").append(el);
   });
   $("messages").scrollTop = $("messages").scrollHeight;
