@@ -47,6 +47,7 @@ async function performLogin(event) {
     $("server-state").textContent = "Сервер подключён. Сессия действует ограниченное время.";
     setStatus("ИИ подключён");
     showApplication(true);
+    syncPersistentMemory();
   } catch (error) {
     $("login-error").textContent = error.name === "AbortError"
       ? "Сервер не ответил за 20 секунд. Проверьте соединение."
@@ -131,19 +132,56 @@ function renderMemory() {
     el.className = "memory-item";
     const remove = document.createElement("button");
     remove.type = "button"; remove.textContent = "Удалить";
-    remove.addEventListener("click", () => {
-      const next = store.read("omnia.memory", []); next.splice(index, 1);
+    remove.addEventListener("click", async () => {
+      const next = store.read("omnia.memory", []);
+      const item = next[index];
+      if (item?.serverId && config().url && token()) {
+        try {
+          await fetch(config().url.replace(/\/$/, "") + "/v1/memory/" + encodeURIComponent(item.serverId), {
+            method:"DELETE", headers:{"Authorization":"Bearer " + token()}
+          });
+        } catch {}
+      }
+      next.splice(index, 1);
       store.write("omnia.memory", next); renderMemory();
     });
     const content = document.createElement("span"); content.textContent = item.text;
     el.append(remove, content); $("memory-list").append(el);
   });
 }
-$("memory-form").addEventListener("submit", event => {
+async function syncPersistentMemory() {
+  if (!config().url || !token()) return;
+  try {
+    const response = await fetch(config().url.replace(/\/$/, "") + "/v1/memory", {
+      headers: {"Authorization":"Bearer " + token()}
+    });
+    if (!response.ok) return;
+    const data = await response.json();
+    const localOnly = store.read("omnia.memory", []).filter(item => !item.serverId);
+    const remote = (data.items || []).map(item => ({text:item.text,at:Date.parse(item.created_at),serverId:item.id}));
+    store.write("omnia.memory", [...remote, ...localOnly].slice(0,200));
+    renderMemory();
+  } catch {}
+}
+$("memory-form").addEventListener("submit", async event => {
   event.preventDefault();
   const text = $("memory-text").value.trim(); if (!text) return;
+  const item = {text, at:Date.now()};
+  if (config().url && token()) {
+    try {
+      const response = await fetch(config().url.replace(/\/$/, "") + "/v1/memory", {
+        method:"POST",
+        headers:{"Content-Type":"application/json","Authorization":"Bearer " + token()},
+        body:JSON.stringify({text})
+      });
+      if (response.ok) {
+        const data = await response.json();
+        item.serverId = data.item.id;
+      }
+    } catch {}
+  }
   const items = store.read("omnia.memory", []);
-  items.unshift({text, at:Date.now()}); store.write("omnia.memory", items);
+  items.unshift(item); store.write("omnia.memory", items);
   $("memory-text").value = ""; renderMemory();
 });
 document.querySelectorAll(".tab").forEach(button => button.addEventListener("click", () => {
@@ -195,7 +233,7 @@ $("install-button").addEventListener("click", async () => {
   installPrompt = null; $("install-button").hidden = true;
 });
 if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {}));
-if (token()) { setStatus("Сессия сохранена"); showApplication(true); }
+if (token()) { setStatus("Сессия сохранена"); showApplication(true); syncPersistentMemory(); }
 else showApplication(false);
 renderMessages(); renderMemory();
 
