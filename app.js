@@ -260,6 +260,37 @@ if (agentForm) agentForm.addEventListener("submit", async event => {
   } finally { $("agent-run").disabled = false; }
 });
 
+const teamForm = $("team-form");
+if (teamForm) teamForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  const task = $("team-task").value.trim();
+  if (!task) return;
+  $("team-run").disabled = true;
+  $("team-result").textContent = "Команда работает: координатор → исследователь → аналитик. Это может занять некоторое время…";
+  try {
+    const response = await fetch(config().url.replace(/\/$/, "") + "/v1/team/run", {
+      method: "POST",
+      headers: {"Content-Type":"application/json","Authorization":"Bearer " + token()},
+      body: JSON.stringify({task})
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || "Не удалось запустить команду");
+    const result = document.createElement("div");
+    (data.stages || []).forEach(stage => {
+      const section = document.createElement("section");
+      const heading = document.createElement("h4");
+      heading.textContent = ({coordinator:"Координатор",researcher:"Исследователь",analyst:"Аналитик"})[stage.agent] || stage.agent;
+      const body = document.createElement("p");
+      body.textContent = stage.reply || "Нет ответа";
+      section.append(heading, body);
+      result.append(section);
+    });
+    $("team-result").replaceChildren(result);
+  } catch (error) {
+    $("team-result").textContent = error.message || "Ошибка работы команды.";
+  } finally { $("team-run").disabled = false; }
+});
+
 const imageForm = $("image-form");
 if (imageForm) imageForm.addEventListener("submit", async event => {
   event.preventDefault();
