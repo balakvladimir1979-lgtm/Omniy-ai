@@ -96,6 +96,7 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
         # Prefer the Responses API when source-backed web research is requested.
         providers.sort(key=lambda item: item["id"] != "openai")
     failures = []
+    provider_issues = []
     rate_limited = False
     for item in providers:
         name = item["id"]
@@ -212,22 +213,44 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
                 getattr(getattr(exc, "response", None), "status_code", None)
                 or getattr(exc, "status_code", None)
             )
-            error_text = str(exc)[:500]
-            rate_limited = rate_limited or status_code == 429 or type(exc).__name__ == "RateLimitError"
+            error_text = str(exc)[:1200]
+            lowered_error = error_text.lower()
+            is_rate_limited = status_code == 429 or type(exc).__name__ == "RateLimitError"
+            is_credit_limited = (
+                status_code == 402
+                or "requires more credit" in lowered_error
+                or "insufficient credit" in lowered_error
+                or '"code": 402' in lowered_error
+                or "'code': 402" in lowered_error
+            )
+            rate_limited = rate_limited or is_rate_limited
+            if is_credit_limited:
+                reason = "недостаточно кредитов (402)"
+                retry_hint = ""
+            elif is_rate_limited:
+                retry_match = re.search(r"try again in ([^.;]+)", error_text, re.IGNORECASE)
+                retry_hint = f"; повтор возможен через {retry_match.group(1)}" if retry_match else ""
+                reason = "лимит запросов исчерпан (429)" + retry_hint
+            else:
+                reason = f"ошибка запроса (HTTP {status_code or 'unknown'})"
+            if is_credit_limited or is_rate_limited:
+                provider_issues.append(f"{name} / {model}: {reason}")
             logger.warning(
                 "Provider %s model %s failed (HTTP %s, %s): %s; trying fallback",
                 name, model, status_code, type(exc).__name__, error_text
             )
             failures.append(f"{name}/{model}:HTTP{status_code or 'unknown'}:{type(exc).__name__}")
     logger.error("All configured AI providers failed: %s", ", ".join(failures))
-    if rate_limited and len(failures) == len(providers):
+    if provider_issues and len(provider_issues) == len(providers):
         raise HTTPException(
             status_code=503,
-            detail="Основные ИИ-провайдеры отклонили запрос по лимиту. OMNIA проверила резервные подключения; сейчас ни один доступный канал не ответил. Это не означает, что лимит одного провайдера автоматически исчерпал квоты остальных."
+            detail="Автоматическое переключение проверило все независимые подключения, но сейчас они недоступны: "
+            + "; ".join(provider_issues)
+            + ". Несколько моделей на одном API-ключе используют общий баланс/лимиты. Подключите отдельный ключ другого провайдера или дождитесь сброса лимита."
         )
     raise HTTPException(
         status_code=502,
-        detail="Ни один подключённый ИИ не ответил. Возможны неверная модель, отсутствие поддержки изображений, ошибка ключа или временная недоступность. Подробности сохранены в журнале OMNIA."
+        detail="Ни один подключённый ИИ не ответил. Возможны неподдерживаемый формат запроса, неверная модель, отсутствие поддержки изображения или временная недоступность. Подробности сохранены в журнале OMNIA."
     )
 WEB_SEARCH_ENABLED = os.getenv("OMNIA_WEB_SEARCH_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"}
 DATABASE_URL = os.getenv("DATABASE_URL", "")
