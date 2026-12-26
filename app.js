@@ -104,52 +104,59 @@ function renderMessages() {
   });
   $("messages").scrollTop = $("messages").scrollHeight;
 }
-async function sendChat(text) {
+async function sendChat(text, imageFile = null) {
   const messages = store.read("omnia.messages", []);
-  const userMessage = {role:"user", text, at:Date.now()};
+  const userMessage = {role:"user", text, at:Date.now(), hasImage:Boolean(imageFile)};
   messages.push(userMessage);
   store.write("omnia.messages", messages);
   renderMessages();
-  if (!config().url || !token()) {
-    setStatus("Нет подключения");
-    return;
-  }
+  if (!config().url || !token()) { setStatus("Нет подключения"); return; }
   $("send-button").disabled = true;
-  setStatus("ИИ отвечает…");
+  setStatus(imageFile ? "Анализирую изображение…" : "ИИ отвечает…");
   try {
-    const response = await fetch(config().url.replace(/\/$/, "") + "/v1/chat", {
-      method:"POST",
-      headers:{"Content-Type":"application/json","Authorization":"Bearer " + token()},
-      body:JSON.stringify({messages:messages.slice(-20).map(m => ({role:m.role,content:m.text})),memory:store.read("omnia.memory", []).slice(0,30).map(item => item.text)})
-    });
-    const data = await response.json();
+    let response;
+    if (imageFile) {
+      const dataUrl = await imageToDataUrl(imageFile);
+      const comma = dataUrl.indexOf(",");
+      if (comma < 0) throw new Error("Не удалось подготовить изображение для отправки.");
+      response = await fetch(config().url.replace(/\/$/, "") + "/v1/analyze-image", {
+        method:"POST",
+        headers:{"Content-Type":"application/json","Authorization":"Bearer " + token()},
+        body:JSON.stringify({
+          image_data:dataUrl.slice(comma + 1),
+          mime_type:dataUrl.slice(5, dataUrl.indexOf(";")),
+          prompt:text || "Опиши изображение подробно. Отдели видимые факты от предположений."
+        })
+      });
+    } else {
+      response = await fetch(config().url.replace(/\/$/, "") + "/v1/chat", {
+        method:"POST",
+        headers:{"Content-Type":"application/json","Authorization":"Bearer " + token()},
+        body:JSON.stringify({messages:messages.slice(-20).map(m => ({role:m.role,content:m.text})),memory:store.read("omnia.memory", []).slice(0,30).map(item => item.text)})
+      });
+    }
+    const data = await response.json().catch(() => ({}));
     if (response.status === 401) {
       localStorage.removeItem("omnia.session");
       throw new Error("Сессия закончилась. Войдите снова в настройках.");
     }
-    if (!response.ok) throw new Error(data.detail || "Ошибка сервера");
+    if (!response.ok) throw new Error(data.detail || "Сервер не смог обработать запрос (HTTP " + response.status + ").");
+    const reply = String(data.reply || "").trim();
+    if (!reply) throw new Error("Модель вернула пустой ответ. Повторите запрос или выберите другое изображение.");
     if (data.history_saved) userMessage.serverSynced = true;
-    messages.push({role:"assistant",text:data.reply,at:Date.now(),serverSynced:Boolean(data.history_saved)});
+    messages.push({role:"assistant",text:reply,at:Date.now(),serverSynced:Boolean(data.history_saved)});
     store.write("omnia.messages",messages);
-    setStatus(data.history_saved ? "ИИ подключён" : "ИИ подключён; история пока только на телефоне");
+    setStatus("ИИ подключён");
     renderMessages();
   } catch (error) {
-    setStatus("Ошибка подключения");
+    setStatus("Ошибка обработки");
     const notice = document.createElement("p");
     notice.className = "hint";
-    notice.textContent = error.message || "Не удалось связаться с сервером.";
+    notice.textContent = error.message || "Не удалось обработать запрос.";
     $("messages").append(notice);
-  } finally {
-    $("send-button").disabled = false;
-  }
+  } finally { $("send-button").disabled = false; }
 }
-$("chat-form").addEventListener("submit", async event => {
-  event.preventDefault();
-  const text = $("prompt").value.trim();
-  if (!text) return;
-  $("prompt").value = "";
-  await sendChat(text);
-});
+
 function renderMemory() {
   const items = store.read("omnia.memory", []);
   $("memory-list").innerHTML = "";
@@ -539,35 +546,6 @@ if (teamForm) teamForm.addEventListener("submit", async event => {
     $("team-result").textContent = error.message || "Ошибка работы команды.";
   } finally { $("team-run").disabled = false; }
 });
-
-const imageForm = $("image-form");
-if (imageForm) imageForm.addEventListener("submit", async event => {
-  event.preventDefault();
-  const file = $("image-file").files[0];
-  if (!file) { $("image-result").textContent = "Сначала выберите изображение."; return; }
-  if (file.size > 8 * 1024 * 1024) { $("image-result").textContent = "Размер изображения должен быть не больше 8 МБ."; return; }
-  $("image-run").disabled = true;
-  $("image-result").textContent = "OMNIA анализирует изображение…";
-  try {
-    const dataUrl = await new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result);
-      reader.onerror = () => reject(new Error("Не удалось прочитать файл."));
-      reader.readAsDataURL(file);
-    });
-    const response = await fetch(config().url.replace(/\/$/, "") + "/v1/analyze-image", {
-      method: "POST",
-      headers: {"Content-Type":"application/json","Authorization":"Bearer " + token()},
-      body: JSON.stringify({image_data:String(dataUrl).split(",")[1],mime_type:file.type,prompt:$("image-prompt").value.trim() || "Опиши изображение подробно. Отдели факты от предположений."})
-    });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.detail || "Ошибка анализа изображения");
-    $("image-result").textContent = data.reply || "Модель не вернула описание.";
-  } catch (error) {
-    $("image-result").textContent = error.message || "Не удалось выполнить анализ.";
-  } finally { $("image-run").disabled = false; }
-});
-
 
 const reminderTimers = new Map();
 function reminderItems() { return store.read("omnia.reminders", []); }
