@@ -31,7 +31,7 @@
     <section class="welcome panel">
       <p class="eyebrow">ЕДИНАЯ СИСТЕМА</p>
       <h1>Добро пожаловать в OMNIA</h1>
-      <p>Мобильная оболочка проекта. Здесь будут собраны диалог, память, агенты и инструменты.</p>
+      <p>Мобильное рабочее пространство OMNIA: диалог, память, команда агентов, анализ изображений, напоминания и настройки.</p>
     </section>
     <nav class="tabs" aria-label="Разделы">
       <button class="tab active" data-view="chat">Диалог</button>
@@ -62,11 +62,11 @@
         <textarea id="prompt" rows="2" placeholder="Напишите сообщение…" required></textarea>
         <button id="send-button" class="primary" type="submit">Отправить</button>
       </form>
-      <p class="hint">Сообщения пока сохраняются только на этом устройстве. Для настоящих ответов ИИ потребуется защищённый серверный модуль.</p>
+      <p class="hint">История диалога хранится на телефоне. Заметки из раздела «Память» синхронизируются с серверной базой данных.</p>
     </section>
     <section id="view-memory" class="view panel" hidden>
-      <p class="eyebrow">КОНТЕКСТ</p><h2>Локальная память</h2>
-      <p class="muted">Заметки сохраняются в хранилище браузера на этом устройстве.</p>
+      <p class="eyebrow">КОНТЕКСТ</p><h2>Память создателя</h2>
+      <p class="muted">Заметки хранятся на телефоне и синхронизируются с PostgreSQL при подключении. Локальная копия остаётся на устройстве.</p>
       <form id="memory-form" class="stack">
         <label for="memory-text">Новая заметка</label>
         <textarea id="memory-text" rows="3" placeholder="Добавить важную информацию…"></textarea>
@@ -97,7 +97,7 @@
         </form>
         <div id="team-result" aria-live="polite">Итог совместной работы появится здесь.</div>
       </div>
-      <p class="hint">Три специализированных режима работают через облачную модель. Полная автономная команда с совместным планированием ещё не готова.</p>
+      <p class="hint">Команда выполняет три последовательных запроса к облачной модели: планирование, исследование и проверка. Самостоятельное управление внешними сервисами пока не подключено.</p>
     </section>
 
     <section id="view-tasks" class="view panel" hidden>
@@ -116,8 +116,8 @@
     </section>
     <section id="view-settings" class="view panel" hidden>
       <p class="eyebrow">УПРАВЛЕНИЕ</p><h2>Настройки</h2>
-      <div class="setting-row"><div><strong>Хранилище</strong><p>Локально в браузере этого устройства</p></div><span class="tag">Включено</span></div>
-      <div class="setting-row"><div><strong>Сетевой ИИ</strong><p>Защищённый сервер ещё не подключён</p></div><span class="tag">Не настроен</span></div>
+      <div class="setting-row"><div><strong>Хранилище</strong><p>Локальная копия на телефоне и PostgreSQL на сервере</p></div><span class="tag">Синхронизация</span></div>
+      <div class="setting-row"><div><strong>Сетевой ИИ</strong><p>Облачная модель вызывается через защищённый сервер OMNIA</p></div><span class="tag">Сервер</span></div>
       <form id="server-form" class="stack">
         <label for="server-url">Адрес сервера OMNIA (HTTPS)</label>
         <input id="server-url" type="url" placeholder="https://адрес-вашего-сервера" autocomplete="url" required>
