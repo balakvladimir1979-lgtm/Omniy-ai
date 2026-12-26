@@ -142,3 +142,12 @@ def test_chat_rejects_oversized_combined_history(monkeypatch):
         "/v1/chat", headers={"Authorization": f"Bearer {token}"}, json=payload
     )
     assert response.status_code == 422
+
+
+
+def test_tools_status_reports_agent_execution_mode_honestly(monkeypatch):
+    monkeypatch.setattr(main, "API_KEY", "test-key")
+    status = main.build_tools_status()
+    assert status["team_orchestration"] is True
+    assert status["agent_execution_mode"] == "sequential"
+    assert status["local_model"] is False
