@@ -227,12 +227,28 @@ async def health() -> dict[str, object]:
             database_ready = True
         except Exception:
             database_ready = False
+    history_ready = False
+    if DATABASE_URL:
+        try:
+            with history_connection() as conn:
+                probe = conn.execute(
+                    "INSERT INTO omnia_chat_messages (role, content) VALUES (%s, %s) RETURNING id",
+                    ("user", "__omnia_history_health_probe__"),
+                ).fetchone()
+                found = conn.execute("SELECT content FROM omnia_chat_messages WHERE id = %s", (probe["id"],)).fetchone()
+                if not found or found["content"] != "__omnia_history_health_probe__":
+                    raise RuntimeError("History read-back check failed")
+                conn.execute("DELETE FROM omnia_chat_messages WHERE id = %s", (probe["id"],))
+            history_ready = True
+        except Exception:
+            history_ready = False
     worker = getattr(app.state, "reminder_worker_task", None)
     worker_running = bool(worker and not worker.done())
     return {"status": "ok", "service": APP_NAME, "model_configured": bool(API_KEY),
             "login_configured": bool(len(LOGIN_PASSWORD) >= 12 and len(SESSION_SECRET.encode("utf-8")) >= 32),
             "persistent_memory_configured": bool(DATABASE_URL),
             "persistent_memory_ready": database_ready,
+            "persistent_history_ready": history_ready,
             "push_configured": push_configured(),
             "scheduled_automation_configured": bool(DATABASE_URL and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY and VAPID_SUBJECT),
             "scheduled_automation_running": worker_running}
@@ -764,5 +780,6 @@ async def tools_status(_: None = Depends(require_session)) -> dict[str, object]:
         "push_notifications": push_configured(),
         "scheduled_automation": bool(DATABASE_URL and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY and VAPID_SUBJECT and getattr(app.state, "reminder_worker_task", None) and not app.state.reminder_worker_task.done()),
         "persistent_server_memory": bool(DATABASE_URL),
+        "persistent_chat_history": bool(DATABASE_URL),
         "local_model": False,
     }
