@@ -42,7 +42,7 @@ PROVIDER_CONFIG = {
 OPENROUTER_MODELS = [
     item.strip() for item in os.getenv(
         "OPENROUTER_MODELS",
-        "anthropic/claude-sonnet-5.6,google/gemini-3.8-flash,openai/gpt-sol-latest"
+        os.getenv("OPENROUTER_MODEL", "anthropic/claude-sonnet-5.6,google/gemini-3.8-flash,openai/gpt-sol-latest")
     ).split(",") if item.strip()
 ]
 
