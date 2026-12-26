@@ -645,6 +645,23 @@ async def push_test(_: None = Depends(require_session)) -> dict[str, int]:
     return {"sent": sent, "removed_stale": len(stale)}
 
 
+@app.post("/v1/diagnostics/model")
+async def diagnose_model(_: None = Depends(require_session)) -> dict[str, str]:
+    if not API_KEY:
+        raise HTTPException(status_code=503, detail="AI provider key is not configured")
+    try:
+        async with AsyncOpenAI(api_key=API_KEY, timeout=25.0, max_retries=1) as client:
+            result = await client.responses.create(
+                model=MODEL,
+                instructions="Ответь ровно одним словом: ГОТОВО",
+                max_output_tokens=8,
+                input="Проверка соединения OMNIA AI.",
+            )
+        return {"status": "ok", "model": MODEL, "reply": result.output_text or ""}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="AI model test failed") from exc
+
+
 @app.get("/v1/tools")
 async def tools_status(_: None = Depends(require_session)) -> dict[str, object]:
     return {
