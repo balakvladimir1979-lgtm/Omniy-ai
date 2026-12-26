@@ -62,7 +62,7 @@ async function performLogin(event) {
     $("login-password").value = "";
     $("server-url").value = url;
     $("server-state").textContent = "Сервер подключён. Сессия действует ограниченное время.";
-    setStatus("ИИ подключён");
+    setStatus("ИИ подключён · " + String(data.model || "резервная модель"));
     showApplication(true);
     syncPersistentMemory();
     syncChatHistory();
