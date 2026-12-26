@@ -14,8 +14,8 @@ import android.widget.TextView
 import android.graphics.Color
 import android.view.Gravity
 import android.view.ViewGroup
-import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
 import android.app.AlertDialog
@@ -73,6 +73,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         setContentView(webView)
+        installBackNavigation()
         if (savedInstanceState == null) {
             webView.loadUrl("https://omnia-ai-mobile-production.up.railway.app")
         } else {
@@ -160,10 +161,13 @@ class MainActivity : ComponentActivity() {
         super.onSaveInstanceState(outState)
     }
 
-    @Deprecated("Deprecated in Android API")
-    override fun onBackPressed() {
-        if (::webView.isInitialized && webView.canGoBack()) webView.goBack()
-        else super.onBackPressed()
+    private fun installBackNavigation() {
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (::webView.isInitialized && webView.canGoBack()) webView.goBack()
+                else finish()
+            }
+        })
     }
 
     override fun onDestroy() {
