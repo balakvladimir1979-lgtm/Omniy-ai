@@ -162,6 +162,7 @@ def test_tools_status_reports_web_search(monkeypatch):
 
 
 def test_image_analysis_rejects_invalid_base64(monkeypatch):
+    monkeypatch.setattr(main, "API_KEY", "test-provider-key")
     monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct-password")
     monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
     login = client.post("/v1/session", json={"password": "correct-password"})
