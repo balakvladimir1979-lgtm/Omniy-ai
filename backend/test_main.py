@@ -145,6 +145,21 @@ def test_chat_rejects_oversized_combined_history(monkeypatch):
 
 
 
+
+def test_provider_registry_lists_only_configured_provider_names(monkeypatch):
+    monkeypatch.setattr(main, "API_KEY", "test-openai-key")
+    providers = main.available_providers()
+    assert providers
+    assert providers[0]["id"] == "openai"
+    assert providers[0]["name"] == "OpenAI"
+    assert all("key" not in provider for provider in providers)
+
+    monkeypatch.setattr(main, "API_KEY", "")
+    providers_without_openai = main.available_providers()
+    assert all(provider["id"] != "openai" for provider in providers_without_openai)
+
+
+
 def test_tools_status_reports_agent_execution_mode_honestly(monkeypatch):
     monkeypatch.setattr(main, "API_KEY", "test-key")
     status = main.build_tools_status()
