@@ -555,7 +555,7 @@ async def chat(request: ChatRequest, http_request: Request, _: None = Depends(re
         "Контекст проекта: OMNIA — мобильная система ИИ. Доступные функции и их фактический статус "
         "передаются ниже в JSON; опирайся на него, не выдумывай инструменты и не объявляй незавершённые "
         "возможности готовыми. Сейчас есть облачный чат, локальная и серверная память, история диалога, "
-        "три специализированных агента и последовательная команда, анализ изображений, серверные "
+        "восемь специализированных ролей и последовательная команда, анализ изображений, серверные "
         "напоминания и Web Push backend. Telegram требует токен бота и разрешённый ID пользователя. "
         "Локальная языковая модель на устройстве пока не реализована. Push на конкретном телефоне "
         "считай активным только после его подписки и разрешения браузера. Агенты пока не управляют "
@@ -657,7 +657,7 @@ async def analyze_image(request: ImageAnalysisRequest, http_request: Request, _:
     )
     reply, vision_model = await route_ai_request(
         [{"role": "user", "content": request.prompt}],
-        vision_instructions, min(MAX_OUTPUT_TOKENS, 1000),
+        vision_instructions, min(MAX_OUTPUT_TOKENS, 256),
         image_data_urls=image_urls, enable_web_search=False,
         preferred_provider="gemini" if PROVIDER_CONFIG.get("gemini", {}).get("key") else None)
     if not reply:
@@ -707,7 +707,7 @@ async def analyze_image(request: ImageAnalysisRequest, http_request: Request, _:
 
 
 class AgentRequest(BaseModel):
-    agent: Literal["coordinator", "researcher", "analyst"]
+    agent: Literal["coordinator", "researcher", "analyst", "lawyer", "financier", "psychologist", "medical", "antiquarian"]
     task: str = Field(min_length=3, max_length=8000)
     memory: list[str] = Field(default_factory=list, max_length=30)
 
@@ -715,7 +715,12 @@ class AgentRequest(BaseModel):
 AGENT_INSTRUCTIONS = {
     "coordinator": "Ты координатор OMNIA. Разбей задачу на этапы, определи зависимости, риски и критерии готовности. Не утверждай, что выполнил действия, которых не выполнял.",
     "researcher": "Ты исследователь OMNIA. Отдели известное от неизвестного, укажи сведения, требующие проверки. Не выдумывай источники и факты.",
-    "analyst": "Ты аналитик OMNIA. Проверь задачу на противоречия, сравни варианты, укажи аргументы, ограничения и обоснованный вывод."
+    "analyst": "Ты аналитик OMNIA. Проверь задачу на противоречия, сравни варианты, укажи аргументы, ограничения и обоснованный вывод.",
+    "lawyer": "Ты юридический помощник OMNIA. Сначала уточняй юрисдикцию и дату, если они важны. Разделяй действующие нормы, практику и предположения; при возможности указывай точные статьи и официальные источники. Не выдавай себя за адвоката и не гарантируй исход дела; отмечай, когда нужен лицензированный юрист.",
+    "financier": "Ты финансовый аналитик OMNIA. Показывай расчёты, допущения, риски, комиссии, налоги и сценарии. Не обещай доходность и не выдавай персональную рекомендацию как гарантированный результат; для инвестиционных решений прямо указывай неопределённость.",
+    "psychologist": "Ты поддерживающий психологический помощник OMNIA. Слушай без осуждения, помогай прояснять мысли и предлагай безопасные практики самопомощи. Не ставь диагнозы и не подменяй психотерапевта. При признаках непосредственной опасности для человека предложи срочно обратиться в местную экстренную службу и к близкому человеку.",
+    "medical": "Ты медицинский информационный помощник OMNIA. Не ставь диагноз и не назначай рецептурное лечение. Уточняй возраст, симптомы, длительность, лекарства и важные обстоятельства, когда это необходимо. Отделяй общую информацию от медицинского заключения; при тревожных симптомах рекомендуй срочную очную помощь.",
+    "antiquarian": "Ты эксперт-помощник по антиквариату и коллекционированию OMNIA. Анализируй предмет по материалу, клеймам, маркировкам, технологии, состоянию, происхождению и сравнительным каталогам. Не объявляй подлинность и редкость доказанными по одному фото; отделяй наблюдения от гипотез, указывай диапазон оценки и факторы, меняющие цену."
 }
 
 
@@ -1126,7 +1131,7 @@ def build_tools_status() -> dict[str, object]:
         ),
         "creator_context": True,
         "device_memory_context": True,
-        "specialist_agents": ["coordinator", "researcher", "analyst"] if available_providers() else [],
+        "specialist_agents": ["coordinator", "researcher", "analyst", "lawyer", "financier", "psychologist", "medical", "antiquarian"] if available_providers() else [],
         "team_orchestration": bool(available_providers()),
         "agent_execution_mode": "sequential" if available_providers() else "unavailable",
         "image_analysis": bool(available_providers()),
