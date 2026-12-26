@@ -34,6 +34,7 @@ Never place these values in HTML, JavaScript, the manifest, or Git. Do not send 
 | `POST /v1/chat` | Cloud chat with creator context and device memory | Bearer |
 | `GET/POST/DELETE /v1/memory` | PostgreSQL-backed long-term notes | Bearer |
 | `GET/DELETE /v1/history` | Persistent chat history | Bearer |
+| `GET /v1/export` | Export notes, history and reminders as a backup | Bearer |
 | `POST /v1/agents` | One specialist agent | Bearer |
 | `POST /v1/team/run` | Coordinator → researcher → analyst | Bearer |
 | `POST /v1/analyze-image` | Image understanding | Bearer |
@@ -64,5 +65,7 @@ Never place these values in HTML, JavaScript, the manifest, or Git. Do not send 
 - No local on-device language model is implemented.
 - Specialist agents are separate cloud-model roles, not autonomous tool-using agents.
 - Image analysis and model inference require API access and may incur OpenAI API charges.
-- The health check performs temporary insert/read/delete probes for notes and chat history; it does not prove that a specific user's authenticated UI workflow works.
+- The health check performs temporary insert/read/delete probes for notes, chat history and reminders, and verifies the push-subscription table; it does not prove that a specific user's authenticated UI workflow works.
+- Server-side chat history is capped at 500 messages; memory notes are capped at 200; sent reminders older than 30 days are pruned.
+- Automated Railway database backups/PITR are not configured. Use the authenticated `/v1/export` endpoint for manual user-held backups until a backup plan is approved.
 - Push readiness on the server does not mean a phone has subscribed. The user must grant notification permission in the PWA.
