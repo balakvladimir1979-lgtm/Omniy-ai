@@ -3,12 +3,15 @@ const store = {
   read(key, fallback) { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } },
   write(key, value) { localStorage.setItem(key, JSON.stringify(value)); }
 };
+const config = () => store.read("omnia.server", {url:""});
+const token = () => localStorage.getItem("omnia.session") || "";
+function setStatus(text) { $("connection").textContent = text; }
 function renderMessages() {
   const messages = store.read("omnia.messages", []);
   $("messages").innerHTML = "";
   const intro = document.createElement("article");
   intro.className = "message assistant";
-  intro.innerHTML = "<strong>OMNIA</strong><p>Локальный режим активен. Настоящая языковая модель пока не подключена.</p>";
+  intro.innerHTML = "<strong>OMNIA</strong><p>Подключите сервер в разделе «Настройки», чтобы получать настоящие ответы ИИ. Без подключения сообщения останутся на устройстве.</p>";
   $("messages").append(intro);
   messages.forEach(item => {
     const el = document.createElement("article");
@@ -22,15 +25,50 @@ function renderMessages() {
   });
   $("messages").scrollTop = $("messages").scrollHeight;
 }
-$("chat-form").addEventListener("submit", event => {
+async function sendChat(text) {
+  const messages = store.read("omnia.messages", []);
+  const userMessage = {role:"user", text, at:Date.now()};
+  messages.push(userMessage);
+  store.write("omnia.messages", messages);
+  renderMessages();
+  if (!config().url || !token()) {
+    setStatus("Нет подключения");
+    return;
+  }
+  $("send-button").disabled = true;
+  setStatus("ИИ отвечает…");
+  try {
+    const response = await fetch(config().url.replace(/\/$/, "") + "/v1/chat", {
+      method:"POST",
+      headers:{"Content-Type":"application/json","Authorization":"Bearer " + token()},
+      body:JSON.stringify({messages:messages.slice(-20).map(m => ({role:m.role,content:m.text}))})
+    });
+    const data = await response.json();
+    if (response.status === 401) {
+      localStorage.removeItem("omnia.session");
+      throw new Error("Сессия закончилась. Войдите снова в настройках.");
+    }
+    if (!response.ok) throw new Error(data.detail || "Ошибка сервера");
+    messages.push({role:"assistant",text:data.reply,at:Date.now()});
+    store.write("omnia.messages",messages);
+    setStatus("ИИ подключён");
+    renderMessages();
+  } catch (error) {
+    setStatus("Ошибка подключения");
+    const notice = document.createElement("p");
+    notice.className = "hint";
+    notice.textContent = error.message || "Не удалось связаться с сервером.";
+    $("messages").append(notice);
+  } finally {
+    $("send-button").disabled = false;
+  }
+}
+$("chat-form").addEventListener("submit", async event => {
   event.preventDefault();
   const text = $("prompt").value.trim();
   if (!text) return;
-  const messages = store.read("omnia.messages", []);
-  messages.push({role:"user", text, at:Date.now()});
-  store.write("omnia.messages", messages);
   $("prompt").value = "";
-  renderMessages();
+  await sendChat(text);
 });
 function renderMemory() {
   const items = store.read("omnia.memory", []);
@@ -39,57 +77,69 @@ function renderMemory() {
     const el = document.createElement("div");
     el.className = "memory-item";
     const remove = document.createElement("button");
-    remove.type = "button";
-    remove.textContent = "Удалить";
-    remove.setAttribute("aria-label", "Удалить заметку");
+    remove.type = "button"; remove.textContent = "Удалить";
     remove.addEventListener("click", () => {
-      const next = store.read("omnia.memory", []);
-      next.splice(index, 1);
-      store.write("omnia.memory", next);
-      renderMemory();
+      const next = store.read("omnia.memory", []); next.splice(index, 1);
+      store.write("omnia.memory", next); renderMemory();
     });
-    const content = document.createElement("span");
-    content.textContent = item.text;
-    el.append(remove, content);
-    $("memory-list").append(el);
+    const content = document.createElement("span"); content.textContent = item.text;
+    el.append(remove, content); $("memory-list").append(el);
   });
 }
 $("memory-form").addEventListener("submit", event => {
   event.preventDefault();
-  const text = $("memory-text").value.trim();
-  if (!text) return;
+  const text = $("memory-text").value.trim(); if (!text) return;
   const items = store.read("omnia.memory", []);
-  items.unshift({text, at:Date.now()});
-  store.write("omnia.memory", items);
-  $("memory-text").value = "";
-  renderMemory();
+  items.unshift({text, at:Date.now()}); store.write("omnia.memory", items);
+  $("memory-text").value = ""; renderMemory();
 });
 document.querySelectorAll(".tab").forEach(button => button.addEventListener("click", () => {
   document.querySelectorAll(".tab").forEach(tab => tab.classList.toggle("active", tab === button));
   document.querySelectorAll(".view").forEach(view => view.hidden = view.id !== "view-" + button.dataset.view);
 }));
+$("server-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const url = $("server-url").value.trim().replace(/\/$/, "");
+  const password = $("server-password").value;
+  if (!url || !password) return;
+  $("server-connect").disabled = true; setStatus("Подключение…");
+  try {
+    const response = await fetch(url + "/v1/session", {
+      method:"POST", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({password})
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || "Не удалось войти");
+    store.write("omnia.server",{url});
+    localStorage.setItem("omnia.session",data.access_token);
+    $("server-password").value = "";
+    $("server-state").textContent = "Сервер подключён. Сессия действует ограниченное время.";
+    setStatus("ИИ подключён");
+  } catch(error) {
+    $("server-state").textContent = error.message || "Ошибка подключения";
+    setStatus("Нет подключения");
+  } finally { $("server-connect").disabled = false; }
+});
+$("server-url").value = config().url || "";
+$("logout-button").addEventListener("click", () => {
+  localStorage.removeItem("omnia.session");
+  $("server-state").textContent = "Сессия завершена на этом устройстве.";
+  setStatus("Не подключён");
+});
 $("clear-button").addEventListener("click", () => {
   if (!confirm("Удалить сообщения и заметки OMNIA на этом устройстве?")) return;
-  localStorage.removeItem("omnia.messages");
-  localStorage.removeItem("omnia.memory");
-  renderMessages();
-  renderMemory();
+  localStorage.removeItem("omnia.messages"); localStorage.removeItem("omnia.memory");
+  renderMessages(); renderMemory();
 });
 let installPrompt;
 window.addEventListener("beforeinstallprompt", event => {
-  event.preventDefault();
-  installPrompt = event;
-  $("install-button").hidden = false;
+  event.preventDefault(); installPrompt = event; $("install-button").hidden = false;
 });
 $("install-button").addEventListener("click", async () => {
   if (!installPrompt) return;
-  installPrompt.prompt();
-  await installPrompt.userChoice;
-  installPrompt = null;
-  $("install-button").hidden = true;
+  installPrompt.prompt(); await installPrompt.userChoice;
+  installPrompt = null; $("install-button").hidden = true;
 });
-if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {}));
-}
-renderMessages();
-renderMemory();
+if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {}));
+if (token()) setStatus("Сессия сохранена");
+renderMessages(); renderMemory();
