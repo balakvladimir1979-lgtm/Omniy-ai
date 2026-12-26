@@ -182,7 +182,9 @@ async def health() -> dict[str, object]:
     return {"status": "ok", "service": APP_NAME, "model_configured": bool(API_KEY),
             "login_configured": bool(len(LOGIN_PASSWORD) >= 12 and len(SESSION_SECRET.encode("utf-8")) >= 32),
             "persistent_memory_configured": bool(DATABASE_URL),
-            "persistent_memory_ready": database_ready}
+            "persistent_memory_ready": database_ready,
+            "push_configured": push_configured(),
+            "scheduled_automation_configured": bool(DATABASE_URL and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY and VAPID_SUBJECT)}
 
 
 @app.post("/v1/session")
