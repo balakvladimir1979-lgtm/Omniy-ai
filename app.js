@@ -557,7 +557,7 @@ async function refreshModulesStatus() {
       ["Память телефона", data.device_memory_context, "не включена"],
       ["Долговременная память PostgreSQL", data.persistent_server_memory, "не подключена"],
       ["История диалога на сервере", data.persistent_chat_history, "не подключена"],
-      ["Последовательная команда трёх агентов", data.team_orchestration, "не включена"],
+      ["Последовательная команда агентов", data.team_orchestration, "не включена"],
       ["Анализ изображений", data.image_analysis, "не настроен"],
       ["Сервер push-уведомлений", data.push_notifications, "не настроен"],
       ["Автоматизация напоминаний", data.scheduled_automation, "не запущена"],
@@ -575,7 +575,8 @@ async function refreshModulesStatus() {
     providerLine.textContent = "Маршрутизатор ИИ: " + (providerNames.length ? providerNames.join(", ") : "нет настроенных ключей") + ". При ошибке OMNIA пробует следующую модель. Командный запуск может обращаться к трём моделям и расходовать квоту каждой.";
     list.append(providerLine);
     const agents = document.createElement("p");
-    agents.textContent = "Режим работы агентов: " + (data.agent_execution_mode === "sequential" ? "последовательный (координатор → исследователь → аналитик)" : "недоступен") + ". Это ещё не автономная параллельная команда.";
+    const labels = {coordinator:"координатор",researcher:"исследователь",analyst:"аналитик",lawyer:"юрист",financier:"финансист",psychologist:"психологический помощник",medical:"медицинский помощник",antiquarian:"антиквар"};
+    agents.textContent = "Доступные роли: " + (Array.isArray(data.specialist_agents) ? data.specialist_agents.map(name => labels[name] || name).join(", ") : "не получены") + ". Каждый специалист запускается отдельно; облачный ответ зависит от доступности провайдеров.";
     list.append(agents);
     container.replaceChildren(list);
   } catch (error) {
