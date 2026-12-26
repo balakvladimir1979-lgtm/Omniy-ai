@@ -66,7 +66,15 @@
       <div class="agent-card"><strong>Координатор</strong><span class="tag">Каркас</span><p>Будущий диспетчер задач и распределитель работы между агентами.</p></div>
       <div class="agent-card"><strong>Исследователь</strong><span class="tag">Каркас</span><p>Поиск, сбор и проверка информации.</p></div>
       <div class="agent-card"><strong>Аналитик</strong><span class="tag">Каркас</span><p>Сравнение данных, выводы и проверка ошибок.</p></div>
-      <p class="hint">Агенты пока описаны как модули интерфейса. Автономное выполнение задач ещё не подключено.</p>
+      <form id="agent-form" class="stack">
+        <label for="agent-kind">Выбрать специалиста</label>
+        <select id="agent-kind"><option value="coordinator">Координатор</option><option value="researcher">Исследователь</option><option value="analyst">Аналитик</option></select>
+        <label for="agent-task">Задача агенту</label>
+        <textarea id="agent-task" rows="3" placeholder="Опишите задачу…" required></textarea>
+        <button id="agent-run" class="primary" type="submit">Запустить агента</button>
+      </form>
+      <div id="agent-result" class="agent-card" aria-live="polite">Результат работы появится здесь.</div>
+      <p class="hint">Три специализированных режима работают через облачную модель. Полная автономная команда с совместным планированием ещё не готова.</p>
     </section>
     <section id="view-settings" class="view panel" hidden>
       <p class="eyebrow">УПРАВЛЕНИЕ</p><h2>Настройки</h2>
