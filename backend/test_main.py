@@ -100,3 +100,12 @@ def test_android_install_icons_are_served():
         response = client.get(path)
         assert response.status_code == 200
         assert response.headers["content-type"] == "image/png"
+
+
+def test_chat_rejects_oversized_combined_history():
+    payload = {"messages": [
+        {"role": "user", "content": "x" * 8000}
+        for _ in range(5)
+    ]}
+    response = client.post("/v1/chat", json=payload)
+    assert response.status_code == 422
