@@ -277,6 +277,20 @@ async function refreshModulesStatus() {
   }
 }
 $("modules-refresh")?.addEventListener("click", refreshModulesStatus);
+$("vision-test-button")?.addEventListener("click", async () => {
+  $("vision-test-button").disabled = true;
+  $("vision-test-state").textContent = "Проверяю поддержку изображений облачной моделью…";
+  try {
+    const response = await fetch(config().url.replace(/\/$/, "") + "/v1/diagnostics/vision", {
+      method:"POST", headers:{"Authorization":"Bearer " + token()}
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || "Проверка анализа изображений не прошла.");
+    $("vision-test-state").textContent = "Анализ изображений работает. Модель: " + data.model + ". Ответ: " + data.reply;
+  } catch (error) {
+    $("vision-test-state").textContent = error.message || "Ошибка проверки зрения ИИ.";
+  } finally { $("vision-test-button").disabled = false; }
+});
 $("ai-test-button")?.addEventListener("click", async () => {
   $("ai-test-button").disabled = true;
   $("ai-test-state").textContent = "Проверяю доступ к облачной модели…";
