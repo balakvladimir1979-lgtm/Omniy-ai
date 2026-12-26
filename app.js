@@ -1014,3 +1014,55 @@ $("reminder-form")?.addEventListener("submit", async event => {
 updateNotificationState();
 reminderItems().forEach(scheduleReminder);
 renderReminders();
+
+
+/* Chat composer actions: attachment picker and optional browser speech recognition. */
+$("attach-open")?.addEventListener("click", () => {
+  const menu = document.querySelector(".media-menu");
+  if (!menu) return;
+  menu.open = !menu.open;
+  if (menu.open) menu.querySelector("summary")?.focus();
+});
+let voiceRecognition = null;
+$("voice-button")?.addEventListener("click", () => {
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRecognition) {
+    $("voice-state").textContent = "Голосовой ввод не поддерживается этим браузером. Используйте клавиатуру телефона.";
+    return;
+  }
+  if (voiceRecognition) {
+    voiceRecognition.stop();
+    voiceRecognition = null;
+    $("voice-button").textContent = "🎙";
+    $("voice-state").textContent = "Голосовой ввод остановлен.";
+    return;
+  }
+  voiceRecognition = new SpeechRecognition();
+  voiceRecognition.lang = "ru-RU";
+  voiceRecognition.continuous = false;
+  voiceRecognition.interimResults = true;
+  voiceRecognition.onstart = () => {
+    $("voice-button").textContent = "■";
+    $("voice-state").textContent = "Слушаю…";
+  };
+  voiceRecognition.onresult = event => {
+    let transcript = "";
+    for (let i = 0; i < event.results.length; i++) transcript += event.results[i][0].transcript;
+    $("prompt").value = transcript;
+  };
+  voiceRecognition.onerror = event => {
+    $("voice-state").textContent = "Голосовой ввод: " + (event.error || "ошибка распознавания");
+  };
+  voiceRecognition.onend = () => {
+    voiceRecognition = null;
+    $("voice-button").textContent = "🎙";
+    if (!$("voice-state").textContent.startsWith("Голосовой ввод:")) $("voice-state").textContent = "Текст распознан. Проверьте его и нажмите отправку.";
+    $("prompt").focus();
+  };
+  try { voiceRecognition.start(); }
+  catch (error) {
+    voiceRecognition = null;
+    $("voice-button").textContent = "🎙";
+    $("voice-state").textContent = "Не удалось запустить микрофон: " + (error.message || "проверьте разрешение");
+  }
+});
