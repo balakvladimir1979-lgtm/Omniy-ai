@@ -190,6 +190,17 @@ def test_tools_status_reports_web_search(monkeypatch):
     assert status["web_search_provider"] == "OpenAI Responses API"
 
 
+def test_prepare_image_variants_preserves_full_image_and_adds_detail_crops():
+    from io import BytesIO
+    from PIL import Image
+    image = Image.new("RGB", (1600, 1200), "white")
+    buffer = BytesIO()
+    image.save(buffer, format="JPEG")
+    variants = main.prepare_image_variants(buffer.getvalue(), "image/jpeg")
+    assert len(variants) == 5
+    assert all(item.startswith("data:image/jpeg;base64,") for item in variants)
+
+
 def test_image_analysis_rejects_invalid_base64(monkeypatch):
     monkeypatch.setattr(main, "API_KEY", "test-provider-key")
     monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct-password")
