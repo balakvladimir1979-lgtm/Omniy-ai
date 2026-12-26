@@ -2,6 +2,7 @@ import asyncio
 import base64
 from io import BytesIO
 import json
+import re
 from datetime import datetime, timezone
 import binascii
 import hmac
