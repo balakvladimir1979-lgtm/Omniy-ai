@@ -243,6 +243,29 @@ async def health() -> dict[str, object]:
             history_ready = True
         except Exception:
             history_ready = False
+    reminders_ready = False
+    if DATABASE_URL:
+        try:
+            with reminder_connection() as conn:
+                probe = conn.execute(
+                    "INSERT INTO omnia_reminders (title, due_at) VALUES (%s, NOW() + INTERVAL '1 hour') RETURNING id",
+                    ("__omnia_reminder_health_probe__",),
+                ).fetchone()
+                found = conn.execute("SELECT title FROM omnia_reminders WHERE id = %s", (probe["id"],)).fetchone()
+                if not found or found["title"] != "__omnia_reminder_health_probe__":
+                    raise RuntimeError("Reminder read-back check failed")
+                conn.execute("DELETE FROM omnia_reminders WHERE id = %s", (probe["id"],))
+            reminders_ready = True
+        except Exception:
+            reminders_ready = False
+    push_storage_ready = False
+    if push_configured():
+        try:
+            with push_connection() as conn:
+                conn.execute("SELECT COUNT(*) FROM omnia_push_subscriptions").fetchone()
+            push_storage_ready = True
+        except Exception:
+            push_storage_ready = False
     worker = getattr(app.state, "reminder_worker_task", None)
     worker_running = bool(worker and not worker.done())
     return {"status": "ok", "service": APP_NAME, "model_configured": bool(API_KEY),
@@ -250,7 +273,9 @@ async def health() -> dict[str, object]:
             "persistent_memory_configured": bool(DATABASE_URL),
             "persistent_memory_ready": database_ready,
             "persistent_history_ready": history_ready,
+            "reminders_storage_ready": reminders_ready,
             "push_configured": push_configured(),
+            "push_storage_ready": push_storage_ready,
             "scheduled_automation_configured": bool(DATABASE_URL and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY and VAPID_SUBJECT),
             "scheduled_automation_running": worker_running}
 
