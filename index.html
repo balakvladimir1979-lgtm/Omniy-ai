@@ -12,7 +12,7 @@
 <body>
   <header class="topbar">
     <button id="menu-toggle" class="menu-toggle" type="button" aria-label="Открыть меню" aria-expanded="false">☰</button>
-    <div class="brand"><span class="brand-mark">O</span><div><strong>OMNIA AI</strong><small>версия 3.0 · личная система</small></div></div>
+    <div class="brand"><span class="brand-mark">O</span><div><strong>OMNIA</strong><small>AI workspace</small></div></div>
     <span id="connection" class="status">Локальный режим</span>
   </header>
   <section id="login-screen" class="panel" aria-labelledby="login-title">
@@ -35,7 +35,7 @@
       <p>Диалог, память, агенты и напоминания — в одном месте.</p>
     </section>
     <aside id="app-sidebar" class="app-sidebar" aria-label="Меню OMNIA">
-      <button id="new-chat-button" class="sidebar-new-chat" type="button">＋ Новый диалог</button>
+      <button id="new-chat-button" class="sidebar-new-chat" type="button">＋ Новый чат</button>
       <label class="sidebar-search-label" for="chat-search">Поиск по переписке</label>
       <input id="chat-search" class="sidebar-search" type="search" placeholder="Найти сообщение…">
       <nav class="sidebar-links" aria-label="Разделы OMNIA">
@@ -55,10 +55,10 @@
       <button class="tab" data-view="tasks" aria-label="Задачи"><span class="tab-icon" aria-hidden="true">◷</span><span class="tab-label">Задачи</span></button>
       <button class="tab" data-view="settings" aria-label="Настройки" title="Настройки"><span class="tab-icon" aria-hidden="true">⚙</span><span class="tab-label">Настройки</span></button>
     </nav>
-    <section id="view-chat" class="view panel">
-      <div class="section-heading"><div><p class="eyebrow">ОБЩЕНИЕ</p><h2>Диалог с OMNIA</h2></div><span class="tag">Облачный ИИ</span></div>
+    <section id="view-chat" class="view chat-workspace">
+      <div class="chat-heading"><div><p class="eyebrow">OMNIA AI</p><h2>Чем могу помочь?</h2></div><span class="tag">Облачная модель</span></div>
 
-      <p class="hint">Напишите вопрос и прикрепите фотографию к одному сообщению. Ответ появится в этой же переписке.</p>
+      <p class="chat-subtitle">Задайте вопрос, добавьте изображение или используйте голосовой ввод.</p>
       <div id="messages" class="messages" aria-live="polite">
         <article class="message assistant"><strong>OMNIA</strong><p>Я запущена в локальном режиме. Подключение языковой модели ещё не настроено. Я не буду выдавать имитацию ответа за работу настоящего ИИ.</p></article>
       </div>
@@ -66,7 +66,7 @@
         <details class="media-menu">
           <summary aria-label="Фото и файлы">＋ <span>Фото и файлы</span></summary>
           <div class="media-menu-items">
-            <label class="media-choice" for="chat-image">📷 Сделать снимок / 🖼 Выбрать фото<input id="chat-image" class="camera-file-input" type="file" accept="image/*"></label>
+            <label class="media-choice" for="chat-image">📷 Камера или галерея<input id="chat-image" class="camera-file-input" type="file" accept="image/*" capture="environment"></label>
           </div>
         </details>
         <select id="live-camera-device" class="camera-device" aria-label="Выбор камеры" hidden><option value="">Автовыбор камеры</option></select>
@@ -81,11 +81,12 @@
       <form id="chat-form" class="composer composer-with-image">
         <div class="composer-inputs">
           <label class="sr-only" for="prompt">Ваш вопрос или сообщение</label>
-          <textarea id="prompt" rows="2" placeholder="Введите сообщение или вопрос к фото/видео…"></textarea>
-            </div>
-        <button id="send-button" class="primary" type="submit">Отправить</button>
+          <textarea id="prompt" rows="2" placeholder="Спросите что угодно…"></textarea>
+          <div class="composer-actions"><button id="attach-open" class="composer-icon" type="button" aria-label="Добавить фото" title="Добавить фото">＋</button><button id="voice-button" class="composer-icon" type="button" aria-label="Голосовой ввод" title="Голосовой ввод">🎙</button><span id="voice-state" class="hint" aria-live="polite"></span></div>
+        </div>
+        <button id="send-button" class="send-button" type="submit" aria-label="Отправить сообщение" title="Отправить">↑</button>
       </form>
-      <p class="hint">История диалога хранится на телефоне. Заметки из раздела «Память» синхронизируются с серверной базой данных.</p>
+      
     </section>
     <section id="view-memory" class="view panel" hidden>
       <p class="eyebrow">КОНТЕКСТ</p><h2>Память создателя</h2>
