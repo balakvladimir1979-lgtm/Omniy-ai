@@ -10,7 +10,7 @@ android {
     defaultConfig {
         applicationId = "ai.omnia.mobile"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 34
         versionCode = 1
         versionName = "3.0.15"
     }
