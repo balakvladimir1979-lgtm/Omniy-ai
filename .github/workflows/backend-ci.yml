@@ -16,6 +16,13 @@ on:
   pull_request:
     paths:
       - "backend/**"
+      - "Dockerfile"
+      - "index.html"
+      - "app.js"
+      - "styles.css"
+      - "manifest.webmanifest"
+      - "sw.js"
+      - "icons/**"
       - ".github/workflows/backend-ci.yml"
 
 jobs:
