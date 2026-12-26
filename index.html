@@ -47,14 +47,24 @@
       <div id="messages" class="messages" aria-live="polite">
         <article class="message assistant"><strong>OMNIA</strong><p>Я запущена в локальном режиме. Подключение языковой модели ещё не настроено. Я не буду выдавать имитацию ответа за работу настоящего ИИ.</p></article>
       </div>
+      <div class="camera-tools">
+        <div class="camera-actions">
+          <button id="live-camera-start" class="secondary" type="button">Включить камеру</button>
+          <button id="live-camera-capture" class="secondary" type="button" hidden>Снимок / кадр</button>
+          <button id="live-camera-auto" class="secondary" type="button" hidden>Автокадры каждые 5 секунд</button>
+          <button id="live-camera-stop" class="secondary" type="button" hidden>Выключить</button>
+        </div>
+        <video id="live-camera-preview" class="live-camera-preview" autoplay muted playsinline hidden></video>
+        <p id="camera-state" class="hint" aria-live="polite">Можно включить камеру, сделать фото или передавать кадры видео на анализ по вашему запросу.</p>
+      </div>
       <form id="chat-form" class="composer composer-with-image">
         <div class="composer-inputs">
           <label class="sr-only" for="prompt">Ваш вопрос или сообщение</label>
-          <textarea id="prompt" rows="2" placeholder="Напишите вопрос или сообщение…"></textarea>
+          <textarea id="prompt" rows="2" placeholder="Введите сообщение или вопрос к фото/видео…"></textarea>
           <div class="attach-row">
-            <label class="attach-button" for="chat-image">📎 Фото</label>
-            <input id="chat-image" class="sr-only" type="file" accept="image/*">
-            <span id="chat-image-name" class="hint">Изображение не выбрано</span>
+            <label class="attach-button" for="chat-image">📎 Фото / видео</label>
+            <input id="chat-image" class="sr-only" type="file" accept="image/*,video/*">
+            <span id="chat-image-name" class="hint">Файл не выбран</span>
           </div>
         </div>
         <button id="send-button" class="primary" type="submit">Отправить</button>
