@@ -170,26 +170,31 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
                 # Groq's configured GPT-OSS endpoint is text-only and requires
                 # every message content value to be a string. Conversation history
                 # can contain multimodal content arrays from earlier image turns.
-                if name == "groq":
+                if name == "groq" and image_urls:
+                    # Groq is configured with Qwen 3.8 27B, a vision-capable model.
+                    # Keep the image payload intact and cap it at Groq's 3-image limit.
+                    last = compatible_messages[-1]
+                    compatible_messages[-1] = {"role": last["role"], "content": [
+                        {"type": "text", "text": str(last.get("content", ""))},
+                        *[{"type": "image_url", "image_url": {"url": url}} for url in image_urls[:3]]
+                    ]}
+                elif name == "groq":
+                    # Older image turns in conversation history may contain multimodal
+                    # arrays. The text-only history entries are safely flattened here.
                     for compatible_message in compatible_messages:
                         content = compatible_message.get("content", "")
                         if isinstance(content, list):
                             text_parts = []
-                            had_image = False
                             for part in content:
                                 if isinstance(part, dict):
                                     text_value = part.get("text")
                                     if text_value:
                                         text_parts.append(str(text_value))
                                     if part.get("type") in ("image_url", "input_image", "image") or "image_url" in part or "source" in part:
-                                        had_image = True
+                                        text_parts.append("[Ранее отправленное изображение недоступно в текстовой истории.]")
                                 elif isinstance(part, str):
                                     text_parts.append(part)
-                            if had_image:
-                                text_parts.append("[Изображение не передано: выбранная модель Groq принимает только текст.]")
-                            compatible_message["content"] = "\\n".join(text_parts) or "[Мультимодальное сообщение пропущено текстовой моделью.]"
-                    if image_urls and compatible_messages:
-                        compatible_messages[-1]["content"] = str(compatible_messages[-1].get("content", "")) + "\\n[Фото не анализируется моделью Groq; будет использован следующий провайдер с поддержкой изображений.]"
+                            compatible_message["content"] = "\\n".join(text_parts) or "[Мультимодальное сообщение.]"
                 elif image_urls:
                     last = compatible_messages[-1]
                     compatible_messages[-1] = {"role": last["role"], "content": [
