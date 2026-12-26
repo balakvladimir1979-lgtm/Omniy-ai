@@ -117,7 +117,7 @@ async function sendChat(text, imageFile = null) {
   messages.push(userMessage);
   store.write("omnia.messages", messages);
   renderMessages();
-  if (!config().url || !token()) { setStatus("Нет подключения"); return; }
+  if (!config().url || !token()) { setStatus("Нет подключения"); return false; }
   $("send-button").disabled = true;
   setStatus(imageFile ? "Анализирую изображение…" : "ИИ отвечает…");
   try {
@@ -155,12 +155,15 @@ async function sendChat(text, imageFile = null) {
     store.write("omnia.messages",messages);
     setStatus("ИИ подключён");
     renderMessages();
+    return true;
   } catch (error) {
     setStatus("Ошибка обработки");
     const notice = document.createElement("p");
     notice.className = "hint";
     notice.textContent = error.message || "Не удалось обработать запрос.";
     $("messages").append(notice);
+    if (imageFile) $("camera-state").textContent = "Ошибка анализа: " + (error.message || "не удалось обработать снимок.");
+    return false;
   } finally { $("send-button").disabled = false; }
 }
 
@@ -203,9 +206,9 @@ nativeCameraInput?.addEventListener("change", async () => {
   $("camera-state").textContent = "Фото получено. Передаю его OMNIA на анализ…";
   const prompt = $("prompt").value.trim() || "Проанализируй сделанный камерой снимок. Опиши видимые детали, надписи и объекты. Отдели факты от предположений.";
   $("prompt").value = "";
-  await sendChat(prompt, file);
+  const analyzed = await sendChat(prompt, file);
   nativeCameraInput.value = "";
-  $("camera-state").textContent = "Снимок передан OMNIA. Ответ появится в переписке.";
+  if (analyzed) $("camera-state").textContent = "Анализ готов. Ответ OMNIA добавлен в переписку.";
 });
 
 chatImageInput?.addEventListener("change", () => {
