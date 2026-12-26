@@ -9,6 +9,7 @@
 
 - Защищённый вход по паролю и серверные сессии.
 - Облачный чат через OpenAI Responses API; ключ хранится только в Railway.
+- Поиск актуальной информации в интернете через встроенный инструмент `web_search` в чате и исследовательском агенте; источники и ссылки формируются моделью. Управляется переменной `OMNIA_WEB_SEARCH_ENABLED` (по умолчанию включён).
 - Контекст создателя и принципы проекта: честность, различение фактов/выводов/гипотез, отсутствие заявлений о доказанном сознании.
 - Локальная память на устройстве и API долговременной памяти PostgreSQL; клиент синхронизирует заметки с сервером.
 - Серверная история диалога PostgreSQL с синхронизацией между сессиями и отдельным удалением серверной копии.
@@ -42,7 +43,7 @@
 
 Секреты вводятся только в Railway → сервис приложения → Variables. Не отправляйте их в чат и не сохраняйте в GitHub.
 
-Основные переменные: `OPENAI_API_KEY`, `OMNIA_LOGIN_PASSWORD`, `OMNIA_SESSION_SECRET`, `DATABASE_URL`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`. Для Telegram дополнительно нужны `TELEGRAM_BOT_TOKEN` и `TELEGRAM_ALLOWED_USER_IDS`. По умолчанию модель — `gpt-6-luna`; при необходимости её можно задать через `OPENAI_MODEL`.
+Основные переменные: `OPENAI_API_KEY`, `OMNIA_WEB_SEARCH_ENABLED` (по умолчанию `true`), `OMNIA_LOGIN_PASSWORD`, `OMNIA_SESSION_SECRET`, `DATABASE_URL`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`. Для Telegram дополнительно нужны `TELEGRAM_BOT_TOKEN` и `TELEGRAM_ALLOWED_USER_IDS`. По умолчанию модель — `gpt-6-luna`; при необходимости её можно задать через `OPENAI_MODEL`.
 
 Подробности: [Backend API](docs/BACKEND.md) · [Railway deployment](docs/DEPLOY_RAILWAY.md).
 
