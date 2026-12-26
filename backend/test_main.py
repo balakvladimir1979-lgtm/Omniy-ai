@@ -159,3 +159,17 @@ def test_tools_status_reports_web_search(monkeypatch):
     status = main.build_tools_status()
     assert status["web_search"] is True
     assert status["web_search_provider"] == "OpenAI Responses API"
+
+
+def test_image_analysis_rejects_invalid_base64(monkeypatch):
+    monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct-password")
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    login = client.post("/v1/session", json={"password": "correct-password"})
+    token = login.json()["access_token"]
+    response = client.post(
+        "/v1/analyze-image",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"image_data": "!" * 120, "mime_type": "image/jpeg", "prompt": "Опиши фото"},
+    )
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Invalid image encoding"
