@@ -164,7 +164,14 @@ async function sendChat(text, imageFile = null) {
     $("messages").append(notice);
     if (imageFile) $("camera-state").textContent = "Ошибка анализа: " + (error.message || "не удалось обработать снимок.");
     return false;
-  } finally { $("send-button").disabled = false; }
+  } finally {
+    $("send-button").disabled = false;
+    if (imageFile) {
+      $("chat-image-preview")?.remove();
+      if (selectedImagePreviewUrl) URL.revokeObjectURL(selectedImagePreviewUrl);
+      selectedImagePreviewUrl = null;
+    }
+  }
 }
 
 
@@ -218,6 +225,7 @@ const chatForm = $("chat-form");
 const chatImageInput = $("chat-image");
 const chatImageName = $("chat-image-name");
 let selectedImageFile = null;
+let selectedImagePreviewUrl = null;
 function selectImage(file) {
   if (!file) return;
   if (!file.type.startsWith("image/")) {
@@ -225,8 +233,19 @@ function selectImage(file) {
     return;
   }
   selectedImageFile = file;
+  if (selectedImagePreviewUrl) URL.revokeObjectURL(selectedImagePreviewUrl);
+  selectedImagePreviewUrl = URL.createObjectURL(file);
+  let preview = $("chat-image-preview");
+  if (!preview) {
+    preview = document.createElement("img");
+    preview.id = "chat-image-preview";
+    preview.alt = "Фотография, подготовленная для анализа";
+    preview.style.cssText = "display:block;max-width:160px;max-height:120px;object-fit:contain;margin-top:8px;border-radius:12px;";
+    chatImageName?.after(preview);
+  }
+  preview.src = selectedImagePreviewUrl;
   if (chatImageName) chatImageName.textContent = "Фото готово: " + file.name;
-  $("camera-state").textContent = "Снимок принят. Автоматически передаю его в OMNIA для анализа…";
+  $("camera-state").textContent = "Снимок отображается ниже. Автоматически передаю его в OMNIA для анализа…";
   document.querySelector(".media-menu")?.removeAttribute("open");
   if (chatForm && !$("send-button").disabled) {
     if (!$("prompt").value.trim()) $("prompt").value = "Исследуй фотографию подробно: опиши видимые объекты, надписи и детали; увеличь и проверь фрагменты; отдели подтверждённые факты от предположений. Если доступен интернет-поиск, сравни с независимыми источниками и укажи прямые ссылки.";
