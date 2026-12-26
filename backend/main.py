@@ -175,7 +175,8 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
                         f"- [{title}]({url})" for title, url in citations
                     )
                 elif enable_web_search and WEB_SEARCH_ENABLED:
-                    logger.warning("Gemini response returned no grounding metadata; result is not considered web-verified")
+                    logger.warning("Gemini response returned no grounding metadata; trying another search-capable provider")
+                    raise RuntimeError("Gemini did not return grounded web sources")
             elif config.get("kind") == "anthropic":
                 anthropic_messages = []
                 for index, message in enumerate(messages):
