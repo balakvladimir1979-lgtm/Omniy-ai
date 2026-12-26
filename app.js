@@ -490,7 +490,7 @@ function renderReminders() {
     row.append(text, remove); list.append(row);
   });
 }
-$("reminder-form")?.addEventListener("submit", event => {
+$("reminder-form")?.addEventListener("submit", async event => {
   event.preventDefault();
   const title = $("reminder-title").value.trim();
   const at = new Date($("reminder-time").value).getTime();
