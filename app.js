@@ -175,7 +175,7 @@ async function imageToDataUrl(file) {
   if (window.createImageBitmap) {
     try {
       const bitmap = await createImageBitmap(file);
-      const scale = Math.min(1, 1024 / Math.max(bitmap.width, bitmap.height));
+      const scale = Math.min(1, 2560 / Math.max(bitmap.width, bitmap.height));
       const canvas = document.createElement("canvas");
       canvas.width = Math.max(1, Math.round(bitmap.width * scale));
       canvas.height = Math.max(1, Math.round(bitmap.height * scale));
@@ -183,7 +183,7 @@ async function imageToDataUrl(file) {
       if (!context) throw new Error("Не удалось подготовить снимок.");
       context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
       bitmap.close?.();
-      return canvas.toDataURL("image/jpeg", 0.72);
+      return canvas.toDataURL("image/jpeg", 0.90);
     } catch (error) {
       if (error instanceof Error && error.message.includes("подготовить")) throw error;
     }
@@ -193,14 +193,14 @@ async function imageToDataUrl(file) {
     const objectUrl = URL.createObjectURL(file);
     image.onload = () => {
       try {
-        const scale = Math.min(1, 1024 / Math.max(image.naturalWidth, image.naturalHeight));
+        const scale = Math.min(1, 2560 / Math.max(image.naturalWidth, image.naturalHeight));
         const canvas = document.createElement("canvas");
         canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
         canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
         const context = canvas.getContext("2d");
         if (!context) throw new Error("Не удалось подготовить снимок.");
         context.drawImage(image, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL("image/jpeg", 0.68));
+        resolve(canvas.toDataURL("image/jpeg", 0.90));
       } catch (error) {
         reject(error instanceof Error ? error : new Error("Не удалось подготовить снимок."));
       } finally {
@@ -225,9 +225,13 @@ function selectImage(file) {
     return;
   }
   selectedImageFile = file;
-  if (chatImageName) chatImageName.textContent = "Выбрано: " + file.name;
-  $("camera-state").textContent = "Фото готово. Добавьте вопрос и нажмите «Отправить».";
+  if (chatImageName) chatImageName.textContent = "Фото готово: " + file.name;
+  $("camera-state").textContent = "Снимок принят. Автоматически передаю его в OMNIA для анализа…";
   document.querySelector(".media-menu")?.removeAttribute("open");
+  if (chatForm && !$("send-button").disabled) {
+    if (!$("prompt").value.trim()) $("prompt").value = "Исследуй фотографию подробно: опиши видимые объекты, надписи и детали; увеличь и проверь фрагменты; отдели подтверждённые факты от предположений. Если доступен интернет-поиск, сравни с независимыми источниками и укажи прямые ссылки.";
+    chatForm.requestSubmit();
+  }
 }
 chatImageInput?.addEventListener("change", () => selectImage(chatImageInput.files?.[0]));
 chatForm?.addEventListener("submit", async event => {
