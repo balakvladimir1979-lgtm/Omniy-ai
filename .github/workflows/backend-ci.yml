@@ -5,6 +5,13 @@ on:
     branches: [main]
     paths:
       - "backend/**"
+      - "Dockerfile"
+      - "index.html"
+      - "app.js"
+      - "styles.css"
+      - "manifest.webmanifest"
+      - "sw.js"
+      - "icons/**"
       - ".github/workflows/backend-ci.yml"
   pull_request:
     paths:
@@ -28,3 +35,5 @@ jobs:
         run: python -m compileall -q .
       - name: Run tests
         run: pytest -q
+      - name: Build unified mobile container
+        run: docker build -t omnia-ai-mobile ..
