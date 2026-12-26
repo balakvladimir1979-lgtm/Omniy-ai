@@ -526,6 +526,11 @@ async def run_agent(request: AgentRequest, http_request: Request, _: None = Depe
     return {"agent": request.agent, "reply": reply, "model": used_model}
 
 
+class TeamRequest(BaseModel):
+    task: str = Field(min_length=3, max_length=8000)
+    memory: list[str] = Field(default_factory=list, max_length=30)
+
+
 @app.post("/v1/team/run")
 async def run_team(request: TeamRequest, http_request: Request, _: None = Depends(require_session)) -> dict[str, object]:
     enforce_rate_limit(client_key(http_request, "team"), TEAM_RATE_LIMIT, 600)
