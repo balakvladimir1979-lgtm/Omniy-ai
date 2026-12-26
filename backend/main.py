@@ -606,18 +606,47 @@ async def analyze_image(request: ImageAnalysisRequest, http_request: Request, _:
         "Изучи исходное изображение и приложенные увеличенные фрагменты. Сопоставляй детали между ними; "
         "не утверждай, что искусственно восстановленные пиксели являются исходными данными. "
         "Отделяй: 1) непосредственно видимые признаки; 2) вероятные выводы; 3) то, что нельзя установить. "
-        "Если доступен веб-поиск, сверяй маркировки, предметы, модели, даты и другие проверяемые признаки "
-        "с независимыми источниками. Указывай названия и прямые ссылки только на реально использованные "
-        "источники. Не выдумывай ссылки, каталожные номера или подтверждения. Если веб-поиск недоступен, "
-        "прямо укажи, что интернет-проверка не выполнена. Не угадывай личность людей, диагнозы или скрытые обстоятельства."
+        "Не выдумывай маркировки, каталожные номера или подтверждения. Не угадывай личность людей, "
+        "диагнозы или скрытые обстоятельства."
     )
-    reply, used_model = await route_ai_request(
+    reply, vision_model = await route_ai_request(
         [{"role": "user", "content": request.prompt}],
         vision_instructions, min(MAX_OUTPUT_TOKENS, 1000),
-        image_data_urls=image_urls, enable_web_search=True,
-        preferred_provider="openai" if API_KEY and WEB_SEARCH_ENABLED else None)
+        image_data_urls=image_urls, enable_web_search=False)
     if not reply:
         raise HTTPException(status_code=502, detail="Модель вернула пустой ответ при анализе изображения. Повторите запрос.")
+
+    # Run source research as a separate text-only step so vision-capable fallback
+    # models are not forced to accept image payloads and web-search tools together.
+    research_instructions = (
+        "Ты исследователь OMNIA AI 3.0. Выполни поиск в интернете по визуальным признакам и задаче пользователя. "
+        "Проверь, какие утверждения первичного визуального анализа подтверждаются независимыми источниками, "
+        "а какие остаются гипотезами. Приводи только реально открытые источники с прямыми URL. "
+        "Не выдумывай ссылки и не выдавай похожесть за доказательство. Если достоверного совпадения нет, "
+        "так и скажи. Ответь по-русски и раздели подтверждения, расхождения и неопределённость."
+    )
+    research_prompt = (
+        "ЗАДАЧА ПОЛЬЗОВАТЕЛЯ:\\n" + request.prompt +
+        "\\n\\nПЕРВИЧНЫЙ ВИЗУАЛЬНЫЙ АНАЛИЗ:\\n" + reply +
+        "\\n\\nТеперь найди в интернете независимые источники для проверки конкретных признаков. "
+        "Если источники не подтверждают признак, не называй его подтверждённым."
+    )
+    try:
+        research_reply, research_model = await route_ai_request(
+            [{"role": "user", "content": research_prompt}],
+            research_instructions, min(MAX_OUTPUT_TOKENS, 700),
+            enable_web_search=True,
+            preferred_provider="openai" if API_KEY and WEB_SEARCH_ENABLED else None)
+        if research_reply:
+            reply += "\\n\\nПРОВЕРКА ПО ИНТЕРНЕТУ И ИСТОЧНИКИ:\\n" + research_reply
+        used_model = vision_model + " + web-research:" + research_model
+    except HTTPException:
+        reply += (
+            "\\n\\nИНТЕРНЕТ-ПРОВЕРКА НЕ ВЫПОЛНЕНА: подключённые поисковые/ИИ-провайдеры "
+            "временно недоступны или исчерпали квоту. Визуальные наблюдения выше не считаются "
+            "подтверждёнными внешними источниками."
+        )
+        used_model = vision_model + " + web-research:unavailable"
     history_saved = False
     try:
         with history_connection() as conn:
