@@ -13,7 +13,7 @@ function showApplication(authenticated) {
 }
 $("login-form").addEventListener("submit", async event => {
   event.preventDefault();
-  const url = $("login-server-url").value.trim().replace(/\\/$/, "");
+  const url = $("login-server-url").value.trim().replace(/\/$/, "");
   const password = $("login-password").value;
   $("login-button").disabled = true;
   $("login-error").textContent = "Проверяю пароль…";
