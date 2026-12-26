@@ -62,7 +62,7 @@ async function performLogin(event) {
     $("login-password").value = "";
     $("server-url").value = url;
     $("server-state").textContent = "Сервер подключён. Сессия действует ограниченное время.";
-    setStatus("ИИ подключён · " + String(data.model || "резервная модель"));
+    setStatus("ИИ подключён");
     showApplication(true);
     syncPersistentMemory();
     syncChatHistory();
@@ -153,7 +153,7 @@ async function sendChat(text, imageFile = null) {
     if (data.history_saved) userMessage.serverSynced = true;
     messages.push({role:"assistant",text:reply,at:Date.now(),serverSynced:Boolean(data.history_saved)});
     store.write("omnia.messages",messages);
-    setStatus("ИИ подключён");
+    setStatus("ИИ подключён · " + String(data.model || "модель не указана"));
     renderMessages();
     return true;
   } catch (error) {
