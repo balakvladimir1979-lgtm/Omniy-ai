@@ -353,6 +353,34 @@ async def run_team(request: TeamRequest, _: None = Depends(require_session)) -> 
         raise HTTPException(status_code=502, detail="Team orchestration failed") from exc
 
 
+@app.get("/v1/telegram/status")
+async def telegram_status(_: None = Depends(require_session)) -> dict[str, object]:
+    configured = bool(TELEGRAM_BOT_TOKEN and len(TELEGRAM_WEBHOOK_SECRET) >= 16 and TELEGRAM_ALLOWED_USER_IDS)
+    return {"configured": configured, "allowed_users_count": len(TELEGRAM_ALLOWED_USER_IDS)}
+
+
+@app.post("/v1/telegram/configure")
+async def configure_telegram(_: None = Depends(require_session)) -> dict[str, object]:
+    if not TELEGRAM_BOT_TOKEN or len(TELEGRAM_WEBHOOK_SECRET) < 16 or not TELEGRAM_ALLOWED_USER_IDS:
+        raise HTTPException(status_code=503, detail="Add Telegram bot token and allowed user ID in Railway variables first")
+    webhook_url = "https://omnia-ai-mobile-production.up.railway.app/v1/telegram/webhook"
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            response = await client.post(
+                "https://api.telegram.org/bot" + TELEGRAM_BOT_TOKEN + "/setWebhook",
+                json={"url": webhook_url, "secret_token": TELEGRAM_WEBHOOK_SECRET,
+                      "allowed_updates": ["message", "edited_message"], "drop_pending_updates": False},
+            )
+            result = response.json()
+        if not response.is_success or not result.get("ok"):
+            raise HTTPException(status_code=502, detail="Telegram did not accept webhook configuration")
+        return {"configured": True, "webhook_set": True}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="Telegram webhook setup failed") from exc
+
+
 @app.post("/v1/telegram/webhook")
 async def telegram_webhook(request: Request, secret_token: str | None = Header(default=None, alias="X-Telegram-Bot-Api-Secret-Token")) -> dict[str, bool]:
     if not TELEGRAM_BOT_TOKEN or len(TELEGRAM_WEBHOOK_SECRET) < 16 or not TELEGRAM_ALLOWED_USER_IDS:
