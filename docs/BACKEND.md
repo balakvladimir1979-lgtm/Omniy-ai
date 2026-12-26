@@ -40,8 +40,10 @@ Never place these values in HTML, JavaScript, the manifest, or Git. Do not send 
 | `POST /v1/analyze-image` | Image understanding | Bearer |
 | `GET /v1/tools` | Live module readiness | Bearer |
 | `POST /v1/diagnostics/model` | Small cloud-model connectivity test | Bearer |
+| `POST /v1/diagnostics/creator` | Verify creator context in the cloud model | Bearer |
 | `POST /v1/diagnostics/vision` | Small vision capability test | Bearer |
 | `GET /v1/push/public-key` | Public VAPID key | Bearer |
+| `GET /v1/push/status` | Device push subscription status | Bearer |
 | `POST/DELETE /v1/push/subscribe` | Save/remove device push subscription | Bearer |
 | `POST /v1/push/test` | Send a test notification | Bearer |
 | `GET/POST/DELETE /v1/reminders` | Persistent reminders | Bearer |
