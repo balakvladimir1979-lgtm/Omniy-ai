@@ -115,6 +115,7 @@ class ChatRequest(BaseModel):
 class ChatResponse(BaseModel):
     reply: str
     model: str
+    history_saved: bool = False
 
 
 async def require_session(authorization: str | None = Header(default=None)) -> None:
@@ -131,6 +132,42 @@ async def require_session(authorization: str | None = Header(default=None)) -> N
 
 class MemoryWrite(BaseModel):
     text: str = Field(min_length=1, max_length=2000)
+
+
+def history_connection():
+    if not DATABASE_URL:
+        raise HTTPException(status_code=503, detail="Persistent history database is not configured")
+    try:
+        conn = psycopg.connect(DATABASE_URL, connect_timeout=5, row_factory=dict_row)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS omnia_chat_messages (
+                id BIGSERIAL PRIMARY KEY,
+                role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+                content TEXT NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """)
+        return conn
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Persistent history database is unavailable") from exc
+
+
+@app.get("/v1/history")
+def list_chat_history(_: None = Depends(require_session)) -> dict[str, object]:
+    with history_connection() as conn:
+        rows = conn.execute(
+            "SELECT id, role, content, created_at FROM omnia_chat_messages ORDER BY id DESC LIMIT 500"
+        ).fetchall()
+    rows.reverse()
+    return {"items": [{"id": row["id"], "role": row["role"], "content": row["content"],
+                       "created_at": row["created_at"].isoformat()} for row in rows]}
+
+
+@app.delete("/v1/history")
+def clear_chat_history(_: None = Depends(require_session)) -> dict[str, bool]:
+    with history_connection() as conn:
+        conn.execute("DELETE FROM omnia_chat_messages")
+    return {"deleted": True}
 
 
 def memory_connection():
@@ -248,7 +285,20 @@ async def chat(request: ChatRequest, http_request: Request, _: None = Depends(re
             )
     except Exception as exc:
         raise HTTPException(status_code=502, detail="AI provider request failed") from exc
-    return ChatResponse(reply=result.output_text or "", model=MODEL)
+    reply = result.output_text or ""
+    history_saved = False
+    try:
+        last_user_message = next((item for item in reversed(request.messages) if item.role == "user"), None)
+        if last_user_message:
+            with history_connection() as conn:
+                conn.execute("INSERT INTO omnia_chat_messages (role, content) VALUES (%s, %s)",
+                             ("user", last_user_message.content))
+                conn.execute("INSERT INTO omnia_chat_messages (role, content) VALUES (%s, %s)",
+                             ("assistant", reply))
+            history_saved = True
+    except Exception:
+        history_saved = False
+    return ChatResponse(reply=reply, model=MODEL, history_saved=history_saved)
 
 
 @app.get("/", include_in_schema=False)
