@@ -94,7 +94,7 @@ async function sendChat(text) {
     const response = await fetch(config().url.replace(/\/$/, "") + "/v1/chat", {
       method:"POST",
       headers:{"Content-Type":"application/json","Authorization":"Bearer " + token()},
-      body:JSON.stringify({messages:messages.slice(-20).map(m => ({role:m.role,content:m.text}))})
+      body:JSON.stringify({messages:messages.slice(-20).map(m => ({role:m.role,content:m.text})),memory:store.read("omnia.memory", []).slice(0,30).map(item => item.text)})
     });
     const data = await response.json();
     if (response.status === 401) {
@@ -198,3 +198,26 @@ if ("serviceWorker" in navigator) window.addEventListener("load", () => navigato
 if (token()) { setStatus("Сессия сохранена"); showApplication(true); }
 else showApplication(false);
 renderMessages(); renderMemory();
+
+
+const agentForm = $("agent-form");
+if (agentForm) agentForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  const task = $("agent-task").value.trim();
+  const agent = $("agent-kind").value;
+  if (!task) return;
+  $("agent-run").disabled = true;
+  $("agent-result").textContent = "Агент выполняет задачу…";
+  try {
+    const response = await fetch(config().url.replace(/\/$/, "") + "/v1/agents", {
+      method: "POST",
+      headers: {"Content-Type":"application/json","Authorization":"Bearer " + token()},
+      body: JSON.stringify({agent, task})
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || "Не удалось запустить агента");
+    $("agent-result").textContent = data.reply || "Агент не вернул текстовый ответ.";
+  } catch (error) {
+    $("agent-result").textContent = error.message || "Ошибка запуска агента.";
+  } finally { $("agent-run").disabled = false; }
+});
