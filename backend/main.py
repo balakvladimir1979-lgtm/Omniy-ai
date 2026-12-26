@@ -658,7 +658,8 @@ async def analyze_image(request: ImageAnalysisRequest, http_request: Request, _:
     reply, vision_model = await route_ai_request(
         [{"role": "user", "content": request.prompt}],
         vision_instructions, min(MAX_OUTPUT_TOKENS, 1000),
-        image_data_urls=image_urls, enable_web_search=False)
+        image_data_urls=image_urls, enable_web_search=False,
+        preferred_provider="gemini" if PROVIDER_CONFIG.get("gemini", {}).get("key") else None)
     if not reply:
         raise HTTPException(status_code=502, detail="Модель вернула пустой ответ при анализе изображения. Повторите запрос.")
 
