@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import json
+from datetime import datetime
 import binascii
 import hmac
 import os
@@ -387,6 +388,120 @@ async def telegram_webhook(request: Request, secret_token: str | None = Header(d
         raise HTTPException(status_code=502, detail="Telegram reply could not be delivered") from exc
 
 
+class ReminderCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=160)
+    due_at: datetime
+
+    @model_validator(mode="after")
+    def validate_due_at(self):
+        if self.due_at.tzinfo is None:
+            raise ValueError("Reminder time must include a timezone")
+        return self
+
+
+def reminder_connection():
+    if not DATABASE_URL:
+        raise HTTPException(status_code=503, detail="Reminder storage is not configured")
+    try:
+        conn = psycopg.connect(DATABASE_URL, connect_timeout=5, row_factory=dict_row)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS omnia_reminders (
+                id BIGSERIAL PRIMARY KEY,
+                title TEXT NOT NULL,
+                due_at TIMESTAMPTZ NOT NULL,
+                sent_at TIMESTAMPTZ,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """)
+        return conn
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Reminder storage is unavailable") from exc
+
+
+@app.get("/v1/reminders")
+def list_reminders(_: None = Depends(require_session)) -> dict[str, object]:
+    with reminder_connection() as conn:
+        rows = conn.execute("SELECT id, title, due_at, sent_at FROM omnia_reminders ORDER BY due_at DESC LIMIT 200").fetchall()
+    return {"items": [{"id": row["id"], "title": row["title"], "due_at": row["due_at"].isoformat(),
+                       "sent_at": row["sent_at"].isoformat() if row["sent_at"] else None} for row in rows]}
+
+
+@app.post("/v1/reminders")
+def create_reminder(request: ReminderCreate, _: None = Depends(require_session)) -> dict[str, object]:
+    with reminder_connection() as conn:
+        row = conn.execute(
+            "INSERT INTO omnia_reminders (title, due_at) VALUES (%s, %s) RETURNING id, title, due_at",
+            (request.title.strip(), request.due_at),
+        ).fetchone()
+    return {"item": {"id": row["id"], "title": row["title"], "due_at": row["due_at"].isoformat()}}
+
+
+@app.delete("/v1/reminders/{reminder_id}")
+def delete_reminder(reminder_id: int, _: None = Depends(require_session)) -> dict[str, bool]:
+    with reminder_connection() as conn:
+        result = conn.execute("DELETE FROM omnia_reminders WHERE id = %s AND sent_at IS NULL", (reminder_id,))
+    if result.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Pending reminder not found")
+    return {"deleted": True}
+
+
+async def reminder_worker():
+    while True:
+        try:
+            if push_configured():
+                with reminder_connection() as conn:
+                    pending = conn.execute(
+                        "SELECT id, title FROM omnia_reminders WHERE sent_at IS NULL AND due_at <= NOW() ORDER BY due_at LIMIT 10"
+                    ).fetchall()
+                if pending:
+                    with push_connection() as conn:
+                        subscriptions = conn.execute("SELECT endpoint, p256dh, auth FROM omnia_push_subscriptions").fetchall()
+                    if subscriptions:
+                        for reminder in pending:
+                            delivered = 0
+                            stale: list[str] = []
+                            payload = json.dumps({
+                                "title": "Напоминание OMNIA",
+                                "body": reminder["title"],
+                                "url": "./",
+                                "tag": "omnia-reminder-" + str(reminder["id"])
+                            }, ensure_ascii=False)
+                            for row in subscriptions:
+                                subscription = {"endpoint": row["endpoint"], "keys": {"p256dh": row["p256dh"], "auth": row["auth"]}}
+                                try:
+                                    await asyncio.to_thread(
+                                        webpush, subscription_info=subscription, data=payload,
+                                        vapid_private_key=VAPID_PRIVATE_KEY, vapid_claims={"sub": VAPID_SUBJECT}
+                                    )
+                                    delivered += 1
+                                except WebPushException as exc:
+                                    if exc.response is not None and exc.response.status_code in (404, 410):
+                                        stale.append(row["endpoint"])
+                                except Exception:
+                                    continue
+                            if stale:
+                                with push_connection() as conn:
+                                    conn.executemany("DELETE FROM omnia_push_subscriptions WHERE endpoint = %s", [(endpoint,) for endpoint in stale])
+                            if delivered:
+                                with reminder_connection() as conn:
+                                    conn.execute("UPDATE omnia_reminders SET sent_at=NOW() WHERE id=%s AND sent_at IS NULL", (reminder["id"],))
+        except Exception:
+            pass
+        await asyncio.sleep(20)
+
+
+@app.on_event("startup")
+async def start_reminder_worker():
+    app.state.reminder_worker_task = asyncio.create_task(reminder_worker())
+
+
+@app.on_event("shutdown")
+async def stop_reminder_worker():
+    task = getattr(app.state, "reminder_worker_task", None)
+    if task:
+        task.cancel()
+
+
 class PushSubscriptionRequest(BaseModel):
     endpoint: str = Field(min_length=20, max_length=2048)
     keys: dict[str, str]
@@ -501,6 +616,6 @@ async def tools_status(_: None = Depends(require_session)) -> dict[str, object]:
         "image_analysis": True,
         "telegram": bool(TELEGRAM_BOT_TOKEN and len(TELEGRAM_WEBHOOK_SECRET) >= 16 and TELEGRAM_ALLOWED_USER_IDS),
         "push_notifications": push_configured(),
-        "scheduled_automation": False,
+        "scheduled_automation": bool(DATABASE_URL and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY and VAPID_SUBJECT),
         "persistent_server_memory": bool(DATABASE_URL),
     }
