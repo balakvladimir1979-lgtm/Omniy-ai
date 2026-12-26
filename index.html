@@ -11,6 +11,7 @@
 </head>
 <body>
   <header class="topbar">
+    <button id="menu-toggle" class="menu-toggle" type="button" aria-label="Открыть меню" aria-expanded="false">☰</button>
     <div class="brand"><span class="brand-mark">O</span><div><strong>OMNIA AI</strong><small>версия 3.0 · личная система</small></div></div>
     <span id="connection" class="status">Локальный режим</span>
   </header>
@@ -33,6 +34,20 @@
       <h1>Рабочее пространство</h1>
       <p>Диалог, память, агенты и напоминания — в одном месте.</p>
     </section>
+    <aside id="app-sidebar" class="app-sidebar" aria-label="Меню OMNIA">
+      <button id="new-chat-button" class="sidebar-new-chat" type="button">＋ Новый диалог</button>
+      <label class="sidebar-search-label" for="chat-search">Поиск по переписке</label>
+      <input id="chat-search" class="sidebar-search" type="search" placeholder="Найти сообщение…">
+      <nav class="sidebar-links" aria-label="Разделы OMNIA">
+        <button class="tab sidebar-link active" data-view="chat" type="button">◉ <span>Диалог</span></button>
+        <button class="tab sidebar-link" data-view="memory" type="button">▤ <span>Память</span></button>
+        <button class="tab sidebar-link" data-view="agents" type="button">✧ <span>Агенты</span></button>
+        <button class="tab sidebar-link" data-view="tasks" type="button">◷ <span>Задачи и напоминания</span></button>
+        <button class="tab sidebar-link" data-view="settings" type="button">⚙ <span>Настройки</span></button>
+      </nav>
+      <div class="sidebar-footer">OMNIA AI 3.0<br><small>Честность прежде всего</small></div>
+    </aside>
+    <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
     <nav class="tabs" aria-label="Основные разделы">
       <button class="tab active" data-view="chat" aria-label="Диалог" aria-current="page"><span class="tab-icon" aria-hidden="true">◉</span><span class="tab-label">Диалог</span></button>
       <button class="tab" data-view="memory" aria-label="Память"><span class="tab-icon" aria-hidden="true">▤</span><span class="tab-label">Память</span></button>
