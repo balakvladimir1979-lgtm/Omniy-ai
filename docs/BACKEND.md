@@ -5,13 +5,13 @@ This directory contains the first server-side chat API scaffold. It is separate 
 ## Endpoints
 
 - `GET /health`: service status and booleans indicating whether required configuration exists. It never returns secret values.
-- `POST /v1/chat`: sends a bounded conversation history to the configured OpenAI model. Requires an HTTP Bearer access token.
+- `POST /v1/chat`: sends a bounded conversation history to the configured OpenAI model through the Responses API. Requires an HTTP Bearer access token.
 
 ## Required environment variables
 
 - `OPENAI_API_KEY`: provider key, stored only in the server environment.
 - `OMNIA_ACCESS_TOKEN`: long random server access token.
-- `OPENAI_MODEL`: model name; defaults to `gpt-4.1-mini`.
+- `OPENAI_MODEL`: model name; defaults to `gpt-6-luna`.
 - `OMNIA_ALLOWED_ORIGINS`: comma-separated exact browser origins. Leave unset only when browser CORS access is not needed.
 
 Never put provider keys or the server access token in `app.js`, HTML, the manifest, or any other public client file. Do not commit a real `.env`.
