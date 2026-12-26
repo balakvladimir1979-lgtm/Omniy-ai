@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#101827">
+  <meta name="description" content="OMNIA AI — мобильная рабочая оболочка персонального ИИ">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="stylesheet" href="./styles.css">
+  <title>OMNIA AI 3.0</title>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark">O</span><div><strong>OMNIA AI</strong><small>версия 3.0 · мобильная</small></div></div>
+    <span id="connection" class="status">Локальный режим</span>
+  </header>
+  <main>
+    <section class="welcome panel">
+      <p class="eyebrow">ЕДИНАЯ СИСТЕМА</p>
+      <h1>Добро пожаловать в OMNIA</h1>
+      <p>Мобильная оболочка проекта. Здесь будут собраны диалог, память, агенты и инструменты.</p>
+    </section>
+    <nav class="tabs" aria-label="Разделы">
+      <button class="tab active" data-view="chat">Диалог</button>
+      <button class="tab" data-view="memory">Память</button>
+      <button class="tab" data-view="agents">Агенты</button>
+      <button class="tab" data-view="settings">Настройки</button>
+    </nav>
+    <section id="view-chat" class="view panel">
+      <div class="section-heading"><div><p class="eyebrow">ОБЩЕНИЕ</p><h2>Диалог с OMNIA</h2></div><span class="tag">Прототип</span></div>
+      <div id="messages" class="messages" aria-live="polite">
+        <article class="message assistant"><strong>OMNIA</strong><p>Я запущена в локальном режиме. Подключение языковой модели ещё не настроено. Я не буду выдавать имитацию ответа за работу настоящего ИИ.</p></article>
+      </div>
+      <form id="chat-form" class="composer">
+        <label class="sr-only" for="prompt">Ваше сообщение</label>
+        <textarea id="prompt" rows="2" placeholder="Напишите сообщение…" required></textarea>
+        <button class="primary" type="submit">Отправить</button>
+      </form>
+      <p class="hint">Сообщения пока сохраняются только на этом устройстве. Для настоящих ответов ИИ потребуется защищённый серверный модуль.</p>
+    </section>
+    <section id="view-memory" class="view panel" hidden>
+      <p class="eyebrow">КОНТЕКСТ</p><h2>Локальная память</h2>
+      <p class="muted">Заметки сохраняются в хранилище браузера на этом устройстве.</p>
+      <form id="memory-form" class="stack">
+        <label for="memory-text">Новая заметка</label>
+        <textarea id="memory-text" rows="3" placeholder="Добавить важную информацию…"></textarea>
+        <button class="primary" type="submit">Сохранить заметку</button>
+      </form>
+      <div id="memory-list" class="memory-list"></div>
+    </section>
+    <section id="view-agents" class="view panel" hidden>
+      <p class="eyebrow">КОМАНДА</p><h2>Агенты</h2>
+      <div class="agent-card"><strong>Координатор</strong><span class="tag">Каркас</span><p>Будущий диспетчер задач и распределитель работы между агентами.</p></div>
+      <div class="agent-card"><strong>Исследователь</strong><span class="tag">Каркас</span><p>Поиск, сбор и проверка информации.</p></div>
+      <div class="agent-card"><strong>Аналитик</strong><span class="tag">Каркас</span><p>Сравнение данных, выводы и проверка ошибок.</p></div>
+      <p class="hint">Агенты пока описаны как модули интерфейса. Автономное выполнение задач ещё не подключено.</p>
+    </section>
+    <section id="view-settings" class="view panel" hidden>
+      <p class="eyebrow">УПРАВЛЕНИЕ</p><h2>Настройки</h2>
+      <div class="setting-row"><div><strong>Хранилище</strong><p>Локально в браузере этого устройства</p></div><span class="tag">Включено</span></div>
+      <div class="setting-row"><div><strong>Сетевой ИИ</strong><p>Защищённый сервер ещё не подключён</p></div><span class="tag">Не настроен</span></div>
+      <button id="install-button" class="secondary" hidden>Установить OMNIA на телефон</button>
+      <button id="clear-button" class="danger">Очистить локальные данные</button>
+    </section>
+  </main>
+  <footer>OMNIA AI 3.0 · Честность прежде всего</footer>
+  <script src="./app.js" defer></script>
+</body>
+</html>
