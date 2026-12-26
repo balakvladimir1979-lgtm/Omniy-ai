@@ -495,7 +495,7 @@ def create_reminder(request: ReminderCreate, _: None = Depends(require_session))
 @app.delete("/v1/reminders/{reminder_id}")
 def delete_reminder(reminder_id: int, _: None = Depends(require_session)) -> dict[str, bool]:
     with reminder_connection() as conn:
-        result = conn.execute("DELETE FROM omnia_reminders WHERE id = %s AND sent_at IS NULL", (reminder_id,))
+        result = conn.execute("DELETE FROM omnia_reminders WHERE id = %s", (reminder_id,))
     if result.rowcount == 0:
         raise HTTPException(status_code=404, detail="Pending reminder not found")
     return {"deleted": True}
