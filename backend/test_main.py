@@ -86,3 +86,17 @@ def test_chat_rate_limit(monkeypatch):
     payload = {"messages": [{"role": "user", "content": "Привет"}]}
     assert client.post("/v1/chat", headers=headers, json=payload).status_code == 503
     assert client.post("/v1/chat", headers=headers, json=payload).status_code == 429
+
+
+def test_security_headers_are_present():
+    response = client.get("/health")
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["x-frame-options"] == "DENY"
+    assert "default-src 'self'" in response.headers["content-security-policy"]
+
+
+def test_android_install_icons_are_served():
+    for path in ("/icons/omnia-192.png", "/icons/omnia-512.png"):
+        response = client.get(path)
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "image/png"
