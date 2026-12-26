@@ -353,7 +353,9 @@ async def chat(request: ChatRequest, http_request: Request, _: None = Depends(re
             )
     except Exception as exc:
         raise HTTPException(status_code=502, detail="AI provider request failed") from exc
-    reply = result.output_text or ""
+    reply = (result.output_text or "").strip()
+    if not reply:
+        raise HTTPException(status_code=502, detail="Модель вернула пустой ответ. Повторите сообщение.")
     history_saved = False
     try:
         last_user_message = next((item for item in reversed(request.messages) if item.role == "user"), None)
