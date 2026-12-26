@@ -403,11 +403,18 @@ async def analyze_image(request: ImageAnalysisRequest, http_request: Request, _:
                 model=MODEL,
                 instructions="Ты визуальный аналитик OMNIA AI 3.0. Отвечай по-русски. Описывай только видимое; не угадывай личность людей, диагнозы или скрытые обстоятельства. Помечай неопределённость.",
                 max_output_tokens=MAX_OUTPUT_TOKENS,
-                input=[{"role":"user","content":[{"type":"input_text","text":request.prompt},{"type":"input_image","image_url":data_url}]}],
+                input=[{"role":"user","content":[{"type":"input_text","text":request.prompt},{"type":"input_image","image_url":data_url,"detail":"high"}]}],
             )
-        return {"reply": result.output_text or "", "model": MODEL}
+        reply = (result.output_text or "").strip()
+        if not reply:
+            raise HTTPException(status_code=502, detail="Модель вернула пустой ответ при анализе изображения. Повторите запрос.")
+        return {"reply": reply, "model": MODEL}
+    except HTTPException:
+        raise
     except Exception as exc:
-        raise HTTPException(status_code=502, detail="Image analysis request failed") from exc
+        import logging
+        logging.getLogger("omnia.vision").exception("Image analysis provider request failed")
+        raise HTTPException(status_code=502, detail="Не удалось выполнить анализ изображения. Проверьте доступность модели и повторите запрос.") from exc
 
 
 class AgentRequest(BaseModel):
