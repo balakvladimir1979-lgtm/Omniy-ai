@@ -374,7 +374,8 @@ async def health() -> dict[str, object]:
             push_storage_ready = False
     worker = getattr(app.state, "reminder_worker_task", None)
     worker_running = bool(worker and not worker.done())
-    return {"status": "ok", "service": APP_NAME, "model_configured": bool(API_KEY),
+    return {"status": "ok", "service": APP_NAME, "model_configured": bool(available_providers()),
+            "configured_model_providers": [item["id"] for item in available_providers()],
             "login_configured": bool(len(LOGIN_PASSWORD) >= 12 and len(SESSION_SECRET.encode("utf-8")) >= 32),
             "persistent_memory_configured": bool(DATABASE_URL),
             "persistent_memory_ready": database_ready,
