@@ -15,6 +15,8 @@ $("login-form").addEventListener("submit", async event => {
   event.preventDefault();
   const url = $("login-server-url").value.trim().replace(/\/$/, "");
   const password = $("login-password").value;
+  if (!url) { $("login-error").textContent = "Не указан адрес сервера."; return; }
+  if (!password) { $("login-error").textContent = "Введите пароль в поле выше."; $("login-password").focus(); return; }
   $("login-button").disabled = true;
   $("login-error").textContent = "Проверяю пароль…";
   try {
