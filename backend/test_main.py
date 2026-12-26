@@ -160,6 +160,20 @@ def test_provider_registry_lists_only_configured_provider_names(monkeypatch):
 
 
 
+
+def test_openrouter_model_pool_uses_one_server_key(monkeypatch):
+    monkeypatch.setattr(main, "API_KEY", "")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-openrouter-key")
+    monkeypatch.setenv("OPENROUTER_MODELS", "anthropic/claude-sonnet-5.6,google/gemini-3.8-flash")
+    providers = main.available_providers()
+    openrouter_models = [item for item in providers if item["id"].startswith("openrouter_")]
+    assert [item["model"] for item in openrouter_models] == [
+        "anthropic/claude-sonnet-5.6", "google/gemini-3.8-flash"
+    ]
+    assert all("key" not in item for item in openrouter_models)
+
+
+
 def test_tools_status_reports_agent_execution_mode_honestly(monkeypatch):
     monkeypatch.setattr(main, "API_KEY", "test-key")
     status = main.build_tools_status()
