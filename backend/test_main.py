@@ -115,10 +115,18 @@ def test_mobile_javascript_element_ids_exist_in_html():
     assert javascript_ids <= html_ids, f"Missing HTML ids: {sorted(javascript_ids - html_ids)}"
 
 
-def test_chat_rejects_oversized_combined_history():
+def test_chat_rejects_oversized_combined_history(monkeypatch):
+    from collections import defaultdict, deque
+    monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct")
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-secret-long-enough")
+    monkeypatch.setattr(main, "RATE_LIMIT_BUCKETS", defaultdict(deque))
+    login = client.post("/v1/session", json={"password": "correct"})
+    token = login.json()["access_token"]
     payload = {"messages": [
         {"role": "user", "content": "x" * 8000}
         for _ in range(5)
     ]}
-    response = client.post("/v1/chat", json=payload)
+    response = client.post(
+        "/v1/chat", headers={"Authorization": f"Bearer {token}"}, json=payload
+    )
     assert response.status_code == 422
