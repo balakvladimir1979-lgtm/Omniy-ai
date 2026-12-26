@@ -359,6 +359,28 @@ $("telegram-connect")?.addEventListener("click", async () => {
     $("telegram-state").textContent = error.message || "Ошибка настройки Telegram.";
   } finally { $("telegram-connect").disabled = false; }
 });
+$("export-data-button")?.addEventListener("click", async () => {
+  $("export-data-button").disabled = true;
+  try {
+    const response = await fetch(config().url.replace(/\/$/, "") + "/v1/export", {
+      headers:{"Authorization":"Bearer " + token()}
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || "Не удалось подготовить резервную копию.");
+    const blob = new Blob([JSON.stringify(data, null, 2)], {type:"application/json"});
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = objectUrl;
+    link.download = "omnia-backup-" + new Date().toISOString().slice(0,10) + ".json";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(objectUrl);
+    $("server-state").textContent = "Резервная копия OMNIA подготовлена.";
+  } catch (error) {
+    $("server-state").textContent = error.message || "Ошибка экспорта данных.";
+  } finally { $("export-data-button").disabled = false; }
+});
 $("clear-server-history-button")?.addEventListener("click", async () => {
   if (!confirm("Удалить всю историю диалога из серверной базы PostgreSQL? Локальная копия на телефоне останется.")) return;
   $("clear-server-history-button").disabled = true;
