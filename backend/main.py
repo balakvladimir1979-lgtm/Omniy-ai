@@ -408,7 +408,18 @@ async def analyze_image(request: ImageAnalysisRequest, http_request: Request, _:
         reply = (result.output_text or "").strip()
         if not reply:
             raise HTTPException(status_code=502, detail="Модель вернула пустой ответ при анализе изображения. Повторите запрос.")
-        return {"reply": reply, "model": MODEL}
+        history_saved = False
+        try:
+            with history_connection() as conn:
+                conn.execute("INSERT INTO omnia_chat_messages (role, content) VALUES (%s, %s)",
+                             ("user", request.prompt[:8000]))
+                conn.execute("INSERT INTO omnia_chat_messages (role, content) VALUES (%s, %s)",
+                             ("assistant", reply))
+                conn.execute("DELETE FROM omnia_chat_messages WHERE id < (SELECT id FROM omnia_chat_messages ORDER BY id DESC OFFSET 499 LIMIT 1)")
+            history_saved = True
+        except Exception:
+            history_saved = False
+        return {"reply": reply, "model": MODEL, "history_saved": history_saved}
     except HTTPException:
         raise
     except Exception as exc:
