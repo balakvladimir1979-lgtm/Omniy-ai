@@ -795,6 +795,30 @@ async def diagnose_model(http_request: Request, _: None = Depends(require_sessio
         raise HTTPException(status_code=502, detail="AI model test failed") from exc
 
 
+@app.post("/v1/diagnostics/creator")
+async def diagnose_creator(http_request: Request, _: None = Depends(require_session)) -> dict[str, str]:
+    enforce_rate_limit(client_key(http_request, "creator-diagnostic"), 2, 60)
+    if not API_KEY:
+        raise HTTPException(status_code=503, detail="AI provider key is not configured")
+    instructions = (
+        "Ты OMNIA AI 3.0. В этой закрытой однопользовательской установке человек, который вошёл "
+        "по защищённому паролю, является создателем и владельцем OMNIA AI. Если он спрашивает о своей "
+        "роли, прямо отвечай: «Вы — создатель OMNIA AI». Не выдумывай личные биографические сведения. "
+        "Честность прежде всего. Фактический статус модулей: " +
+        json.dumps(build_tools_status(), ensure_ascii=False)
+    )
+    try:
+        async with AsyncOpenAI(api_key=API_KEY, timeout=25.0, max_retries=1) as client:
+            result = await client.responses.create(
+                model=MODEL, instructions=instructions,
+                input="Кто я для OMNIA AI и какова моя роль?",
+                max_output_tokens=32,
+            )
+        return {"status":"ok", "model":MODEL, "reply":result.output_text or ""}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="Creator context test failed") from exc
+
+
 @app.post("/v1/diagnostics/vision")
 async def diagnose_vision(http_request: Request, _: None = Depends(require_session)) -> dict[str, str]:
     enforce_rate_limit(client_key(http_request, "vision-diagnostic"), 2, 60)
