@@ -30,23 +30,53 @@ API_KEY = os.getenv("OPENAI_API_KEY", "")
 PROVIDER_ORDER = [x.strip().lower() for x in os.getenv("OMNIA_PROVIDER_ORDER", "openai,openrouter,gemini,anthropic,groq,mistral,deepseek").split(",") if x.strip()]
 PROVIDER_CONFIG = {
     "openai": {"key": API_KEY, "model": MODEL, "kind": "responses"},
-    "openrouter": {"key": os.getenv("OPENROUTER_API_KEY", ""), "model": os.getenv("OPENROUTER_MODEL", "anthropic/claude-sonnet-4.5"), "base_url": "https://openrouter.ai/api/v1"},
-    "gemini": {"key": os.getenv("GEMINI_API_KEY", ""), "model": os.getenv("GEMINI_MODEL", "gemini-2.5-flash"), "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/"},
-    "anthropic": {"key": os.getenv("ANTHROPIC_API_KEY", ""), "model": os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-5"), "kind": "anthropic"},
-    "groq": {"key": os.getenv("GROQ_API_KEY", ""), "model": os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile"), "base_url": "https://api.groq.com/openai/v1"},
-    "mistral": {"key": os.getenv("MISTRAL_API_KEY", ""), "model": os.getenv("MISTRAL_MODEL", "mistral-large-latest"), "base_url": "https://api.mistral.ai/v1"},
-    "deepseek": {"key": os.getenv("DEEPSEEK_API_KEY", ""), "model": os.getenv("DEEPSEEK_MODEL", "deepseek-chat"), "base_url": "https://api.deepseek.com/v1"},
+    "openrouter": {"key": os.getenv("OPENROUTER_API_KEY", ""), "model": os.getenv("OPENROUTER_MODEL", "anthropic/claude-sonnet-5.6"), "base_url": "https://openrouter.ai/api/v1"},
+    "gemini": {"key": os.getenv("GEMINI_API_KEY", ""), "model": os.getenv("GEMINI_MODEL", "gemini-3.8-flash"), "kind": "gemini"},
+    "anthropic": {"key": os.getenv("ANTHROPIC_API_KEY", ""), "model": os.getenv("ANTHROPIC_MODEL", "claude-sonnet-5-6"), "kind": "anthropic"},
+    "groq": {"key": os.getenv("GROQ_API_KEY", ""), "model": os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"), "base_url": "https://api.groq.com/openai/v1"},
+    "mistral": {"key": os.getenv("MISTRAL_API_KEY", ""), "model": os.getenv("MISTRAL_MODEL", "mistral-large-latest"), "base_url": "https://api.mistral.ai/openai/v1"},
+    "deepseek": {"key": os.getenv("DEEPSEEK_API_KEY", ""), "model": os.getenv("DEEPSEEK_MODEL", "deepseek-flash"), "base_url": "https://api.deepseek.com"},
 }
+
+
+OPENROUTER_MODELS = [
+    item.strip() for item in os.getenv(
+        "OPENROUTER_MODELS",
+        "anthropic/claude-sonnet-5.6,google/gemini-3.8-flash,openai/gpt-sol-latest"
+    ).split(",") if item.strip()
+]
 
 
 def available_providers() -> list[dict[str, str]]:
     # Keep OpenAI settings live so tests and runtime config refreshes stay accurate.
     PROVIDER_CONFIG["openai"]["key"] = API_KEY
     PROVIDER_CONFIG["openai"]["model"] = MODEL
-    labels = {"openai": "OpenAI", "openrouter": "OpenRouter", "gemini": "Google Gemini",
-              "anthropic": "Anthropic Claude", "groq": "Groq", "mistral": "Mistral", "deepseek": "DeepSeek"}
-    return [{"id": name, "name": labels.get(name, name), "model": PROVIDER_CONFIG[name]["model"]}
-            for name in PROVIDER_ORDER if name in PROVIDER_CONFIG and PROVIDER_CONFIG[name].get("key")]
+    labels = {"openai": "OpenAI", "gemini": "Google Gemini",
+              "anthropic": "Anthropic Claude", "groq": "Groq",
+              "mistral": "Mistral", "deepseek": "DeepSeek"}
+    available: list[dict[str, str]] = []
+    for name in PROVIDER_ORDER:
+        if name == "openrouter":
+            key = os.getenv("OPENROUTER_API_KEY", "")
+            if not key:
+                continue
+            configured_models = [
+                item.strip() for item in os.getenv("OPENROUTER_MODELS", "").split(",") if item.strip()
+            ] or OPENROUTER_MODELS
+            for index, model in enumerate(configured_models):
+                provider_id = f"openrouter_{index + 1}"
+                PROVIDER_CONFIG[provider_id] = {
+                    "key": key, "model": model, "base_url": "https://openrouter.ai/api/v1"
+                }
+                available.append({
+                    "id": provider_id, "name": "OpenRouter · " + model.split("/", 1)[0],
+                    "model": model,
+                })
+            continue
+        config = PROVIDER_CONFIG.get(name)
+        if config and config.get("key"):
+            available.append({"id": name, "name": labels.get(name, name), "model": config["model"]})
+    return available
 
 
 async def route_ai_request(messages, instructions, max_output_tokens, image_data_url=None, enable_web_search=False, preferred_provider=None):
@@ -77,6 +107,35 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
                                if enable_web_search and WEB_SEARCH_ENABLED else []),
                         tool_choice="auto", input=provider_input)
                 reply = (result.output_text or "").strip()
+            elif config.get("kind") == "gemini":
+                gemini_contents = []
+                for index, message in enumerate(messages):
+                    parts = [{"text": str(message.get("content", ""))}]
+                    if image_data_url and index == len(messages) - 1:
+                        header, encoded = image_data_url.split(",", 1)
+                        media_type = header.split(":", 1)[1].split(";", 1)[0]
+                        parts.append({"inline_data": {"mime_type": media_type, "data": encoded}})
+                    gemini_contents.append({
+                        "role": "model" if message["role"] == "assistant" else "user",
+                        "parts": parts,
+                    })
+                async with httpx.AsyncClient(timeout=60.0) as client:
+                    response = await client.post(
+                        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                        headers={"x-goog-api-key": config["key"], "content-type": "application/json"},
+                        json={
+                            "systemInstruction": {"parts": [{"text": instructions}]},
+                            "contents": gemini_contents,
+                            "generationConfig": {"maxOutputTokens": max_output_tokens},
+                        },
+                    )
+                    response.raise_for_status()
+                    payload = response.json()
+                reply = "\n".join(
+                    part.get("text", "")
+                    for part in payload.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+                    if part.get("text")
+                ).strip()
             elif config.get("kind") == "anthropic":
                 anthropic_messages = []
                 for index, message in enumerate(messages):
