@@ -537,6 +537,7 @@ def reminder_connection():
                 created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
             )
         """)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_omnia_reminders_pending_due ON omnia_reminders (due_at) WHERE sent_at IS NULL")
         return conn
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Reminder storage is unavailable") from exc
