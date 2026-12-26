@@ -7,7 +7,7 @@ from openai import AsyncOpenAI
 from pydantic import BaseModel, Field
 
 APP_NAME = "OMNIA AI API"
-MODEL = os.getenv("OPENAI_MODEL", "gpt-4.1-mini")
+MODEL = os.getenv("OPENAI_MODEL", "gpt-6-luna")
 ACCESS_TOKEN = os.getenv("OMNIA_ACCESS_TOKEN", "")
 API_KEY = os.getenv("OPENAI_API_KEY", "")
 ALLOWED_ORIGINS = [
@@ -79,17 +79,17 @@ async def chat(
         ),
     }
     try:
-        result = await client.chat.completions.create(
+        result = await client.responses.create(
             model=MODEL,
-            messages=[system_message] + [
+            instructions=system_message["content"],
+            input=[
                 {"role": item.role, "content": item.content}
                 for item in request.messages
             ],
-            temperature=0.4,
         )
     except Exception as exc:
         # Do not return provider details, keys, or internal traces to clients.
         raise HTTPException(status_code=502, detail="AI provider request failed") from exc
 
-    reply = result.choices[0].message.content or ""
+    reply = result.output_text or ""
     return ChatResponse(reply=reply, model=MODEL)
