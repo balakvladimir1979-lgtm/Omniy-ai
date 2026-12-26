@@ -303,6 +303,39 @@ async function refreshModulesStatus() {
   }
 }
 $("modules-refresh")?.addEventListener("click", refreshModulesStatus);
+$("local-model-check")?.addEventListener("click", async () => {
+  const button = $("local-model-check");
+  const state = $("local-model-state");
+  button.disabled = true;
+  state.textContent = "Проверяю WebGPU и доступное хранилище. Ничего не скачиваю…";
+  try {
+    if (!navigator.gpu) {
+      state.textContent = "WebGPU в этом браузере недоступен. Локальная LLM пока не сможет запускаться через браузер.";
+      return;
+    }
+    const adapter = await navigator.gpu.requestAdapter();
+    if (!adapter) {
+      state.textContent = "Браузер не смог получить GPU-адаптер. Локальная модель не запущена.";
+      return;
+    }
+    const storage = navigator.storage && navigator.storage.estimate
+      ? await navigator.storage.estimate() : null;
+    const freeBytes = storage && storage.quota != null
+      ? Math.max(0, storage.quota - (storage.usage || 0)) : null;
+    const freeText = freeBytes == null ? "объём свободного хранилища не сообщён браузером"
+      : "свободный лимит браузерного хранилища ≈ " + (freeBytes / (1024 ** 3)).toFixed(2) + " ГБ";
+    const ramText = navigator.deviceMemory ? "оценка RAM браузером: " + navigator.deviceMemory + " ГБ" : "оценка RAM недоступна";
+    const f16 = adapter.features && adapter.features.has("shader-f16");
+    const status = freeBytes != null && freeBytes < 1.5 * 1024 ** 3
+      ? "Места мало для безопасной загрузки маленькой модели."
+      : "WebGPU доступен предварительно; можно рассматривать только маленькую модель. На Android совместимость GPU ещё надо проверить реальным запуском.";
+    state.textContent = "WebGPU: доступен. " + freeText + ". " + ramText + ". shader-f16: " + (f16 ? "есть" : "нет") + ". " + status + " Ничего не скачано.";
+  } catch (error) {
+    state.textContent = "Проверка WebGPU завершилась ошибкой: " + (error.message || "неизвестная ошибка") + ". Ничего не скачано.";
+  } finally {
+    button.disabled = false;
+  }
+});
 $("vision-test-button")?.addEventListener("click", async () => {
   $("vision-test-button").disabled = true;
   $("vision-test-state").textContent = "Проверяю поддержку изображений облачной моделью…";
