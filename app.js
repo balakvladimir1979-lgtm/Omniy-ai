@@ -370,8 +370,7 @@ async function captureLiveFrame(sendAutomatically = false) {
   } catch (error) { $("camera-state").textContent = error.message || "Не удалось передать кадр."; }
   finally { liveFrameBusy = false; }
 }
-$("open-native-camera")?.addEventListener("click",() => { if (nativeCameraInput) { nativeCameraInput.value = ""; nativeCameraInput.click(); } });
-$("live-camera-start")?.addEventListener("click",() => startLiveCamera());
+$("live-camera-start")?.addEventListener("click",() => { document.querySelector(".media-menu")?.removeAttribute("open"); startLiveCamera(); });
 $("live-camera-switch")?.addEventListener("click",() => { const id = cameraDeviceSelect?.value || ""; if (id) startLiveCamera(id); });
 $("live-camera-capture")?.addEventListener("click",() => captureLiveFrame(false));
 $("live-camera-auto")?.addEventListener("click",() => {
