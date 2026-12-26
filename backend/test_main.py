@@ -64,6 +64,18 @@ def test_mobile_javascript_is_served():
     assert "server-form" in response.text
 
 
+def test_authenticated_get_api_routes_are_not_shadowed_by_static_assets():
+    for path in (
+        "/v1/tools",
+        "/v1/telegram/status",
+        "/v1/push/status",
+        "/v1/push/public-key",
+        "/v1/reminders",
+    ):
+        response = client.get(path)
+        assert response.status_code == 401, f"{path} returned {response.status_code}, expected auth challenge"
+
+
 def test_login_rate_limit(monkeypatch):
     from collections import defaultdict, deque
     monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct-password")
