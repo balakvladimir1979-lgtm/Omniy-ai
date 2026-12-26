@@ -91,9 +91,17 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
     providers = available_providers()
     if not providers:
         raise HTTPException(status_code=503, detail="Не подключён ни один провайдер ИИ. Добавьте API-ключ в переменные сервера.")
-    # Keep configured provider order; task preference moves one provider first,
-    # but every other configured provider remains available as fallback.
-    if preferred_provider:
+    # Research must only use providers with an actual web-search integration.
+    # Text-only fallbacks must never fabricate a research result.
+    if enable_web_search and WEB_SEARCH_ENABLED:
+        providers = [item for item in providers if item["id"] in ("gemini", "openai", "openrouter")]
+        if not providers:
+            raise HTTPException(status_code=503, detail="Поиск в интернете недоступен: подключите Gemini, OpenAI или OpenRouter с активным ключом.")
+        search_priority = {"gemini": 0, "openai": 1, "openrouter": 2}
+        providers.sort(key=lambda item: search_priority.get(item["id"], 99))
+    # Keep configured provider order for ordinary chat; only reorder to a provider
+    # that supports the requested capability.
+    if preferred_provider and (not enable_web_search or preferred_provider in ("gemini", "openai", "openrouter")):
         providers.sort(key=lambda item: item["id"] != preferred_provider)
     failures = []
     provider_issues = []
@@ -131,22 +139,43 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
                         "parts": parts,
                     })
                 async with httpx.AsyncClient(timeout=25.0) as client:
+                    gemini_request = {
+                        "systemInstruction": {"parts": [{"text": instructions}]},
+                        "contents": gemini_contents,
+                        "generationConfig": {"maxOutputTokens": max_output_tokens},
+                    }
+                    # Gemini native Google Search grounding provides an independent
+                    # search path when Groq is the primary chat/vision provider.
+                    if enable_web_search and WEB_SEARCH_ENABLED:
+                        gemini_request["tools"] = [{"google_search": {}}]
                     response = await client.post(
                         f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
                         headers={"x-goog-api-key": config["key"], "content-type": "application/json"},
-                        json={
-                            "systemInstruction": {"parts": [{"text": instructions}]},
-                            "contents": gemini_contents,
-                            "generationConfig": {"maxOutputTokens": max_output_tokens},
-                        },
+                        json=gemini_request,
                     )
                     response.raise_for_status()
                     payload = response.json()
+                candidate = payload.get("candidates", [{}])[0]
                 reply = "\n".join(
                     part.get("text", "")
-                    for part in payload.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+                    for part in candidate.get("content", {}).get("parts", [])
                     if part.get("text")
                 ).strip()
+                grounding = candidate.get("groundingMetadata") or candidate.get("grounding_metadata") or {}
+                chunks = grounding.get("groundingChunks") or grounding.get("grounding_chunks") or []
+                citations = []
+                for chunk in chunks:
+                    web_source = chunk.get("web") or chunk.get("retrievedContext") or chunk.get("retrieved_context") or {}
+                    url = web_source.get("uri") or web_source.get("url")
+                    title = web_source.get("title") or url
+                    if url and url.startswith("http") and url not in [entry[1] for entry in citations]:
+                        citations.append((title or "Источник", url))
+                if citations:
+                    reply += "\n\nИСТОЧНИКИ GOOGLE SEARCH:\n" + "\n".join(
+                        f"- [{title}]({url})" for title, url in citations
+                    )
+                elif enable_web_search and WEB_SEARCH_ENABLED:
+                    logger.warning("Gemini response returned no grounding metadata; result is not considered web-verified")
             elif config.get("kind") == "anthropic":
                 anthropic_messages = []
                 for index, message in enumerate(messages):
@@ -685,7 +714,7 @@ async def analyze_image(request: ImageAnalysisRequest, http_request: Request, _:
     )
     reply, vision_model = await route_ai_request(
         [{"role": "user", "content": request.prompt}],
-        vision_instructions, min(MAX_OUTPUT_TOKENS, 256),
+        vision_instructions, min(MAX_OUTPUT_TOKENS, 900),
         image_data_urls=image_urls, enable_web_search=False,
         preferred_provider="gemini" if PROVIDER_CONFIG.get("gemini", {}).get("key") else None)
     if not reply:
@@ -711,10 +740,13 @@ async def analyze_image(request: ImageAnalysisRequest, http_request: Request, _:
             [{"role": "user", "content": research_prompt}],
             research_instructions, min(MAX_OUTPUT_TOKENS, 700),
             enable_web_search=True,
-            preferred_provider="openai" if API_KEY and WEB_SEARCH_ENABLED else None)
-        if research_reply:
+            preferred_provider="gemini" if PROVIDER_CONFIG.get("gemini", {}).get("key") else ("openai" if API_KEY else "openrouter"))
+        if research_reply and ("ИСТОЧНИКИ GOOGLE SEARCH:" in research_reply or "Источники, использованные при проверке:" in research_reply or "http://" in research_reply or "https://" in research_reply):
             reply += "\n\nПРОВЕРКА ПО ИНТЕРНЕТУ И ИСТОЧНИКИ:\n" + research_reply
-        used_model = vision_model + " + web-research:" + research_model
+            used_model = vision_model + " + web-research:" + research_model
+        else:
+            reply += "\n\nИНТЕРНЕТ-ПРОВЕРКА НЕ ПОДТВЕРЖДЕНА: поисковый провайдер не вернул проверяемые источники. Выводы выше остаются предварительными."
+            used_model = vision_model + " + web-research:no-grounded-sources"
     except HTTPException:
         reply += (
             "\n\nИНТЕРНЕТ-ПРОВЕРКА НЕ ВЫПОЛНЕНА: подключённые поисковые/ИИ-провайдеры "
