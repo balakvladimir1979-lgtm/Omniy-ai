@@ -20,7 +20,8 @@ async function syncChatHistory() {
     if (!response.ok) return;
     const data = await response.json();
     const localOnly = store.read("omnia.messages", []).filter(item => !item.serverSynced);
-    const remote = (data.items || []).map(item => ({
+    const cutoff = Number(store.read("omnia.chat.startedAt", 0));
+    const remote = (data.items || []).filter(item => !cutoff || Date.parse(item.created_at) >= cutoff).map(item => ({
       role:item.role, text:item.content, at:Date.parse(item.created_at), serverSynced:true
     }));
     store.write("omnia.messages", [...remote, ...localOnly].slice(-500));
@@ -415,9 +416,9 @@ function openSidebar() { sidebar?.classList.add("open"); if (backdrop) backdrop.
 menuToggle?.addEventListener("click",() => sidebar?.classList.contains("open") ? closeSidebar() : openSidebar());
 backdrop?.addEventListener("click",closeSidebar);
 $("new-chat-button")?.addEventListener("click",() => {
-  store.write("omnia.messages",[]); renderMessages(); $("prompt").value = ""; $("chat-search").value = "";
+  store.write("omnia.messages",[]); store.write("omnia.chat.startedAt",Date.now()); renderMessages(); $("prompt").value = ""; $("chat-search").value = "";
   document.querySelectorAll(".message").forEach(item => item.hidden = false);
-  document.querySelectorAll(".tab[data-view='chat']").forEach(item => item.click());
+  document.querySelector(".sidebar-link[data-view='chat']")?.click();
   closeSidebar(); $("prompt").focus(); setStatus("Новый диалог на этом устройстве");
 });
 $("chat-search")?.addEventListener("input",event => {
