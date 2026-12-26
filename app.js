@@ -199,26 +199,28 @@ const chatForm = $("chat-form");
 const chatImageInput = $("chat-image");
 const chatImageName = $("chat-image-name");
 const nativeCameraInput = $("native-camera-input");
-nativeCameraInput?.addEventListener("change", async () => {
-  const file = nativeCameraInput.files?.[0];
-  if (!file) { $("camera-state").textContent = "Снимок не сделан."; return; }
-  if (!file.type.startsWith("image/")) { $("camera-state").textContent = "Камера вернула неподдерживаемый формат."; return; }
-  $("camera-state").textContent = "Фото получено. Передаю его OMNIA на анализ…";
-  const prompt = $("prompt").value.trim() || "Проанализируй сделанный камерой снимок. Опиши видимые детали, надписи и объекты. Отдели факты от предположений.";
-  $("prompt").value = "";
-  const analyzed = await sendChat(prompt, file);
-  nativeCameraInput.value = "";
-  if (analyzed) $("camera-state").textContent = "Анализ готов. Ответ OMNIA добавлен в переписку.";
+let selectedImageFile = null;
+function selectImage(file) {
+  if (!file) return;
+  if (!file.type.startsWith("image/")) {
+    $("camera-state").textContent = "Формат файла не поддерживается. Выберите JPG, PNG или WEBP.";
+    return;
+  }
+  selectedImageFile = file;
+  if (chatImageName) chatImageName.textContent = "Выбрано: " + file.name;
+  $("camera-state").textContent = "Фото готово. Добавьте вопрос и нажмите «Отправить».";
+  document.querySelector(".media-menu")?.removeAttribute("open");
+}
+nativeCameraInput?.addEventListener("change", () => {
+  selectImage(nativeCameraInput.files?.[0]);
 });
 
-chatImageInput?.addEventListener("change", () => {
-  const file = chatImageInput.files?.[0];
-  if (chatImageName) chatImageName.textContent = file ? "Фото: " + file.name : "Фото не выбрано";
-});
+
+chatImageInput?.addEventListener("change", () => selectImage(chatImageInput.files?.[0]));
 chatForm?.addEventListener("submit", async event => {
   event.preventDefault();
   const prompt = $("prompt").value.trim();
-  const file = chatImageInput?.files?.[0] || null;
+  const file = selectedImageFile || chatImageInput?.files?.[0] || nativeCameraInput?.files?.[0] || null;
   if (!prompt && !file) {
     $("prompt").focus();
     setStatus("Напишите вопрос или прикрепите фото");
