@@ -290,7 +290,7 @@ async function refreshModulesStatus() {
       ["Память телефона", data.device_memory_context, "не включена"],
       ["Долговременная память PostgreSQL", data.persistent_server_memory, "не подключена"],
       ["История диалога на сервере", data.persistent_chat_history, "не подключена"],
-      ["Команда трёх агентов", data.team_orchestration, "не включена"],
+      ["Последовательная команда трёх агентов", data.team_orchestration, "не включена"],
       ["Анализ изображений", data.image_analysis, "не настроен"],
       ["Сервер push-уведомлений", data.push_notifications, "не настроен"],
       ["Автоматизация напоминаний", data.scheduled_automation, "не запущена"],
@@ -304,7 +304,7 @@ async function refreshModulesStatus() {
       list.append(line);
     });
     const agents = document.createElement("p");
-    agents.textContent = "Специалисты: " + (data.specialist_agents || []).join(", ");
+    agents.textContent = "Режим работы агентов: " + (data.agent_execution_mode === "sequential" ? "последовательный (координатор → исследователь → аналитик)" : "недоступен") + ". Это ещё не автономная параллельная команда.";
     list.append(agents);
     container.replaceChildren(list);
   } catch (error) {
