@@ -18,11 +18,11 @@
     <p class="eyebrow">ЗАЩИЩЁННЫЙ ВХОД</p>
     <h1 id="login-title">Вход в OMNIA AI</h1>
     <p class="muted">Введите пароль, который был задан в настройках сервера Railway.</p>
-    <form id="login-form" class="stack">
+    <form id="login-form" class="stack" novalidate>
       <label for="login-server-url">Адрес сервера</label>
       <input id="login-server-url" type="url" value="https://omnia-ai-mobile-production.up.railway.app" required autocomplete="url">
       <label for="login-password">Пароль OMNIA</label>
-      <input id="login-password" type="password" placeholder="Введите пароль" required minlength="12" autocomplete="current-password">
+      <input id="login-password" type="password" placeholder="Введите пароль" required autocomplete="current-password">
       <button id="login-button" class="primary" type="submit">Войти</button>
     </form>
     <p id="login-error" class="hint" role="alert">Для входа нужен пароль сервера. Не отправляйте его в чат.</p>
