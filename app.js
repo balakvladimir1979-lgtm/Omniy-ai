@@ -249,3 +249,92 @@ if (imageForm) imageForm.addEventListener("submit", async event => {
     $("image-result").textContent = error.message || "Не удалось выполнить анализ.";
   } finally { $("image-run").disabled = false; }
 });
+
+
+const reminderTimers = new Map();
+function reminderItems() { return store.read("omnia.reminders", []); }
+function updateNotificationState() {
+  const el = $("notification-state");
+  if (!el) return;
+  if (!("Notification" in window)) el.textContent = "Этот браузер не поддерживает уведомления.";
+  else if (Notification.permission === "granted") el.textContent = "Уведомления разрешены на этом устройстве.";
+  else if (Notification.permission === "denied") el.textContent = "Уведомления запрещены в настройках браузера.";
+  else el.textContent = "Разрешение ещё не получено.";
+}
+async function enableNotifications() {
+  if (!("Notification" in window)) { updateNotificationState(); return; }
+  try { await Notification.requestPermission(); } catch {}
+  updateNotificationState();
+}
+$("notification-enable")?.addEventListener("click", enableNotifications);
+function notifyReminder(item) {
+  if (!("Notification" in window) || Notification.permission !== "granted") return;
+  const title = "Напоминание OMNIA";
+  const options = {body:item.title, icon:"./icons/omnia-192.png", tag:"omnia-reminder-"+item.id};
+  if (navigator.serviceWorker?.controller) {
+    navigator.serviceWorker.ready.then(reg => reg.showNotification(title, options)).catch(() => new Notification(title, options));
+  } else new Notification(title, options);
+}
+function scheduleReminder(item) {
+  if (item.done || reminderTimers.has(item.id)) return;
+  const delay = item.at - Date.now();
+  if (delay <= 0) {
+    item.done = true;
+    const all = reminderItems().map(x => x.id === item.id ? item : x);
+    store.write("omnia.reminders", all);
+    notifyReminder(item);
+    renderReminders();
+    return;
+  }
+  const timer = setTimeout(() => {
+    reminderTimers.delete(item.id);
+    const all = reminderItems();
+    const current = all.find(x => x.id === item.id);
+    if (!current || current.done) return;
+    current.done = true;
+    store.write("omnia.reminders", all);
+    notifyReminder(current);
+    renderReminders();
+  }, Math.min(delay, 2147480000));
+  reminderTimers.set(item.id, timer);
+}
+function renderReminders() {
+  const list = $("reminder-list");
+  if (!list) return;
+  list.replaceChildren();
+  const items = reminderItems().sort((x,y) => x.at-y.at);
+  if (!items.length) { list.textContent = "Пока нет напоминаний."; return; }
+  items.forEach(item => {
+    const row = document.createElement("div");
+    row.className = "memory-item";
+    const text = document.createElement("span");
+    text.textContent = new Date(item.at).toLocaleString() + " — " + item.title + (item.done ? " (выполнено)" : "");
+    const remove = document.createElement("button");
+    remove.type = "button"; remove.textContent = "Удалить";
+    remove.addEventListener("click", () => {
+      const timer = reminderTimers.get(item.id);
+      if (timer) clearTimeout(timer);
+      reminderTimers.delete(item.id);
+      store.write("omnia.reminders", reminderItems().filter(x => x.id !== item.id));
+      renderReminders();
+    });
+    row.append(text, remove); list.append(row);
+  });
+}
+$("reminder-form")?.addEventListener("submit", event => {
+  event.preventDefault();
+  const title = $("reminder-title").value.trim();
+  const at = new Date($("reminder-time").value).getTime();
+  if (!title || !Number.isFinite(at) || at <= Date.now()) {
+    $("notification-state").textContent = "Укажите текст и время в будущем.";
+    return;
+  }
+  const items = reminderItems();
+  const item = {id:Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,8),title,at,done:false};
+  items.push(item); store.write("omnia.reminders", items);
+  $("reminder-title").value = ""; $("reminder-time").value = "";
+  scheduleReminder(item); renderReminders();
+});
+updateNotificationState();
+reminderItems().forEach(scheduleReminder);
+renderReminders();
