@@ -30,7 +30,7 @@ MODEL = os.getenv("OPENAI_MODEL", "gpt-6-luna")
 API_KEY = os.getenv("OPENAI_API_KEY", "")
 
 # Multi-provider model router. Credentials are read only from server environment.
-PROVIDER_ORDER = [x.strip().lower() for x in os.getenv("OMNIA_PROVIDER_ORDER", "openrouter,openai,gemini,anthropic,groq,mistral,deepseek").split(",") if x.strip()]
+PROVIDER_ORDER = [x.strip().lower() for x in os.getenv("OMNIA_PROVIDER_ORDER", "openai,groq,gemini,openrouter,anthropic,mistral,deepseek").split(",") if x.strip()]
 PROVIDER_CONFIG = {
     "openai": {"key": API_KEY, "model": MODEL, "kind": "responses"},
     "openrouter": {"key": os.getenv("OPENROUTER_API_KEY", ""), "model": os.getenv("OPENROUTER_MODEL", "anthropic/claude-sonnet-4.6"), "base_url": "https://openrouter.ai/api/v1"},
@@ -91,11 +91,10 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
     providers = available_providers()
     if not providers:
         raise HTTPException(status_code=503, detail="Не подключён ни один провайдер ИИ. Добавьте API-ключ в переменные сервера.")
+    # Keep configured provider order; task preference moves one provider first,
+    # but every other configured provider remains available as fallback.
     if preferred_provider:
         providers.sort(key=lambda item: item["id"] != preferred_provider)
-    elif enable_web_search and WEB_SEARCH_ENABLED and API_KEY:
-        # Prefer the Responses API when source-backed web research is requested.
-        providers.sort(key=lambda item: item["id"] != "openai")
     failures = []
     provider_issues = []
     rate_limited = False
@@ -111,7 +110,7 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
                         {"type": "input_text", "text": str(messages[-1].get("content", ""))},
                         *[{"type": "input_image", "image_url": url, "detail": "high"} for url in image_urls]
                     ]}]
-                async with AsyncOpenAI(api_key=config["key"], timeout=60.0, max_retries=0) as client:
+                async with AsyncOpenAI(api_key=config["key"], timeout=25.0, max_retries=0) as client:
                     result = await client.responses.create(
                         model=model, instructions=instructions, max_output_tokens=max_output_tokens,
                         tools=([{"type": "web_search", "search_context_size": "medium"}]
@@ -131,7 +130,7 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
                         "role": "model" if message["role"] == "assistant" else "user",
                         "parts": parts,
                     })
-                async with httpx.AsyncClient(timeout=60.0) as client:
+                async with httpx.AsyncClient(timeout=25.0) as client:
                     response = await client.post(
                         f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
                         headers={"x-goog-api-key": config["key"], "content-type": "application/json"},
@@ -159,7 +158,7 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
                             media_type = header.split(":", 1)[1].split(";", 1)[0]
                             content.append({"type": "image", "source": {"type": "base64", "media_type": media_type, "data": encoded}})
                     anthropic_messages.append({"role": message["role"], "content": content})
-                async with httpx.AsyncClient(timeout=60.0) as client:
+                async with httpx.AsyncClient(timeout=25.0) as client:
                     response = await client.post("https://api.anthropic.com/v1/messages",
                         headers={"x-api-key": config["key"], "anthropic-version": "2023-06-01", "content-type": "application/json"},
                         json={"model": model, "system": instructions, "max_tokens": max_output_tokens, "messages": anthropic_messages})
@@ -174,7 +173,7 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
                         {"type": "text", "text": str(last.get("content", ""))},
                         *[{"type": "image_url", "image_url": {"url": url}} for url in image_urls]
                     ]}
-                async with AsyncOpenAI(api_key=config["key"], base_url=config["base_url"], timeout=60.0, max_retries=0) as client:
+                async with AsyncOpenAI(api_key=config["key"], base_url=config["base_url"], timeout=25.0, max_retries=0) as client:
                     request_options = {}
                     if enable_web_search and WEB_SEARCH_ENABLED and "openrouter.ai" in config["base_url"]:
                         request_options = {
@@ -207,6 +206,7 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
                         f"- [{title}]({url})" for title, url in source_links
                     )
             if reply:
+                logger.info("AI provider selected successfully: %s model %s", name, model)
                 return reply, f"{name}:{model}"
             raise RuntimeError("empty provider response")
         except Exception as exc:
