@@ -69,13 +69,14 @@ p{margin-top:7px;margin-bottom:7px}
 .section-heading h2{margin-bottom:0}
 .view{min-width:0}
 .messages{
-  display:flex;flex-direction:column;gap:9px;min-height:120px;max-height:42vh;
-  overflow:auto;margin:12px 0;padding:2px;overscroll-behavior:contain
+  display:flex;flex-direction:column;gap:8px;min-height:88px;max-height:34vh;
+  overflow:auto;margin:9px 0;padding:2px;overscroll-behavior:contain
 }
 .message{border:1px solid var(--line);border-radius:14px;padding:10px 12px;max-width:94%;font-size:14px}
 .message p{margin:4px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
 .assistant{background:#152942}.user{background:#1c3a5c;align-self:flex-end}
-.composer,.stack{display:flex;flex-direction:column;gap:8px}
+.composer{position:sticky;bottom:calc(var(--nav-height) + env(safe-area-inset-bottom) + 7px);z-index:12;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:7px;margin:8px -3px 4px;padding:8px;background:rgba(10,23,39,.97);border:1px solid #36516f;border-radius:14px;box-shadow:0 8px 24px #0007;backdrop-filter:blur(12px)}
+.stack{display:flex;flex-direction:column;gap:8px}
 label{font-size:12px;font-weight:650;color:#cbd8e8}
 input,textarea,select{
   width:100%;min-width:0;background:#0a1727;color:var(--text);border:1px solid #334c6b;
@@ -83,6 +84,8 @@ input,textarea,select{
 }
 input:focus,textarea:focus,select:focus,button:focus-visible{border-color:var(--accent);outline:2px solid #83b5ff44;outline-offset:1px}
 textarea{resize:vertical;min-height:76px}
+#prompt{min-height:46px;height:48px;max-height:22vh;resize:none;padding:10px 11px;line-height:1.35;overflow-y:auto}
+#chat-form .primary{min-height:46px;height:46px;padding:8px 11px;white-space:nowrap}
 input[type=file]{padding:8px;font-size:12px}
 .primary,.secondary,.danger{
   min-height:42px;border-radius:11px;padding:9px 13px;font-weight:700;font-size:13px
@@ -132,8 +135,9 @@ footer{text-align:center;color:#71839a;font-size:10px;padding:10px 0 18px}
   .tab{min-height:42px;flex-direction:row;gap:7px;font-size:12px}
   .tab-icon{font-size:15px}
   .panel{padding:19px}
-  .composer{display:grid;grid-template-columns:1fr auto;align-items:end}
+  .composer{position:static;margin:10px 0 4px;padding:0;background:transparent;border:0;box-shadow:none;backdrop-filter:none}
   .composer .primary{min-width:110px;height:44px}
+  #prompt{height:48px;max-height:160px}
   #view-settings .agent-card{display:inline-flex;flex-direction:column;vertical-align:top;width:calc(50% - 7px);min-height:145px;margin:5px 3px}
 }
 @media(max-width:360px){
