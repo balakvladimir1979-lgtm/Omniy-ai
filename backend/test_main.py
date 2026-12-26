@@ -103,7 +103,7 @@ def test_android_install_icons_are_served():
         response = client.get(path)
         assert response.status_code == 200
         assert response.headers["content-type"] == "image/png"
-        assert response.content[:8] == b"\\x89PNG\\r\\n\\x1a\\n"
+        assert response.content[:8] == b"\x89PNG\r\n\x1a\n"
         assert struct.unpack(">II", response.content[16:24]) == (expected_size, expected_size)
 
 
@@ -111,7 +111,7 @@ def test_mobile_javascript_element_ids_exist_in_html():
     html = (main.STATIC_DIR / "index.html").read_text(encoding="utf-8")
     javascript = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
     html_ids = set(re.findall(r'id="([^"]+)"', html))
-    javascript_ids = set(re.findall(r'\\$\\("([^"]+)"\\)', javascript))
+    javascript_ids = set(re.findall(r'\$\("([^"]+)"\)', javascript))
     assert javascript_ids <= html_ids, f"Missing HTML ids: {sorted(javascript_ids - html_ids)}"
 
 
