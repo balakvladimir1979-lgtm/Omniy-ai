@@ -49,6 +49,7 @@ async function performLogin(event) {
     showApplication(true);
     syncPersistentMemory();
     syncServerReminders();
+    refreshTelegramStatus();
   } catch (error) {
     $("login-error").textContent = error.name === "AbortError"
       ? "Сервер не ответил за 20 секунд. Проверьте соединение."
@@ -236,6 +237,34 @@ $("server-form").addEventListener("submit", async event => {
   } finally { $("server-connect").disabled = false; }
 });
 $("server-url").value = config().url || (location.origin.startsWith("http") ? location.origin : "");
+async function refreshTelegramStatus() {
+  if (!config().url || !token()) return;
+  try {
+    const response = await fetch(config().url.replace(/\/$/, "") + "/v1/telegram/status", {
+      headers:{"Authorization":"Bearer " + token()}
+    });
+    const data = await response.json();
+    if (response.ok) $("telegram-state").textContent = data.configured
+      ? "Telegram настроен. Разрешённых пользователей: " + data.allowed_users_count
+      : "Telegram пока не настроен на сервере.";
+  } catch {
+    $("telegram-state").textContent = "Не удалось проверить Telegram.";
+  }
+}
+$("telegram-connect")?.addEventListener("click", async () => {
+  $("telegram-connect").disabled = true;
+  $("telegram-state").textContent = "Настраиваю webhook Telegram…";
+  try {
+    const response = await fetch(config().url.replace(/\/$/, "") + "/v1/telegram/configure", {
+      method:"POST", headers:{"Authorization":"Bearer " + token()}
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || "Не удалось настроить Telegram.");
+    $("telegram-state").textContent = "Telegram webhook успешно подключён.";
+  } catch (error) {
+    $("telegram-state").textContent = error.message || "Ошибка настройки Telegram.";
+  } finally { $("telegram-connect").disabled = false; }
+});
 $("logout-button").addEventListener("click", () => {
   localStorage.removeItem("omnia.session");
   $("server-state").textContent = "Сессия завершена на этом устройстве.";
@@ -257,7 +286,7 @@ $("install-button").addEventListener("click", async () => {
   installPrompt = null; $("install-button").hidden = true;
 });
 if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {}));
-if (token()) { setStatus("Сессия сохранена"); showApplication(true); syncPersistentMemory(); syncServerReminders(); }
+if (token()) { setStatus("Сессия сохранена"); showApplication(true); syncPersistentMemory(); syncServerReminders(); refreshTelegramStatus(); }
 else showApplication(false);
 renderMessages(); renderMemory();
 
