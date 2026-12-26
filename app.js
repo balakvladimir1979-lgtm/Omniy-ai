@@ -11,22 +11,35 @@ function showApplication(authenticated) {
   document.querySelector("main").hidden = !authenticated;
   document.querySelector("footer").hidden = !authenticated;
 }
-$("login-form").addEventListener("submit", async event => {
-  event.preventDefault();
+let loginInProgress = false;
+async function performLogin(event) {
+  if (event) event.preventDefault();
+  if (loginInProgress) return;
   const url = $("login-server-url").value.trim().replace(/\/$/, "");
   const password = $("login-password").value;
   if (!url) { $("login-error").textContent = "Не указан адрес сервера."; return; }
   if (!password) { $("login-error").textContent = "Введите пароль в поле выше."; $("login-password").focus(); return; }
+
+  loginInProgress = true;
   $("login-button").disabled = true;
-  $("login-error").textContent = "Проверяю пароль…";
+  $("login-error").textContent = "Кнопка сработала. Связываюсь с сервером…";
   try {
-    const response = await fetch(url + "/v1/session", {
-      method: "POST",
-      headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({password})
-    });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.detail || "Не удалось войти");
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 20000);
+    let response;
+    try {
+      response = await fetch(url + "/v1/session", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({password}),
+        signal: controller.signal
+      });
+    } finally {
+      clearTimeout(timeout);
+    }
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.detail || "Сервер отклонил вход (HTTP " + response.status + ").");
+    if (!data.access_token) throw new Error("Сервер ответил без токена входа.");
     store.write("omnia.server", {url});
     localStorage.setItem("omnia.session", data.access_token);
     $("login-password").value = "";
@@ -35,11 +48,17 @@ $("login-form").addEventListener("submit", async event => {
     setStatus("ИИ подключён");
     showApplication(true);
   } catch (error) {
-    $("login-error").textContent = error.message || "Ошибка подключения";
+    $("login-error").textContent = error.name === "AbortError"
+      ? "Сервер не ответил за 20 секунд. Проверьте соединение."
+      : (error.message || "Ошибка подключения к серверу.");
   } finally {
+    loginInProgress = false;
     $("login-button").disabled = false;
   }
-});
+}
+$("login-form").addEventListener("submit", performLogin);
+// Явный обработчик нажатия: работает и в мобильных браузерах, где submit формы может не срабатывать.
+$("login-button").addEventListener("click", performLogin);
 function renderMessages() {
   const messages = store.read("omnia.messages", []);
   $("messages").innerHTML = "";
