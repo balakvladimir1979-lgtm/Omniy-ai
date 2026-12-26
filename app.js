@@ -48,6 +48,7 @@ async function performLogin(event) {
     setStatus("ИИ подключён");
     showApplication(true);
     syncPersistentMemory();
+    syncServerReminders();
   } catch (error) {
     $("login-error").textContent = error.name === "AbortError"
       ? "Сервер не ответил за 20 секунд. Проверьте соединение."
@@ -256,7 +257,7 @@ $("install-button").addEventListener("click", async () => {
   installPrompt = null; $("install-button").hidden = true;
 });
 if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {}));
-if (token()) { setStatus("Сессия сохранена"); showApplication(true); syncPersistentMemory(); }
+if (token()) { setStatus("Сессия сохранена"); showApplication(true); syncPersistentMemory(); syncServerReminders(); }
 else showApplication(false);
 renderMessages(); renderMemory();
 
@@ -345,6 +346,37 @@ if (imageForm) imageForm.addEventListener("submit", async event => {
 
 const reminderTimers = new Map();
 function reminderItems() { return store.read("omnia.reminders", []); }
+async function syncServerReminders() {
+  if (!config().url || !token()) return;
+  const base = config().url.replace(/\/$/, "");
+  try {
+    const local = reminderItems();
+    for (const item of local.filter(entry => !entry.serverId && !entry.done)) {
+      const saved = await fetch(base + "/v1/reminders", {
+        method:"POST",
+        headers:{"Content-Type":"application/json","Authorization":"Bearer " + token()},
+        body:JSON.stringify({title:item.title,due_at:new Date(item.at).toISOString()})
+      });
+      if (saved.ok) {
+        const data = await saved.json();
+        item.serverId = data.item.id;
+        store.write("omnia.reminders", local);
+      }
+    }
+    const response = await fetch(base + "/v1/reminders", {headers:{"Authorization":"Bearer " + token()}});
+    if (!response.ok) return;
+    const data = await response.json();
+    const remote = (data.items || []).map(item => ({
+      id:"server-"+item.id, serverId:item.id, title:item.title,
+      at:Date.parse(item.due_at), done:Boolean(item.sent_at)
+    }));
+    const pendingLocal = local.filter(item => !item.serverId);
+    const merged = [...remote, ...pendingLocal].slice(0,200);
+    store.write("omnia.reminders", merged);
+    merged.forEach(scheduleReminder);
+    renderReminders();
+  } catch {}
+}
 function updateNotificationState() {
   const el = $("notification-state");
   if (!el) return;
@@ -389,6 +421,7 @@ async function enableNotifications() {
     const test = await fetch(config().url.replace(/\/$/, "") + "/v1/push/test", {method:"POST",headers});
     const testData = await test.json();
     if (!test.ok) throw new Error(testData.detail || "Подписка сохранена, но тестовое уведомление не доставлено.");
+    store.write("omnia.push.enabled", true);
     $("notification-state").textContent = "Фоновые push-уведомления подключены. Тест отправлен на это устройство.";
   } catch (error) {
     $("notification-state").textContent = error.message || "Не удалось подключить push-уведомления.";
@@ -410,7 +443,7 @@ function scheduleReminder(item) {
     item.done = true;
     const all = reminderItems().map(x => x.id === item.id ? item : x);
     store.write("omnia.reminders", all);
-    notifyReminder(item);
+    if (!item.serverId || !store.read("omnia.push.enabled", false)) notifyReminder(item);
     renderReminders();
     return;
   }
@@ -422,7 +455,7 @@ function scheduleReminder(item) {
     if (current.at > Date.now()) { scheduleReminder(current); return; }
     current.done = true;
     store.write("omnia.reminders", all);
-    notifyReminder(current);
+    if (!current.serverId || !store.read("omnia.push.enabled", false)) notifyReminder(current);
     renderReminders();
   }, Math.min(delay, 2147480000));
   reminderTimers.set(item.id, timer);
@@ -440,10 +473,17 @@ function renderReminders() {
     text.textContent = new Date(item.at).toLocaleString() + " — " + item.title + (item.done ? " (выполнено)" : "");
     const remove = document.createElement("button");
     remove.type = "button"; remove.textContent = "Удалить";
-    remove.addEventListener("click", () => {
+    remove.addEventListener("click", async () => {
       const timer = reminderTimers.get(item.id);
       if (timer) clearTimeout(timer);
       reminderTimers.delete(item.id);
+      if (item.serverId && config().url && token()) {
+        try {
+          await fetch(config().url.replace(/\/$/, "") + "/v1/reminders/" + encodeURIComponent(item.serverId), {
+            method:"DELETE", headers:{"Authorization":"Bearer " + token()}
+          });
+        } catch {}
+      }
       store.write("omnia.reminders", reminderItems().filter(x => x.id !== item.id));
       renderReminders();
     });
@@ -460,6 +500,16 @@ $("reminder-form")?.addEventListener("submit", event => {
   }
   const items = reminderItems();
   const item = {id:Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,8),title,at,done:false};
+  if (config().url && token()) {
+    try {
+      const response = await fetch(config().url.replace(/\/$/, "") + "/v1/reminders", {
+        method:"POST",
+        headers:{"Content-Type":"application/json","Authorization":"Bearer " + token()},
+        body:JSON.stringify({title,due_at:new Date(at).toISOString()})
+      });
+      if (response.ok) item.serverId = (await response.json()).item.id;
+    } catch {}
+  }
   items.push(item); store.write("omnia.reminders", items);
   $("reminder-title").value = ""; $("reminder-time").value = "";
   scheduleReminder(item); renderReminders();
