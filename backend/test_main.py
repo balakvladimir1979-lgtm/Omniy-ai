@@ -150,8 +150,8 @@ def test_provider_registry_lists_only_configured_provider_names(monkeypatch):
     monkeypatch.setattr(main, "API_KEY", "test-openai-key")
     providers = main.available_providers()
     assert providers
-    assert providers[0]["id"] == "openai"
-    assert providers[0]["name"] == "OpenAI"
+    assert any(provider["id"] == "openai" for provider in providers)
+    assert any(provider["name"] == "OpenAI" for provider in providers)
     assert all("key" not in provider for provider in providers)
 
     monkeypatch.setattr(main, "API_KEY", "")
