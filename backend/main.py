@@ -97,6 +97,23 @@ class ChatRequest(BaseModel):
 
 
 
+class ChatResponse(BaseModel):
+    reply: str
+    model: str
+
+
+async def require_session(authorization: str | None = Header(default=None)) -> None:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Sign in required")
+    token = authorization[7:]
+    try:
+        serializer().loads(token, max_age=SESSION_MAX_AGE)
+    except SignatureExpired as exc:
+        raise HTTPException(status_code=401, detail="Session expired; sign in again") from exc
+    except (BadSignature, HTTPException) as exc:
+        raise HTTPException(status_code=401, detail="Invalid session") from exc
+
+
 class MemoryWrite(BaseModel):
     text: str = Field(min_length=1, max_length=2000)
 
@@ -139,23 +156,6 @@ def delete_memory(memory_id: int, _: None = Depends(require_session)) -> dict[st
     if result.rowcount == 0:
         raise HTTPException(status_code=404, detail="Memory item not found")
     return {"deleted": True}
-
-
-class ChatResponse(BaseModel):
-    reply: str
-    model: str
-
-
-async def require_session(authorization: str | None = Header(default=None)) -> None:
-    if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(status_code=401, detail="Sign in required")
-    token = authorization[7:]
-    try:
-        serializer().loads(token, max_age=SESSION_MAX_AGE)
-    except SignatureExpired as exc:
-        raise HTTPException(status_code=401, detail="Session expired; sign in again") from exc
-    except (BadSignature, HTTPException) as exc:
-        raise HTTPException(status_code=401, detail="Invalid session") from exc
 
 
 @app.get("/health")
