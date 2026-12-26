@@ -237,6 +237,20 @@ $("server-form").addEventListener("submit", async event => {
   } finally { $("server-connect").disabled = false; }
 });
 $("server-url").value = config().url || (location.origin.startsWith("http") ? location.origin : "");
+$("ai-test-button")?.addEventListener("click", async () => {
+  $("ai-test-button").disabled = true;
+  $("ai-test-state").textContent = "Проверяю доступ к облачной модели…";
+  try {
+    const response = await fetch(config().url.replace(/\/$/, "") + "/v1/diagnostics/model", {
+      method:"POST", headers:{"Authorization":"Bearer " + token()}
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || "Модель не ответила.");
+    $("ai-test-state").textContent = "ИИ работает. Модель: " + data.model + ". Ответ: " + data.reply;
+  } catch (error) {
+    $("ai-test-state").textContent = error.message || "Проверка ИИ не прошла.";
+  } finally { $("ai-test-button").disabled = false; }
+});
 async function refreshTelegramStatus() {
   if (!config().url || !token()) return;
   try {
