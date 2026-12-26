@@ -8,7 +8,9 @@
 ## Что уже реализовано
 
 - Защищённый вход по паролю и серверные сессии.
-- Облачный чат через OpenAI Responses API; ключ хранится только в Railway.
+- Мультимодельный маршрутизатор: OpenAI, OpenRouter, Google Gemini, Anthropic Claude, Groq, Mistral и DeepSeek; включаются только провайдеры с заданными серверными API-ключами.
+- Автоматическое резервное переключение на следующий настроенный провайдер при ошибке или исчерпании квоты; чат, анализ изображений и специализированные агенты используют общий маршрутизатор.
+- Поиск в интернете через OpenAI Responses API, когда подключён OpenAI и включён `OMNIA_WEB_SEARCH_ENABLED`.
 - Поиск актуальной информации в интернете через встроенный инструмент `web_search` в чате и исследовательском агенте; источники и ссылки формируются моделью. Управляется переменной `OMNIA_WEB_SEARCH_ENABLED` (по умолчанию включён).
 - Контекст создателя и принципы проекта: честность, различение фактов/выводов/гипотез, отсутствие заявлений о доказанном сознании.
 - Локальная память на устройстве и API долговременной памяти PostgreSQL; клиент синхронизирует заметки с сервером.
@@ -25,7 +27,7 @@
 ## Что ещё не завершено
 
 - **Локальная языковая модель на телефоне не реализована.** Сейчас модель облачная.
-- Это устанавливаемая PWA, а не подписанный нативный APK.
+- Нативная Android-оболочка добавлена в `android-app/`: WebView, единый системный выбор «Сделать снимок / Выбрать из галереи», сборка APK через GitHub Actions. APK пока debug-сборка, не подписанный Play Store релиз.
 - Реальный запрос к модели, анализ изображения, запуск полной команды и доставка push на конкретный телефон ещё требуют проверки из авторизованной сессии.
 - Для push нужно один раз разрешить уведомления на телефоне и нажать «Разрешить уведомления» в разделе «Задачи».
 - Для Telegram нужны токен BotFather и числовой Telegram user ID. В Railway должны быть заданы `TELEGRAM_BOT_TOKEN` и `TELEGRAM_ALLOWED_USER_IDS`; секрет webhook уже хранится в Railway. Затем в приложении нажать «Настроить Telegram webhook».
@@ -43,7 +45,7 @@
 
 Секреты вводятся только в Railway → сервис приложения → Variables. Не отправляйте их в чат и не сохраняйте в GitHub.
 
-Основные переменные: `OPENAI_API_KEY`, `OMNIA_WEB_SEARCH_ENABLED` (по умолчанию `true`), `OMNIA_LOGIN_PASSWORD`, `OMNIA_SESSION_SECRET`, `DATABASE_URL`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`. Для Telegram дополнительно нужны `TELEGRAM_BOT_TOKEN` и `TELEGRAM_ALLOWED_USER_IDS`. По умолчанию модель — `gpt-6-luna`; при необходимости её можно задать через `OPENAI_MODEL`.
+Основные переменные: `OPENAI_API_KEY`, `OMNIA_WEB_SEARCH_ENABLED` (по умолчанию `true`), `OMNIA_LOGIN_PASSWORD`, `OMNIA_SESSION_SECRET`, `DATABASE_URL`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`. Дополнительные провайдеры: `OPENROUTER_API_KEY`, `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `GROQ_API_KEY`, `MISTRAL_API_KEY`, `DEEPSEEK_API_KEY`. Порядок автоматического выбора задаётся `OMNIA_PROVIDER_ORDER`; модели — через `OPENAI_MODEL`, `OPENROUTER_MODEL`, `GEMINI_MODEL`, `ANTHROPIC_MODEL`, `GROQ_MODEL`, `MISTRAL_MODEL`, `DEEPSEEK_MODEL`. Ключи вводятся только в Railway Variables, не в приложении и не в GitHub. Для Telegram дополнительно нужны `TELEGRAM_BOT_TOKEN` и `TELEGRAM_ALLOWED_USER_IDS`.
 
 Подробности: [Backend API](docs/BACKEND.md) · [Railway deployment](docs/DEPLOY_RAILWAY.md).
 
