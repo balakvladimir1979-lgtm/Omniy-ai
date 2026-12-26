@@ -66,13 +66,13 @@ def client_key(request: Request, action: str) -> str:
 
 
 def serializer():
-    if not SESSION_SECRET:
-        raise HTTPException(status_code=503, detail="Session signing is not configured")
+    if len(SESSION_SECRET.encode("utf-8")) < 32:
+        raise HTTPException(status_code=503, detail="Session signing secret must be at least 32 bytes")
     return URLSafeTimedSerializer(SESSION_SECRET, salt="omnia-mobile-session")
 
 
 class LoginRequest(BaseModel):
-    password: str = Field(min_length=1, max_length=256)
+    password: str = Field(min_length=12, max_length=256)
 
 
 class ChatMessage(BaseModel):
@@ -110,14 +110,14 @@ async def require_session(authorization: str | None = Header(default=None)) -> N
 @app.get("/health")
 async def health() -> dict[str, object]:
     return {"status": "ok", "service": APP_NAME, "model_configured": bool(API_KEY),
-            "login_configured": bool(LOGIN_PASSWORD and SESSION_SECRET)}
+            "login_configured": bool(len(LOGIN_PASSWORD) >= 12 and len(SESSION_SECRET.encode("utf-8")) >= 32)}
 
 
 @app.post("/v1/session")
 async def create_session(request: LoginRequest, http_request: Request) -> dict[str, object]:
     enforce_rate_limit(client_key(http_request, "login"), LOGIN_RATE_LIMIT, 600)
-    if not LOGIN_PASSWORD or not SESSION_SECRET:
-        raise HTTPException(status_code=503, detail="Server login is not configured")
+    if len(LOGIN_PASSWORD) < 12 or len(SESSION_SECRET.encode("utf-8")) < 32:
+        raise HTTPException(status_code=503, detail="Set a login password of at least 12 characters and a signing secret of at least 32 bytes")
     if not hmac.compare_digest(request.password.encode(), LOGIN_PASSWORD.encode()):
         raise HTTPException(status_code=401, detail="Incorrect password")
     return {"access_token": serializer().dumps({"scope": "mobile-chat"}), "token_type": "bearer",
