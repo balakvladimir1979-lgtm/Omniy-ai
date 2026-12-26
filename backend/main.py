@@ -371,17 +371,6 @@ async def mobile_index():
     return FileResponse(index)
 
 
-@app.get("/{asset_path:path}", include_in_schema=False)
-async def mobile_assets(asset_path: str):
-    allowed = {"app.js", "styles.css", "manifest.webmanifest", "sw.js"}
-    if asset_path not in allowed and not asset_path.startswith("icons/"):
-        raise HTTPException(status_code=404, detail="Not found")
-    target = (STATIC_DIR / asset_path).resolve()
-    if STATIC_DIR not in target.parents or not target.is_file():
-        raise HTTPException(status_code=404, detail="Not found")
-    return FileResponse(target)
-
-
 
 class ImageAnalysisRequest(BaseModel):
     image_data: str = Field(min_length=100, max_length=12000000)
@@ -840,3 +829,13 @@ async def tools_status(_: None = Depends(require_session)) -> dict[str, object]:
         "persistent_chat_history": bool(DATABASE_URL),
         "local_model": False,
     }
+
+@app.get("/{asset_path:path}", include_in_schema=False)
+async def mobile_assets(asset_path: str):
+    allowed = {"app.js", "styles.css", "manifest.webmanifest", "sw.js"}
+    if asset_path not in allowed and not asset_path.startswith("icons/"):
+        raise HTTPException(status_code=404, detail="Not found")
+    target = (STATIC_DIR / asset_path).resolve()
+    if STATIC_DIR not in target.parents or not target.is_file():
+        raise HTTPException(status_code=404, detail="Not found")
+    return FileResponse(target)
