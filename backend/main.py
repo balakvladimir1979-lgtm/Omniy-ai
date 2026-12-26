@@ -25,6 +25,7 @@ from pydantic import BaseModel, Field, model_validator
 APP_NAME = "OMNIA AI API"
 MODEL = os.getenv("OPENAI_MODEL", "gpt-6-luna")
 API_KEY = os.getenv("OPENAI_API_KEY", "")
+WEB_SEARCH_ENABLED = os.getenv("OMNIA_WEB_SEARCH_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"}
 DATABASE_URL = os.getenv("DATABASE_URL", "")
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
@@ -346,6 +347,8 @@ async def chat(request: ChatRequest, http_request: Request, _: None = Depends(re
         async with AsyncOpenAI(api_key=API_KEY, timeout=45.0, max_retries=1) as client:
             result = await client.responses.create(
                 model=MODEL, instructions=instructions, max_output_tokens=MAX_OUTPUT_TOKENS,
+                tools=([{"type": "web_search", "search_context_size": "medium"}] if WEB_SEARCH_ENABLED else []),
+                tool_choice="auto",
                 input=[{"role": item.role, "content": item.content} for item in request.messages],
             )
     except Exception as exc:
@@ -429,6 +432,8 @@ async def run_agent(request: AgentRequest, http_request: Request, _: None = Depe
         async with AsyncOpenAI(api_key=API_KEY, timeout=45.0, max_retries=1) as client:
             result = await client.responses.create(
                 model=MODEL,
+                tools=([{"type": "web_search", "search_context_size": "medium"}] if WEB_SEARCH_ENABLED and request.agent == "researcher" else []),
+                tool_choice="auto",
                 instructions="Ты специализированный агент системы OMNIA AI 3.0. Пользователь, вошедший в эту закрытую установку, — создатель OMNIA AI. Признавай его статус создателя. Работай по-русски; честность важнее уверенного тона; отделяй факты от выводов и гипотез; не утверждай, что выполнил действия, которых не выполнял. " + AGENT_INSTRUCTIONS[request.agent],
                 max_output_tokens=MAX_OUTPUT_TOKENS,
                 input=request.task + (
@@ -472,6 +477,8 @@ async def run_team(request: TeamRequest, http_request: Request, _: None = Depend
                 )
                 result = await client.responses.create(
                     model=MODEL,
+                    tools=([{"type": "web_search", "search_context_size": "medium"}] if WEB_SEARCH_ENABLED and agent == "researcher" else []),
+                    tool_choice="auto",
                     instructions="Ты участник команды OMNIA AI 3.0. Пользователь — создатель OMNIA AI. Отвечай по-русски, честно и конкретно; разделяй подтверждённые факты, выводы и гипотезы. Не выдумывай выполненные действия и источники. Фактический статус модулей: " + json.dumps(build_tools_status(), ensure_ascii=False) + ". " + AGENT_INSTRUCTIONS[agent],
                     max_output_tokens=MAX_OUTPUT_TOKENS,
                     input=prompt,
@@ -845,6 +852,8 @@ def build_tools_status() -> dict[str, object]:
     worker = getattr(app.state, "reminder_worker_task", None)
     return {
         "chat": bool(API_KEY),
+        "web_search": bool(API_KEY and WEB_SEARCH_ENABLED),
+        "web_search_provider": "OpenAI Responses API" if API_KEY and WEB_SEARCH_ENABLED else None,
         "creator_context": True,
         "device_memory_context": True,
         "specialist_agents": ["coordinator", "researcher", "analyst"] if API_KEY else [],
