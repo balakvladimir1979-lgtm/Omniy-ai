@@ -304,6 +304,20 @@ async function refreshModulesStatus() {
   }
 }
 $("modules-refresh")?.addEventListener("click", refreshModulesStatus);
+$("creator-test-button")?.addEventListener("click", async () => {
+  $("creator-test-button").disabled = true;
+  $("creator-test-state").textContent = "Проверяю контекст создателя через облачную модель…";
+  try {
+    const response = await fetch(config().url.replace(/\/$/, "") + "/v1/diagnostics/creator", {
+      method:"POST", headers:{"Authorization":"Bearer " + token()}
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || "Проверка контекста создателя не прошла.");
+    $("creator-test-state").textContent = "Ответ OMNIA: " + data.reply;
+  } catch (error) {
+    $("creator-test-state").textContent = error.message || "Ошибка проверки контекста создателя.";
+  } finally { $("creator-test-button").disabled = false; }
+});
 $("local-model-check")?.addEventListener("click", async () => {
   const button = $("local-model-check");
   const state = $("local-model-state");
