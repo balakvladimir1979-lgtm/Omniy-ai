@@ -64,7 +64,7 @@ async def health() -> dict[str, object]:
 
 
 @app.post("/v1/session")
-async def create_session(request: LoginRequest) -> dict[str, str]:
+async def create_session(request: LoginRequest) -> dict[str, object]:
     if not LOGIN_PASSWORD or not SESSION_SECRET:
         raise HTTPException(status_code=503, detail="Server login is not configured")
     if not hmac.compare_digest(request.password.encode(), LOGIN_PASSWORD.encode()):
