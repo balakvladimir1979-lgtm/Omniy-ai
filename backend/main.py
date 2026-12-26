@@ -1137,7 +1137,7 @@ async def diagnose_creator(http_request: Request, _: None = Depends(require_sess
 @app.post("/v1/diagnostics/vision")
 async def diagnose_vision(http_request: Request, _: None = Depends(require_session)) -> dict[str, str]:
     enforce_rate_limit(client_key(http_request, "vision-diagnostic"), 2, 60)
-    pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC"
+    pixel = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAY0lEQVR4nO3PQQ3AIADAQEANcpCD/IngcVnSU9DOe/b4s6UDXjWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgfX4HAXCHpzVAAAAAAElFTkSuQmCC"
     reply, used_model = await route_ai_request(
         [{"role": "user", "content": "Опиши тестовое одноцветное изображение одним коротким предложением."}],
         "Это техническая проверка зрения модели. Отвечай по-русски кратко и честно.",
