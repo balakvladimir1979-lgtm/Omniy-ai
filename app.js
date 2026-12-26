@@ -228,6 +228,8 @@ chatForm?.addEventListener("submit", async event => {
   }
   $("prompt").value = "";
   if (chatImageInput) chatImageInput.value = "";
+  if (nativeCameraInput) nativeCameraInput.value = "";
+  selectedImageFile = null;
   if (chatImageName) chatImageName.textContent = "Фото не выбрано";
   await sendChat(prompt || "Проанализируй фото: подробно опиши видимые объекты, надписи и детали. Отдели факты от предположений.", file);
 });
@@ -343,9 +345,9 @@ async function captureLiveFrame(sendAutomatically = false) {
     if (!blob) throw new Error("Камера не вернула изображение.");
     if (!config().url || !token()) throw new Error("Сначала войдите в OMNIA.");
     const prompt = $("prompt").value.trim() || "Проанализируй текущий кадр: опиши видимые детали и отдели факты от предположений.";
-    await sendChat(prompt,new File([blob],"omnia-live-frame.jpg",{type:"image/jpeg"}));
+    const analyzed = await sendChat(prompt,new File([blob],"omnia-live-frame.jpg",{type:"image/jpeg"}));
     if (!sendAutomatically) $("prompt").value = "";
-    $("camera-state").textContent = "Кадр передан на анализ.";
+    $("camera-state").textContent = analyzed ? "Анализ кадра готов. Ответ добавлен в переписку." : "Анализ кадра не выполнен. Смотрите сообщение об ошибке.";
   } catch (error) { $("camera-state").textContent = error.message || "Не удалось передать кадр."; }
   finally { liveFrameBusy = false; }
 }
