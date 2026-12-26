@@ -68,7 +68,7 @@
           <div class="media-menu-items">
             <label class="media-choice" for="native-camera-input">📷 Сделать фото<input id="native-camera-input" class="camera-file-input" type="file" accept="image/*" capture="environment"></label>
             <label class="media-choice" for="chat-image">🖼 Загрузить фото<input id="chat-image" class="camera-file-input" type="file" accept="image/*"></label>
-            <button id="live-camera-start" class="media-choice" type="button">🎥 Видеокамера</button>
+            <button id="open-native-camera" class="media-choice" type="button">📷 Открыть фотоаппарат</button>
           </div>
         </details>
         <select id="live-camera-device" class="camera-device" aria-label="Выбор камеры" hidden><option value="">Автовыбор камеры</option></select>
@@ -84,12 +84,7 @@
         <div class="composer-inputs">
           <label class="sr-only" for="prompt">Ваш вопрос или сообщение</label>
           <textarea id="prompt" rows="2" placeholder="Введите сообщение или вопрос к фото/видео…"></textarea>
-          <div class="attach-row">
-            <label class="attach-button" for="chat-image">📎 Фото</label>
-            <input id="chat-image" class="sr-only" type="file" accept="image/*">
-            <span id="chat-image-name" class="hint">Файл не выбран</span>
-          </div>
-        </div>
+            </div>
         <button id="send-button" class="primary" type="submit">Отправить</button>
       </form>
       <p class="hint">История диалога хранится на телефоне. Заметки из раздела «Память» синхронизируются с серверной базой данных.</p>
