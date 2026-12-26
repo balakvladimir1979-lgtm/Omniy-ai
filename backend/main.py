@@ -32,7 +32,7 @@ API_KEY = os.getenv("OPENAI_API_KEY", "")
 PROVIDER_ORDER = [x.strip().lower() for x in os.getenv("OMNIA_PROVIDER_ORDER", "openrouter,openai,gemini,anthropic,groq,mistral,deepseek").split(",") if x.strip()]
 PROVIDER_CONFIG = {
     "openai": {"key": API_KEY, "model": MODEL, "kind": "responses"},
-    "openrouter": {"key": os.getenv("OPENROUTER_API_KEY", ""), "model": os.getenv("OPENROUTER_MODEL", "anthropic/claude-sonnet-5.6"), "base_url": "https://openrouter.ai/api/v1"},
+    "openrouter": {"key": os.getenv("OPENROUTER_API_KEY", ""), "model": os.getenv("OPENROUTER_MODEL", "anthropic/claude-sonnet-4.6"), "base_url": "https://openrouter.ai/api/v1"},
     "gemini": {"key": os.getenv("GEMINI_API_KEY", ""), "model": os.getenv("GEMINI_MODEL", "gemini-3.8-flash"), "kind": "gemini"},
     "anthropic": {"key": os.getenv("ANTHROPIC_API_KEY", ""), "model": os.getenv("ANTHROPIC_MODEL", "claude-sonnet-5-6"), "kind": "anthropic"},
     "groq": {"key": os.getenv("GROQ_API_KEY", ""), "model": os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"), "base_url": "https://api.groq.com/openai/v1"},
@@ -44,7 +44,7 @@ PROVIDER_CONFIG = {
 OPENROUTER_MODELS = [
     item.strip() for item in os.getenv(
         "OPENROUTER_MODELS",
-        os.getenv("OPENROUTER_MODEL", "anthropic/claude-sonnet-5.6,google/gemini-3.8-flash,openai/gpt-sol-latest")
+        os.getenv("OPENROUTER_MODEL", "anthropic/claude-sonnet-4.6,google/gemini-3.7-flash,qwen/qwen3.7-flash")
     ).split(",") if item.strip()
 ]
 
@@ -202,7 +202,7 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
         except Exception as exc:
             status_code = getattr(getattr(exc, "response", None), "status_code", None)
             rate_limited = rate_limited or status_code == 429 or type(exc).__name__ == "RateLimitError"
-            logger.warning("Provider %s failed (%s); trying fallback", name, type(exc).__name__)
+            logger.warning("Provider %s failed (%s, HTTP %s); trying fallback", name, type(exc).__name__, status_code)
             failures.append(f"{name}:{type(exc).__name__}")
     logger.error("All configured AI providers failed: %s", ", ".join(failures))
     if rate_limited and len(failures) == len(providers):
@@ -626,9 +626,9 @@ async def analyze_image(request: ImageAnalysisRequest, http_request: Request, _:
         "так и скажи. Ответь по-русски и раздели подтверждения, расхождения и неопределённость."
     )
     research_prompt = (
-        "ЗАДАЧА ПОЛЬЗОВАТЕЛЯ:\\n" + request.prompt +
-        "\\n\\nПЕРВИЧНЫЙ ВИЗУАЛЬНЫЙ АНАЛИЗ:\\n" + reply +
-        "\\n\\nТеперь найди в интернете независимые источники для проверки конкретных признаков. "
+        "ЗАДАЧА ПОЛЬЗОВАТЕЛЯ:\n" + request.prompt +
+        "\n\nПЕРВИЧНЫЙ ВИЗУАЛЬНЫЙ АНАЛИЗ:\n" + reply +
+        "\n\nТеперь найди в интернете независимые источники для проверки конкретных признаков. "
         "Если источники не подтверждают признак, не называй его подтверждённым."
     )
     try:
@@ -638,11 +638,11 @@ async def analyze_image(request: ImageAnalysisRequest, http_request: Request, _:
             enable_web_search=True,
             preferred_provider="openai" if API_KEY and WEB_SEARCH_ENABLED else None)
         if research_reply:
-            reply += "\\n\\nПРОВЕРКА ПО ИНТЕРНЕТУ И ИСТОЧНИКИ:\\n" + research_reply
+            reply += "\n\nПРОВЕРКА ПО ИНТЕРНЕТУ И ИСТОЧНИКИ:\n" + research_reply
         used_model = vision_model + " + web-research:" + research_model
     except HTTPException:
         reply += (
-            "\\n\\nИНТЕРНЕТ-ПРОВЕРКА НЕ ВЫПОЛНЕНА: подключённые поисковые/ИИ-провайдеры "
+            "\n\nИНТЕРНЕТ-ПРОВЕРКА НЕ ВЫПОЛНЕНА: подключённые поисковые/ИИ-провайдеры "
             "временно недоступны или исчерпали квоту. Визуальные наблюдения выше не считаются "
             "подтверждёнными внешними источниками."
         )
