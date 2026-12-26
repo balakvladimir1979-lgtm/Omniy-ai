@@ -1,4 +1,5 @@
 {
+  "id": "./",
   "name": "OMNIA AI 3.0",
   "short_name": "OMNIA",
   "description": "Мобильная оболочка OMNIA AI",
@@ -7,5 +8,8 @@
   "scope": "./",
   "display": "standalone",
   "background_color": "#0b1220",
-  "theme_color": "#101827"
+  "theme_color": "#101827",
+  "icons": [
+    {"src": "./icons/omnia.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}
+  ]
 }
