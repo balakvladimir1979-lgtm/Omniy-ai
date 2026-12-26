@@ -388,7 +388,7 @@ class ImageAnalysisRequest(BaseModel):
 
 
 @app.post("/v1/analyze-image")
-async def analyze_image(request: ImageAnalysisRequest, http_request: Request, _: None = Depends(require_session)) -> dict[str, str]:
+async def analyze_image(request: ImageAnalysisRequest, http_request: Request, _: None = Depends(require_session)) -> dict[str, object]:
     enforce_rate_limit(client_key(http_request, "image"), IMAGE_RATE_LIMIT, 60)
     if not API_KEY:
         raise HTTPException(status_code=503, detail="AI provider key is not configured")
