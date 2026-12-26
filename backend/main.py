@@ -235,7 +235,8 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
             else:
                 reason = f"ошибка запроса (HTTP {status_code or 'unknown'})"
             if is_credit_limited or is_rate_limited:
-                provider_label = {"openrouter": "OpenRouter", "openai": "OpenAI", "gemini": "Google Gemini", "anthropic": "Anthropic Claude", "groq": "Groq", "mistral": "Mistral", "deepseek": "DeepSeek"}.get(name, name)\n                provider_issues.append(f"{provider_label} / {model}: {reason}")
+                provider_label = {"openrouter": "OpenRouter", "openai": "OpenAI", "gemini": "Google Gemini", "anthropic": "Anthropic Claude", "groq": "Groq", "mistral": "Mistral", "deepseek": "DeepSeek"}.get(name, name)
+                provider_issues.append(f"{provider_label} / {model}: {reason}")
             logger.warning(
                 "Provider %s model %s failed (HTTP %s, %s): %s; trying fallback",
                 name, model, status_code, type(exc).__name__, error_text
