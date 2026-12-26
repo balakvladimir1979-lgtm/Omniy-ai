@@ -49,3 +49,16 @@ jobs:
         run: python -m json.tool ../manifest.webmanifest > /dev/null
       - name: Build unified mobile container
         run: docker build -t omnia-ai-mobile ..
+      - name: Smoke test running container
+        run: |
+          docker run -d --name omnia-smoke -p 8000:8000 omnia-ai-mobile
+          for attempt in {1..20}; do
+            if curl --fail --silent http://127.0.0.1:8000/health > /tmp/omnia-health.json; then break; fi
+            sleep 1
+          done
+          grep -q '"status":"ok"' /tmp/omnia-health.json
+          curl --fail --silent http://127.0.0.1:8000/ | grep -q 'OMNIA AI 3.0'
+          curl --fail --silent http://127.0.0.1:8000/icons/omnia-512.png -o /tmp/omnia-512.png
+      - name: Remove smoke-test container
+        if: always()
+        run: docker rm -f omnia-smoke || true
