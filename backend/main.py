@@ -1,9 +1,11 @@
 import hmac
 import os
+from pathlib import Path
 from typing import Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from openai import AsyncOpenAI
 from pydantic import BaseModel, Field
@@ -15,6 +17,7 @@ LOGIN_PASSWORD = os.getenv("OMNIA_LOGIN_PASSWORD", "")
 SESSION_SECRET = os.getenv("OMNIA_SESSION_SECRET", "")
 SESSION_MAX_AGE = int(os.getenv("OMNIA_SESSION_MAX_AGE", "604800"))
 ALLOWED_ORIGINS = [x.strip() for x in os.getenv("OMNIA_ALLOWED_ORIGINS", "").split(",") if x.strip()]
+STATIC_DIR = Path(os.getenv("OMNIA_STATIC_DIR", str(Path(__file__).resolve().parent.parent))).resolve()
 app = FastAPI(title=APP_NAME, version="0.2.0")
 if ALLOWED_ORIGINS:
     app.add_middleware(CORSMiddleware, allow_origins=ALLOWED_ORIGINS, allow_credentials=False,
@@ -91,3 +94,22 @@ async def chat(request: ChatRequest, _: None = Depends(require_session)) -> Chat
     except Exception as exc:
         raise HTTPException(status_code=502, detail="AI provider request failed") from exc
     return ChatResponse(reply=result.output_text or "", model=MODEL)
+
+
+@app.get("/", include_in_schema=False)
+async def mobile_index():
+    index = STATIC_DIR / "index.html"
+    if not index.is_file():
+        raise HTTPException(status_code=404, detail="Mobile app files are not installed")
+    return FileResponse(index)
+
+
+@app.get("/{asset_path:path}", include_in_schema=False)
+async def mobile_assets(asset_path: str):
+    allowed = {"app.js", "styles.css", "manifest.webmanifest", "sw.js"}
+    if asset_path not in allowed and not asset_path.startswith("icons/"):
+        raise HTTPException(status_code=404, detail="Not found")
+    target = (STATIC_DIR / asset_path).resolve()
+    if STATIC_DIR not in target.parents or not target.is_file():
+        raise HTTPException(status_code=404, detail="Not found")
+    return FileResponse(target)
