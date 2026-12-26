@@ -90,6 +90,9 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
         raise HTTPException(status_code=503, detail="Не подключён ни один провайдер ИИ. Добавьте API-ключ в переменные сервера.")
     if preferred_provider:
         providers.sort(key=lambda item: item["id"] != preferred_provider)
+    elif enable_web_search and WEB_SEARCH_ENABLED and API_KEY:
+        # Prefer the Responses API when source-backed web research is requested.
+        providers.sort(key=lambda item: item["id"] != "openai")
     failures = []
     rate_limited = False
     for item in providers:
@@ -973,19 +976,13 @@ async def push_test(_: None = Depends(require_session)) -> dict[str, int]:
 @app.post("/v1/diagnostics/model")
 async def diagnose_model(http_request: Request, _: None = Depends(require_session)) -> dict[str, str]:
     enforce_rate_limit(client_key(http_request, "model-diagnostic"), DIAGNOSTIC_RATE_LIMIT, 60)
-    if not API_KEY:
-        raise HTTPException(status_code=503, detail="AI provider key is not configured")
-    try:
-        async with AsyncOpenAI(api_key=API_KEY, timeout=25.0, max_retries=1) as client:
-            result = await client.responses.create(
-                model=MODEL,
-                instructions="Ответь ровно одним словом: ГОТОВО",
-                max_output_tokens=32,
-                input="Проверка соединения OMNIA AI.",
-            )
-        return {"status": "ok", "model": MODEL, "reply": result.output_text or ""}
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail="AI model test failed") from exc
+    reply, used_model = await route_ai_request(
+        [{"role": "user", "content": "Проверка соединения OMNIA AI. Ответь одним словом: ГОТОВО"}],
+        "Ответь ровно одним словом: ГОТОВО", 32
+    )
+    return {"status": "ok", "model": used_model, "reply": reply}
+
+
 
 
 @app.post("/v1/diagnostics/creator")
