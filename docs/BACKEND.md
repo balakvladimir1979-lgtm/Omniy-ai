@@ -1,21 +1,66 @@
 # OMNIA AI backend
 
-## Required server secrets
-- `OPENAI_API_KEY`: provider key; server-side only.
-- `OMNIA_LOGIN_PASSWORD`: password used by the mobile app to request a session (at least 12 characters).
-- `OMNIA_SESSION_SECRET`: random secret used to sign expiring sessions (at least 32 bytes; shorter values are rejected).
-- `OPENAI_MODEL`: model name available to your API project.
-- `OMNIA_ALLOWED_ORIGINS`: comma-separated exact HTTPS origins. Configure this after the mobile site has its final URL.
+## Runtime
 
-Never put any of these values in `app.js`, HTML, the manifest, or a public repository. Use your hosting provider's secret-variable panel. Use HTTPS in production. Do not expose the backend publicly until secrets, allowed origins, usage limits and monitoring are configured.
+- FastAPI application: `backend/main.py`.
+- Default cloud model: `gpt-6-luna` (override with `OPENAI_MODEL`).
+- Database: PostgreSQL through `DATABASE_URL`.
+- Static PWA files are served from `/app/public` in the Docker image.
+- Production URL: https://omnia-ai-mobile-production.up.railway.app
 
-## API
-- `GET /health`: reports service and configuration booleans; never returns secrets.
-- `POST /v1/session`: accepts `{"password":"..."}`, returns a signed bearer session. Sessions expire after `OMNIA_SESSION_MAX_AGE` seconds (default 7 days).
-- `POST /v1/chat`: requires that session in the Authorization header and accepts up to 20 user/assistant messages, each up to 8,000 characters, with a combined request limit of 32,000 characters.
+## Required protected variables
 
-The mobile app stores its session on the device. Anyone with access to an unlocked device may be able to use it; sign out or clear app data on shared devices. The single-password login is a first-launch private deployment arrangement, not multi-user identity management. The API applies per-process IP limits (5 sign-in attempts per 10 minutes and 30 chat requests per minute by default) and caps generated output at 1,200 tokens. These in-memory limits reset on restart and are not shared across replicas; use a shared limiter such as Redis before scaling. Add per-account identity, account-level quotas and persistent server-side conversation storage before broader release.
+- `OPENAI_API_KEY`: OpenAI API key; server-side only.
+- `OMNIA_LOGIN_PASSWORD`: private installation password, minimum 12 characters.
+- `OMNIA_SESSION_SECRET`: signing secret, minimum 32 bytes.
+- `DATABASE_URL`: PostgreSQL connection string; currently supplied through the Railway service reference.
 
+Additional configured features:
+- `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`: Web Push signing. The private key must remain secret.
+- `TELEGRAM_WEBHOOK_SECRET`: Telegram webhook header secret; already generated and stored in Railway.
+- `TELEGRAM_BOT_TOKEN` and `TELEGRAM_ALLOWED_USER_IDS`: still required before Telegram can be activated.
+- `OPENAI_MODEL`: optional model override.
+- `OMNIA_SESSION_MAX_AGE`: session lifetime in seconds, default 604800.
+- `OMNIA_MAX_OUTPUT_TOKENS`: output cap, default 1200.
 
-## Unified mobile deployment
-The repository root `Dockerfile` serves both the FastAPI endpoints and the mobile PWA on one HTTPS origin. The mobile app can then use its own site address automatically; CORS configuration is not needed for same-origin requests. Railway or another Docker-capable host can build from the repository root. Set the secrets above in the host dashboard before enabling login.
+Never place these values in HTML, JavaScript, the manifest, or Git. Do not send secrets in chat.
+
+## API routes
+
+| Route | Purpose | Authentication |
+|---|---|---|
+| `GET /health` | Service, database CRUD probe, push and scheduler readiness | No |
+| `POST /v1/session` | Create a signed bearer session | Password |
+| `POST /v1/chat` | Cloud chat with creator context and device memory | Bearer |
+| `GET/POST/DELETE /v1/memory` | PostgreSQL-backed long-term notes | Bearer |
+| `POST /v1/agents` | One specialist agent | Bearer |
+| `POST /v1/team/run` | Coordinator → researcher → analyst | Bearer |
+| `POST /v1/analyze-image` | Image understanding | Bearer |
+| `GET /v1/tools` | Live module readiness | Bearer |
+| `POST /v1/diagnostics/model` | Small cloud-model connectivity test | Bearer |
+| `GET /v1/push/public-key` | Public VAPID key | Bearer |
+| `POST/DELETE /v1/push/subscribe` | Save/remove device push subscription | Bearer |
+| `POST /v1/push/test` | Send a test notification | Bearer |
+| `GET/POST/DELETE /v1/reminders` | Persistent reminders | Bearer |
+| `GET /v1/telegram/status` | Telegram configuration status | Bearer |
+| `POST /v1/telegram/configure` | Register Telegram webhook | Bearer |
+| `POST /v1/telegram/webhook` | Receive Telegram updates | Telegram secret header |
+
+## Security and limits
+
+- Password login uses a signed, expiring bearer session.
+- The app does not send the OpenAI key to the phone.
+- Per-process rate limits are applied to login, chat, agents, team runs, image analysis and model diagnostics.
+- Team runs are limited to 3 per 10 minutes by default because each run makes three sequential model calls.
+- The in-memory rate limiter resets on restart and is not shared across replicas. The production app currently runs one replica. Before scaling, replace it with a shared limiter such as Redis.
+- Telegram updates are restricted to configured numeric user IDs.
+- Web Push subscriptions are stored in PostgreSQL; expired subscriptions (HTTP 404/410) are removed.
+- The background reminder worker sends due reminders when at least one push subscription exists. Delivery still depends on browser/OS permission, network availability and push provider acceptance.
+
+## Known limitations
+
+- No local on-device language model is implemented.
+- Specialist agents are separate cloud-model roles, not autonomous tool-using agents.
+- Image analysis and model inference require API access and may incur OpenAI API charges.
+- The health check performs a temporary insert/read/delete probe; it does not prove that a specific user's authenticated UI workflow works.
+- Push readiness on the server does not mean a phone has subscribed. The user must grant notification permission in the PWA.
