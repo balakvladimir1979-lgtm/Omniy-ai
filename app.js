@@ -547,6 +547,10 @@ async function refreshModulesStatus() {
       line.textContent = (enabled ? "✓ " : "— ") + name + ": " + (enabled ? "готово" : missing);
       list.append(line);
     });
+    const providerLine = document.createElement("p");
+    const providerNames = Array.isArray(data.model_providers) ? data.model_providers.map(item => item.name + " (" + item.model + ")") : [];
+    providerLine.textContent = "Маршрутизатор ИИ: " + (providerNames.length ? providerNames.join(", ") : "нет настроенных ключей") + ". При ошибке доступной модели OMNIA пробует следующую.";
+    list.append(providerLine);
     const agents = document.createElement("p");
     agents.textContent = "Режим работы агентов: " + (data.agent_execution_mode === "sequential" ? "последовательный (координатор → исследователь → аналитик)" : "недоступен") + ". Это ещё не автономная параллельная команда.";
     list.append(agents);
