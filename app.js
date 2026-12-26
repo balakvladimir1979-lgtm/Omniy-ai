@@ -286,6 +286,7 @@ async function refreshModulesStatus() {
     if (!response.ok) throw new Error(data.detail || "Не удалось получить состояние модулей.");
     const rows = [
       ["Облачный ИИ", data.chat, "не настроен"],
+      ["Поиск в интернете", data.web_search, "не настроен"],
       ["Контекст создателя", data.creator_context, "не включён"],
       ["Память телефона", data.device_memory_context, "не включена"],
       ["Долговременная память PostgreSQL", data.persistent_server_memory, "не подключена"],
