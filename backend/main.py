@@ -679,6 +679,28 @@ async def diagnose_model(http_request: Request, _: None = Depends(require_sessio
         raise HTTPException(status_code=502, detail="AI model test failed") from exc
 
 
+@app.post("/v1/diagnostics/vision")
+async def diagnose_vision(http_request: Request, _: None = Depends(require_session)) -> dict[str, str]:
+    enforce_rate_limit(client_key(http_request, "vision-diagnostic"), 2, 60)
+    if not API_KEY:
+        raise HTTPException(status_code=503, detail="AI provider key is not configured")
+    pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC"
+    try:
+        async with AsyncOpenAI(api_key=API_KEY, timeout=30.0, max_retries=1) as client:
+            result = await client.responses.create(
+                model=MODEL,
+                instructions="Это техническая проверка зрения модели. Отвечай по-русски кратко и честно.",
+                max_output_tokens=32,
+                input=[{"role":"user","content":[
+                    {"type":"input_text","text":"Опиши тестовое одноцветное изображение одним коротким предложением."},
+                    {"type":"input_image","image_url":"data:image/png;base64," + pixel}
+                ]}],
+            )
+        return {"status":"ok", "model":MODEL, "reply":result.output_text or ""}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="Vision model test failed") from exc
+
+
 @app.get("/v1/tools")
 async def tools_status(_: None = Depends(require_session)) -> dict[str, object]:
     return {
