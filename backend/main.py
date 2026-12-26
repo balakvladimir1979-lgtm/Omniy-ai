@@ -171,8 +171,31 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
                         *[{"type": "image_url", "image_url": {"url": url}} for url in image_urls]
                     ]}
                 async with AsyncOpenAI(api_key=config["key"], base_url=config["base_url"], timeout=60.0, max_retries=0) as client:
-                    result = await client.chat.completions.create(model=model, messages=compatible_messages, max_tokens=max_output_tokens)
-                reply = (result.choices[0].message.content or "").strip()
+                    request_options = {}
+                    if enable_web_search and WEB_SEARCH_ENABLED and "openrouter.ai" in config["base_url"]:
+                        request_options = {
+                            "tools": [{"type": "openrouter:web_search"}],
+                            "tool_choice": "auto",
+                        }
+                    result = await client.chat.completions.create(
+                        model=model, messages=compatible_messages,
+                        max_tokens=max_output_tokens, **request_options
+                    )
+                message = result.choices[0].message
+                reply = (message.content or "").strip()
+                extra = getattr(message, "model_extra", None) or {}
+                annotations = getattr(message, "annotations", None) or extra.get("annotations", [])
+                source_links = []
+                for annotation in annotations or []:
+                    citation = annotation.get("url_citation", {}) if isinstance(annotation, dict) else {}
+                    url = citation.get("url")
+                    title = citation.get("title") or (url.split("/")[2] if url and "://" in url else url)
+                    if url and url not in [item[1] for item in source_links]:
+                        source_links.append((title or "Источник", url))
+                if source_links:
+                    reply += "\\n\\nИсточники, использованные при проверке:\\n" + "\\n".join(
+                        f"- [{title}]({url})" for title, url in source_links
+                    )
             if reply:
                 return reply, f"{name}:{model}"
             raise RuntimeError("empty provider response")
@@ -1020,8 +1043,11 @@ def build_tools_status() -> dict[str, object]:
         "chat": bool(available_providers()),
         "model_router": True,
         "model_providers": available_providers(),
-        "web_search": bool(API_KEY and WEB_SEARCH_ENABLED),
-        "web_search_provider": "OpenAI Responses API" if API_KEY and WEB_SEARCH_ENABLED else None,
+        "web_search": bool((API_KEY or os.getenv("OPENROUTER_API_KEY", "")) and WEB_SEARCH_ENABLED),
+        "web_search_provider": (
+            "OpenAI Responses API / OpenRouter web search"
+            if (API_KEY or os.getenv("OPENROUTER_API_KEY", "")) and WEB_SEARCH_ENABLED else None
+        ),
         "creator_context": True,
         "device_memory_context": True,
         "specialist_agents": ["coordinator", "researcher", "analyst"] if available_providers() else [],
