@@ -50,6 +50,7 @@ async function performLogin(event) {
     syncPersistentMemory();
     syncServerReminders();
     refreshTelegramStatus();
+    refreshModulesStatus();
     cachePushPublicKey();
   } catch (error) {
     $("login-error").textContent = error.name === "AbortError"
@@ -238,6 +239,44 @@ $("server-form").addEventListener("submit", async event => {
   } finally { $("server-connect").disabled = false; }
 });
 $("server-url").value = config().url || (location.origin.startsWith("http") ? location.origin : "");
+async function refreshModulesStatus() {
+  if (!config().url || !token()) return;
+  const container = $("modules-status");
+  if (!container) return;
+  container.textContent = "Запрашиваю состояние модулей…";
+  try {
+    const response = await fetch(config().url.replace(/\/$/, "") + "/v1/tools", {
+      headers:{"Authorization":"Bearer " + token()}
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || "Не удалось получить состояние модулей.");
+    const rows = [
+      ["Облачный ИИ", data.chat, "не настроен"],
+      ["Распознавание создателя", data.creator_context, "не включено"],
+      ["Память телефона", data.device_memory_context, "не включена"],
+      ["Долговременная память PostgreSQL", data.persistent_server_memory, "не подключена"],
+      ["Команда трёх агентов", data.team_orchestration, "не включена"],
+      ["Анализ изображений", data.image_analysis, "не настроен"],
+      ["Сервер push-уведомлений", data.push_notifications, "не настроен"],
+      ["Автоматизация напоминаний", data.scheduled_automation, "не запущена"],
+      ["Telegram", data.telegram, "нужны токен бота и ID пользователя"],
+      ["Локальная языковая модель", data.local_model, "пока не реализована"]
+    ];
+    const list = document.createElement("div");
+    rows.forEach(([name, enabled, missing]) => {
+      const line = document.createElement("p");
+      line.textContent = (enabled ? "✓ " : "— ") + name + ": " + (enabled ? "готово" : missing);
+      list.append(line);
+    });
+    const agents = document.createElement("p");
+    agents.textContent = "Специалисты: " + (data.specialist_agents || []).join(", ");
+    list.append(agents);
+    container.replaceChildren(list);
+  } catch (error) {
+    container.textContent = error.message || "Ошибка проверки модулей.";
+  }
+}
+$("modules-refresh")?.addEventListener("click", refreshModulesStatus);
 $("ai-test-button")?.addEventListener("click", async () => {
   $("ai-test-button").disabled = true;
   $("ai-test-state").textContent = "Проверяю доступ к облачной модели…";
@@ -307,7 +346,7 @@ if ("serviceWorker" in navigator) window.addEventListener("load", () =>
     .then(registration => { readyServiceWorker = registration; })
     .catch(() => {})
 );
-if (token()) { setStatus("Сессия сохранена"); showApplication(true); syncPersistentMemory(); syncServerReminders(); refreshTelegramStatus(); cachePushPublicKey(); }
+if (token()) { setStatus("Сессия сохранена"); showApplication(true); syncPersistentMemory(); syncServerReminders(); refreshTelegramStatus(); refreshModulesStatus(); cachePushPublicKey(); }
 else showApplication(false);
 renderMessages(); renderMemory();
 
