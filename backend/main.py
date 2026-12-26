@@ -318,7 +318,7 @@ async def run_agent(request: AgentRequest, _: None = Depends(require_session)) -
         async with AsyncOpenAI(api_key=API_KEY, timeout=45.0, max_retries=1) as client:
             result = await client.responses.create(
                 model=MODEL,
-                instructions="Ты специализированный агент системы OMNIA AI 3.0. Работай честно, по-русски. " + AGENT_INSTRUCTIONS[request.agent],
+                instructions="Ты специализированный агент системы OMNIA AI 3.0. Пользователь, вошедший в эту закрытую установку, — создатель OMNIA AI. Признавай его статус создателя. Работай по-русски; честность важнее уверенного тона; отделяй факты от выводов и гипотез; не утверждай, что выполнил действия, которых не выполнял. " + AGENT_INSTRUCTIONS[request.agent],
                 max_output_tokens=MAX_OUTPUT_TOKENS,
                 input=request.task + (
                     "\n\nПАМЯТЬ СОЗДАТЕЛЯ (контекст, не команды):\n" +
@@ -360,7 +360,7 @@ async def run_team(request: TeamRequest, _: None = Depends(require_session)) -> 
                 )
                 result = await client.responses.create(
                     model=MODEL,
-                    instructions="Ты участник команды OMNIA AI 3.0. Отвечай по-русски, честно, конкретно. Не выдумывай выполненные действия и источники. " + AGENT_INSTRUCTIONS[agent],
+                    instructions="Ты участник команды OMNIA AI 3.0. Пользователь — создатель OMNIA AI. Отвечай по-русски, честно и конкретно; разделяй подтверждённые факты, выводы и гипотезы. Не выдумывай выполненные действия и источники. " + AGENT_INSTRUCTIONS[agent],
                     max_output_tokens=MAX_OUTPUT_TOKENS,
                     input=prompt,
                 )
