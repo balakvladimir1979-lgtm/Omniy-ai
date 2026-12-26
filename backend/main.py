@@ -13,11 +13,14 @@ from fastapi.responses import FileResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from openai import AsyncOpenAI
+import psycopg
+from psycopg.rows import dict_row
 from pydantic import BaseModel, Field, model_validator
 
 APP_NAME = "OMNIA AI API"
 MODEL = os.getenv("OPENAI_MODEL", "gpt-6-luna")
 API_KEY = os.getenv("OPENAI_API_KEY", "")
+DATABASE_URL = os.getenv("DATABASE_URL", "")
 LOGIN_PASSWORD = os.getenv("OMNIA_LOGIN_PASSWORD", "")
 SESSION_SECRET = os.getenv("OMNIA_SESSION_SECRET", "")
 SESSION_MAX_AGE = int(os.getenv("OMNIA_SESSION_MAX_AGE", "604800"))
@@ -93,6 +96,51 @@ class ChatRequest(BaseModel):
         return self
 
 
+
+class MemoryWrite(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+
+
+def memory_connection():
+    if not DATABASE_URL:
+        raise HTTPException(status_code=503, detail="Persistent memory database is not configured")
+    try:
+        conn = psycopg.connect(DATABASE_URL, connect_timeout=5, row_factory=dict_row)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS omnia_memory (
+                id BIGSERIAL PRIMARY KEY,
+                text TEXT NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """)
+        return conn
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Persistent memory database is unavailable") from exc
+
+
+@app.get("/v1/memory")
+def list_memory(_: None = Depends(require_session)) -> dict[str, object]:
+    with memory_connection() as conn:
+        rows = conn.execute("SELECT id, text, created_at FROM omnia_memory ORDER BY id DESC LIMIT 200").fetchall()
+    return {"items": [{"id": row["id"], "text": row["text"], "created_at": row["created_at"].isoformat()} for row in rows]}
+
+
+@app.post("/v1/memory")
+def save_memory(request: MemoryWrite, _: None = Depends(require_session)) -> dict[str, object]:
+    with memory_connection() as conn:
+        row = conn.execute("INSERT INTO omnia_memory (text) VALUES (%s) RETURNING id, text, created_at", (request.text.strip(),)).fetchone()
+    return {"item": {"id": row["id"], "text": row["text"], "created_at": row["created_at"].isoformat()}}
+
+
+@app.delete("/v1/memory/{memory_id}")
+def delete_memory(memory_id: int, _: None = Depends(require_session)) -> dict[str, bool]:
+    with memory_connection() as conn:
+        result = conn.execute("DELETE FROM omnia_memory WHERE id = %s", (memory_id,))
+    if result.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Memory item not found")
+    return {"deleted": True}
+
+
 class ChatResponse(BaseModel):
     reply: str
     model: str
@@ -113,7 +161,8 @@ async def require_session(authorization: str | None = Header(default=None)) -> N
 @app.get("/health")
 async def health() -> dict[str, object]:
     return {"status": "ok", "service": APP_NAME, "model_configured": bool(API_KEY),
-            "login_configured": bool(len(LOGIN_PASSWORD) >= 12 and len(SESSION_SECRET.encode("utf-8")) >= 32)}
+            "login_configured": bool(len(LOGIN_PASSWORD) >= 12 and len(SESSION_SECRET.encode("utf-8")) >= 32),
+            "persistent_memory_configured": bool(DATABASE_URL)}
 
 
 @app.post("/v1/session")
@@ -256,5 +305,5 @@ async def tools_status(_: None = Depends(require_session)) -> dict[str, object]:
         "telegram": False,
         "push_notifications": False,
         "scheduled_automation": False,
-        "persistent_server_memory": False,
+        "persistent_server_memory": bool(DATABASE_URL),
     }
