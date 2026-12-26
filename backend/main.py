@@ -164,9 +164,18 @@ def delete_memory(memory_id: int, _: None = Depends(require_session)) -> dict[st
 
 @app.get("/health")
 async def health() -> dict[str, object]:
+    database_ready = False
+    if DATABASE_URL:
+        try:
+            with psycopg.connect(DATABASE_URL, connect_timeout=4) as conn:
+                conn.execute("SELECT 1")
+            database_ready = True
+        except Exception:
+            database_ready = False
     return {"status": "ok", "service": APP_NAME, "model_configured": bool(API_KEY),
             "login_configured": bool(len(LOGIN_PASSWORD) >= 12 and len(SESSION_SECRET.encode("utf-8")) >= 32),
-            "persistent_memory_configured": bool(DATABASE_URL)}
+            "persistent_memory_configured": bool(DATABASE_URL),
+            "persistent_memory_ready": database_ready}
 
 
 @app.post("/v1/session")
@@ -299,6 +308,42 @@ async def run_agent(request: AgentRequest, _: None = Depends(require_session)) -
 
 
 
+class TeamRequest(BaseModel):
+    task: str = Field(min_length=3, max_length=8000)
+
+
+@app.post("/v1/team/run")
+async def run_team(request: TeamRequest, _: None = Depends(require_session)) -> dict[str, object]:
+    if not API_KEY:
+        raise HTTPException(status_code=503, detail="AI provider key is not configured")
+    stages = [
+        ("coordinator", "Составь краткий план решения, выдели вопросы и критерии проверки."),
+        ("researcher", "Выполни исследовательскую часть по задаче и плану. Явно помечай неизвестное."),
+        ("analyst", "Проверь выводы предыдущих этапов, найди пробелы и сформулируй итоговый ответ.")
+    ]
+    results: list[dict[str, str]] = []
+    previous = ""
+    try:
+        async with AsyncOpenAI(api_key=API_KEY, timeout=45.0, max_retries=1) as client:
+            for agent, role_task in stages:
+                prompt = (
+                    "Исходная задача пользователя:\n" + request.task +
+                    "\n\nТекущий этап: " + role_task +
+                    ("\n\nРезультат предыдущего этапа (считай его рабочей гипотезой, проверь его):\n" + previous if previous else "")
+                )
+                result = await client.responses.create(
+                    model=MODEL,
+                    instructions="Ты участник команды OMNIA AI 3.0. Отвечай по-русски, честно, конкретно. Не выдумывай выполненные действия и источники. " + AGENT_INSTRUCTIONS[agent],
+                    max_output_tokens=MAX_OUTPUT_TOKENS,
+                    input=prompt,
+                )
+                previous = result.output_text or ""
+                results.append({"agent": agent, "reply": previous})
+        return {"task": request.task, "stages": results, "final": previous, "model": MODEL}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="Team orchestration failed") from exc
+
+
 @app.post("/v1/telegram/webhook")
 async def telegram_webhook(request: Request, secret_token: str | None = Header(default=None, alias="X-Telegram-Bot-Api-Secret-Token")) -> dict[str, bool]:
     if not TELEGRAM_BOT_TOKEN or len(TELEGRAM_WEBHOOK_SECRET) < 16 or not TELEGRAM_ALLOWED_USER_IDS:
@@ -343,6 +388,7 @@ async def tools_status(_: None = Depends(require_session)) -> dict[str, object]:
         "creator_context": True,
         "device_memory_context": True,
         "specialist_agents": ["coordinator", "researcher", "analyst"],
+        "team_orchestration": True,
         "image_analysis": True,
         "telegram": bool(TELEGRAM_BOT_TOKEN and len(TELEGRAM_WEBHOOK_SECRET) >= 16 and TELEGRAM_ALLOWED_USER_IDS),
         "push_notifications": False,
