@@ -33,6 +33,7 @@ Never place these values in HTML, JavaScript, the manifest, or Git. Do not send 
 | `POST /v1/session` | Create a signed bearer session | Password |
 | `POST /v1/chat` | Cloud chat with creator context and device memory | Bearer |
 | `GET/POST/DELETE /v1/memory` | PostgreSQL-backed long-term notes | Bearer |
+| `GET/DELETE /v1/history` | Persistent chat history | Bearer |
 | `POST /v1/agents` | One specialist agent | Bearer |
 | `POST /v1/team/run` | Coordinator → researcher → analyst | Bearer |
 | `POST /v1/analyze-image` | Image understanding | Bearer |
@@ -63,5 +64,5 @@ Never place these values in HTML, JavaScript, the manifest, or Git. Do not send 
 - No local on-device language model is implemented.
 - Specialist agents are separate cloud-model roles, not autonomous tool-using agents.
 - Image analysis and model inference require API access and may incur OpenAI API charges.
-- The health check performs a temporary insert/read/delete probe; it does not prove that a specific user's authenticated UI workflow works.
+- The health check performs temporary insert/read/delete probes for notes and chat history; it does not prove that a specific user's authenticated UI workflow works.
 - Push readiness on the server does not mean a phone has subscribed. The user must grant notification permission in the PWA.
