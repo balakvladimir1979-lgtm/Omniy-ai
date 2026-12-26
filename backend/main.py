@@ -50,7 +50,7 @@ OPENROUTER_MODELS = [
 
 
 def available_providers() -> list[dict[str, str]]:
-    # Keep OpenAI settings live so tests and runtime config refreshes stay accurate.
+    # A single OpenRouter key represents one account/balance, not one quota per model.
     PROVIDER_CONFIG["openai"]["key"] = API_KEY
     PROVIDER_CONFIG["openai"]["model"] = MODEL
     labels = {"openai": "OpenAI", "gemini": "Google Gemini",
@@ -65,14 +65,16 @@ def available_providers() -> list[dict[str, str]]:
             configured_models = [
                 item.strip() for item in os.getenv("OPENROUTER_MODELS", "").split(",") if item.strip()
             ] or OPENROUTER_MODELS
-            for index, model in enumerate(configured_models):
-                provider_id = f"openrouter_{index + 1}"
-                PROVIDER_CONFIG[provider_id] = {
-                    "key": key, "model": model, "base_url": "https://openrouter.ai/api/v1"
+            if configured_models:
+                primary = configured_models[0]
+                PROVIDER_CONFIG["openrouter"] = {
+                    "key": key, "model": primary,
+                    "models": configured_models[1:],
+                    "base_url": "https://openrouter.ai/api/v1",
                 }
                 available.append({
-                    "id": provider_id, "name": "OpenRouter · " + model.split("/", 1)[0],
-                    "model": model,
+                    "id": "openrouter", "name": "OpenRouter model fallback pool",
+                    "model": primary,
                 })
             continue
         config = PROVIDER_CONFIG.get(name)
@@ -177,9 +179,15 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
                             "tools": [{"type": "openrouter:web_search"}],
                             "tool_choice": "auto",
                         }
+                    extra_body = {}
+                    if name == "openrouter" and config.get("models"):
+                        # OpenRouter model-level fallback: provider failover first,
+                        # then try the next capable model on the same account.
+                        extra_body["models"] = config["models"]
                     result = await client.chat.completions.create(
                         model=model, messages=compatible_messages,
-                        max_tokens=max_output_tokens, **request_options
+                        max_tokens=max_output_tokens, extra_body=extra_body or None,
+                        **request_options
                     )
                 message = result.choices[0].message
                 reply = (message.content or "").strip()
@@ -200,14 +208,27 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
                 return reply, f"{name}:{model}"
             raise RuntimeError("empty provider response")
         except Exception as exc:
-            status_code = getattr(getattr(exc, "response", None), "status_code", None)
+            status_code = (
+                getattr(getattr(exc, "response", None), "status_code", None)
+                or getattr(exc, "status_code", None)
+            )
+            error_text = str(exc)[:500]
             rate_limited = rate_limited or status_code == 429 or type(exc).__name__ == "RateLimitError"
-            logger.warning("Provider %s failed (%s, HTTP %s); trying fallback", name, type(exc).__name__, status_code)
-            failures.append(f"{name}:{type(exc).__name__}")
+            logger.warning(
+                "Provider %s model %s failed (HTTP %s, %s): %s; trying fallback",
+                name, model, status_code, type(exc).__name__, error_text
+            )
+            failures.append(f"{name}/{model}:HTTP{status_code or 'unknown'}:{type(exc).__name__}")
     logger.error("All configured AI providers failed: %s", ", ".join(failures))
     if rate_limited and len(failures) == len(providers):
-        raise HTTPException(status_code=429, detail="Подключённые модели временно ограничили запросы или исчерпали квоту. Повторите позже.")
-    raise HTTPException(status_code=502, detail="Не удалось получить ответ ни от одного подключённого ИИ. Проверьте ключи, модели и журналы сервера.")
+        raise HTTPException(
+            status_code=503,
+            detail="Основные ИИ-провайдеры отклонили запрос по лимиту. OMNIA проверила резервные подключения; сейчас ни один доступный канал не ответил. Это не означает, что лимит одного провайдера автоматически исчерпал квоты остальных."
+        )
+    raise HTTPException(
+        status_code=502,
+        detail="Ни один подключённый ИИ не ответил. Возможны неверная модель, отсутствие поддержки изображений, ошибка ключа или временная недоступность. Подробности сохранены в журнале OMNIA."
+    )
 WEB_SEARCH_ENABLED = os.getenv("OMNIA_WEB_SEARCH_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"}
 DATABASE_URL = os.getenv("DATABASE_URL", "")
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
