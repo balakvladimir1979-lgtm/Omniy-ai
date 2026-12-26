@@ -19,7 +19,7 @@
 - Адрес HTTPS-хостинга ещё не назначен.
 
 ## Подготовка backend
-См. [инструкцию backend](docs/BACKEND.md). Секреты задаются только в защищённых переменных хостинга: `OPENAI_API_KEY`, `OMNIA_LOGIN_PASSWORD`, `OMNIA_SESSION_SECRET`, `OMNIA_ALLOWED_ORIGINS`. Не добавляйте их в GitHub или в JavaScript.
+См. [инструкцию backend](docs/BACKEND.md) и [пошаговый запуск на Railway](docs/DEPLOY_RAILWAY.md). Секреты задаются только в защищённых переменных хостинга: `OPENAI_API_KEY`, `OMNIA_LOGIN_PASSWORD`, `OMNIA_SESSION_SECRET`, `OMNIA_ALLOWED_ORIGINS`. Не добавляйте их в GitHub или в JavaScript.
 
 ## Установка на Android после публикации
 1. Откройте HTTPS-адрес приложения в Chrome.
