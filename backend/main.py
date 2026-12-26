@@ -40,6 +40,9 @@ PROVIDER_CONFIG = {
 
 
 def available_providers() -> list[dict[str, str]]:
+    # Keep OpenAI settings live so tests and runtime config refreshes stay accurate.
+    PROVIDER_CONFIG["openai"]["key"] = API_KEY
+    PROVIDER_CONFIG["openai"]["model"] = MODEL
     labels = {"openai": "OpenAI", "openrouter": "OpenRouter", "gemini": "Google Gemini",
               "anthropic": "Anthropic Claude", "groq": "Groq", "mistral": "Mistral", "deepseek": "DeepSeek"}
     return [{"id": name, "name": labels.get(name, name), "model": PROVIDER_CONFIG[name]["model"]}
