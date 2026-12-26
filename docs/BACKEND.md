@@ -12,7 +12,7 @@ Never put any of these values in `app.js`, HTML, the manifest, or a public repos
 ## API
 - `GET /health`: reports service and configuration booleans; never returns secrets.
 - `POST /v1/session`: accepts `{"password":"..."}`, returns a signed bearer session. Sessions expire after `OMNIA_SESSION_MAX_AGE` seconds (default 7 days).
-- `POST /v1/chat`: requires that session in the Authorization header and accepts up to 20 user/assistant messages, each up to 8,000 characters.
+- `POST /v1/chat`: requires that session in the Authorization header and accepts up to 20 user/assistant messages, each up to 8,000 characters, with a combined request limit of 32,000 characters.
 
 The mobile app stores its session on the device. Anyone with access to an unlocked device may be able to use it; sign out or clear app data on shared devices. The single-password login is a first-launch private deployment arrangement, not multi-user identity management. The API applies per-process IP limits (5 sign-in attempts per 10 minutes and 30 chat requests per minute by default) and caps generated output at 1,200 tokens. These in-memory limits reset on restart and are not shared across replicas; use a shared limiter such as Redis before scaling. Add per-account identity, account-level quotas and persistent server-side conversation storage before broader release.
 
