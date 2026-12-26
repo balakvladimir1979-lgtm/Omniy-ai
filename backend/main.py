@@ -352,7 +352,33 @@ async def chat(request: ChatRequest, http_request: Request, _: None = Depends(re
                 input=[{"role": item.role, "content": item.content} for item in request.messages],
             )
     except Exception as exc:
-        raise HTTPException(status_code=502, detail="AI provider request failed") from exc
+        import logging
+        logging.getLogger("omnia.chat").exception("Chat provider request failed")
+        from openai import RateLimitError
+        if isinstance(exc, RateLimitError):
+            body = getattr(exc, "body", None)
+            error_info = body.get("error", body) if isinstance(body, dict) else {}
+            error_code = (error_info.get("code") or error_info.get("type")) if isinstance(error_info, dict) else None
+            provider_message = error_info.get("message", "") if isinstance(error_info, dict) else ""
+            headers = getattr(getattr(exc, "response", None), "headers", {}) or {}
+            retry_after = headers.get("retry-after")
+            if error_code == "insufficient_quota":
+                detail = "Баланс или квота API исчерпаны. Проверьте оплату и лимиты проекта OpenAI API. Код не может снять это ограничение."
+            elif error_code == "rate_limit_exceeded":
+                import re
+                wait_match = re.search(r"try again in ([^.]+)", provider_message, re.IGNORECASE)
+                wait_text = wait_match.group(1).strip() if wait_match else ""
+                if "requests per day" in provider_message.lower() or "rpd" in provider_message.lower():
+                    detail = "Дневной лимит запросов к модели исчерпан." + (f" По ответу API повторить можно примерно через {wait_text}." if wait_text else " Дождитесь обновления дневного лимита или увеличьте его в настройках API.")
+                elif "tokens per min" in provider_message.lower() or "tpm" in provider_message.lower():
+                    detail = "Временный лимит токенов в минуту исчерпан." + (f" По ответу API повторить можно примерно через {wait_text}." if wait_text else " Подождите и повторите запрос позже.")
+                else:
+                    detail = "OpenAI временно ограничил частоту запросов к модели." + (f" Повторить можно примерно через {wait_text}." if wait_text else " Попробуйте позже.")
+            else:
+                detail = "Облачная модель временно ограничила запрос. Повторите позже."
+            response_headers = {"Retry-After": str(retry_after)} if retry_after else None
+            raise HTTPException(status_code=429, detail=detail, headers=response_headers) from exc
+        raise HTTPException(status_code=502, detail="AI provider request failed. Проверьте серверные журналы.") from exc
     reply = (result.output_text or "").strip()
     if not reply:
         raise HTTPException(status_code=502, detail="Модель вернула пустой ответ. Повторите сообщение.")
