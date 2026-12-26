@@ -81,6 +81,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showMediaChooser() {
+        lateinit var dialog: AlertDialog
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(28, 24, 28, 20)
@@ -94,18 +95,25 @@ class MainActivity : ComponentActivity() {
             setPadding(4, 4, 4, 18)
         }
         panel.addView(heading)
-        panel.addView(choiceButton("📷  Сделать снимок") { launchCamera() })
+        panel.addView(choiceButton("📷  Сделать снимок") {
+            dialog.dismiss()
+            launchCamera()
+        })
         panel.addView(choiceButton("🖼  Выбрать из галереи") {
+            dialog.dismiss()
             galleryPicker.launch(androidx.activity.result.PickVisualMediaRequest(
                 ActivityResultContracts.PickVisualMedia.ImageOnly
             ))
         })
-        panel.addView(choiceButton("Отмена") { finishFileSelection(null) })
-        AlertDialog.Builder(this)
-            .setView(panel)
-            .setOnCancelListener { finishFileSelection(null) }
-            .show()
-            .window?.setBackgroundDrawableResource(android.R.color.transparent)
+        panel.addView(choiceButton("Отмена") {
+            dialog.dismiss()
+            finishFileSelection(null)
+        })
+        dialog = AlertDialog.Builder(this).create()
+        dialog.setView(panel)
+        dialog.setOnCancelListener { finishFileSelection(null) }
+        dialog.show()
+        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
     }
 
     private fun choiceButton(label: String, action: () -> Unit): Button =
