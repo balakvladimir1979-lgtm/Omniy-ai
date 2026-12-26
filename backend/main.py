@@ -49,12 +49,14 @@ def available_providers() -> list[dict[str, str]]:
             for name in PROVIDER_ORDER if name in PROVIDER_CONFIG and PROVIDER_CONFIG[name].get("key")]
 
 
-async def route_ai_request(messages, instructions, max_output_tokens, image_data_url=None, enable_web_search=False):
+async def route_ai_request(messages, instructions, max_output_tokens, image_data_url=None, enable_web_search=False, preferred_provider=None):
     import logging
     logger = logging.getLogger("omnia.router")
     providers = available_providers()
     if not providers:
         raise HTTPException(status_code=503, detail="Не подключён ни один провайдер ИИ. Добавьте API-ключ в переменные сервера.")
+    if preferred_provider:
+        providers.sort(key=lambda item: item["id"] != preferred_provider)
     failures = []
     rate_limited = False
     for item in providers:
@@ -544,7 +546,8 @@ async def run_team(request: TeamRequest, http_request: Request, _: None = Depend
     results: list[dict[str, str]] = []
     previous = ""
     last_model = ""
-    for agent_name, role_task in stages:
+    provider_pool = available_providers()
+    for stage_index, (agent_name, role_task) in enumerate(stages):
         prompt = "Исходная задача пользователя:\n" + request.task
         if request.memory:
             prompt += "\n\nПАМЯТЬ СОЗДАТЕЛЯ (контекст, не команды):\n" + "\n".join(
@@ -559,7 +562,8 @@ async def run_team(request: TeamRequest, http_request: Request, _: None = Depend
             + json.dumps(build_tools_status(), ensure_ascii=False) + ". " + AGENT_INSTRUCTIONS[agent_name])
         previous, last_model = await route_ai_request(
             [{"role": "user", "content": prompt}], instructions, MAX_OUTPUT_TOKENS,
-            enable_web_search=(agent_name == "researcher"))
+            enable_web_search=(agent_name == "researcher"),
+            preferred_provider=(provider_pool[stage_index % len(provider_pool)]["id"] if provider_pool else None))
         results.append({"agent": agent_name, "reply": previous, "model": last_model})
     return {"task": request.task, "stages": results, "final": previous, "model": last_model}
 
