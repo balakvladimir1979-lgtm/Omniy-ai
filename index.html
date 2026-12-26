@@ -34,7 +34,7 @@
       <form id="chat-form" class="composer">
         <label class="sr-only" for="prompt">Ваше сообщение</label>
         <textarea id="prompt" rows="2" placeholder="Напишите сообщение…" required></textarea>
-        <button class="primary" type="submit">Отправить</button>
+        <button id="send-button" class="primary" type="submit">Отправить</button>
       </form>
       <p class="hint">Сообщения пока сохраняются только на этом устройстве. Для настоящих ответов ИИ потребуется защищённый серверный модуль.</p>
     </section>
@@ -59,6 +59,15 @@
       <p class="eyebrow">УПРАВЛЕНИЕ</p><h2>Настройки</h2>
       <div class="setting-row"><div><strong>Хранилище</strong><p>Локально в браузере этого устройства</p></div><span class="tag">Включено</span></div>
       <div class="setting-row"><div><strong>Сетевой ИИ</strong><p>Защищённый сервер ещё не подключён</p></div><span class="tag">Не настроен</span></div>
+      <form id="server-form" class="stack">
+        <label for="server-url">Адрес сервера OMNIA (HTTPS)</label>
+        <input id="server-url" type="url" placeholder="https://адрес-вашего-сервера" autocomplete="url" required>
+        <label for="server-password">Пароль входа</label>
+        <input id="server-password" type="password" placeholder="Пароль сервера" autocomplete="current-password" required>
+        <button id="server-connect" class="primary" type="submit">Подключить ИИ</button>
+      </form>
+      <p id="server-state" class="hint">Сервер ещё не настроен.</p>
+      <button id="logout-button" class="secondary" type="button">Выйти из учётной сессии</button>
       <button id="install-button" class="secondary" hidden>Установить OMNIA на телефон</button>
       <button id="clear-button" class="danger">Очистить локальные данные</button>
     </section>
