@@ -43,23 +43,20 @@
     <section id="view-chat" class="view panel">
       <div class="section-heading"><div><p class="eyebrow">ОБЩЕНИЕ</p><h2>Диалог с OMNIA</h2></div><span class="tag">Облачный ИИ</span></div>
 
-      <details class="agent-card">
-        <summary>Анализ изображения</summary>
-        <form id="image-form" class="stack">
-          <label for="image-file">Выбрать изображение (до 8 МБ)</label>
-          <input id="image-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif" required>
-          <label for="image-prompt">Что нужно определить?</label>
-          <input id="image-prompt" type="text" placeholder="Например: опиши предмет и видимые надписи">
-          <button id="image-run" class="primary" type="submit">Анализировать изображение</button>
-        </form>
-        <div id="image-result" aria-live="polite">Результат анализа появится здесь.</div>
-      </details>
+      <p class="hint">Напишите вопрос и прикрепите фотографию к одному сообщению. Ответ появится в этой же переписке.</p>
       <div id="messages" class="messages" aria-live="polite">
         <article class="message assistant"><strong>OMNIA</strong><p>Я запущена в локальном режиме. Подключение языковой модели ещё не настроено. Я не буду выдавать имитацию ответа за работу настоящего ИИ.</p></article>
       </div>
-      <form id="chat-form" class="composer">
-        <label class="sr-only" for="prompt">Ваше сообщение</label>
-        <textarea id="prompt" rows="2" placeholder="Напишите сообщение…" required></textarea>
+      <form id="chat-form" class="composer composer-with-image">
+        <div class="composer-inputs">
+          <label class="sr-only" for="prompt">Ваш вопрос или сообщение</label>
+          <textarea id="prompt" rows="2" placeholder="Напишите вопрос или сообщение…"></textarea>
+          <div class="attach-row">
+            <label class="attach-button" for="chat-image">📎 Фото</label>
+            <input id="chat-image" class="sr-only" type="file" accept="image/*" capture="environment">
+            <span id="chat-image-name" class="hint">Изображение не выбрано</span>
+          </div>
+        </div>
         <button id="send-button" class="primary" type="submit">Отправить</button>
       </form>
       <p class="hint">История диалога хранится на телефоне. Заметки из раздела «Память» синхронизируются с серверной базой данных.</p>
