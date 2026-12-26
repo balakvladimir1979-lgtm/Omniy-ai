@@ -32,7 +32,7 @@ jobs:
           gradle-version: "8.11.1"
       - name: Build debug APK
         run: gradle -p android-app :app:assembleDebug
-      - name: Upload APK
+      - name: Run Android lint\n        run: gradle -p android-app :app:lintDebug\n      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: omnia-android-debug-apk
