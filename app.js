@@ -353,10 +353,46 @@ function updateNotificationState() {
   else if (Notification.permission === "denied") el.textContent = "Уведомления запрещены в настройках браузера.";
   else el.textContent = "Разрешение ещё не получено.";
 }
+function vapidKeyBytes(value) {
+  const padding = "=".repeat((4 - value.length % 4) % 4);
+  const raw = atob((value + padding).replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from([...raw].map(char => char.charCodeAt(0)));
+}
 async function enableNotifications() {
-  if (!("Notification" in window)) { updateNotificationState(); return; }
-  try { await Notification.requestPermission(); } catch {}
-  updateNotificationState();
+  if (!("Notification" in window) || !("serviceWorker" in navigator) || !("PushManager" in window)) {
+    $("notification-state").textContent = "Этот браузер не поддерживает фоновые push-уведомления.";
+    return;
+  }
+  try {
+    const permission = await Notification.requestPermission();
+    if (permission !== "granted") { updateNotificationState(); return; }
+    if (!config().url || !token()) throw new Error("Сначала войдите в OMNIA, чтобы сохранить push-подписку.");
+    const headers = {"Authorization":"Bearer " + token()};
+    const keyResponse = await fetch(config().url.replace(/\/$/, "") + "/v1/push/public-key", {headers});
+    const keyData = await keyResponse.json();
+    if (!keyResponse.ok) throw new Error(keyData.detail || "Сервер push-уведомлений ещё не настроен.");
+    const registration = await navigator.serviceWorker.ready;
+    let subscription = await registration.pushManager.getSubscription();
+    if (!subscription) {
+      subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: vapidKeyBytes(keyData.public_key)
+      });
+    }
+    const saved = await fetch(config().url.replace(/\/$/, "") + "/v1/push/subscribe", {
+      method:"POST",
+      headers:{...headers,"Content-Type":"application/json"},
+      body:JSON.stringify(subscription.toJSON())
+    });
+    const savedData = await saved.json();
+    if (!saved.ok) throw new Error(savedData.detail || "Не удалось сохранить push-подписку.");
+    const test = await fetch(config().url.replace(/\/$/, "") + "/v1/push/test", {method:"POST",headers});
+    const testData = await test.json();
+    if (!test.ok) throw new Error(testData.detail || "Подписка сохранена, но тестовое уведомление не доставлено.");
+    $("notification-state").textContent = "Фоновые push-уведомления подключены. Тест отправлен на это устройство.";
+  } catch (error) {
+    $("notification-state").textContent = error.message || "Не удалось подключить push-уведомления.";
+  }
 }
 $("notification-enable")?.addEventListener("click", enableNotifications);
 function notifyReminder(item) {
