@@ -22,26 +22,26 @@ def test_chat_rejects_missing_session():
 
 
 def test_session_rejects_wrong_password(monkeypatch):
-    monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct")
-    monkeypatch.setattr(main, "SESSION_SECRET", "test-secret-long-enough")
-    response = client.post("/v1/session", json={"password": "wrong"})
+    monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct-password")
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    response = client.post("/v1/session", json={"password": "wrong-password"})
     assert response.status_code == 401
 
 
 def test_session_issues_token(monkeypatch):
-    monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct")
-    monkeypatch.setattr(main, "SESSION_SECRET", "test-secret-long-enough")
-    response = client.post("/v1/session", json={"password": "correct"})
+    monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct-password")
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    response = client.post("/v1/session", json={"password": "correct-password"})
     assert response.status_code == 200
     assert response.json()["token_type"] == "bearer"
     assert response.json()["access_token"]
 
 
 def test_valid_session_reaches_chat_provider_check(monkeypatch):
-    monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct")
-    monkeypatch.setattr(main, "SESSION_SECRET", "test-secret-long-enough")
+    monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct-password")
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
     monkeypatch.setattr(main, "API_KEY", "")
-    login = client.post("/v1/session", json={"password": "correct"})
+    login = client.post("/v1/session", json={"password": "correct-password"})
     token = login.json()["access_token"]
     response = client.post(
         "/v1/chat",
@@ -66,11 +66,11 @@ def test_mobile_javascript_is_served():
 
 def test_login_rate_limit(monkeypatch):
     from collections import defaultdict, deque
-    monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct")
-    monkeypatch.setattr(main, "SESSION_SECRET", "test-secret-long-enough")
+    monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct-password")
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
     monkeypatch.setattr(main, "LOGIN_RATE_LIMIT", 2)
     monkeypatch.setattr(main, "RATE_LIMIT_BUCKETS", defaultdict(deque))
-    payload = {"password": "correct"}
+    payload = {"password": "correct-password"}
     assert client.post("/v1/session", json=payload).status_code == 200
     assert client.post("/v1/session", json=payload).status_code == 200
     assert client.post("/v1/session", json=payload).status_code == 429
@@ -78,12 +78,12 @@ def test_login_rate_limit(monkeypatch):
 
 def test_chat_rate_limit(monkeypatch):
     from collections import defaultdict, deque
-    monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct")
-    monkeypatch.setattr(main, "SESSION_SECRET", "test-secret-long-enough")
+    monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct-password")
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
     monkeypatch.setattr(main, "API_KEY", "")
     monkeypatch.setattr(main, "CHAT_RATE_LIMIT", 1)
     monkeypatch.setattr(main, "RATE_LIMIT_BUCKETS", defaultdict(deque))
-    login = client.post("/v1/session", json={"password": "correct"})
+    login = client.post("/v1/session", json={"password": "correct-password"})
     token = login.json()["access_token"]
     headers = {"Authorization": f"Bearer {token}"}
     payload = {"messages": [{"role": "user", "content": "Привет"}]}
@@ -117,10 +117,10 @@ def test_mobile_javascript_element_ids_exist_in_html():
 
 def test_chat_rejects_oversized_combined_history(monkeypatch):
     from collections import defaultdict, deque
-    monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct")
-    monkeypatch.setattr(main, "SESSION_SECRET", "test-secret-long-enough")
+    monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct-password")
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
     monkeypatch.setattr(main, "RATE_LIMIT_BUCKETS", defaultdict(deque))
-    login = client.post("/v1/session", json={"password": "correct"})
+    login = client.post("/v1/session", json={"password": "correct-password"})
     token = login.json()["access_token"]
     payload = {"messages": [
         {"role": "user", "content": "x" * 8000}
