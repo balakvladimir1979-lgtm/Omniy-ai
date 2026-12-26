@@ -37,10 +37,11 @@
       <button class="tab active" data-view="chat">Диалог</button>
       <button class="tab" data-view="memory">Память</button>
       <button class="tab" data-view="agents">Агенты</button>
+      <button class="tab" data-view="tasks">Задачи</button>
       <button class="tab" data-view="settings">Настройки</button>
     </nav>
     <section id="view-chat" class="view panel">
-      <div class="section-heading"><div><p class="eyebrow">ОБЩЕНИЕ</p><h2>Диалог с OMNIA</h2></div><span class="tag">Прототип</span></div>
+      <div class="section-heading"><div><p class="eyebrow">ОБЩЕНИЕ</p><h2>Диалог с OMNIA</h2></div><span class="tag">Облачный ИИ</span></div>
 
       <div class="agent-card">
         <strong>Анализ изображений</strong>
@@ -75,9 +76,9 @@
     </section>
     <section id="view-agents" class="view panel" hidden>
       <p class="eyebrow">КОМАНДА</p><h2>Агенты</h2>
-      <div class="agent-card"><strong>Координатор</strong><span class="tag">Каркас</span><p>Будущий диспетчер задач и распределитель работы между агентами.</p></div>
-      <div class="agent-card"><strong>Исследователь</strong><span class="tag">Каркас</span><p>Поиск, сбор и проверка информации.</p></div>
-      <div class="agent-card"><strong>Аналитик</strong><span class="tag">Каркас</span><p>Сравнение данных, выводы и проверка ошибок.</p></div>
+      
+      
+      
       <form id="agent-form" class="stack">
         <label for="agent-kind">Выбрать специалиста</label>
         <select id="agent-kind"><option value="coordinator">Координатор</option><option value="researcher">Исследователь</option><option value="analyst">Аналитик</option></select>
@@ -87,6 +88,21 @@
       </form>
       <div id="agent-result" class="agent-card" aria-live="polite">Результат работы появится здесь.</div>
       <p class="hint">Три специализированных режима работают через облачную модель. Полная автономная команда с совместным планированием ещё не готова.</p>
+    </section>
+
+    <section id="view-tasks" class="view panel" hidden>
+      <p class="eyebrow">ПЛАНИРОВАНИЕ</p><h2>Напоминания</h2>
+      <p class="muted">Напоминания сохраняются на телефоне. Уведомление сработает, пока OMNIA открыта; при закрытом приложении своевременная доставка пока не гарантируется.</p>
+      <button id="notification-enable" class="secondary" type="button">Разрешить уведомления</button>
+      <p id="notification-state" class="hint">Проверка разрешения уведомлений…</p>
+      <form id="reminder-form" class="stack">
+        <label for="reminder-title">Что напомнить?</label>
+        <input id="reminder-title" type="text" maxlength="160" placeholder="Например: проверить задачу" required>
+        <label for="reminder-time">Дата и время</label>
+        <input id="reminder-time" type="datetime-local" required>
+        <button id="reminder-add" class="primary" type="submit">Сохранить напоминание</button>
+      </form>
+      <div id="reminder-list" class="memory-list"></div>
     </section>
     <section id="view-settings" class="view panel" hidden>
       <p class="eyebrow">УПРАВЛЕНИЕ</p><h2>Настройки</h2>
