@@ -1,4 +1,6 @@
+import asyncio
 import base64
+import json
 import binascii
 import hmac
 import os
@@ -13,6 +15,7 @@ from fastapi.responses import FileResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from openai import AsyncOpenAI
+from pywebpush import webpush, WebPushException
 import psycopg
 import httpx
 from psycopg.rows import dict_row
@@ -25,6 +28,9 @@ DATABASE_URL = os.getenv("DATABASE_URL", "")
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_WEBHOOK_SECRET = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
 TELEGRAM_ALLOWED_USER_IDS = {x.strip() for x in os.getenv("TELEGRAM_ALLOWED_USER_IDS", "").split(",") if x.strip()}
+VAPID_PUBLIC_KEY = os.getenv("VAPID_PUBLIC_KEY", "")
+VAPID_PRIVATE_KEY = os.getenv("VAPID_PRIVATE_KEY", "")
+VAPID_SUBJECT = os.getenv("VAPID_SUBJECT", "")
 LOGIN_PASSWORD = os.getenv("OMNIA_LOGIN_PASSWORD", "")
 SESSION_SECRET = os.getenv("OMNIA_SESSION_SECRET", "")
 SESSION_MAX_AGE = int(os.getenv("OMNIA_SESSION_MAX_AGE", "604800"))
@@ -381,6 +387,109 @@ async def telegram_webhook(request: Request, secret_token: str | None = Header(d
         raise HTTPException(status_code=502, detail="Telegram reply could not be delivered") from exc
 
 
+class PushSubscriptionRequest(BaseModel):
+    endpoint: str = Field(min_length=20, max_length=2048)
+    keys: dict[str, str]
+
+    @model_validator(mode="after")
+    def validate_subscription(self):
+        if not self.endpoint.startswith("https://"):
+            raise ValueError("Push endpoint must use HTTPS")
+        if not self.keys.get("p256dh") or not self.keys.get("auth"):
+            raise ValueError("Push subscription keys are missing")
+        if len(self.keys["p256dh"]) > 256 or len(self.keys["auth"]) > 256:
+            raise ValueError("Push subscription keys are invalid")
+        return self
+
+
+class PushEndpointRequest(BaseModel):
+    endpoint: str = Field(min_length=20, max_length=2048)
+
+
+def push_connection():
+    if not DATABASE_URL:
+        raise HTTPException(status_code=503, detail="Push storage is not configured")
+    try:
+        conn = psycopg.connect(DATABASE_URL, connect_timeout=5, row_factory=dict_row)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS omnia_push_subscriptions (
+                endpoint TEXT PRIMARY KEY,
+                p256dh TEXT NOT NULL,
+                auth TEXT NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """)
+        return conn
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Push storage is unavailable") from exc
+
+
+def push_configured() -> bool:
+    return bool(VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY and VAPID_SUBJECT and DATABASE_URL)
+
+
+@app.get("/v1/push/public-key")
+async def push_public_key(_: None = Depends(require_session)) -> dict[str, str]:
+    if not push_configured():
+        raise HTTPException(status_code=503, detail="Web push is not configured")
+    return {"public_key": VAPID_PUBLIC_KEY}
+
+
+@app.post("/v1/push/subscribe")
+def push_subscribe(request: PushSubscriptionRequest, _: None = Depends(require_session)) -> dict[str, bool]:
+    if not push_configured():
+        raise HTTPException(status_code=503, detail="Web push is not configured")
+    with push_connection() as conn:
+        conn.execute(
+            """INSERT INTO omnia_push_subscriptions (endpoint, p256dh, auth)
+               VALUES (%s, %s, %s)
+               ON CONFLICT (endpoint) DO UPDATE SET p256dh=EXCLUDED.p256dh, auth=EXCLUDED.auth""",
+            (request.endpoint, request.keys["p256dh"], request.keys["auth"]),
+        )
+    return {"subscribed": True}
+
+
+@app.delete("/v1/push/subscribe")
+def push_unsubscribe(request: PushEndpointRequest, _: None = Depends(require_session)) -> dict[str, bool]:
+    with push_connection() as conn:
+        conn.execute("DELETE FROM omnia_push_subscriptions WHERE endpoint = %s", (request.endpoint,))
+    return {"unsubscribed": True}
+
+
+@app.post("/v1/push/test")
+async def push_test(_: None = Depends(require_session)) -> dict[str, int]:
+    if not push_configured():
+        raise HTTPException(status_code=503, detail="Web push is not configured")
+    with push_connection() as conn:
+        rows = conn.execute("SELECT endpoint, p256dh, auth FROM omnia_push_subscriptions").fetchall()
+    if not rows:
+        raise HTTPException(status_code=404, detail="No push subscriptions found")
+    sent = 0
+    stale: list[str] = []
+    for row in rows:
+        subscription = {"endpoint": row["endpoint"], "keys": {"p256dh": row["p256dh"], "auth": row["auth"]}}
+        try:
+            await asyncio.to_thread(
+                webpush,
+                subscription_info=subscription,
+                data=json.dumps({"title":"OMNIA AI", "body":"Проверка push-уведомлений прошла успешно."}, ensure_ascii=False),
+                vapid_private_key=VAPID_PRIVATE_KEY,
+                vapid_claims={"sub": VAPID_SUBJECT},
+            )
+            sent += 1
+        except WebPushException as exc:
+            if exc.response is not None and exc.response.status_code in (404, 410):
+                stale.append(row["endpoint"])
+        except Exception:
+            continue
+    if stale:
+        with push_connection() as conn:
+            conn.executemany("DELETE FROM omnia_push_subscriptions WHERE endpoint = %s", [(endpoint,) for endpoint in stale])
+    if sent == 0:
+        raise HTTPException(status_code=502, detail="Push provider did not accept the test notification")
+    return {"sent": sent, "removed_stale": len(stale)}
+
+
 @app.get("/v1/tools")
 async def tools_status(_: None = Depends(require_session)) -> dict[str, object]:
     return {
@@ -391,7 +500,7 @@ async def tools_status(_: None = Depends(require_session)) -> dict[str, object]:
         "team_orchestration": True,
         "image_analysis": True,
         "telegram": bool(TELEGRAM_BOT_TOKEN and len(TELEGRAM_WEBHOOK_SECRET) >= 16 and TELEGRAM_ALLOWED_USER_IDS),
-        "push_notifications": False,
+        "push_notifications": push_configured(),
         "scheduled_automation": False,
         "persistent_server_memory": bool(DATABASE_URL),
     }
