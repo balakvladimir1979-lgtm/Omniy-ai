@@ -69,7 +69,10 @@ function renderMessages() {
   $("messages").innerHTML = "";
   const intro = document.createElement("article");
   intro.className = "message assistant";
-  intro.innerHTML = "<strong>OMNIA</strong><p>Подключите сервер в разделе «Настройки», чтобы получать настоящие ответы ИИ. Без подключения сообщения останутся на устройстве.</p>";
+  const connected = Boolean(config().url && token());
+  intro.innerHTML = "<strong>OMNIA</strong><p>" + (connected
+    ? "Сервер OMNIA подключён. Облачный ИИ, память и инструменты доступны в соответствующих разделах."
+    : "Войдите в OMNIA, чтобы подключить защищённый сервер и облачную модель.") + "</p>";
   $("messages").append(intro);
   messages.forEach(item => {
     const el = document.createElement("article");
