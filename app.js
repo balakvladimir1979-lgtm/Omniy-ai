@@ -363,7 +363,7 @@ if (agentForm) agentForm.addEventListener("submit", async event => {
     const response = await fetch(config().url.replace(/\/$/, "") + "/v1/agents", {
       method: "POST",
       headers: {"Content-Type":"application/json","Authorization":"Bearer " + token()},
-      body: JSON.stringify({agent, task})
+      body: JSON.stringify({agent, task, memory:store.read("omnia.memory", []).slice(0,30).map(item => item.text)})
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.detail || "Не удалось запустить агента");
@@ -384,7 +384,7 @@ if (teamForm) teamForm.addEventListener("submit", async event => {
     const response = await fetch(config().url.replace(/\/$/, "") + "/v1/team/run", {
       method: "POST",
       headers: {"Content-Type":"application/json","Authorization":"Bearer " + token()},
-      body: JSON.stringify({task})
+      body: JSON.stringify({task, memory:store.read("omnia.memory", []).slice(0,30).map(item => item.text)})
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.detail || "Не удалось запустить команду");
