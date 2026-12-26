@@ -50,6 +50,7 @@ async function performLogin(event) {
     syncPersistentMemory();
     syncServerReminders();
     refreshTelegramStatus();
+    cachePushPublicKey();
   } catch (error) {
     $("login-error").textContent = error.name === "AbortError"
       ? "Сервер не ответил за 20 секунд. Проверьте соединение."
@@ -299,8 +300,14 @@ $("install-button").addEventListener("click", async () => {
   installPrompt.prompt(); await installPrompt.userChoice;
   installPrompt = null; $("install-button").hidden = true;
 });
-if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {}));
-if (token()) { setStatus("Сессия сохранена"); showApplication(true); syncPersistentMemory(); syncServerReminders(); refreshTelegramStatus(); }
+let readyServiceWorker = null;
+if ("serviceWorker" in navigator) window.addEventListener("load", () =>
+  navigator.serviceWorker.register("./sw.js")
+    .then(() => navigator.serviceWorker.ready)
+    .then(registration => { readyServiceWorker = registration; })
+    .catch(() => {})
+);
+if (token()) { setStatus("Сессия сохранена"); showApplication(true); syncPersistentMemory(); syncServerReminders(); refreshTelegramStatus(); cachePushPublicKey(); }
 else showApplication(false);
 renderMessages(); renderMemory();
 
@@ -433,6 +440,18 @@ function vapidKeyBytes(value) {
   const raw = atob((value + padding).replace(/-/g, "+").replace(/_/g, "/"));
   return Uint8Array.from([...raw].map(char => char.charCodeAt(0)));
 }
+async function cachePushPublicKey() {
+  if (!config().url || !token()) return;
+  try {
+    const response = await fetch(config().url.replace(/\/$/, "") + "/v1/push/public-key", {
+      headers:{"Authorization":"Bearer " + token()}
+    });
+    if (response.ok) {
+      const data = await response.json();
+      store.write("omnia.vapid.public", data.public_key);
+    }
+  } catch {}
+}
 async function enableNotifications() {
   if (!("Notification" in window) || !("serviceWorker" in navigator) || !("PushManager" in window)) {
     $("notification-state").textContent = "Этот браузер не поддерживает фоновые push-уведомления.";
@@ -442,16 +461,15 @@ async function enableNotifications() {
     const permission = await Notification.requestPermission();
     if (permission !== "granted") { updateNotificationState(); return; }
     if (!config().url || !token()) throw new Error("Сначала войдите в OMNIA, чтобы сохранить push-подписку.");
+    const publicKey = store.read("omnia.vapid.public", "");
+    if (!publicKey) throw new Error("Ключ push ещё загружается. Подождите несколько секунд и нажмите ещё раз.");
     const headers = {"Authorization":"Bearer " + token()};
-    const keyResponse = await fetch(config().url.replace(/\/$/, "") + "/v1/push/public-key", {headers});
-    const keyData = await keyResponse.json();
-    if (!keyResponse.ok) throw new Error(keyData.detail || "Сервер push-уведомлений ещё не настроен.");
-    const registration = await navigator.serviceWorker.ready;
+    const registration = readyServiceWorker || await navigator.serviceWorker.ready;
     let subscription = await registration.pushManager.getSubscription();
     if (!subscription) {
       subscription = await registration.pushManager.subscribe({
         userVisibleOnly: true,
-        applicationServerKey: vapidKeyBytes(keyData.public_key)
+        applicationServerKey: vapidKeyBytes(publicKey)
       });
     }
     const saved = await fetch(config().url.replace(/\/$/, "") + "/v1/push/subscribe", {
