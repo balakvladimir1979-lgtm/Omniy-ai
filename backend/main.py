@@ -849,6 +849,7 @@ def build_tools_status() -> dict[str, object]:
         "device_memory_context": True,
         "specialist_agents": ["coordinator", "researcher", "analyst"] if API_KEY else [],
         "team_orchestration": bool(API_KEY),
+        "agent_execution_mode": "sequential" if API_KEY else "unavailable",
         "image_analysis": bool(API_KEY),
         "telegram": bool(TELEGRAM_BOT_TOKEN and len(TELEGRAM_WEBHOOK_SECRET) >= 16 and TELEGRAM_ALLOWED_USER_IDS),
         "push_notifications": push_configured(),
