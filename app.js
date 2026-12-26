@@ -329,6 +329,7 @@ function scheduleReminder(item) {
     const all = reminderItems();
     const current = all.find(x => x.id === item.id);
     if (!current || current.done) return;
+    if (current.at > Date.now()) { scheduleReminder(current); return; }
     current.done = true;
     store.write("omnia.reminders", all);
     notifyReminder(current);
