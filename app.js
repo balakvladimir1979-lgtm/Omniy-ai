@@ -11,6 +11,22 @@ function showApplication(authenticated) {
   document.querySelector("main").hidden = !authenticated;
   document.querySelector("footer").hidden = !authenticated;
 }
+async function syncChatHistory() {
+  if (!config().url || !token()) return;
+  try {
+    const response = await fetch(config().url.replace(/\/$/, "") + "/v1/history", {
+      headers:{"Authorization":"Bearer " + token()}
+    });
+    if (!response.ok) return;
+    const data = await response.json();
+    const localOnly = store.read("omnia.messages", []).filter(item => !item.serverSynced);
+    const remote = (data.items || []).map(item => ({
+      role:item.role, text:item.content, at:Date.parse(item.created_at), serverSynced:true
+    }));
+    store.write("omnia.messages", [...remote, ...localOnly].slice(-500));
+    renderMessages();
+  } catch {}
+}
 let loginInProgress = false;
 async function performLogin(event) {
   if (event) event.preventDefault();
@@ -48,6 +64,7 @@ async function performLogin(event) {
     setStatus("ИИ подключён");
     showApplication(true);
     syncPersistentMemory();
+    syncChatHistory();
     syncServerReminders();
     refreshTelegramStatus();
     refreshModulesStatus();
@@ -110,9 +127,10 @@ async function sendChat(text) {
       throw new Error("Сессия закончилась. Войдите снова в настройках.");
     }
     if (!response.ok) throw new Error(data.detail || "Ошибка сервера");
-    messages.push({role:"assistant",text:data.reply,at:Date.now()});
+    if (data.history_saved) userMessage.serverSynced = true;
+    messages.push({role:"assistant",text:data.reply,at:Date.now(),serverSynced:Boolean(data.history_saved)});
     store.write("omnia.messages",messages);
-    setStatus("ИИ подключён");
+    setStatus(data.history_saved ? "ИИ подключён" : "ИИ подключён; история пока только на телефоне");
     renderMessages();
   } catch (error) {
     setStatus("Ошибка подключения");
@@ -367,7 +385,7 @@ if ("serviceWorker" in navigator) window.addEventListener("load", () =>
     .then(registration => { readyServiceWorker = registration; })
     .catch(() => {})
 );
-if (token()) { setStatus("Сессия сохранена"); showApplication(true); syncPersistentMemory(); syncServerReminders(); refreshTelegramStatus(); refreshModulesStatus(); cachePushPublicKey(); }
+if (token()) { setStatus("Сессия сохранена"); showApplication(true); syncPersistentMemory(); syncChatHistory(); syncServerReminders(); refreshTelegramStatus(); refreshModulesStatus(); cachePushPublicKey(); }
 else showApplication(false);
 renderMessages(); renderMemory();
 
