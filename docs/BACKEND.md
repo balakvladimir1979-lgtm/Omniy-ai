@@ -2,8 +2,8 @@
 
 ## Required server secrets
 - `OPENAI_API_KEY`: provider key; server-side only.
-- `OMNIA_LOGIN_PASSWORD`: password used by the mobile app to request a session.
-- `OMNIA_SESSION_SECRET`: long random secret used to sign expiring sessions (use at least 32 random bytes).
+- `OMNIA_LOGIN_PASSWORD`: password used by the mobile app to request a session (at least 12 characters).
+- `OMNIA_SESSION_SECRET`: random secret used to sign expiring sessions (at least 32 bytes; shorter values are rejected).
 - `OPENAI_MODEL`: model name available to your API project.
 - `OMNIA_ALLOWED_ORIGINS`: comma-separated exact HTTPS origins. Configure this after the mobile site has its final URL.
 
