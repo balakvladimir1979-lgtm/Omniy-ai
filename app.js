@@ -214,32 +214,91 @@ chatForm?.addEventListener("submit", async event => {
 });
 
 // Live camera preview and still-frame analysis. Video is sampled only after the user enables it.
-let liveCameraStream = null;
-let liveFrameTimer = null;
-let liveFrameBusy = false;
-const liveVideo = $("live-camera-preview");
-async function startLiveCamera() {
-  if (!navigator.mediaDevices?.getUserMedia) {
-    $("camera-state").textContent = "Браузер или соединение не поддерживает доступ к камере. Откройте OMNIA по HTTPS.";
-    return;
+// Android-friendly camera access with fallbacks and explicit device selection.
+let liveCameraStream = null, liveFrameTimer = null, liveFrameBusy = false, cameraStarting = false;
+const liveVideo = $("live-camera-preview"), cameraDeviceSelect = $("live-camera-device");
+function cameraErrorText(error) {
+  const name = error?.name || "";
+  if (!window.isSecureContext) return "Камера заблокирована: откройте OMNIA по HTTPS.";
+  if (["NotAllowedError","PermissionDeniedError"].includes(name)) return "Доступ запрещён. В настройках сайта разрешите «Камера», затем перезагрузите OMNIA.";
+  if (["NotFoundError","DevicesNotFoundError"].includes(name)) return "Телефон не обнаружил камеру. Проверьте, что она есть и не отключена.";
+  if (["NotReadableError","TrackStartError"].includes(name)) return "Камера занята другим приложением. Закройте Камеру и видеозвонки, затем повторите.";
+  if (["OverconstrainedError","ConstraintNotSatisfiedError"].includes(name)) return "Этот режим камеры не поддерживается. Попробуйте переключить камеру.";
+  if (name === "SecurityError") return "Браузер заблокировал камеру настройками безопасности сайта.";
+  return "Ошибка камеры (" + (name || "неизвестно") + "): " + (error?.message || "проверьте разрешения телефона.");
+}
+async function requestCamera(deviceId = "") {
+  const media = navigator.mediaDevices;
+  const attempts = deviceId
+    ? [{audio:false,video:{deviceId:{exact:deviceId},width:{ideal:1280},height:{ideal:720}}}]
+    : [
+      {audio:false,video:{facingMode:{ideal:"environment"},width:{ideal:1280},height:{ideal:720}}},
+      {audio:false,video:{facingMode:"environment"}},
+      {audio:false,video:{facingMode:"user"}},
+      {audio:false,video:true}
+    ];
+  let lastError;
+  for (const constraints of attempts) {
+    try { return await media.getUserMedia(constraints); }
+    catch (error) {
+      lastError = error;
+      if (["NotAllowedError","PermissionDeniedError","SecurityError"].includes(error.name)) throw error;
+    }
   }
+  throw lastError || new Error("Не удалось открыть камеру.");
+}
+async function populateCameraDevices() {
+  if (!navigator.mediaDevices?.enumerateDevices || !cameraDeviceSelect) return;
   try {
-    liveCameraStream = await navigator.mediaDevices.getUserMedia({
-      audio:false, video:{facingMode:{ideal:"environment"},width:{ideal:1280},height:{ideal:720}}
+    const devices = (await navigator.mediaDevices.enumerateDevices()).filter(device => device.kind === "videoinput");
+    cameraDeviceSelect.replaceChildren();
+    devices.forEach((device,index) => {
+      const option = document.createElement("option");
+      option.value = device.deviceId;
+      option.textContent = device.label || ("Камера " + (index+1));
+      cameraDeviceSelect.append(option);
     });
-    liveVideo.srcObject = liveCameraStream;
-    liveVideo.hidden = false;
+    cameraDeviceSelect.hidden = devices.length < 2;
+    $("live-camera-switch").hidden = devices.length < 2;
+    const activeId = liveCameraStream?.getVideoTracks?.()[0]?.getSettings?.().deviceId;
+    if (activeId) cameraDeviceSelect.value = activeId;
+  } catch {}
+}
+async function startLiveCamera(deviceId = "") {
+  if (cameraStarting) return;
+  if (!window.isSecureContext) { $("camera-state").textContent = "Для камеры откройте защищённый HTTPS-адрес OMNIA."; return; }
+  if (!navigator.mediaDevices?.getUserMedia) { $("camera-state").textContent = "Браузер не поддерживает камеру. Откройте OMNIA в Chrome и разрешите доступ."; return; }
+  cameraStarting = true;
+  $("live-camera-start").disabled = true;
+  $("camera-state").textContent = "Запрашиваю доступ к камере телефона…";
+  try {
+    if (liveCameraStream) stopLiveCamera();
+    const stream = await requestCamera(deviceId);
+    liveCameraStream = stream;
+    liveVideo.muted = true; liveVideo.autoplay = true; liveVideo.playsInline = true;
+    liveVideo.srcObject = stream; liveVideo.hidden = false;
     await liveVideo.play();
+    if (!liveVideo.videoWidth) await new Promise((resolve,reject) => {
+      const timer = setTimeout(() => reject(new Error("Камера открылась, но не передаёт изображение. Повторите запуск.")),10000);
+      liveVideo.addEventListener("loadedmetadata",() => {clearTimeout(timer);resolve();},{once:true});
+      liveVideo.addEventListener("error",() => {clearTimeout(timer);reject(new Error("Не удалось показать изображение камеры."));},{once:true});
+    });
+    const track = stream.getVideoTracks()[0];
+    if (!track || track.readyState !== "live") throw new Error("Видеопоток камеры не запущен.");
+    track.addEventListener("ended",() => {
+      if (liveCameraStream === stream) { stopLiveCamera(); $("camera-state").textContent = "Камера отключилась. Включите её снова."; }
+    },{once:true});
     $("live-camera-start").hidden = true;
     $("live-camera-capture").hidden = false;
     $("live-camera-auto").hidden = false;
     $("live-camera-stop").hidden = false;
-    $("camera-state").textContent = "Камера включена. Нажмите «Снимок», чтобы передать текущий кадр на анализ.";
+    await populateCameraDevices();
+    $("camera-state").textContent = "Камера включена. Нажмите «Снимок / кадр» для анализа.";
   } catch (error) {
-    $("camera-state").textContent = error.name === "NotAllowedError"
-      ? "Доступ к камере запрещён. Разрешите камеру для сайта в настройках браузера."
-      : "Не удалось включить камеру: " + (error.message || "проверьте разрешения телефона.");
-  }
+    if (liveCameraStream) liveCameraStream.getTracks().forEach(track => track.stop());
+    liveCameraStream = null; liveVideo.srcObject = null; liveVideo.hidden = true;
+    $("camera-state").textContent = cameraErrorText(error);
+  } finally { cameraStarting = false; $("live-camera-start").disabled = false; }
 }
 function stopLiveCamera() {
   if (liveFrameTimer) clearInterval(liveFrameTimer);
@@ -247,50 +306,41 @@ function stopLiveCamera() {
   if (liveCameraStream) liveCameraStream.getTracks().forEach(track => track.stop());
   liveCameraStream = null;
   if (liveVideo) { liveVideo.pause(); liveVideo.srcObject = null; liveVideo.hidden = true; }
-  ["live-camera-capture","live-camera-auto","live-camera-stop"].forEach(id => $(id).hidden = true);
+  ["live-camera-capture","live-camera-auto","live-camera-stop","live-camera-switch","live-camera-device"].forEach(id => { if ($(id)) $(id).hidden = true; });
   $("live-camera-start").hidden = false;
+  if ($("live-camera-auto")) $("live-camera-auto").textContent = "Автокадры каждые 5 секунд";
   $("camera-state").textContent = "Камера выключена.";
 }
 async function captureLiveFrame(sendAutomatically = false) {
-  if (!liveVideo || !liveVideo.videoWidth || liveFrameBusy) return;
+  if (!liveVideo?.videoWidth || liveFrameBusy) return;
   liveFrameBusy = true;
   try {
-    const canvas = document.createElement("canvas");
-    const scale = Math.min(1, 1600 / liveVideo.videoWidth);
-    canvas.width = Math.round(liveVideo.videoWidth * scale);
-    canvas.height = Math.round(liveVideo.videoHeight * scale);
-    canvas.getContext("2d").drawImage(liveVideo, 0, 0, canvas.width, canvas.height);
-    const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", 0.8));
-    if (!blob) throw new Error("Не удалось получить кадр с камеры.");
-    const file = new File([blob], "omnia-live-frame.jpg", {type:"image/jpeg"});
-    if (sendAutomatically) {
-      if (!config().url || !token()) throw new Error("Сначала войдите в OMNIA.");
-      await sendChat("Проанализируй новый кадр с камеры. Сравни только то, что видно на этом кадре, и укажи важные изменения.", file);
-    } else {
-      await sendChat($("prompt").value.trim() || "Проанализируй текущий кадр с камеры. Опиши видимые детали.", file);
-      $("prompt").value = "";
-    }
-    $("camera-state").textContent = "Кадр передан OMNIA на анализ.";
-  } catch (error) {
-    $("camera-state").textContent = error.message || "Не удалось передать кадр.";
-  } finally { liveFrameBusy = false; }
+    const canvas = document.createElement("canvas"), scale = Math.min(1,1600/liveVideo.videoWidth);
+    canvas.width = Math.round(liveVideo.videoWidth*scale); canvas.height = Math.round(liveVideo.videoHeight*scale);
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Не удалось подготовить кадр.");
+    context.drawImage(liveVideo,0,0,canvas.width,canvas.height);
+    const blob = await new Promise(resolve => canvas.toBlob(resolve,"image/jpeg",0.82));
+    if (!blob) throw new Error("Камера не вернула изображение.");
+    if (!config().url || !token()) throw new Error("Сначала войдите в OMNIA.");
+    const prompt = $("prompt").value.trim() || "Проанализируй текущий кадр: опиши видимые детали и отдели факты от предположений.";
+    await sendChat(prompt,new File([blob],"omnia-live-frame.jpg",{type:"image/jpeg"}));
+    if (!sendAutomatically) $("prompt").value = "";
+    $("camera-state").textContent = "Кадр передан на анализ.";
+  } catch (error) { $("camera-state").textContent = error.message || "Не удалось передать кадр."; }
+  finally { liveFrameBusy = false; }
 }
-$("live-camera-start")?.addEventListener("click", startLiveCamera);
-$("live-camera-capture")?.addEventListener("click", () => captureLiveFrame(false));
-$("live-camera-auto")?.addEventListener("click", () => {
-  if (liveFrameTimer) {
-    clearInterval(liveFrameTimer); liveFrameTimer = null;
-    $("live-camera-auto").textContent = "Автокадры каждые 5 секунд";
-    $("camera-state").textContent = "Автоматический анализ кадров остановлен.";
-    return;
-  }
+$("live-camera-start")?.addEventListener("click",() => startLiveCamera());
+$("live-camera-switch")?.addEventListener("click",() => { const id = cameraDeviceSelect?.value || ""; if (id) startLiveCamera(id); });
+$("live-camera-capture")?.addEventListener("click",() => captureLiveFrame(false));
+$("live-camera-auto")?.addEventListener("click",() => {
+  if (liveFrameTimer) { clearInterval(liveFrameTimer); liveFrameTimer = null; $("live-camera-auto").textContent = "Автокадры каждые 5 секунд"; $("camera-state").textContent = "Автоматический анализ остановлен."; return; }
   $("live-camera-auto").textContent = "Остановить автокадры";
-  $("camera-state").textContent = "Включён анализ кадра каждые 5 секунд. Каждый кадр отправляется в облачную модель и может расходовать средства API.";
-  captureLiveFrame(true);
-  liveFrameTimer = setInterval(() => captureLiveFrame(true), 5000);
+  $("camera-state").textContent = "Кадры отправляются каждые 5 секунд и расходуют запросы облачной модели.";
+  captureLiveFrame(true); liveFrameTimer = setInterval(() => captureLiveFrame(true),5000);
 });
-$("live-camera-stop")?.addEventListener("click", stopLiveCamera);
-window.addEventListener("pagehide", stopLiveCamera);
+$("live-camera-stop")?.addEventListener("click",stopLiveCamera);
+window.addEventListener("pagehide",stopLiveCamera);
 
 function renderMemory() {
   const items = store.read("omnia.memory", []);
@@ -358,6 +408,24 @@ async function syncPersistentMemory() {
     $("server-state").textContent = "Сервер подключён, но синхронизация памяти не удалась. Локальные заметки сохранены.";
   }
 }
+// Responsive ChatGPT-style sidebar, local search and local new-chat action.
+const sidebar = $("app-sidebar"), menuToggle = $("menu-toggle"), backdrop = $("sidebar-backdrop");
+function closeSidebar() { sidebar?.classList.remove("open"); if (backdrop) backdrop.hidden = true; menuToggle?.setAttribute("aria-expanded","false"); }
+function openSidebar() { sidebar?.classList.add("open"); if (backdrop) backdrop.hidden = false; menuToggle?.setAttribute("aria-expanded","true"); }
+menuToggle?.addEventListener("click",() => sidebar?.classList.contains("open") ? closeSidebar() : openSidebar());
+backdrop?.addEventListener("click",closeSidebar);
+$("new-chat-button")?.addEventListener("click",() => {
+  store.write("omnia.messages",[]); renderMessages(); $("prompt").value = ""; $("chat-search").value = "";
+  document.querySelectorAll(".message").forEach(item => item.hidden = false);
+  document.querySelectorAll(".tab[data-view='chat']").forEach(item => item.click());
+  closeSidebar(); $("prompt").focus(); setStatus("Новый диалог на этом устройстве");
+});
+$("chat-search")?.addEventListener("input",event => {
+  const query = event.target.value.trim().toLocaleLowerCase("ru");
+  $("messages").querySelectorAll(".message").forEach(item => { item.hidden = Boolean(query) && !item.textContent.toLocaleLowerCase("ru").includes(query); });
+});
+document.querySelectorAll(".tab").forEach(button => button.addEventListener("click",closeSidebar));
+
 $("memory-form").addEventListener("submit", async event => {
   event.preventDefault();
   const text = $("memory-text").value.trim(); if (!text) return;
