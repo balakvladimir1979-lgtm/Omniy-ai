@@ -38,6 +38,10 @@ SESSION_MAX_AGE = int(os.getenv("OMNIA_SESSION_MAX_AGE", "604800"))
 MAX_OUTPUT_TOKENS = int(os.getenv("OMNIA_MAX_OUTPUT_TOKENS", "1200"))
 LOGIN_RATE_LIMIT = int(os.getenv("OMNIA_LOGIN_RATE_LIMIT", "5"))
 CHAT_RATE_LIMIT = int(os.getenv("OMNIA_CHAT_RATE_LIMIT", "30"))
+AGENT_RATE_LIMIT = int(os.getenv("OMNIA_AGENT_RATE_LIMIT", "10"))
+TEAM_RATE_LIMIT = int(os.getenv("OMNIA_TEAM_RATE_LIMIT", "3"))
+IMAGE_RATE_LIMIT = int(os.getenv("OMNIA_IMAGE_RATE_LIMIT", "5"))
+DIAGNOSTIC_RATE_LIMIT = int(os.getenv("OMNIA_DIAGNOSTIC_RATE_LIMIT", "3"))
 RATE_LIMIT_BUCKETS: dict[str, deque[float]] = defaultdict(deque)
 ALLOWED_ORIGINS = [x.strip() for x in os.getenv("OMNIA_ALLOWED_ORIGINS", "").split(",") if x.strip()]
 STATIC_DIR = Path(os.getenv("OMNIA_STATIC_DIR", str(Path(__file__).resolve().parent.parent))).resolve()
@@ -274,7 +278,8 @@ class ImageAnalysisRequest(BaseModel):
 
 
 @app.post("/v1/analyze-image")
-async def analyze_image(request: ImageAnalysisRequest, _: None = Depends(require_session)) -> dict[str, str]:
+async def analyze_image(request: ImageAnalysisRequest, http_request: Request, _: None = Depends(require_session)) -> dict[str, str]:
+    enforce_rate_limit(client_key(http_request, "image"), IMAGE_RATE_LIMIT, 60)
     if not API_KEY:
         raise HTTPException(status_code=503, detail="AI provider key is not configured")
     try:
@@ -311,7 +316,8 @@ AGENT_INSTRUCTIONS = {
 
 
 @app.post("/v1/agents")
-async def run_agent(request: AgentRequest, _: None = Depends(require_session)) -> dict[str, str]:
+async def run_agent(request: AgentRequest, http_request: Request, _: None = Depends(require_session)) -> dict[str, str]:
+    enforce_rate_limit(client_key(http_request, "agent"), AGENT_RATE_LIMIT, 60)
     if not API_KEY:
         raise HTTPException(status_code=503, detail="AI provider key is not configured")
     try:
@@ -338,7 +344,8 @@ class TeamRequest(BaseModel):
 
 
 @app.post("/v1/team/run")
-async def run_team(request: TeamRequest, _: None = Depends(require_session)) -> dict[str, object]:
+async def run_team(request: TeamRequest, http_request: Request, _: None = Depends(require_session)) -> dict[str, object]:
+    enforce_rate_limit(client_key(http_request, "team"), TEAM_RATE_LIMIT, 600)
     if not API_KEY:
         raise HTTPException(status_code=503, detail="AI provider key is not configured")
     stages = [
@@ -414,6 +421,7 @@ async def telegram_webhook(request: Request, secret_token: str | None = Header(d
         return {"ok": True}
     if str(sender.get("id", "")) not in TELEGRAM_ALLOWED_USER_IDS:
         raise HTTPException(status_code=403, detail="Telegram user is not allowed")
+    enforce_rate_limit("telegram:" + str(sender.get("id", "")), CHAT_RATE_LIMIT, 60)
     if not API_KEY:
         raise HTTPException(status_code=503, detail="AI provider key is not configured")
     try:
@@ -654,7 +662,8 @@ async def push_test(_: None = Depends(require_session)) -> dict[str, int]:
 
 
 @app.post("/v1/diagnostics/model")
-async def diagnose_model(_: None = Depends(require_session)) -> dict[str, str]:
+async def diagnose_model(http_request: Request, _: None = Depends(require_session)) -> dict[str, str]:
+    enforce_rate_limit(client_key(http_request, "model-diagnostic"), DIAGNOSTIC_RATE_LIMIT, 60)
     if not API_KEY:
         raise HTTPException(status_code=503, detail="AI provider key is not configured")
     try:
