@@ -167,7 +167,30 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
                 reply = "\n".join(block.get("text", "") for block in payload.get("content", []) if block.get("type") == "text").strip()
             else:
                 compatible_messages = [{"role": "system", "content": instructions}, *messages]
-                if image_urls:
+                # Groq's configured GPT-OSS endpoint is text-only and requires
+                # every message content value to be a string. Conversation history
+                # can contain multimodal content arrays from earlier image turns.
+                if name == "groq":
+                    for compatible_message in compatible_messages:
+                        content = compatible_message.get("content", "")
+                        if isinstance(content, list):
+                            text_parts = []
+                            had_image = False
+                            for part in content:
+                                if isinstance(part, dict):
+                                    text_value = part.get("text")
+                                    if text_value:
+                                        text_parts.append(str(text_value))
+                                    if part.get("type") in ("image_url", "input_image", "image") or "image_url" in part or "source" in part:
+                                        had_image = True
+                                elif isinstance(part, str):
+                                    text_parts.append(part)
+                            if had_image:
+                                text_parts.append("[Изображение не передано: выбранная модель Groq принимает только текст.]")
+                            compatible_message["content"] = "\\n".join(text_parts) or "[Мультимодальное сообщение пропущено текстовой моделью.]"
+                    if image_urls and compatible_messages:
+                        compatible_messages[-1]["content"] = str(compatible_messages[-1].get("content", "")) + "\\n[Фото не анализируется моделью Groq; будет использован следующий провайдер с поддержкой изображений.]"
+                elif image_urls:
                     last = compatible_messages[-1]
                     compatible_messages[-1] = {"role": last["role"], "content": [
                         {"type": "text", "text": str(last.get("content", ""))},
