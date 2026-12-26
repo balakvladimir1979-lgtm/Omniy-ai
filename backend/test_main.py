@@ -47,3 +47,15 @@ def test_valid_session_reaches_chat_provider_check(monkeypatch):
     )
     assert response.status_code == 503
     assert response.json()["detail"] == "AI provider key is not configured"
+
+
+def test_mobile_shell_is_served():
+    response = client.get("/")
+    assert response.status_code == 200
+    assert "OMNIA AI 3.0" in response.text
+
+
+def test_mobile_javascript_is_served():
+    response = client.get("/app.js")
+    assert response.status_code == 200
+    assert "server-form" in response.text
