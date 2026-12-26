@@ -1,9 +1,11 @@
 import hmac
 import os
+import time
+from collections import defaultdict, deque
 from pathlib import Path
 from typing import Literal
 
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
@@ -16,12 +18,31 @@ API_KEY = os.getenv("OPENAI_API_KEY", "")
 LOGIN_PASSWORD = os.getenv("OMNIA_LOGIN_PASSWORD", "")
 SESSION_SECRET = os.getenv("OMNIA_SESSION_SECRET", "")
 SESSION_MAX_AGE = int(os.getenv("OMNIA_SESSION_MAX_AGE", "604800"))
+MAX_OUTPUT_TOKENS = int(os.getenv("OMNIA_MAX_OUTPUT_TOKENS", "1200"))
+LOGIN_RATE_LIMIT = int(os.getenv("OMNIA_LOGIN_RATE_LIMIT", "5"))
+CHAT_RATE_LIMIT = int(os.getenv("OMNIA_CHAT_RATE_LIMIT", "30"))
+RATE_LIMIT_BUCKETS: dict[str, deque[float]] = defaultdict(deque)
 ALLOWED_ORIGINS = [x.strip() for x in os.getenv("OMNIA_ALLOWED_ORIGINS", "").split(",") if x.strip()]
 STATIC_DIR = Path(os.getenv("OMNIA_STATIC_DIR", str(Path(__file__).resolve().parent.parent))).resolve()
 app = FastAPI(title=APP_NAME, version="0.2.0")
 if ALLOWED_ORIGINS:
     app.add_middleware(CORSMiddleware, allow_origins=ALLOWED_ORIGINS, allow_credentials=False,
                        allow_methods=["GET", "POST"], allow_headers=["Authorization", "Content-Type"])
+
+
+def enforce_rate_limit(key: str, limit: int, window_seconds: int) -> None:
+    now = time.monotonic()
+    bucket = RATE_LIMIT_BUCKETS[key]
+    while bucket and now - bucket[0] >= window_seconds:
+        bucket.popleft()
+    if len(bucket) >= limit:
+        raise HTTPException(status_code=429, detail="Too many requests; try again later")
+    bucket.append(now)
+
+
+def client_key(request: Request, action: str) -> str:
+    host = request.client.host if request.client else "unknown"
+    return f"{action}:{host}"
 
 
 def serializer():
@@ -67,7 +88,8 @@ async def health() -> dict[str, object]:
 
 
 @app.post("/v1/session")
-async def create_session(request: LoginRequest) -> dict[str, object]:
+async def create_session(request: LoginRequest, http_request: Request) -> dict[str, object]:
+    enforce_rate_limit(client_key(http_request, "login"), LOGIN_RATE_LIMIT, 600)
     if not LOGIN_PASSWORD or not SESSION_SECRET:
         raise HTTPException(status_code=503, detail="Server login is not configured")
     if not hmac.compare_digest(request.password.encode(), LOGIN_PASSWORD.encode()):
@@ -77,10 +99,11 @@ async def create_session(request: LoginRequest) -> dict[str, object]:
 
 
 @app.post("/v1/chat", response_model=ChatResponse)
-async def chat(request: ChatRequest, _: None = Depends(require_session)) -> ChatResponse:
+async def chat(request: ChatRequest, http_request: Request, _: None = Depends(require_session)) -> ChatResponse:
+    enforce_rate_limit(client_key(http_request, "chat"), CHAT_RATE_LIMIT, 60)
     if not API_KEY:
         raise HTTPException(status_code=503, detail="AI provider key is not configured")
-    client = AsyncOpenAI(api_key=API_KEY)
+    client = AsyncOpenAI(api_key=API_KEY, timeout=45.0, max_retries=1)
     instructions = (
         "Ты — OMNIA AI, честный и полезный помощник. Отделяй проверенные факты от выводов и гипотез. "
         "Не утверждай, что обладаешь сознанием или чувствами. Если функция не подключена или данных "
@@ -88,7 +111,7 @@ async def chat(request: ChatRequest, _: None = Depends(require_session)) -> Chat
     )
     try:
         result = await client.responses.create(
-            model=MODEL, instructions=instructions,
+            model=MODEL, instructions=instructions, max_output_tokens=MAX_OUTPUT_TOKENS,
             input=[{"role": item.role, "content": item.content} for item in request.messages],
         )
     except Exception as exc:
