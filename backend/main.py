@@ -93,7 +93,7 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
         raise HTTPException(status_code=503, detail="Не подключён ни один провайдер ИИ. Добавьте API-ключ в переменные сервера.")
     # Research must only use providers with an actual web-search integration.
     # Text-only fallbacks must never fabricate a research result.
-    if enable_web_search and WEB_SEARCH_ENABLED:
+    if enable_web_search and WEB_SEARCH_ENABLED and preferred_provider in ("gemini", "openai", "openrouter"):
         providers = [item for item in providers if item["id"] in ("gemini", "openai", "openrouter")]
         if not providers:
             raise HTTPException(status_code=503, detail="Поиск в интернете недоступен: подключите Gemini, OpenAI или OpenRouter с активным ключом.")
@@ -1185,10 +1185,10 @@ def build_tools_status() -> dict[str, object]:
         "chat": bool(available_providers()),
         "model_router": True,
         "model_providers": available_providers(),
-        "web_search": bool((API_KEY or os.getenv("OPENROUTER_API_KEY", "")) and WEB_SEARCH_ENABLED),
+        "web_search": bool((API_KEY or os.getenv("OPENROUTER_API_KEY", "") or os.getenv("GEMINI_API_KEY", "")) and WEB_SEARCH_ENABLED),
         "web_search_provider": (
-            "OpenAI Responses API / OpenRouter web search"
-            if (API_KEY or os.getenv("OPENROUTER_API_KEY", "")) and WEB_SEARCH_ENABLED else None
+            "Google Search grounding (Gemini) / OpenAI Responses API / OpenRouter web search"
+            if (API_KEY or os.getenv("OPENROUTER_API_KEY", "") or os.getenv("GEMINI_API_KEY", "")) and WEB_SEARCH_ENABLED else None
         ),
         "creator_context": True,
         "device_memory_context": True,
