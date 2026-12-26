@@ -196,11 +196,6 @@ const chatForm = $("chat-form");
 const chatImageInput = $("chat-image");
 const chatImageName = $("chat-image-name");
 const nativeCameraInput = $("native-camera-input");
-$("native-camera-open")?.addEventListener("click", () => {
-  if (!nativeCameraInput) { $("camera-state").textContent = "Кнопка камеры недоступна в этой версии страницы."; return; }
-  nativeCameraInput.value = "";
-  nativeCameraInput.click();
-});
 nativeCameraInput?.addEventListener("change", async () => {
   const file = nativeCameraInput.files?.[0];
   if (!file) { $("camera-state").textContent = "Снимок не сделан."; return; }
