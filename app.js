@@ -120,7 +120,7 @@ $("server-form").addEventListener("submit", async event => {
     setStatus("Нет подключения");
   } finally { $("server-connect").disabled = false; }
 });
-$("server-url").value = config().url || "";
+$("server-url").value = config().url || (location.origin.startsWith("http") ? location.origin : "");
 $("logout-button").addEventListener("click", () => {
   localStorage.removeItem("omnia.session");
   $("server-state").textContent = "Сессия завершена на этом устройстве.";
