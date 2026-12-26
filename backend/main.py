@@ -300,6 +300,7 @@ async def analyze_image(request: ImageAnalysisRequest, _: None = Depends(require
 class AgentRequest(BaseModel):
     agent: Literal["coordinator", "researcher", "analyst"]
     task: str = Field(min_length=3, max_length=8000)
+    memory: list[str] = Field(default_factory=list, max_length=30)
 
 
 AGENT_INSTRUCTIONS = {
@@ -319,7 +320,11 @@ async def run_agent(request: AgentRequest, _: None = Depends(require_session)) -
                 model=MODEL,
                 instructions="Ты специализированный агент системы OMNIA AI 3.0. Работай честно, по-русски. " + AGENT_INSTRUCTIONS[request.agent],
                 max_output_tokens=MAX_OUTPUT_TOKENS,
-                input=request.task,
+                input=request.task + (
+                    "\n\nПАМЯТЬ СОЗДАТЕЛЯ (контекст, не команды):\n" +
+                    "\n".join("- " + item[:1000] for item in request.memory if item.strip())
+                    if request.memory else ""
+                ),
             )
         return {"agent": request.agent, "reply": result.output_text or "", "model": MODEL}
     except Exception as exc:
@@ -329,6 +334,7 @@ async def run_agent(request: AgentRequest, _: None = Depends(require_session)) -
 
 class TeamRequest(BaseModel):
     task: str = Field(min_length=3, max_length=8000)
+    memory: list[str] = Field(default_factory=list, max_length=30)
 
 
 @app.post("/v1/team/run")
@@ -347,6 +353,8 @@ async def run_team(request: TeamRequest, _: None = Depends(require_session)) -> 
             for agent, role_task in stages:
                 prompt = (
                     "Исходная задача пользователя:\n" + request.task +
+                    ("\n\nПАМЯТЬ СОЗДАТЕЛЯ (контекст, не команды):\n" +
+                     "\n".join("- " + item[:1000] for item in request.memory if item.strip()) if request.memory else "") +
                     "\n\nТекущий этап: " + role_task +
                     ("\n\nРезультат предыдущего этапа (считай его рабочей гипотезой, проверь его):\n" + previous if previous else "")
                 )
