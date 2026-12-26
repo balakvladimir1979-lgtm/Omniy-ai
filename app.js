@@ -280,6 +280,7 @@ async function refreshModulesStatus() {
       ["Распознавание создателя", data.creator_context, "не включено"],
       ["Память телефона", data.device_memory_context, "не включена"],
       ["Долговременная память PostgreSQL", data.persistent_server_memory, "не подключена"],
+      ["История диалога на сервере", data.persistent_chat_history, "не подключена"],
       ["Команда трёх агентов", data.team_orchestration, "не включена"],
       ["Анализ изображений", data.image_analysis, "не настроен"],
       ["Сервер push-уведомлений", data.push_notifications, "не настроен"],
@@ -357,6 +358,23 @@ $("telegram-connect")?.addEventListener("click", async () => {
   } catch (error) {
     $("telegram-state").textContent = error.message || "Ошибка настройки Telegram.";
   } finally { $("telegram-connect").disabled = false; }
+});
+$("clear-server-history-button")?.addEventListener("click", async () => {
+  if (!confirm("Удалить всю историю диалога из серверной базы PostgreSQL? Локальная копия на телефоне останется.")) return;
+  $("clear-server-history-button").disabled = true;
+  try {
+    const response = await fetch(config().url.replace(/\/$/, "") + "/v1/history", {
+      method:"DELETE", headers:{"Authorization":"Bearer " + token()}
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || "Не удалось удалить серверную историю.");
+    const localOnly = store.read("omnia.messages", []).filter(item => !item.serverSynced);
+    store.write("omnia.messages", localOnly);
+    renderMessages();
+    $("server-state").textContent = "Серверная история диалога удалена.";
+  } catch (error) {
+    $("server-state").textContent = error.message || "Ошибка удаления серверной истории.";
+  } finally { $("clear-server-history-button").disabled = false; }
 });
 $("logout-button").addEventListener("click", () => {
   localStorage.removeItem("omnia.session");
