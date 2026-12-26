@@ -195,6 +195,24 @@ async function imageToDataUrl(file) {
 const chatForm = $("chat-form");
 const chatImageInput = $("chat-image");
 const chatImageName = $("chat-image-name");
+const nativeCameraInput = $("native-camera-input");
+$("native-camera-open")?.addEventListener("click", () => {
+  if (!nativeCameraInput) { $("camera-state").textContent = "Кнопка камеры недоступна в этой версии страницы."; return; }
+  nativeCameraInput.value = "";
+  nativeCameraInput.click();
+});
+nativeCameraInput?.addEventListener("change", async () => {
+  const file = nativeCameraInput.files?.[0];
+  if (!file) { $("camera-state").textContent = "Снимок не сделан."; return; }
+  if (!file.type.startsWith("image/")) { $("camera-state").textContent = "Камера вернула неподдерживаемый формат."; return; }
+  $("camera-state").textContent = "Фото получено. Передаю его OMNIA на анализ…";
+  const prompt = $("prompt").value.trim() || "Проанализируй сделанный камерой снимок. Опиши видимые детали, надписи и объекты. Отдели факты от предположений.";
+  $("prompt").value = "";
+  await sendChat(prompt, file);
+  nativeCameraInput.value = "";
+  $("camera-state").textContent = "Снимок передан OMNIA. Ответ появится в переписке.";
+});
+
 chatImageInput?.addEventListener("change", () => {
   const file = chatImageInput.files?.[0];
   if (chatImageName) chatImageName.textContent = file ? "Фото: " + file.name : "Фото не выбрано";
