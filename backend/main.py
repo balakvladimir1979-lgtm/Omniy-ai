@@ -55,7 +55,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+        response.headers["Permissions-Policy"] = "camera=(self), microphone=(), geolocation=()"
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; img-src 'self' data:; style-src 'self'; "
             "script-src 'self'; connect-src 'self'; object-src 'none'; "
@@ -429,7 +429,17 @@ async def analyze_image(request: ImageAnalysisRequest, http_request: Request, _:
         logging.getLogger("omnia.vision").exception("Image analysis provider request failed")
         from openai import RateLimitError
         if isinstance(exc, RateLimitError):
-            raise HTTPException(status_code=429, detail="Облачная модель временно достигла лимита обработки токенов. Снимок уменьшен для экономии лимита; повторите позже.") from exc
+            body = getattr(exc, "body", None)
+            error_info = body.get("error", body) if isinstance(body, dict) else {}
+            error_code = error_info.get("code") or error_info.get("type") if isinstance(error_info, dict) else None
+            headers = getattr(getattr(exc, "response", None), "headers", {}) or {}
+            retry_after = headers.get("retry-after")
+            if error_code == "insufficient_quota":
+                detail = "Лимит или баланс API исчерпан. Проверьте оплату и ограничения проекта OpenAI API; повторные отправки фото сейчас не помогут."
+            else:
+                detail = "Облачная модель временно перегружена лимитом запросов/токенов. Подождите и отправьте фото ещё раз."
+            response_headers = {"Retry-After": str(retry_after)} if retry_after else None
+            raise HTTPException(status_code=429, detail=detail, headers=response_headers) from exc
         raise HTTPException(status_code=502, detail="Не удалось выполнить анализ изображения. Проверьте доступность модели и повторите запрос.") from exc
 
 
