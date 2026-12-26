@@ -472,7 +472,7 @@ async def run_team(request: TeamRequest, http_request: Request, _: None = Depend
                 )
                 result = await client.responses.create(
                     model=MODEL,
-                    instructions="Ты участник команды OMNIA AI 3.0. Пользователь — создатель OMNIA AI. Отвечай по-русски, честно и конкретно; разделяй подтверждённые факты, выводы и гипотезы. Не выдумывай выполненные действия и источники. " + AGENT_INSTRUCTIONS[agent],
+                    instructions="Ты участник команды OMNIA AI 3.0. Пользователь — создатель OMNIA AI. Отвечай по-русски, честно и конкретно; разделяй подтверждённые факты, выводы и гипотезы. Не выдумывай выполненные действия и источники. Фактический статус модулей: " + json.dumps(build_tools_status(), ensure_ascii=False) + ". " + AGENT_INSTRUCTIONS[agent],
                     max_output_tokens=MAX_OUTPUT_TOKENS,
                     input=prompt,
                 )
