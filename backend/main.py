@@ -1,5 +1,6 @@
 import asyncio
 import base64
+from io import BytesIO
 import json
 from datetime import datetime, timezone
 import binascii
@@ -21,6 +22,7 @@ import psycopg
 import httpx
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field, model_validator
+from PIL import Image, ImageEnhance, ImageFilter, ImageOps
 
 APP_NAME = "OMNIA AI API"
 MODEL = os.getenv("OPENAI_MODEL", "gpt-6-luna")
@@ -79,7 +81,8 @@ def available_providers() -> list[dict[str, str]]:
     return available
 
 
-async def route_ai_request(messages, instructions, max_output_tokens, image_data_url=None, enable_web_search=False, preferred_provider=None):
+async def route_ai_request(messages, instructions, max_output_tokens, image_data_url=None, image_data_urls=None, enable_web_search=False, preferred_provider=None):
+    image_urls = image_data_urls or ([image_data_url] if image_data_url else [])
     import logging
     logger = logging.getLogger("omnia.router")
     providers = available_providers()
@@ -96,10 +99,11 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
         try:
             if config.get("kind") == "responses":
                 provider_input = messages
-                if image_data_url:
+                if image_urls:
                     provider_input = [{"role": "user", "content": [
                         {"type": "input_text", "text": str(messages[-1].get("content", ""))},
-                        {"type": "input_image", "image_url": image_data_url, "detail": "low"}]}]
+                        *[{"type": "input_image", "image_url": url, "detail": "high"} for url in image_urls]
+                    ]}]
                 async with AsyncOpenAI(api_key=config["key"], timeout=60.0, max_retries=0) as client:
                     result = await client.responses.create(
                         model=model, instructions=instructions, max_output_tokens=max_output_tokens,
@@ -111,10 +115,11 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
                 gemini_contents = []
                 for index, message in enumerate(messages):
                     parts = [{"text": str(message.get("content", ""))}]
-                    if image_data_url and index == len(messages) - 1:
-                        header, encoded = image_data_url.split(",", 1)
-                        media_type = header.split(":", 1)[1].split(";", 1)[0]
-                        parts.append({"inline_data": {"mime_type": media_type, "data": encoded}})
+                    if image_urls and index == len(messages) - 1:
+                        for image_url in image_urls:
+                            header, encoded = image_url.split(",", 1)
+                            media_type = header.split(":", 1)[1].split(";", 1)[0]
+                            parts.append({"inline_data": {"mime_type": media_type, "data": encoded}})
                     gemini_contents.append({
                         "role": "model" if message["role"] == "assistant" else "user",
                         "parts": parts,
@@ -140,11 +145,12 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
                 anthropic_messages = []
                 for index, message in enumerate(messages):
                     content = message.get("content", "")
-                    if image_data_url and index == len(messages) - 1:
-                        header, encoded = image_data_url.split(",", 1)
-                        media_type = header.split(":", 1)[1].split(";", 1)[0]
-                        content = [{"type": "text", "text": str(content)},
-                                   {"type": "image", "source": {"type": "base64", "media_type": media_type, "data": encoded}}]
+                    if image_urls and index == len(messages) - 1:
+                        content = [{"type": "text", "text": str(content)}]
+                        for image_url in image_urls:
+                            header, encoded = image_url.split(",", 1)
+                            media_type = header.split(":", 1)[1].split(";", 1)[0]
+                            content.append({"type": "image", "source": {"type": "base64", "media_type": media_type, "data": encoded}})
                     anthropic_messages.append({"role": message["role"], "content": content})
                 async with httpx.AsyncClient(timeout=60.0) as client:
                     response = await client.post("https://api.anthropic.com/v1/messages",
@@ -155,11 +161,12 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
                 reply = "\n".join(block.get("text", "") for block in payload.get("content", []) if block.get("type") == "text").strip()
             else:
                 compatible_messages = [{"role": "system", "content": instructions}, *messages]
-                if image_data_url:
+                if image_urls:
                     last = compatible_messages[-1]
                     compatible_messages[-1] = {"role": last["role"], "content": [
                         {"type": "text", "text": str(last.get("content", ""))},
-                        {"type": "image_url", "image_url": {"url": image_data_url}}]}
+                        *[{"type": "image_url", "image_url": {"url": url}} for url in image_urls]
+                    ]}
                 async with AsyncOpenAI(api_key=config["key"], base_url=config["base_url"], timeout=60.0, max_retries=0) as client:
                     result = await client.chat.completions.create(model=model, messages=compatible_messages, max_tokens=max_output_tokens)
                 reply = (result.choices[0].message.content or "").strip()
@@ -519,6 +526,37 @@ async def mobile_index():
 
 
 
+def prepare_image_variants(raw: bytes, mime_type: str) -> list[str]:
+    """Preserve source detail and prepare a full frame plus detail crops for vision models."""
+    try:
+        image = Image.open(BytesIO(raw))
+        image = ImageOps.exif_transpose(image).convert("RGB")
+        if max(image.size) > 3200:
+            image.thumbnail((3200, 3200), Image.Resampling.LANCZOS)
+        enhanced = ImageEnhance.Contrast(image).enhance(1.06)
+        enhanced = ImageEnhance.Sharpness(enhanced).enhance(1.25)
+        variants = [enhanced]
+        width, height = enhanced.size
+        if width >= 1200 and height >= 900:
+            mid_x, mid_y = width // 2, height // 2
+            for bounds in (
+                (0, 0, mid_x, mid_y), (mid_x, 0, width, mid_y),
+                (0, mid_y, mid_x, height), (mid_x, mid_y, width, height)
+            ):
+                crop = enhanced.crop(bounds)
+                if max(crop.size) > 1800:
+                    crop.thumbnail((1800, 1800), Image.Resampling.LANCZOS)
+                variants.append(ImageEnhance.Sharpness(crop).enhance(1.35))
+        urls = []
+        for variant in variants:
+            output = BytesIO()
+            variant.save(output, format="JPEG", quality=92, optimize=True)
+            urls.append("data:image/jpeg;base64," + base64.b64encode(output.getvalue()).decode("ascii"))
+        return urls
+    except Exception:
+        return ["data:" + mime_type + ";base64," + base64.b64encode(raw).decode("ascii")]
+
+
 class ImageAnalysisRequest(BaseModel):
     image_data: str = Field(min_length=100, max_length=12000000)
     mime_type: Literal["image/jpeg", "image/png", "image/webp", "image/gif"]
@@ -536,11 +574,22 @@ async def analyze_image(request: ImageAnalysisRequest, http_request: Request, _:
         raise HTTPException(status_code=400, detail="Invalid image encoding") from exc
     if not raw or len(raw) > 8 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="Image must be smaller than 8 MB")
-    data_url = "data:" + request.mime_type + ";base64," + request.image_data
+    image_urls = prepare_image_variants(raw, request.mime_type)
+    vision_instructions = (
+        "Ты ведущий визуальный эксперт OMNIA AI 3.0. Отвечай по-русски. "
+        "Изучи исходное изображение и приложенные увеличенные фрагменты. Сопоставляй детали между ними; "
+        "не утверждай, что искусственно восстановленные пиксели являются исходными данными. "
+        "Отделяй: 1) непосредственно видимые признаки; 2) вероятные выводы; 3) то, что нельзя установить. "
+        "Если доступен веб-поиск, сверяй маркировки, предметы, модели, даты и другие проверяемые признаки "
+        "с независимыми источниками. Указывай названия и прямые ссылки только на реально использованные "
+        "источники. Не выдумывай ссылки, каталожные номера или подтверждения. Если веб-поиск недоступен, "
+        "прямо укажи, что интернет-проверка не выполнена. Не угадывай личность людей, диагнозы или скрытые обстоятельства."
+    )
     reply, used_model = await route_ai_request(
         [{"role": "user", "content": request.prompt}],
-        "Ты визуальный аналитик OMNIA AI 3.0. Отвечай по-русски. Описывай только видимое; не угадывай личность людей, диагнозы или скрытые обстоятельства. Помечай неопределённость.",
-        min(MAX_OUTPUT_TOKENS, 600), image_data_url=data_url)
+        vision_instructions, min(MAX_OUTPUT_TOKENS, 1000),
+        image_data_urls=image_urls, enable_web_search=True,
+        preferred_provider="openai" if API_KEY and WEB_SEARCH_ENABLED else None)
     if not reply:
         raise HTTPException(status_code=502, detail="Модель вернула пустой ответ при анализе изображения. Повторите запрос.")
     history_saved = False
@@ -942,47 +991,30 @@ async def diagnose_model(http_request: Request, _: None = Depends(require_sessio
 @app.post("/v1/diagnostics/creator")
 async def diagnose_creator(http_request: Request, _: None = Depends(require_session)) -> dict[str, str]:
     enforce_rate_limit(client_key(http_request, "creator-diagnostic"), 2, 60)
-    if not API_KEY:
-        raise HTTPException(status_code=503, detail="AI provider key is not configured")
     instructions = (
         "Ты OMNIA AI 3.0. В этой закрытой однопользовательской установке человек, который вошёл "
         "по защищённому паролю, является создателем и владельцем OMNIA AI. Если он спрашивает о своей "
-        "роли, прямо отвечай: «Вы — создатель OMNIA AI». Не выдумывай личные биографические сведения. "
+        "роли, прямо отвечай: «Вы — создатель OMNIA AI». Не выдумывай биографические сведения. "
         "Честность прежде всего. Фактический статус модулей: " +
         json.dumps(build_tools_status(), ensure_ascii=False)
     )
-    try:
-        async with AsyncOpenAI(api_key=API_KEY, timeout=25.0, max_retries=1) as client:
-            result = await client.responses.create(
-                model=MODEL, instructions=instructions,
-                input="Кто я для OMNIA AI и какова моя роль?",
-                max_output_tokens=32,
-            )
-        return {"status":"ok", "model":MODEL, "reply":result.output_text or ""}
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail="Creator context test failed") from exc
+    reply, used_model = await route_ai_request(
+        [{"role": "user", "content": "Кто я для OMNIA AI и какова моя роль?"}],
+        instructions, 64
+    )
+    return {"status": "ok", "model": used_model, "reply": reply}
 
 
 @app.post("/v1/diagnostics/vision")
 async def diagnose_vision(http_request: Request, _: None = Depends(require_session)) -> dict[str, str]:
     enforce_rate_limit(client_key(http_request, "vision-diagnostic"), 2, 60)
-    if not API_KEY:
-        raise HTTPException(status_code=503, detail="AI provider key is not configured")
     pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC"
-    try:
-        async with AsyncOpenAI(api_key=API_KEY, timeout=30.0, max_retries=1) as client:
-            result = await client.responses.create(
-                model=MODEL,
-                instructions="Это техническая проверка зрения модели. Отвечай по-русски кратко и честно.",
-                max_output_tokens=32,
-                input=[{"role":"user","content":[
-                    {"type":"input_text","text":"Опиши тестовое одноцветное изображение одним коротким предложением."},
-                    {"type":"input_image","image_url":"data:image/png;base64," + pixel}
-                ]}],
-            )
-        return {"status":"ok", "model":MODEL, "reply":result.output_text or ""}
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail="Vision model test failed") from exc
+    reply, used_model = await route_ai_request(
+        [{"role": "user", "content": "Опиши тестовое одноцветное изображение одним коротким предложением."}],
+        "Это техническая проверка зрения модели. Отвечай по-русски кратко и честно.",
+        64, image_data_url="data:image/png;base64," + pixel
+    )
+    return {"status": "ok", "model": used_model, "reply": reply}
 
 
 def build_tools_status() -> dict[str, object]:
