@@ -64,8 +64,7 @@
       </div>
       <div class="camera-tools">
         <div class="camera-actions">
-          <button id="native-camera-open" class="secondary" type="button">📷 Открыть камеру телефона</button>
-          <input id="native-camera-input" class="sr-only" type="file" accept="image/*" capture="environment">
+          <label id="native-camera-label" class="camera-file-label" for="native-camera-input">📷 Открыть камеру телефона<input id="native-camera-input" class="camera-file-input" type="file" accept="image/*" capture="environment"></label>
           <button id="live-camera-start" class="secondary" type="button">Видеокамера в приложении</button>
           <select id="live-camera-device" class="camera-device" aria-label="Выбор камеры" hidden><option value="">Автовыбор камеры</option></select>
           <button id="live-camera-switch" class="secondary" type="button" hidden>Переключить камеру</button>
