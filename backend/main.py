@@ -198,6 +198,7 @@ def list_memory(_: None = Depends(require_session)) -> dict[str, object]:
 def save_memory(request: MemoryWrite, _: None = Depends(require_session)) -> dict[str, object]:
     with memory_connection() as conn:
         row = conn.execute("INSERT INTO omnia_memory (text) VALUES (%s) RETURNING id, text, created_at", (request.text.strip(),)).fetchone()
+        conn.execute("DELETE FROM omnia_memory WHERE id < (SELECT id FROM omnia_memory ORDER BY id DESC OFFSET 199 LIMIT 1)")
     return {"item": {"id": row["id"], "text": row["text"], "created_at": row["created_at"].isoformat()}}
 
 
@@ -311,6 +312,7 @@ async def chat(request: ChatRequest, http_request: Request, _: None = Depends(re
                              ("user", last_user_message.content))
                 conn.execute("INSERT INTO omnia_chat_messages (role, content) VALUES (%s, %s)",
                              ("assistant", reply))
+                conn.execute("DELETE FROM omnia_chat_messages WHERE id < (SELECT id FROM omnia_chat_messages ORDER BY id DESC OFFSET 499 LIMIT 1)")
             history_saved = True
     except Exception:
         history_saved = False
@@ -572,6 +574,7 @@ async def reminder_worker():
         try:
             if push_configured():
                 with reminder_connection() as conn:
+                    conn.execute("DELETE FROM omnia_reminders WHERE sent_at < NOW() - INTERVAL '30 days'")
                     pending = conn.execute(
                         "SELECT id, title FROM omnia_reminders WHERE sent_at IS NULL AND due_at <= NOW() ORDER BY due_at LIMIT 10"
                     ).fetchall()
