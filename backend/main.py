@@ -665,14 +665,15 @@ async def diagnose_model(_: None = Depends(require_session)) -> dict[str, str]:
 @app.get("/v1/tools")
 async def tools_status(_: None = Depends(require_session)) -> dict[str, object]:
     return {
-        "chat": True,
+        "chat": bool(API_KEY),
         "creator_context": True,
         "device_memory_context": True,
         "specialist_agents": ["coordinator", "researcher", "analyst"],
         "team_orchestration": True,
-        "image_analysis": True,
+        "image_analysis": bool(API_KEY),
         "telegram": bool(TELEGRAM_BOT_TOKEN and len(TELEGRAM_WEBHOOK_SECRET) >= 16 and TELEGRAM_ALLOWED_USER_IDS),
         "push_notifications": push_configured(),
-        "scheduled_automation": bool(DATABASE_URL and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY and VAPID_SUBJECT),
+        "scheduled_automation": bool(DATABASE_URL and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY and VAPID_SUBJECT and getattr(app.state, "reminder_worker_task", None) and not app.state.reminder_worker_task.done()),
         "persistent_server_memory": bool(DATABASE_URL),
+        "local_model": False,
     }
