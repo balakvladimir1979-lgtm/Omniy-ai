@@ -1,7 +1,7 @@
 import asyncio
 import base64
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 import binascii
 import hmac
 import os
@@ -150,6 +150,25 @@ def history_connection():
         return conn
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Persistent history database is unavailable") from exc
+
+
+@app.get("/v1/export")
+def export_data(_: None = Depends(require_session)) -> dict[str, object]:
+    with memory_connection() as conn:
+        memory = conn.execute("SELECT id, text, created_at FROM omnia_memory ORDER BY id").fetchall()
+    with history_connection() as conn:
+        history = conn.execute("SELECT id, role, content, created_at FROM omnia_chat_messages ORDER BY id").fetchall()
+    with reminder_connection() as conn:
+        reminders = conn.execute("SELECT id, title, due_at, sent_at, created_at FROM omnia_reminders ORDER BY id").fetchall()
+    return {
+        "schema_version": 1,
+        "exported_at": datetime.now(timezone.utc).isoformat(),
+        "memory": [{"id": row["id"], "text": row["text"], "created_at": row["created_at"].isoformat()} for row in memory],
+        "history": [{"id": row["id"], "role": row["role"], "content": row["content"], "created_at": row["created_at"].isoformat()} for row in history],
+        "reminders": [{"id": row["id"], "title": row["title"], "due_at": row["due_at"].isoformat(),
+                       "sent_at": row["sent_at"].isoformat() if row["sent_at"] else None,
+                       "created_at": row["created_at"].isoformat()} for row in reminders],
+    }
 
 
 @app.get("/v1/history")
