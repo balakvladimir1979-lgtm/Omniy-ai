@@ -213,3 +213,5 @@ footer{text-align:center;color:#71839a;font-size:10px;padding:10px 0 18px}
 }
 @media(max-width:899px){.app-sidebar{top:0}.topbar{position:sticky}}
 @media(prefers-reduced-motion:reduce){.app-sidebar{transition:none}}
+
+.camera-file-label{position:relative;display:inline-flex;align-items:center;justify-content:center;min-height:34px;padding:6px 10px;border:1px solid var(--line);border-radius:9px;background:#18324d;color:var(--text);font:inherit;font-size:11px;font-weight:600;cursor:pointer;overflow:hidden}.camera-file-input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font-size:100px}
