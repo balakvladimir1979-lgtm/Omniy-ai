@@ -1,3 +1,5 @@
+import base64
+import binascii
 import hmac
 import os
 import time
@@ -183,6 +185,37 @@ async def mobile_assets(asset_path: str):
     return FileResponse(target)
 
 
+
+class ImageAnalysisRequest(BaseModel):
+    image_data: str = Field(min_length=100, max_length=12000000)
+    mime_type: Literal["image/jpeg", "image/png", "image/webp", "image/gif"]
+    prompt: str = Field(default="Опиши изображение подробно. Отдели видимые факты от предположений.", max_length=2000)
+
+
+@app.post("/v1/analyze-image")
+async def analyze_image(request: ImageAnalysisRequest, _: None = Depends(require_session)) -> dict[str, str]:
+    if not API_KEY:
+        raise HTTPException(status_code=503, detail="AI provider key is not configured")
+    try:
+        raw = base64.b64decode(request.image_data, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="Invalid image encoding") from exc
+    if not raw or len(raw) > 8 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Image must be smaller than 8 MB")
+    data_url = "data:" + request.mime_type + ";base64," + request.image_data
+    try:
+        async with AsyncOpenAI(api_key=API_KEY, timeout=60.0, max_retries=1) as client:
+            result = await client.responses.create(
+                model=MODEL,
+                instructions="Ты визуальный аналитик OMNIA AI 3.0. Отвечай по-русски. Описывай только видимое; не угадывай личность людей, диагнозы или скрытые обстоятельства. Помечай неопределённость.",
+                max_output_tokens=MAX_OUTPUT_TOKENS,
+                input=[{"role":"user","content":[{"type":"input_text","text":request.prompt},{"type":"input_image","image_url":data_url}]}],
+            )
+        return {"reply": result.output_text or "", "model": MODEL}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="Image analysis request failed") from exc
+
+
 class AgentRequest(BaseModel):
     agent: Literal["coordinator", "researcher", "analyst"]
     task: str = Field(min_length=3, max_length=8000)
@@ -219,7 +252,7 @@ async def tools_status(_: None = Depends(require_session)) -> dict[str, object]:
         "creator_context": True,
         "device_memory_context": True,
         "specialist_agents": ["coordinator", "researcher", "analyst"],
-        "image_analysis": False,
+        "image_analysis": True,
         "telegram": False,
         "push_notifications": False,
         "scheduled_automation": False,
