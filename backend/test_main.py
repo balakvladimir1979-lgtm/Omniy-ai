@@ -32,3 +32,18 @@ def test_session_issues_token(monkeypatch):
     assert response.status_code == 200
     assert response.json()["token_type"] == "bearer"
     assert response.json()["access_token"]
+
+
+def test_valid_session_reaches_chat_provider_check(monkeypatch):
+    monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct")
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-secret-long-enough")
+    monkeypatch.setattr(main, "API_KEY", "")
+    login = client.post("/v1/session", json={"password": "correct"})
+    token = login.json()["access_token"]
+    response = client.post(
+        "/v1/chat",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"messages": [{"role": "user", "content": "Привет"}]},
+    )
+    assert response.status_code == 503
+    assert response.json()["detail"] == "AI provider key is not configured"
