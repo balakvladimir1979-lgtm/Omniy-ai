@@ -151,3 +151,11 @@ def test_tools_status_reports_agent_execution_mode_honestly(monkeypatch):
     assert status["team_orchestration"] is True
     assert status["agent_execution_mode"] == "sequential"
     assert status["local_model"] is False
+
+
+def test_tools_status_reports_web_search(monkeypatch):
+    monkeypatch.setattr(main, "API_KEY", "test-key")
+    monkeypatch.setattr(main, "WEB_SEARCH_ENABLED", True)
+    status = main.build_tools_status()
+    assert status["web_search"] is True
+    assert status["web_search_provider"] == "OpenAI Responses API"
