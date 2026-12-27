@@ -2415,6 +2415,33 @@ async def kernel_run_heartbeat(run_id: str, worker_id: str | None = None) -> Non
             logger.exception("Kernel lease heartbeat failed for run %s; retrying", run_id)
 
 
+async def run_kernel_task_with_lease(run_id: str, task: str, memory: list[str], worker_id: str) -> None:
+    """Run model work only while this replica continues to own the database lease."""
+    heartbeat = asyncio.create_task(kernel_run_heartbeat(run_id, worker_id))
+    execution = asyncio.create_task(run_closed_kernel(run_id, task, memory, worker_id))
+    try:
+        done, _ = await asyncio.wait({heartbeat, execution}, return_when=asyncio.FIRST_COMPLETED)
+        if heartbeat in done:
+            error = heartbeat.exception()
+            if error:
+                execution.cancel()
+                try:
+                    await execution
+                except asyncio.CancelledError:
+                    pass
+                raise error
+        await execution
+    finally:
+        for background in (heartbeat, execution):
+            if not background.done():
+                background.cancel()
+        for background in (heartbeat, execution):
+            try:
+                await background
+            except (asyncio.CancelledError, KernelLeaseLost):
+                pass
+
+
 def next_kernel_poll_delay(current: float) -> float:
     """Back off empty-queue polling while keeping newly queued work responsive."""
     return min(10.0, max(2.0, float(current) * 1.5))
@@ -2450,35 +2477,9 @@ async def kernel_worker() -> None:
             if row:
                 idle_delay = 2.0
                 run_id = str(row["id"])
-                heartbeat = asyncio.create_task(kernel_run_heartbeat(run_id, worker_id))
-                execution = asyncio.create_task(
-                    run_closed_kernel(run_id, row["task"], list(row.get("memory") or []), worker_id)
+                await run_kernel_task_with_lease(
+                    run_id, row["task"], list(row.get("memory") or []), worker_id
                 )
-                try:
-                    done, _ = await asyncio.wait(
-                        {heartbeat, execution}, return_when=asyncio.FIRST_COMPLETED
-                    )
-                    if heartbeat in done:
-                        # A definite lease loss must stop model work too, not
-                        # merely stop renewing the lease in the background.
-                        error = heartbeat.exception()
-                        if error:
-                            execution.cancel()
-                            try:
-                                await execution
-                            except asyncio.CancelledError:
-                                pass
-                            raise error
-                    await execution
-                finally:
-                    for background in (heartbeat, execution):
-                        if not background.done():
-                            background.cancel()
-                    for background in (heartbeat, execution):
-                        try:
-                            await background
-                        except (asyncio.CancelledError, KernelLeaseLost):
-                            pass
             else:
                 await asyncio.sleep(idle_delay)
                 idle_delay = next_kernel_poll_delay(idle_delay)
