@@ -986,6 +986,57 @@ def test_service_worker_cache_version_refreshes_scanner_shell():
     assert '"./styles.css"' in service_worker
 
 
+def test_kernel_supervisor_cancels_model_work_when_lease_is_lost(monkeypatch):
+    import asyncio
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def lost_heartbeat(run_id, worker_id=None):
+        raise main.KernelLeaseLost("lease lost")
+
+    async def long_model_work(run_id, task, memory, worker_id=None):
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    monkeypatch.setattr(main, "kernel_run_heartbeat", lost_heartbeat)
+    monkeypatch.setattr(main, "run_closed_kernel", long_model_work)
+
+    async def scenario():
+        with pytest.raises(main.KernelLeaseLost):
+            await main.run_kernel_task_with_lease("run-123", "task", [], "old-worker")
+        assert cancelled.is_set()
+
+    asyncio.run(scenario())
+
+
+def test_kernel_supervisor_cancels_heartbeat_after_success(monkeypatch):
+    import asyncio
+    cancelled = asyncio.Event()
+
+    async def live_heartbeat(run_id, worker_id=None):
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    async def finished_model_work(run_id, task, memory, worker_id=None):
+        return None
+
+    monkeypatch.setattr(main, "kernel_run_heartbeat", live_heartbeat)
+    monkeypatch.setattr(main, "run_closed_kernel", finished_model_work)
+
+    async def scenario():
+        await main.run_kernel_task_with_lease("run-123", "task", [], "worker")
+        assert cancelled.is_set()
+
+    asyncio.run(scenario())
+
+
 def test_kernel_heartbeat_stops_when_worker_loses_lease(monkeypatch):
     import asyncio
     monkeypatch.setattr(main, "refresh_kernel_lease", lambda run_id, worker_id=None: False)
