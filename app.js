@@ -2009,31 +2009,44 @@ $("attach-open")?.addEventListener("click", () => {
   if (menu.open) menu.querySelector("summary")?.focus();
 });
 let voiceRecognition = null;
+let voiceInputPending = false;
 window.omniaVoiceResult = transcript => {
+  voiceInputPending = false;
   const text = String(transcript || "").trim();
   if (text) {
     const prompt = $("prompt");
     prompt.value = (prompt.value ? prompt.value.trimEnd() + " " : "") + text;
     prompt.focus();
     $("voice-state").textContent = "Речь распознана. Проверьте текст и отправьте сообщение.";
+  } else {
+    $("voice-state").textContent = "Распознавание завершено без текста. Попробуйте ещё раз.";
   }
+  $("voice-button").disabled = false;
   $("voice-button").textContent = "🎙";
 };
 window.omniaVoiceError = message => {
+  voiceInputPending = false;
+  $("voice-button").disabled = false;
   $("voice-button").textContent = "🎙";
   $("voice-state").textContent = "Голосовой ввод: " + String(message || "распознавание не выполнено");
 };
 $("voice-button")?.addEventListener("click", () => {
   if (window.OMNIA_NATIVE && typeof window.OMNIA_NATIVE.startVoiceInput === "function") {
+    if (voiceInputPending) {
+      $("voice-state").textContent = "Остановите системное распознавание кнопкой «Назад» или закройте окно Android.";
+      return;
+    }
+    voiceInputPending = true;
     $("voice-state").textContent = "Запускаю системное распознавание речи Android…";
-    $("voice-button").textContent = "■";
+    $("voice-button").textContent = "…";
+    $("voice-button").disabled = true;
     try { window.OMNIA_NATIVE.startVoiceInput(); }
     catch (error) { window.omniaVoiceError(error.message || "не удалось открыть распознавание речи"); }
     return;
   }
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SpeechRecognition) {
-    $("voice-state").textContent = "Браузер не поддерживает распознавание речи. Откройте OMNIA в Chrome или Android-приложении.";
+    $("voice-state").textContent = "В этом браузере нет распознавания речи. Откройте OMNIA в Chrome или установите Android-приложение OMNIA.";
     return;
   }
   if (voiceRecognition) {
@@ -2043,30 +2056,54 @@ $("voice-button")?.addEventListener("click", () => {
     $("voice-state").textContent = "Голосовой ввод остановлен.";
     return;
   }
+  const prompt = $("prompt");
+  const initialText = prompt.value.trimEnd();
+  let finalTranscript = "";
+  let receivedResult = false;
   voiceRecognition = new SpeechRecognition();
   voiceRecognition.lang = "ru-RU";
   voiceRecognition.continuous = false;
   voiceRecognition.interimResults = true;
+  voiceRecognition.maxAlternatives = 1;
   voiceRecognition.onstart = () => {
     $("voice-button").textContent = "■";
-    $("voice-state").textContent = "Слушаю…";
+    $("voice-state").textContent = "Слушаю… Говорите.";
   };
   voiceRecognition.onresult = event => {
-    let transcript = "";
-    for (let i = 0; i < event.results.length; i++) transcript += event.results[i][0].transcript;
-    $("prompt").value = transcript;
+    receivedResult = true;
+    let interimTranscript = "";
+    for (let i = event.resultIndex; i < event.results.length; i++) {
+      const part = event.results[i][0]?.transcript || "";
+      if (event.results[i].isFinal) finalTranscript += part;
+      else interimTranscript += part;
+    }
+    const spoken = (finalTranscript + " " + interimTranscript).trim();
+    prompt.value = (initialText ? initialText + " " : "") + spoken;
   };
-  voiceRecognition.onerror = event => window.omniaVoiceError(event.error || "ошибка распознавания");
+  voiceRecognition.onerror = event => {
+    const messages = {
+      "not-allowed":"доступ к микрофону запрещён. Разрешите микрофон для OMNIA в настройках браузера.",
+      "service-not-allowed":"служба распознавания речи запрещена системой.",
+      "no-speech":"речь не обнаружена. Проверьте микрофон и повторите.",
+      "audio-capture":"микрофон недоступен или занят другим приложением.",
+      "network":"служба распознавания недоступна по сети.",
+      "language-not-supported":"система не поддерживает русский язык распознавания."
+    };
+    window.omniaVoiceError(messages[event.error] || event.error || "ошибка распознавания");
+  };
   voiceRecognition.onend = () => {
     voiceRecognition = null;
     $("voice-button").textContent = "🎙";
-    if (!$("voice-state").textContent.startsWith("Голосовой ввод:")) $("voice-state").textContent = "Текст распознан. Проверьте его и нажмите отправку.";
-    $("prompt").focus();
+    if (!$("voice-state").textContent.startsWith("Голосовой ввод:")) {
+      $("voice-state").textContent = receivedResult && finalTranscript.trim()
+        ? "Речь распознана. Проверьте текст и отправьте сообщение."
+        : "Распознавание завершено без результата. Проверьте микрофон и попробуйте снова.";
+    }
+    prompt.focus();
   };
   try { voiceRecognition.start(); }
   catch (error) { voiceRecognition = null; window.omniaVoiceError(error.message || "проверьте разрешение микрофона"); }
 });
-
 
 // Creator-controlled self-improvement: lessons are proposals, never silent self-modification.
 async function loadLearningProposals(){
