@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
+import android.webkit.PermissionRequest
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -33,6 +34,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var webView: WebView
     private var fileCallback: android.webkit.ValueCallback<Array<Uri>>? = null
     private var cameraUri: Uri? = null
+    private var pendingWebCameraRequest: PermissionRequest? = null
 
     private val galleryPicker = registerForActivityResult(
         ActivityResultContracts.PickVisualMedia()
@@ -50,6 +52,20 @@ class MainActivity : ComponentActivity() {
     private val documentPicker = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri -> if (uri != null) deliverFile(uri) else finishFileSelection(null) }
+
+    private val cameraPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val request = pendingWebCameraRequest
+        pendingWebCameraRequest = null
+        if (request != null) {
+            if (granted && isTrustedCameraRequest(request)) {
+                request.grant(arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE))
+            } else {
+                request.deny()
+            }
+        }
+    }
 
     private val microphonePermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -91,6 +107,28 @@ class MainActivity : ComponentActivity() {
                 }
             }
             webChromeClient = object : WebChromeClient() {
+                override fun onPermissionRequest(request: PermissionRequest) {
+                    runOnUiThread {
+                        val cameraOnly = request.resources.isNotEmpty() &&
+                            request.resources.all { it == PermissionRequest.RESOURCE_VIDEO_CAPTURE }
+                        if (!isTrustedCameraRequest(request) || !cameraOnly) {
+                            request.deny()
+                        } else if (ContextCompat.checkSelfPermission(
+                                this@MainActivity, Manifest.permission.CAMERA
+                            ) == PackageManager.PERMISSION_GRANTED) {
+                            request.grant(arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE))
+                        } else {
+                            pendingWebCameraRequest?.deny()
+                            pendingWebCameraRequest = request
+                            cameraPermission.launch(Manifest.permission.CAMERA)
+                        }
+                    }
+                }
+
+                override fun onPermissionRequestCanceled(request: PermissionRequest) {
+                    if (pendingWebCameraRequest === request) pendingWebCameraRequest = null
+                }
+
                 override fun onShowFileChooser(
                     webView: WebView,
                     callback: android.webkit.ValueCallback<Array<Uri>>,
@@ -112,6 +150,9 @@ class MainActivity : ComponentActivity() {
             webView.restoreState(savedInstanceState)
         }
     }
+
+    private fun isTrustedCameraRequest(request: PermissionRequest): Boolean =
+        request.origin.scheme == "https" && request.origin.host == trustedHost
 
     private inner class OmniaJavascriptBridge {
         @JavascriptInterface
@@ -254,6 +295,8 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         fileCallback?.onReceiveValue(null)
         fileCallback = null
+        pendingWebCameraRequest?.deny()
+        pendingWebCameraRequest = null
         if (::webView.isInitialized) webView.destroy()
         super.onDestroy()
     }
