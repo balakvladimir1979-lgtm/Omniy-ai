@@ -1222,3 +1222,15 @@ def test_specialist_registry_is_consistent_across_status_endpoints(monkeypatch):
         "psychologist", "medical", "antiquarian", "archaeology_historian",
         "engineer", "security",
     }
+
+
+def test_scanner_prefers_temporal_mask_tracker_for_live_object_contours():
+    app_js = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    assert "FilesetResolver.forMaskTracker" in app_js
+    assert "MaskTracker.createFromOptions" in app_js
+    assert "tracker.trackForVideo(liveVideo,timestamp)" in app_js
+    assert "maskTracker.addObject(1,{box:" in app_js
+    assert "updateContourFromTrackedMask(tracked)" in app_js
+    assert "maskTracker.close()" in app_js
+    assert "edgetam_S512_m2_fp16.task" in app_js
+    assert "loadInteractiveSegmenter()" in app_js
