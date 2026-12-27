@@ -674,3 +674,38 @@ def test_team_specialist_routing_selects_medical_and_psychological_experts_only_
     selected = [name for name, _ in main.select_team_specialists("Тревога и боль в груди, какие симптомы опасны?")]
     assert selected == ["researcher", "psychologist", "medical"]
 
+def test_kernel_run_history_returns_ui_contract_fields(monkeypatch):
+    from datetime import datetime, timezone
+
+    created = datetime(2026, 12, 27, 12, 30, tzinfo=timezone.utc)
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query):
+            assert "ORDER BY created_at DESC LIMIT 30" in query
+            return self
+        def fetchall(self):
+            return [{
+                "id": "run-123",
+                "task": "Проверить поиск",
+                "status": "completed",
+                "trace": [{"step": "independent_audit", "status": "completed"}],
+                "result": "Проверка завершена.",
+                "created_at": created,
+                "completed_at": created,
+            }]
+
+    monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
+    response = main.list_kernel_runs(None)
+    assert len(response["items"]) == 1
+    item = response["items"][0]
+    assert item["id"] == "run-123"
+    assert item["task"] == "Проверить поиск"
+    assert item["status"] == "completed"
+    assert item["trace"][0]["step"] == "independent_audit"
+    assert item["result"] == "Проверка завершена."
+    assert item["created_at"] == created.isoformat()
+    assert item["completed_at"] == created.isoformat()
+
