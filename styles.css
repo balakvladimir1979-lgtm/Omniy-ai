@@ -580,3 +580,11 @@ body.scanner-open{width:100%!important;height:100%!important;min-height:0!import
   #view-chat .composer-inputs{padding-bottom:38px!important}
   #view-chat #prompt{min-height:64px!important;font-size:16px!important}
 }
+
+
+/* The fixed rectangular guide was misleading: only the live pixel silhouette is shown. */
+.scanner-fullscreen .scanner-target,
+.scanner-fullscreen .scanner-sweep,
+.scanner-fullscreen .scanner-center-reticle {
+  display: none !important;
+}
