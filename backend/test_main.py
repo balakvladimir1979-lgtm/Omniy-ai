@@ -430,7 +430,7 @@ def test_object_scanner_keeps_visual_result_when_web_search_crashes(monkeypatch)
     assert "видна керамическая ваза" in body["reply"]
     assert "РЕЗЕРВНЫЙ ПОИСК МОДЕЛИ" in body["reply"]
     assert body["scan_type"] == "object"
-    assert body["model"].endswith("object-research:error")
+    assert "native-search-fallback" in body["model"]
 
 
 def test_object_scan_image_variants_keep_one_object_and_three_evidence_views():
