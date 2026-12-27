@@ -980,6 +980,14 @@ def test_fullscreen_scanner_shows_only_real_pixel_contour_not_static_frames():
     assert ".scanner-sweep" not in styles
 
 
+def test_fullscreen_scanner_contour_canvas_stacks_above_transformed_video():
+    styles = (main.STATIC_DIR / "styles.css").read_text(encoding="utf-8")
+    video_rule = styles.split(".scanner-fullscreen .live-camera-preview{", 1)[1].split("}", 1)[0]
+    overlay_rule = styles.split(".scanner-fullscreen .scanner-detection-overlay{", 1)[1].split("}", 1)[0]
+    assert "z-index:1" in video_rule
+    assert "z-index:2" in overlay_rule
+
+
 def test_scanner_switches_to_frame_segmentation_when_tracker_has_no_mask():
     scanner = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
     assert "async function switchMaskTrackerToFallback(reason)" in scanner
