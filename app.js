@@ -1325,6 +1325,7 @@ $("memory-form").addEventListener("submit", async event => {
   items.unshift(item); store.write("omnia.memory", items);
   $("memory-text").value = ""; renderMemory();
 });
+let kernelHistoryPollingTimer = null;
 document.querySelectorAll(".tab").forEach(button => button.addEventListener("click", () => {
   document.querySelectorAll(".tab").forEach(tab => {
     const active = tab === button;
@@ -1335,7 +1336,17 @@ document.querySelectorAll(".tab").forEach(button => button.addEventListener("cli
   document.querySelectorAll(".view").forEach(view => {
     view.hidden = view.id !== "view-" + button.dataset.view;
   });
-  if (button.dataset.view === "kernel") refreshKernelHistory();
+  if (button.dataset.view === "kernel") {
+    refreshKernelHistory();
+    if (kernelHistoryPollingTimer === null) {
+      kernelHistoryPollingTimer = window.setInterval(() => {
+        if (!document.hidden && !$("view-kernel")?.hidden) refreshKernelHistory();
+      }, 5000);
+    }
+  } else if (kernelHistoryPollingTimer !== null) {
+    window.clearInterval(kernelHistoryPollingTimer);
+    kernelHistoryPollingTimer = null;
+  }
   window.scrollTo({top:0, behavior:window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth"});
 }));
 $("server-form").addEventListener("submit", async event => {
@@ -1691,7 +1702,10 @@ async function refreshKernelHistory() {
       const steps=document.createElement("ol");
       for(const step of Array.isArray(item.trace)?item.trace:[]){
         const li=document.createElement("li");
-        li.textContent=String(step.step||"этап")+" — "+String(step.status||"неизвестно");
+        const agentSummary=Array.isArray(step.completed_agents)?(" · успешно: "+step.completed_agents.join(", ")):"";
+        const failedSummary=Array.isArray(step.failed_agents)&&step.failed_agents.length
+          ?(" · ошибки: "+step.failed_agents.map(agent=>agent.agent).join(", ")):"";
+        li.textContent=String(step.step||"этап")+" — "+String(step.status||"неизвестно")+agentSummary+failedSummary;
         steps.append(li);
       }
       const result=document.createElement("p");
