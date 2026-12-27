@@ -382,7 +382,7 @@ const detectionCanvas = $("scanner-detection-overlay");
 const scannerOverlay = $("scanner-fullscreen");
 let scannerZoom=1,targetScannerZoom=1,lightCompensation=1,lastLightSample=0,scannerDetectorFrame=0,scannerSessionId=0,scannerRetryAfter=0,scannerMacroEnabled=true,scannerNoDetectionSince=0,scannerFallbackCaptured=false,scannerFallbackAttempts=0;
 const scannerCropCanvas=document.createElement("canvas");
-let interactiveSegmenter=null,segmenterLoading=false,lastSegmentationAt=0,latestContour=null,latestMaskCanvas=null,latestMaskBounds=null,latestMaskAt=0,scannerViewportSync=null;
+let interactiveSegmenter=null,segmenterLoading=false,lastSegmentationAt=0,latestContour=null,latestMaskCanvas=null,latestMaskBounds=null,latestMaskAt=0,scannerViewportSync=null,scannerSegmentationFailed=false;
 function cameraErrorText(error) {
   const name = error?.name || "";
   if (!window.isSecureContext) return "Камера доступна только по защищённому HTTPS-адресу.";
@@ -709,11 +709,15 @@ async function runObjectDetection() {
     $("scanner-zoom-label").textContent="Зум "+scannerZoom.toFixed(1)+"×";
     drawDetectedObject(candidate);
     const stable=detectionIsStable(candidate);
-    if (stable && !capturedCurrentObject && !liveFrameBusy && Date.now()>=scannerRetryAfter) {
+    const contourReady=Boolean(latestMaskBounds&&Date.now()-latestMaskAt<1800);
+    if(stable&&!contourReady&&!scannerSegmentationFailed){
+      $("scanner-phase").textContent="Уточняю силуэт предмета";
+      $("camera-state").textContent="Объект найден. Сейчас обвожу его реальные границы по пикселям — снимок будет после уточнения контура.";
+    } else if (stable && (contourReady||scannerSegmentationFailed) && !capturedCurrentObject && !liveFrameBusy && Date.now()>=scannerRetryAfter) {
       capturedCurrentObject=true;
       $("live-camera-auto").textContent="Ⅱ Пауза";
       $("scanner-phase").textContent="Предмет зафиксирован · снимок";
-      $("camera-state").textContent="Объект зафиксирован. Улучшаю свет и резкость, делаю снимок и передаю его на анализ…";
+      $("camera-state").textContent=contourReady?"Силуэт выделен по пикселям. Улучшаю свет и резкость, делаю снимок и передаю его на анализ…":"Точная сегментация недоступна. Делаю резервный макрокадр и передаю его на анализ…";
       const scanSucceeded = await captureLiveFrame(true,true,stableDetection?.detection);
       if (liveCameraStream && scanSucceeded) {
         $("scanner-phase").textContent="Анализ отправлен · поиск продолжается";
@@ -802,8 +806,18 @@ async function startObjectDetection() {
   $("camera-state").textContent="Загружаю локальный детектор предметов…";
   try {
     await loadObjectDetector();
-    loadInteractiveSegmenter().then(()=>{if(liveCameraScanMode)$("scanner-phase").textContent="Поиск предмета · динамический контур · макро";})
-      .catch(error=>console.warn("Using adaptive tracking envelope; pixel segmentation did not load:",error));
+    scannerSegmentationFailed=false;
+    let segmenterTimeout;
+    Promise.race([
+      loadInteractiveSegmenter(),
+      new Promise((_,reject)=>{segmenterTimeout=setTimeout(()=>reject(new Error("Сегментация не загрузилась за 20 секунд.")),20000);})
+    ]).then(()=>{
+      if(liveCameraScanMode)$("scanner-phase").textContent="Поиск предмета · пиксельный силуэт · макро";
+    }).catch(error=>{
+      scannerSegmentationFailed=true;
+      $("scanner-phase").textContent="Резервный контур · макросканирование";
+      console.warn("Pixel segmentation unavailable; using non-rectangular tracking fallback:",error);
+    }).finally(()=>clearTimeout(segmenterTimeout));
     stableDetection=null; stableDetectionFrames=0; lostDetectionFrames=0; capturedCurrentObject=false; scannerNoDetectionSince=0; scannerFallbackCaptured=false; scannerFallbackAttempts=0;
     detectorActive=true;
     $("live-camera-auto").textContent="Ⅱ Пауза";
@@ -895,7 +909,7 @@ function stopLiveCamera() {
   liveCameraStream=null; liveCameraScanMode=false; selectedObjectScanMode=false;
   if(objectDetector){try{objectDetector.close();}catch{} objectDetector=null;}
   if(interactiveSegmenter){try{interactiveSegmenter.close();}catch{} interactiveSegmenter=null;}
-  latestContour=null;latestMaskCanvas=null;latestMaskBounds=null;latestMaskAt=0;lastSegmentationAt=0;
+  latestContour=null;latestMaskCanvas=null;latestMaskBounds=null;latestMaskAt=0;lastSegmentationAt=0;scannerSegmentationFailed=false;
   drawDetectedObject(null);
   if(liveVideo){liveVideo.pause();liveVideo.srcObject=null;liveVideo.hidden=true;}
   scannerOverlay?.classList.remove("is-open");
