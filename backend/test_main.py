@@ -973,7 +973,7 @@ def test_fullscreen_scanner_shows_only_real_pixel_contour_not_static_frames():
 
 def test_service_worker_cache_version_refreshes_scanner_shell():
     service_worker = (main.STATIC_DIR / "sw.js").read_text(encoding="utf-8")
-    assert 'omnia-mobile-shell-v95' in service_worker
+    assert 'omnia-mobile-shell-v96' in service_worker
     assert '"./styles.css"' in service_worker
 
 
