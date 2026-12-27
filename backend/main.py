@@ -49,6 +49,9 @@ PROVIDER_CONFIG = {
 }
 
 
+_provider_cooldowns: dict[str, float] = {}
+
+
 OPENROUTER_MODELS = [
     item.strip() for item in os.getenv(
         "OPENROUTER_MODELS",
@@ -134,13 +137,13 @@ def should_search_query(query: str) -> bool:
     return normalized not in {"привет", "здравствуй", "доброе утро", "добрый вечер", "спасибо", "hello", "hi"}
 
 
-def search_web_sync(query: str, max_results: int = 6, timeout_seconds: int = 12) -> list[dict[str, str]]:
+def search_web_sync(query: str, max_results: int = 6, timeout_seconds: int = 12, backend: str = "auto") -> list[dict[str, str]]:
     from ddgs import DDGS
 
     region = "ru-ru" if re.search(r"[А-Яа-яЁё]", query) else "us-en"
     results = DDGS(timeout=timeout_seconds).text(
         query=query, region=region, safesearch="moderate",
-        max_results=max_results, backend="auto",
+        max_results=max_results, backend=backend,
     )
     clean = []
     for item in results or []:
@@ -153,15 +156,26 @@ def search_web_sync(query: str, max_results: int = 6, timeout_seconds: int = 12)
 
 
 async def independent_web_search(query: str, max_results: int = 6, timeout_seconds: int = 20) -> list[dict[str, str]]:
-    try:
-        return await asyncio.wait_for(
-            asyncio.to_thread(search_web_sync, query[:700], max_results, min(timeout_seconds, 12)),
-            timeout=timeout_seconds + 2,
-        )
-    except Exception as exc:
-        import logging
-        logging.getLogger("omnia.search").warning("Independent web search failed: %s", type(exc).__name__)
-        return []
+    import logging
+    logger = logging.getLogger("omnia.search")
+    # DDGS "auto" can fail when one upstream engine is throttled. Retry through
+    # independent engines instead of treating one DDGSException as no internet.
+    per_engine_timeout = max(3, min(6, timeout_seconds // 3))
+    for backend in ("auto", "bing", "brave"):
+        try:
+            results = await asyncio.wait_for(
+                asyncio.to_thread(
+                    search_web_sync, query[:700], max_results,
+                    per_engine_timeout, backend,
+                ),
+                timeout=per_engine_timeout + 2,
+            )
+            if results:
+                logger.info("Independent web search returned %s results via %s", len(results), backend)
+                return results
+        except Exception as exc:
+            logger.warning("Web search backend %s failed: %s", backend, type(exc).__name__)
+    return []
 
 
 def format_web_search_results(results: list[dict[str, str]]) -> str:
@@ -259,6 +273,12 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
         if max_provider_attempts is not None and provider_index >= max_provider_attempts:
             break
         name = item["id"]
+        provider_group = "openrouter" if name.startswith("openrouter_") else name
+        cooldown_until = _provider_cooldowns.get(provider_group, 0.0)
+        if time.monotonic() < cooldown_until:
+            logger.info("Skipping provider %s during shared quota cooldown", name)
+            failures.append(f"{name}:cooldown")
+            continue
         config = PROVIDER_CONFIG[name]
         model = config["model"]
         try:
@@ -434,6 +454,10 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
                 or "'code': 402" in lowered_error
             )
             rate_limited = rate_limited or is_rate_limited
+            if is_rate_limited:
+                # All model IDs under one OpenRouter key share the same quota.
+                # Cool down the whole account group so fallback does not hammer it.
+                _provider_cooldowns[provider_group] = time.monotonic() + (60.0 if provider_group == "openrouter" else 30.0)
             if is_credit_limited:
                 reason = "недостаточно кредитов (402)"
                 retry_hint = ""
