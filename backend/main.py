@@ -1719,6 +1719,7 @@ def build_tools_status() -> dict[str, object]:
         "push_notifications": push_configured(),
         "scheduled_automation": bool(DATABASE_URL and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY and VAPID_SUBJECT and worker and not worker.done()),
         "persistent_server_memory": bool(DATABASE_URL),
+        "memory_retrieval": "keyword_relevance over explicitly saved memories" if DATABASE_URL else "unavailable",
         "persistent_chat_history": bool(DATABASE_URL),
         "local_model": False,
     }
