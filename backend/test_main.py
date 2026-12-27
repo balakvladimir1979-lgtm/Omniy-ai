@@ -698,7 +698,7 @@ def test_closed_kernel_persists_all_stages_and_final_result(monkeypatch):
     assert persisted[-1][0] == "completed"
     assert persisted[-1][2] == "Итоговый проверенный ответ."
     steps = [item["step"] for item in persisted[-1][1]]
-    assert steps == ["accepted", "planning_and_specialists", "independent_audit",
+    assert steps == ["accepted", "memory_retrieval", "planning_and_specialists", "independent_audit",
                      "targeted_correction", "final_synthesis"]
     assert persisted[-1][1][3]["status"] == "skipped"
 
