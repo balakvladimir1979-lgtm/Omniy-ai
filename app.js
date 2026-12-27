@@ -172,7 +172,25 @@ function clearComposerAfterSuccess() {
   renderAttachmentPreview();
   if (chatImageName) chatImageName.textContent = "Фото и файлы не выбраны";
 }
+function composerMatchesSnapshot(snapshot) {
+  const currentFiles = Array.from(chatFilesInput?.files || []);
+  return $("prompt").value === snapshot.prompt &&
+    (selectedImageFile || null) === snapshot.image &&
+    selectedAttachmentFiles.length === snapshot.attachments.length &&
+    selectedAttachmentFiles.every((file, index) => file === snapshot.attachments[index]) &&
+    (chatImageInput?.files?.[0] || null) === snapshot.imageInput &&
+    currentFiles.length === snapshot.fileInputs.length &&
+    currentFiles.every((file, index) => file === snapshot.fileInputs[index]);
+}
 async function sendChat(text, imageFile = null, attachmentNames = [], objectScan = false) {
+  // Do not erase text or files the user may add while this request is running.
+  const composerSnapshot = {
+    prompt: $("prompt").value,
+    image: selectedImageFile || null,
+    attachments: selectedAttachmentFiles.slice(),
+    imageInput: chatImageInput?.files?.[0] || null,
+    fileInputs: Array.from(chatFilesInput?.files || [])
+  };
   const messages = store.read("omnia.messages", []);
   const userMessage = {role:"user", text, at:Date.now(), hasImage:Boolean(imageFile), hasAttachment:attachmentNames.length > 0, attachmentNames, deliveryState:(imageFile||attachmentNames.length)?"sending":"sent"};
   userMessage.imagePreview = await makeImageThumbnail(imageFile);
@@ -257,7 +275,7 @@ async function sendChat(text, imageFile = null, attachmentNames = [], objectScan
     loadLearningProposals();
     loadLearningDashboard();
     responseSucceeded=true;
-    clearComposerAfterSuccess();
+    if (composerMatchesSnapshot(composerSnapshot)) clearComposerAfterSuccess();
     return true;
   } catch (error) {
     const latest=store.read("omnia.messages",[]);
@@ -508,16 +526,7 @@ chatForm?.addEventListener("submit", async event => {
     const names = files.map(file => file.name);
     if (imageFile) names.unshift(imageFile.name);
     const sent = await sendChat(fullPrompt, imageFile, names, selectedObjectScanMode);
-    if (sent) {
-      $("prompt").value = "";
-      if (chatImageInput) chatImageInput.value = "";
-      if (chatFilesInput) chatFilesInput.value = "";
-      selectedImageFile = null;
-      selectedAttachmentFiles = [];
-      renderAttachmentPreview();
-      if (chatImageName) chatImageName.textContent = "Фото и файлы не выбраны";
-      selectedObjectScanMode = false;
-    } else {
+    if (!sent) {
       $("prompt").value = prompt;
       setStatus("Сообщение не отправлено. Исправьте ошибку и повторите отправку.");
     }
