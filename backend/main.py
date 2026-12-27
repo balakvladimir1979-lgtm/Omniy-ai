@@ -2149,21 +2149,32 @@ async def execute_closed_kernel(request: KernelTaskRequest, http_request: Reques
             "audit":"","final":"","poll_url":"/v1/kernel/runs"}
 
 
+def refresh_kernel_lease(run_id: str) -> None:
+    """Refresh only an actively running job; never resurrect completed or failed runs."""
+    with kernel_connection() as conn:
+        conn.execute(
+            "UPDATE omnia_kernel_runs SET updated_at=NOW() WHERE id=%s AND status='running'",
+            (run_id,),
+        )
+
+
 async def kernel_run_heartbeat(run_id: str) -> None:
     """Keep a live long-running kernel job leased; a dead process stops refreshing it."""
     while True:
         await asyncio.sleep(30)
-        with kernel_connection() as conn:
-            conn.execute(
-                "UPDATE omnia_kernel_runs SET updated_at=NOW() WHERE id=%s AND status='running'",
-                (run_id,),
-            )
+        refresh_kernel_lease(run_id)
+
+
+def next_kernel_poll_delay(current: float) -> float:
+    """Back off empty-queue polling while keeping newly queued work responsive."""
+    return min(10.0, max(2.0, float(current) * 1.5))
 
 
 async def kernel_worker() -> None:
     """Claim persisted kernel jobs from PostgreSQL; queued work survives web-process restarts."""
     import logging
     logger = logging.getLogger("omnia.kernel.worker")
+    idle_delay = 2.0
     while True:
         try:
             with kernel_connection() as conn:
@@ -2184,6 +2195,7 @@ async def kernel_worker() -> None:
                     "RETURNING jobs.id,jobs.task,jobs.memory"
                 ).fetchone()
             if row:
+                idle_delay = 2.0
                 run_id = str(row["id"])
                 heartbeat = asyncio.create_task(kernel_run_heartbeat(run_id))
                 try:
@@ -2195,12 +2207,14 @@ async def kernel_worker() -> None:
                     except asyncio.CancelledError:
                         pass
             else:
-                await asyncio.sleep(2)
+                await asyncio.sleep(idle_delay)
+                idle_delay = next_kernel_poll_delay(idle_delay)
         except asyncio.CancelledError:
             raise
         except Exception:
             logger.exception("Kernel queue worker iteration failed")
-            await asyncio.sleep(5)
+            idle_delay = min(10.0, max(5.0, idle_delay))
+            await asyncio.sleep(idle_delay)
 
 
 @app.get("/v1/kernel/runs")
