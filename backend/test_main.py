@@ -982,7 +982,7 @@ def test_fullscreen_scanner_shows_only_real_pixel_contour_not_static_frames():
 
 def test_service_worker_cache_version_refreshes_scanner_shell():
     service_worker = (main.STATIC_DIR / "sw.js").read_text(encoding="utf-8")
-    assert 'omnia-mobile-shell-v97' in service_worker
+    assert 'omnia-mobile-shell-v98' in service_worker
     assert '"./styles.css"' in service_worker
 
 
@@ -1072,6 +1072,7 @@ def test_kernel_heartbeat_retries_after_transient_database_failure(monkeypatch):
         refresh_calls.append((run_id, worker_id))
         if len(refresh_calls) == 1:
             raise RuntimeError("temporary database connection failure")
+        return True
 
     async def stop_after_retry(seconds):
         sleep_calls.append(seconds)
