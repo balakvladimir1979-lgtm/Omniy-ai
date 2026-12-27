@@ -1222,3 +1222,15 @@ def test_specialist_registry_is_consistent_across_status_endpoints(monkeypatch):
         "psychologist", "medical", "antiquarian", "archaeology_historian",
         "engineer", "security",
     }
+
+
+def test_kernel_run_diagnostics_identifies_last_active_stage_on_failed_run():
+    result = main.kernel_run_diagnostics([
+        {"step": "accepted", "status": "completed"},
+        {"step": "planning_and_specialists", "status": "completed", "partial": False},
+        {"step": "independent_audit", "status": "running"},
+        {"step": "execution", "status": "failed"},
+    ], "failed")
+    assert result["partial"] is True
+    assert any("независимый_audit" in warning or "independent_audit" in warning
+               for warning in result["warnings"])
