@@ -1014,6 +1014,28 @@ async function startObjectDetection() {
     await runScannerFallback(error.message || error.name || "не удалось загрузить детектор");
   }
 }
+function resetScannerTrackingState(){
+  // A new camera session must never inherit a previous object's contour or
+  // stability counters; otherwise the next object can be captured too early.
+  latestContour=null;
+  latestMaskCanvas=null;
+  previousMaskCanvas=null;
+  latestMaskBounds=null;
+  latestMaskAt=0;
+  latestMaskDetection=null;
+  maskTransitionStartedAt=0;
+  stableDetection=null;
+  stableDetectionFrames=0;
+  lostDetectionFrames=0;
+  capturedCurrentObject=false;
+  scannerRetryAfter=0;
+  scannerNoDetectionSince=0;
+  scannerDetectorFrame=0;
+  lastSegmentationAt=0;
+  centerScanCandidate=null;
+  scannerSegmentationErrors=0;
+  scannerSegmentationFailed=false;
+}
 async function startLiveCamera(deviceId = "", scanMode = false) {
   if (cameraStarting) return;
   if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
@@ -1042,6 +1064,7 @@ async function startLiveCamera(deviceId = "", scanMode = false) {
   try {
     if (liveCameraStream) { liveCameraStream.getTracks().forEach(track=>track.stop()); liveCameraStream=null; }
     liveCameraScanMode=Boolean(scanMode);
+    resetScannerTrackingState();
     scannerZoom=1;targetScannerZoom=1;lightCompensation=1;
     const acquiredStream=await requestCamera(deviceId);
     if(sessionId!==scannerSessionId) {
@@ -1098,7 +1121,7 @@ function stopLiveCamera() {
   liveCameraStream=null; liveCameraScanMode=false; selectedObjectScanMode=false;
   if(objectDetector){try{objectDetector.close();}catch{} objectDetector=null;}
   if(interactiveSegmenter){try{interactiveSegmenter.close();}catch{} interactiveSegmenter=null;}
-  latestContour=null;latestMaskCanvas=null;latestMaskBounds=null;latestMaskAt=0;lastSegmentationAt=0;scannerSegmentationFailed=false;centerScanCandidate=null;
+  resetScannerTrackingState();
   drawDetectedObject(null);
   if(liveVideo){liveVideo.pause();liveVideo.srcObject=null;liveVideo.hidden=true;}
   scannerOverlay?.classList.remove("is-open");
