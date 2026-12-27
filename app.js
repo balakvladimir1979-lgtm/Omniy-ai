@@ -663,14 +663,34 @@ async function runObjectDetection() {
       const area=(box.width*box.height)/(liveVideo.videoWidth*liveVideo.videoHeight);
       return score>=0.22 && area>=0.002 && area<=0.985;
     }).sort((a,b)=>(b.categories?.[0]?.score || 0)-(a.categories?.[0]?.score || 0));
-    const candidate=candidates[0] || null;
-    if(Date.now()-lastSegmentationAt>760){
-      lastSegmentationAt=Date.now();
-      if(candidate&&interactiveSegmenter)await updateObjectContour(candidate);
-      else if(!candidate){latestContour=null;latestMaskCanvas=null;previousMaskCanvas=null;latestMaskBounds=null;}
+    let candidate=candidates[0] || null;
+    const scanNow=Date.now();
+    if(candidate) scannerNoDetectionSince=0;
+    else if(!scannerNoDetectionSince) scannerNoDetectionSince=scanNow;
+    if(scanNow-lastSegmentationAt>760){
+      lastSegmentationAt=scanNow;
+      if(candidate&&interactiveSegmenter) {
+        await updateObjectContour(candidate);
+      } else if(!candidate && liveCameraScanMode && interactiveSegmenter &&
+                scanNow-scannerNoDetectionSince>=1200) {
+        // COCO detectors miss coins, stamps, hallmarks and small antiques.
+        // Prompt segmentation at the screen centre rather than waiting for a class label.
+        const vw=liveVideo.videoWidth, vh=liveVideo.videoHeight;
+        const centerCandidate={
+          categories:[{categoryName:"Центральный объект",score:0.5}],
+          boundingBox:{originX:vw*0.30,originY:vh*0.22,width:vw*0.40,height:vh*0.56}
+        };
+        await updateObjectContour(centerCandidate);
+        if(latestMaskBounds && Date.now()-latestMaskAt<1800) {
+          candidate=centerCandidate;
+        } else {
+          latestContour=null;latestMaskCanvas=null;previousMaskCanvas=null;latestMaskBounds=null;
+        }
+      } else if(!candidate) {
+        latestContour=null;latestMaskCanvas=null;previousMaskCanvas=null;latestMaskBounds=null;
+      }
     }
     if(candidate) {
-      scannerNoDetectionSince=0;
       const b=candidate.boundingBox;
       const relative=Math.max(b.width/liveVideo.videoWidth,b.height/liveVideo.videoHeight);
       targetScannerZoom=Math.max(1,Math.min(2.4,0.58/Math.max(0.12,relative)));
@@ -819,6 +839,7 @@ async function startObjectDetection() {
       loadInteractiveSegmenter(),
       new Promise((_,reject)=>{segmenterTimeout=setTimeout(()=>reject(new Error("Сегментация не загрузилась за 20 секунд.")),20000);})
     ]).then(()=>{
+      scannerSegmentationFailed=false;
       if(liveCameraScanMode)$("scanner-phase").textContent="Поиск предмета · пиксельный силуэт · макро";
     }).catch(error=>{
       scannerSegmentationFailed=true;
