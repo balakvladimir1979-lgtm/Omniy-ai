@@ -690,7 +690,7 @@ def test_closed_kernel_persists_all_stages_and_final_result(monkeypatch):
     persisted = []
     monkeypatch.setattr(main, "retrieve_relevant_memories", lambda task, limit=6: [])
     monkeypatch.setattr(main, "retrieve_relevant_learning_lessons", lambda task, limit=6: [])
-    async def fake_team(request, http_request, dependency):
+    async def fake_team(request, http_request, dependency, progress_callback=None):
         return {"stages": [{"agent": "coordinator", "model": "test-model", "reply": "План"}]}
     async def fake_route(messages, instructions, max_tokens, **kwargs):
         prompt = messages[0]["content"]
@@ -699,7 +699,7 @@ def test_closed_kernel_persists_all_stages_and_final_result(monkeypatch):
         if "Подготовь окончательный ответ" in prompt:
             return "Итоговый проверенный ответ.", "final-model"
         raise AssertionError("Unexpected kernel model call")
-    monkeypatch.setattr(main, "run_team", fake_team)
+    monkeypatch.setattr(main, "_run_team_impl", fake_team)
     monkeypatch.setattr(main, "route_ai_request", fake_route)
     monkeypatch.setattr(main, "persist_kernel_run",
                         lambda run_id, status, trace, result="", worker_id=None: persisted.append((status, trace, result, worker_id)))
@@ -717,7 +717,7 @@ def test_closed_kernel_runs_correction_when_audit_is_not_explicitly_clear(monkey
     persisted = []
     monkeypatch.setattr(main, "retrieve_relevant_memories", lambda task, limit=6: [])
     monkeypatch.setattr(main, "retrieve_relevant_learning_lessons", lambda task, limit=6: [])
-    async def fake_team(request, http_request, dependency):
+    async def fake_team(request, http_request, dependency, progress_callback=None):
         return {"stages": [{"agent": "researcher", "model": "test-model", "reply": "Черновой результат"}]}
     async def fake_route(messages, instructions, max_tokens, **kwargs):
         prompt = messages[0]["content"]
@@ -730,7 +730,7 @@ def test_closed_kernel_runs_correction_when_audit_is_not_explicitly_clear(monkey
             assert "РЕЗУЛЬТАТ КОРРЕКТИРОВКИ" in prompt
             return "Итог с открытым пунктом.", "final-model"
         raise AssertionError("Unexpected kernel model call")
-    monkeypatch.setattr(main, "run_team", fake_team)
+    monkeypatch.setattr(main, "_run_team_impl", fake_team)
     monkeypatch.setattr(main, "route_ai_request", fake_route)
     monkeypatch.setattr(main, "persist_kernel_run",
                         lambda run_id, status, trace, result="", worker_id=None: persisted.append((status, trace, result, worker_id)))
@@ -1275,7 +1275,7 @@ def test_kernel_audit_receives_failed_specialist_diagnostics(monkeypatch):
         if "корректирующий агент" in instructions.lower():
             return "Исправить после восстановления агента", "test-fix"
         return "Частичный результат с оговоркой об ошибке агента.", "test-final"
-    monkeypatch.setattr(main, "run_team", fake_team)
+    monkeypatch.setattr(main, "_run_team_impl", fake_team)
     monkeypatch.setattr(main, "route_ai_request", fake_route)
     monkeypatch.setattr(main, "persist_kernel_run", lambda *args, **kwargs: persisted.append(args))
     main.asyncio.run(main.run_closed_kernel("run-partial", "Проверь архитектуру OMNIA", [], "worker-1"))
@@ -1301,7 +1301,7 @@ def test_kernel_memory_retrieval_failure_is_visible_but_nonfatal(monkeypatch):
         return "Ответ с оговоркой.", "test-final"
     monkeypatch.setattr(main, "retrieve_relevant_memories", fail_memory)
     monkeypatch.setattr(main, "retrieve_relevant_learning_lessons", lambda *args, **kwargs: [])
-    monkeypatch.setattr(main, "run_team", fake_team)
+    monkeypatch.setattr(main, "_run_team_impl", fake_team)
     monkeypatch.setattr(main, "route_ai_request", fake_route)
     monkeypatch.setattr(main, "persist_kernel_run", lambda *args, **kwargs: persisted.append(args))
     main.asyncio.run(main.run_closed_kernel("run-memory-down", "Проверь работу OMNIA", [], "worker-1"))
@@ -1375,7 +1375,7 @@ def test_kernel_forces_correction_when_any_specialist_failed_even_if_audit_says_
         if "корректирующий агент" in instructions.lower():
             return "Ограничение зафиксировано: инженерный этап не выполнен.", "correction"
         return "Итог с указанием частичного выполнения.", "final"
-    monkeypatch.setattr(main, "run_team", fake_team)
+    monkeypatch.setattr(main, "_run_team_impl", fake_team)
     monkeypatch.setattr(main, "route_ai_request", fake_route)
     monkeypatch.setattr(main, "persist_kernel_run", lambda *args, **kwargs: persisted.append(args))
     main.asyncio.run(main.run_closed_kernel("run-partial-correction", "Проверь архитектуру", [], "worker-1"))
@@ -1563,3 +1563,14 @@ def test_object_scan_keeps_successful_search_batch_when_another_batch_fails(monk
     assert len(captured["queries"]) == 2
     assert "test-research" in response.json()["model"]
     assert "https://catalog.example.org/item" in response.json()["reply"]
+
+
+
+def test_kernel_persists_each_agent_checkpoint_without_changing_http_team_contract():
+    source = main.Path(main.__file__).read_text(encoding="utf-8")
+    assert 'async def run_team(request: TeamRequest, http_request: Request, _: None = Depends(require_session))' in source
+    assert 'async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = None, progress_callback=None)' in source
+    assert 'await progress_callback(dict(result))' in source
+    assert 'progress_callback=save_agent_checkpoint' in source
+    assert '"step":"agent_checkpoint"' in source
+    assert 'persist_kernel_run(run_id, "running", trace, worker_id=worker_id)' in source
