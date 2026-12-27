@@ -1103,3 +1103,32 @@ def test_kernel_memory_retrieval_failure_is_visible_but_nonfatal(monkeypatch):
     assert persisted[-1][1] == "completed"
     assert any(step["step"] == "memory_retrieval" and step["status"] == "degraded"
                for step in persisted[-1][2])
+
+
+def test_kernel_forces_correction_when_any_specialist_failed_even_if_audit_says_verified(monkeypatch):
+    prompts = []
+    persisted = []
+    async def fake_team(*args, **kwargs):
+        return {
+            "stages": [
+                {"agent": "coordinator", "status": "completed", "model": "test", "reply": "План"},
+                {"agent": "engineer", "status": "failed", "model": "", "reply": "", "error": "quota"},
+            ],
+            "completed_agents": ["coordinator"],
+            "failed_agents": [{"agent": "engineer", "error": "quota"}],
+            "partial": True,
+        }
+    async def fake_route(messages, instructions, max_tokens, **kwargs):
+        prompts.append((messages[0]["content"], instructions))
+        if "независимый аудитор" in instructions.lower():
+            return "СТАТУС: ПРОВЕРЕНО", "audit"
+        if "корректирующий агент" in instructions.lower():
+            return "Ограничение зафиксировано: инженерный этап не выполнен.", "correction"
+        return "Итог с указанием частичного выполнения.", "final"
+    monkeypatch.setattr(main, "run_team", fake_team)
+    monkeypatch.setattr(main, "route_ai_request", fake_route)
+    monkeypatch.setattr(main, "persist_kernel_run", lambda *args, **kwargs: persisted.append(args))
+    main.asyncio.run(main.run_closed_kernel("run-partial-correction", "Проверь архитектуру", [], "worker-1"))
+    assert any("корректирующий агент" in instructions.lower() for _, instructions in prompts)
+    assert any(step["step"] == "targeted_correction" and step["status"] == "completed"
+               for step in persisted[-1][2])
