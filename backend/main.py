@@ -2280,8 +2280,8 @@ async def kernel_worker() -> None:
     while True:
         try:
             with kernel_connection() as conn:
-                # Recover only jobs with no persisted progress for ten minutes.
-                # Model calls have bounded timeouts; every completed stage refreshes updated_at.
+                # Reclaim only jobs whose renewable owner lease has expired.
+                # A restarted process can safely resume work without a second live worker overwriting it.
                 conn.execute(
                     "UPDATE omnia_kernel_runs SET status='queued',updated_at=NOW(),"
                     "lease_owner=NULL,lease_expires_at=NULL "
