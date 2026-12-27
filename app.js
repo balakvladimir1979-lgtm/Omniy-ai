@@ -1691,7 +1691,7 @@ if (teamForm) teamForm.addEventListener("submit", async event => {
   const task = $("team-task").value.trim();
   if (!task) return;
   $("team-run").disabled = true;
-  $("team-result").textContent = "Команда работает: координатор → исследователь → аналитик. Это может занять некоторое время…";
+  $("team-result").textContent = "Команда работает: координатор → профильные специалисты → аналитик. Это может занять некоторое время…";
   try {
     const response = await fetch(config().url.replace(/\/$/, "") + "/v1/team/run", {
       method: "POST",
@@ -1701,6 +1701,13 @@ if (teamForm) teamForm.addEventListener("submit", async event => {
     const data = await response.json();
     if (!response.ok) throw new Error(data.detail || "Не удалось запустить команду");
     const result = document.createElement("div");
+    if (data.partial) {
+      const warning = document.createElement("p");
+      warning.className = "hint";
+      const failed = (data.failed_agents || []).map(item => item.agent + (item.error ? ": " + item.error : "")).join("; ");
+      warning.textContent = "ЧАСТИЧНЫЙ РЕЗУЛЬТАТ: не все агенты завершили работу." + (failed ? " Сбои: " + failed : "");
+      result.append(warning);
+    }
     (data.stages || []).forEach(stage => {
       const section = document.createElement("section");
       const heading = document.createElement("h4");
