@@ -1326,18 +1326,25 @@ $("memory-form").addEventListener("submit", async event => {
   $("memory-text").value = ""; renderMemory();
 });
 document.querySelectorAll(".tab").forEach(button => button.addEventListener("click", () => {
+  const selectedView = button.dataset.view;
+  // Sidebar and compact navigation controls represent the same destination.
+  // Keep every matching control in sync instead of highlighting only the tapped copy.
   document.querySelectorAll(".tab").forEach(tab => {
-    const active = tab === button;
+    const active = tab.dataset.view === selectedView;
     tab.classList.toggle("active", active);
     if (active) tab.setAttribute("aria-current", "page");
     else tab.removeAttribute("aria-current");
   });
   document.querySelectorAll(".view").forEach(view => {
-    view.hidden = view.id !== "view-" + button.dataset.view;
+    view.hidden = view.id !== "view-" + selectedView;
   });
-  if (button.dataset.view === "kernel") refreshKernelHistory();
+  closeSidebar();
+  if (selectedView === "kernel") refreshKernelHistory();
   window.scrollTo({top:0, behavior:window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth"});
 }));
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && sidebar?.classList.contains("open")) closeSidebar();
+});
 $("server-form").addEventListener("submit", async event => {
   event.preventDefault();
   const url = $("server-url").value.trim().replace(/\/$/, "");
