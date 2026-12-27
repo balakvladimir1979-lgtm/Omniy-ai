@@ -505,7 +505,7 @@ async function loadObjectDetector() {
       });
     } catch {
       objectDetector = await vision.ObjectDetector.createFromOptions(fileset,{
-        baseOptions:{modelAssetPath,delegate:"CPU"},runningMode:"VIDEO",scoreThreshold:0.42,maxResults:6
+        baseOptions:{modelAssetPath,delegate:"CPU"},runningMode:"VIDEO",scoreThreshold:0.22,maxResults:12
       });
     }
     return objectDetector;
@@ -669,10 +669,34 @@ async function runObjectDetection() {
       }
     }
   } catch (error) {
-    detectorActive=false;
-    $("camera-state").textContent="Автораспознавание временно недоступно. Можно сделать снимок вручную. "+(error.message || "");
+    await runScannerFallback(error.message || error.name || "ошибка детектора");
+    return;
   }
   if (detectorActive) detectorTimer=setTimeout(runObjectDetection,220);
+}
+async function runScannerFallback(reason) {
+  if(!liveCameraStream || !liveCameraScanMode) return;
+  detectorActive=true;
+  if(detectorTimer) clearTimeout(detectorTimer);
+  detectorTimer=null;
+  $("live-camera-auto").textContent="Ⅱ Пауза";
+  $("scanner-phase").textContent="Резервное макросканирование";
+  $("camera-state").textContent="Локальный детектор недоступен ("+(reason || "ошибка загрузки")+"). Камера остаётся активной: делаю крупный центральный кадр и отправляю его визуальному ИИ.";
+  if(!scannerFallbackCaptured && !liveFrameBusy && Date.now()>=scannerRetryAfter) {
+    scannerFallbackCaptured=true;
+    const ok=await captureLiveFrame(true,true,null);
+    if(ok) {
+      detectorActive=false;
+      $("live-camera-auto").textContent="↻ Новый поиск";
+      $("scanner-phase").textContent="Снимок отправлен на анализ";
+      $("camera-state").textContent="Снимок отправлен визуальной модели. Нажмите «Новый поиск», чтобы сканировать следующий предмет.";
+      return;
+    }
+    scannerFallbackCaptured=false;
+    scannerRetryAfter=Date.now()+12000;
+    $("camera-state").textContent="Не удалось передать снимок. Проверяю соединение и повторю через 12 секунд.";
+  }
+  if(detectorActive) detectorTimer=setTimeout(()=>runScannerFallback(reason),12000);
 }
 async function startObjectDetection() {
   if (!liveCameraStream) return;
@@ -687,8 +711,7 @@ async function startObjectDetection() {
     $("camera-state").textContent="Ищу предмет. Рамка будет сопровождать его, плавно приближать и после устойчивой фиксации автоматически сделать снимок.";
     runObjectDetection();
   } catch (error) {
-    detectorActive=false;
-    $("camera-state").textContent="Не удалось загрузить детектор из сети. Доступен ручной снимок. "+(error.message || "");
+    await runScannerFallback(error.message || error.name || "не удалось загрузить детектор");
   }
 }
 async function startLiveCamera(deviceId = "", scanMode = false) {
@@ -899,7 +922,7 @@ $("scanner-macro-toggle")?.addEventListener("click",toggleScannerMacro);
 $("live-camera-switch")?.addEventListener("click",()=>{const id=cameraDeviceSelect?.value || "";if(id)startLiveCamera(id,liveCameraScanMode);});
 $("live-camera-capture")?.addEventListener("click",()=>captureLiveFrame(false,liveCameraScanMode,stableDetection?.detection));
 $("live-camera-auto")?.addEventListener("click",()=>{
-  if(detectorActive){detectorActive=false;if(detectorTimer)clearTimeout(detectorTimer);detectorTimer=null;$("live-camera-auto").textContent="↻ Поиск";$("camera-state").textContent="Поиск приостановлен.";}
+  if(detectorActive){detectorActive=false;if(detectorTimer)clearTimeout(detectorTimer);detectorTimer=null;$("live-camera-auto").textContent="↻ Новый поиск";$("camera-state").textContent="Поиск приостановлен.";}
   else if(liveCameraStream && liveCameraScanMode) startObjectDetection();
 });
 $("live-camera-stop")?.addEventListener("click",stopLiveCamera);
