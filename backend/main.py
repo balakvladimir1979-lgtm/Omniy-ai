@@ -2229,10 +2229,19 @@ def refresh_kernel_lease(run_id: str) -> None:
 
 
 async def kernel_run_heartbeat(run_id: str) -> None:
-    """Keep a live long-running kernel job leased; a dead process stops refreshing it."""
+    """Keep a live long-running kernel job leased, retrying transient database failures."""
+    import logging
+    logger = logging.getLogger("omnia.kernel.heartbeat")
     while True:
         await asyncio.sleep(30)
-        refresh_kernel_lease(run_id)
+        try:
+            refresh_kernel_lease(run_id)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            # A single transient PostgreSQL error must not silently kill the
+            # heartbeat and allow another replica to reclaim a still-live run.
+            logger.exception("Kernel lease heartbeat failed for run %s; retrying", run_id)
 
 
 def next_kernel_poll_delay(current: float) -> float:
