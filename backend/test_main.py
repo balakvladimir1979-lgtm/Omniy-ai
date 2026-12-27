@@ -957,3 +957,15 @@ def test_kernel_run_history_returns_ui_contract_fields(monkeypatch):
     assert item["created_at"] == created.isoformat()
     assert item["completed_at"] == created.isoformat()
 
+
+
+def test_fullscreen_scanner_shows_only_real_pixel_contour_not_static_frames():
+    html = (main.STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    styles = (main.STATIC_DIR / "styles.css").read_text(encoding="utf-8")
+    scanner = html.split('<section id="scanner-fullscreen"', 1)[1].split("</section>", 1)[0]
+    assert 'id="scanner-detection-overlay"' in scanner
+    assert 'class="scanner-target"' not in scanner
+    assert 'class="scanner-sweep"' not in scanner
+    assert 'class="scanner-center-reticle"' not in scanner
+    assert ".scanner-target" not in styles
+    assert ".scanner-sweep" not in styles
