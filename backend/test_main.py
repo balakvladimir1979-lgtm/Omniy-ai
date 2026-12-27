@@ -980,6 +980,14 @@ def test_fullscreen_scanner_shows_only_real_pixel_contour_not_static_frames():
     assert ".scanner-sweep" not in styles
 
 
+def test_scanner_switches_to_frame_segmentation_when_tracker_has_no_mask():
+    scanner = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    assert "async function switchMaskTrackerToFallback(reason)" in scanner
+    assert "await switchMaskTrackerToFallback(\"трекер не вернул маску объекта пять кадров подряд\")" in scanner
+    assert "await switchMaskTrackerToFallback(\"формат или содержимое маски не удалось преобразовать в контур\")" in scanner
+    assert "if(!maskTracker&&candidate&&interactiveSegmenter)" in scanner
+
+
 def test_service_worker_cache_version_refreshes_scanner_shell():
     service_worker = (main.STATIC_DIR / "sw.js").read_text(encoding="utf-8")
     assert 'omnia-mobile-shell-v98' in service_worker
