@@ -5,6 +5,11 @@ const store = {
 };
 const config = () => store.read("omnia.server", {url:""});
 const token = () => localStorage.getItem("omnia.session") || "";
+const activeObjectContext = () => store.read("omnia.activeObject", null);
+function saveActiveObjectContext(prompt, analysis, model) {
+  const item = {prompt:String(prompt || "").slice(0,2000), analysis:String(analysis || "").slice(0,14000), model:String(model || "").slice(0,300), savedAt:Date.now()};
+  if (item.analysis) store.write("omnia.activeObject", item);
+}
 function setStatus(text) { $("connection").textContent = text; }
 function showApplication(authenticated) {
   $("login-screen").hidden = authenticated;
@@ -248,7 +253,7 @@ async function sendChat(text, imageFile = null, attachmentNames = [], objectScan
               if (remaining <= 0) break;
             }
             return selected;
-          })(),memory:store.read("omnia.memory", []).slice(0,8).map(item => String(item.text || "").slice(0,500))})
+          })(),memory:(() => { const notes=store.read("omnia.memory", []).slice(0,8).map(item => String(item.text || "").slice(0,500)); const object=activeObjectContext(); if(object?.analysis) notes.unshift("АКТИВНЫЙ ОБЪЕКТ, РАНЕЕ ЗАГРУЖЕННЫЙ И УЖЕ ИССЛЕДОВАННЫЙ. Не проси повторно загрузить фото; отвечай по сохранённой карточке, пока пользователь не загрузит другой объект.\nИсходный запрос: "+String(object.prompt||"").slice(0,1000)+"\nРезультат анализа: "+String(object.analysis||"").slice(0,9000)+"\nМодель: "+String(object.model||"")); return notes.slice(0,9); })()})
         });
       } catch (error) {
         if (error.name === "AbortError") throw new Error("Ответ OMNIA не получен за 55 секунд. Проверьте доступность моделей и повторите запрос.");
@@ -263,6 +268,7 @@ async function sendChat(text, imageFile = null, attachmentNames = [], objectScan
     if (!response.ok) throw new Error(data.detail || "Сервер не смог обработать запрос (HTTP " + response.status + ").");
     const reply = String(data.reply || data.analysis || "").trim();
     if (!reply) throw new Error("Модель вернула пустой ответ. Повторите запрос или выберите другое изображение.");
+    if (imageFile) saveActiveObjectContext(text || (objectScan ? "Распознавание предмета" : "Анализ изображения"), reply, data.model || "");
     if (data.history_saved) userMessage.serverSynced = true;
     if (imageFile || attachmentNames.length) userMessage.deliveryState = "analyzed";
     if(imageFile) $("camera-state").textContent="Сервер вернул результат анализа ("+String(data.model||"модель не указана")+").";
@@ -822,17 +828,32 @@ function updateContourFromTrackedMask(tracked){
   const mask=tracked?.mask;
   if(!mask?.data||!mask.width||!mask.height||!liveVideo?.videoWidth)return null;
   const mw=mask.width,mh=mask.height,data=mask.data,total=mw*mh;
-  if(data.length<total*4)return null;
-  let minAlpha=255,maxAlpha=0;
-  for(let i=3;i<data.length;i+=16){
-    const alpha=data[i];if(alpha<minAlpha)minAlpha=alpha;if(alpha>maxAlpha)maxAlpha=alpha;
+  // MediaPipe builds expose masks in either one-channel probability form,
+  // RGBA byte form, or RGBA float form. Decode all three explicitly.
+  const channels=data.length>=total*4?4:(data.length>=total?1:0);
+  if(!channels)return null;
+  let sampleMax=0,alphaMin=Infinity,alphaMax=-Infinity;
+  const stride=Math.max(1,Math.floor(total/256));
+  for(let i=0;i<total;i+=stride){
+    const base=i*channels;
+    const value=Number(data[base]);
+    if(Number.isFinite(value))sampleMax=Math.max(sampleMax,value);
+    if(channels===4){
+      const alpha=Number(data[base+3]);
+      if(Number.isFinite(alpha)){alphaMin=Math.min(alphaMin,alpha);alphaMax=Math.max(alphaMax,alpha);}
+    }
   }
-  const useAlpha=maxAlpha-minAlpha>24;
+  const normalized=(data instanceof Float32Array||data instanceof Float64Array||sampleMax<=1.5);
+  const alphaRange=alphaMax-alphaMin;
+  const useAlpha=channels===4&&alphaRange>(normalized?.08:24);
+  const threshold=normalized?.44:112;
   const binary=new Uint8Array(total);
   let minX=mw,minY=mh,maxX=-1,maxY=-1,area=0;
   for(let y=0;y<mh;y++)for(let x=0;x<mw;x++){
-    const p=(y*mw+x)*4,value=useAlpha?data[p+3]:data[p];
-    if(value>=112){binary[y*mw+x]=1;area++;if(x<minX)minX=x;if(x>maxX)maxX=x;if(y<minY)minY=y;if(y>maxY)maxY=y;}
+    const base=(y*mw+x)*channels;
+    const value=Number(data[base+(useAlpha?3:0)]);
+    if(!Number.isFinite(value)||value<threshold)continue;
+    binary[y*mw+x]=1;area++;if(x<minX)minX=x;if(x>maxX)maxX=x;if(y<minY)minY=y;if(y>maxY)maxY=y;
   }
   if(!area||maxX<minX||maxY<minY||area/total<.001||area/total>.97)return null;
   const raw=document.createElement("canvas");raw.width=mw;raw.height=mh;
