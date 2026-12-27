@@ -19,7 +19,7 @@ from typing import Literal
 from zipfile import ZipFile, BadZipFile
 from xml.etree import ElementTree as ET
 
-from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, UploadFile
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -1836,7 +1836,8 @@ def select_team_specialists(task: str) -> list[tuple[str, str]]:
 @app.post("/v1/team/run")
 async def run_team(request: TeamRequest, http_request: Request, _: None = Depends(require_session)) -> dict[str, object]:
     """Run the full team resiliently: one provider/agent failure must not cancel other specialists."""
-    enforce_rate_limit(client_key(http_request, "team"), TEAM_RATE_LIMIT, 600)
+    if http_request is not None:
+        enforce_rate_limit(client_key(http_request, "team"), TEAM_RATE_LIMIT, 600)
     provider_pool = available_providers()
     if not provider_pool:
         raise HTTPException(status_code=503, detail="Нет настроенных API-провайдеров ИИ. Проверьте ключи провайдеров в Railway Variables.")
@@ -1977,42 +1978,46 @@ def kernel_audit_requires_correction(audit: str) -> bool:
     return True
 
 
-@app.post("/v1/kernel/execute")
-async def execute_closed_kernel(request: KernelTaskRequest, http_request: Request,
-                                _: None = Depends(require_session)) -> dict[str,object]:
-    """Bounded closed-loop agent runtime: plan/team execution, independent audit, correction."""
-    enforce_rate_limit(client_key(http_request, "kernel"), 2, 600)
-    if not available_providers():
-        raise HTTPException(status_code=503, detail="AI provider key is not configured")
-    run_id = str(uuid.uuid4())
-    task = request.task.strip()
-    memory = list(request.memory)
-    try:
-        remembered = retrieve_relevant_memories(task, limit=6)
-        learned = retrieve_relevant_learning_lessons(task, limit=6)
-        memory.extend(item["text"] for item in remembered)
-        memory.extend("[Проверенный урок] " + item["lesson"] for item in learned)
-    except Exception:
-        pass
-    trace = [{"step":"accepted","status":"completed","detail":"Задача принята внутренним диспетчером OMNIA."}]
+def persist_kernel_run(run_id: str, status: str, trace: list[dict[str, object]], result: str = "") -> None:
+    """Persist progress after every stage so the mobile client can safely poll."""
     with kernel_connection() as conn:
-        conn.execute("INSERT INTO omnia_kernel_runs(id,task,status,trace) VALUES(%s,%s,%s,%s::jsonb)",
-                     (run_id,task,"planning",json.dumps(trace,ensure_ascii=False)))
+        conn.execute(
+            "UPDATE omnia_kernel_runs SET status=%s,trace=%s::jsonb,result=%s,"
+            "completed_at=CASE WHEN %s IN ('completed','failed') THEN NOW() ELSE NULL END WHERE id=%s",
+            (status, json.dumps(trace, ensure_ascii=False), result, status, run_id),
+        )
+
+
+async def run_closed_kernel(run_id: str, task: str, memory: list[str]) -> None:
+    """Execute the closed-loop kernel outside the HTTP request lifecycle."""
+    trace: list[dict[str, object]] = [
+        {"step":"accepted","status":"completed","detail":"Задача принята внутренним диспетчером OMNIA."}
+    ]
     try:
+        try:
+            remembered = retrieve_relevant_memories(task, limit=6)
+            learned = retrieve_relevant_learning_lessons(task, limit=6)
+            memory.extend(item["text"] for item in remembered)
+            memory.extend("[Проверенный урок] " + item["lesson"] for item in learned)
+        except Exception:
+            pass
         trace.append({"step":"planning_and_specialists","status":"running",
-                      "detail":"Координатор назначает специалистов; исследователь и профильные агенты используют внутренние инструменты OMNIA."})
-        team = await run_team(TeamRequest(task=task,memory=memory[:30]),http_request,None)
-        trace[-1]["status"]="completed"
-        trace[-1]["agents"]=[item["agent"] for item in team["stages"]]
+                      "detail":"Координатор назначает специалистов; команда работает в отдельной задаче сервера."})
+        persist_kernel_run(run_id, "running", trace)
+        team = await run_team(TeamRequest(task=task, memory=memory[:30]), None, None)
+        trace[-1]["status"] = "completed"
+        trace[-1]["agents"] = [item["agent"] for item in team["stages"]]
         evidence = "\n\n".join(
-            "АГЕНТ "+item["agent"]+" ("+item["model"]+"):\n"+item["reply"][:4500]
+            "АГЕНТ " + item["agent"] + " (" + item["model"] + "):\n" + item["reply"][:4500]
             for item in team["stages"]
         )
+        persist_kernel_run(run_id, "running", trace)
         trace.append({"step":"independent_audit","status":"running",
                       "detail":"Отдельный проверяющий ищет противоречия, неподтверждённые выводы и незакрытые требования."})
+        persist_kernel_run(run_id, "running", trace)
         audit_prompt = (
-            "Проведи независимый аудит результата внутренней команды OMNIA. Исходная задача:\n"+task+
-            "\n\nРезультаты агентов:\n"+evidence+
+            "Проведи независимый аудит результата внутренней команды OMNIA. Исходная задача:\n" + task +
+            "\n\nРезультаты агентов:\n" + evidence +
             "\n\nНайди пропущенные критерии, логические противоречия, утверждения без доказательств, "
             "непроверенные ссылки и опасные допущения. Не повторяй выводы без проверки. "
             "В начале укажи СТАТУС: ПРОВЕРЕНО или СТАТУС: ЕСТЬ ПРОБЕЛЫ. Затем перечисли конкретные замечания "
@@ -2022,73 +2027,101 @@ async def execute_closed_kernel(request: KernelTaskRequest, http_request: Reques
             [{"role":"user","content":audit_prompt}],
             "Ты независимый аудитор ядра OMNIA. Будь строгим: проверяй полноту, точность, ссылки, арифметику и ограничения. "
             "Не выдумывай фактические проверки. Кратко и по-русски.",
-            min(MAX_OUTPUT_TOKENS,650),preferred_provider="gemini",request_timeout=20.0)
-        trace[-1]["status"]="completed"
-        trace[-1]["model"]=audit_model
+            min(MAX_OUTPUT_TOKENS,650), preferred_provider="gemini", request_timeout=20.0,
+        )
+        trace[-1]["status"] = "completed"
+        trace[-1]["model"] = audit_model
+        trace[-1]["summary"] = str(audit or "")[:6000]
+        persist_kernel_run(run_id, "running", trace)
         correction_text = ""
-        correction_model = ""
         if kernel_audit_requires_correction(audit):
             trace.append({"step":"targeted_correction","status":"running",
                           "detail":"Аудитор не подтвердил полноту результата или указал пробелы; выполняю один ограниченный проход исправления."})
+            persist_kernel_run(run_id, "running", trace)
             correction_prompt = (
                 "Исправь результат команды OMNIA строго по замечаниям независимого аудитора. "
                 "Не добавляй неподтверждённые сведения и не скрывай ограничения. "
                 "Для каждого замечания укажи: исправлено, не исправлено или требует данных пользователя. "
                 "Сохрани ссылки и доказательства только если они реально присутствуют в исходных материалах. "
                 "Верни исправленный рабочий вариант и короткий список оставшихся пробелов.\n\n"
-                "ИСХОДНАЯ ЗАДАЧА:\n"+task+
-                "\n\nРЕЗУЛЬТАТЫ КОМАНДЫ:\n"+evidence+
-                "\n\nЗАМЕЧАНИЯ АУДИТОРА:\n"+audit
+                "ИСХОДНАЯ ЗАДАЧА:\n" + task +
+                "\n\nРЕЗУЛЬТАТЫ КОМАНДЫ:\n" + evidence +
+                "\n\nЗАМЕЧАНИЯ АУДИТОРА:\n" + audit
             )
             try:
                 correction_text, correction_model = await route_ai_request(
                     [{"role":"user","content":correction_prompt}],
                     "Ты корректирующий агент OMNIA. Исправляй только конкретные замечания аудитора; "
                     "если доказательств не хватает, явно оставляй пункт нерешённым. Не выдумывай проверки.",
-                    min(MAX_OUTPUT_TOKENS,700),preferred_provider="gemini",request_timeout=20.0)
+                    min(MAX_OUTPUT_TOKENS,700), preferred_provider="gemini", request_timeout=20.0,
+                )
                 if not str(correction_text or "").strip():
                     raise RuntimeError("Корректирующая модель вернула пустой ответ")
-                trace[-1]["status"]="completed"
-                trace[-1]["model"]=correction_model
+                trace[-1]["status"] = "completed"
+                trace[-1]["model"] = correction_model
+                trace[-1]["summary"] = str(correction_text)[:6000]
             except Exception as correction_error:
-                trace[-1]["status"]="failed"
-                trace[-1]["error"]=type(correction_error).__name__
+                trace[-1]["status"] = "failed"
+                trace[-1]["error"] = type(correction_error).__name__
                 correction_text = "Корректирующий проход не завершён; замечания аудитора остаются открытыми."
         else:
             trace.append({"step":"targeted_correction","status":"skipped",
                           "detail":"Аудитор явно подтвердил результат; дополнительное исправление не требуется."})
+        persist_kernel_run(run_id, "running", trace)
         trace.append({"step":"final_synthesis","status":"running",
                       "detail":"Финальный синтез учитывает аудит и результат корректирующего прохода."})
+        persist_kernel_run(run_id, "running", trace)
         final_prompt = (
             "Подготовь окончательный ответ по исходной задаче. Используй результаты команды и аудит. "
             "Исправь найденные ошибки, не скрывай неустранённые пробелы. "
             "Если корректирующий проход не завершён, прямо обозначь открытые замечания. "
             "Разделяй подтверждённое, выводы и гипотезы. Не заявляй, что действие выполнено, если его не было.\n\n"
-            "ЗАДАЧА:\n"+task+"\n\nРЕЗУЛЬТАТЫ КОМАНДЫ:\n"+evidence+
-            "\n\nНЕЗАВИСИМЫЙ АУДИТ:\n"+audit+
-            ( "\n\nРЕЗУЛЬТАТ КОРРЕКТИРОВКИ:\n"+correction_text if correction_text else "")
+            "ЗАДАЧА:\n" + task + "\n\nРЕЗУЛЬТАТЫ КОМАНДЫ:\n" + evidence +
+            "\n\nНЕЗАВИСИМЫЙ АУДИТ:\n" + audit +
+            ("\n\nРЕЗУЛЬТАТ КОРРЕКТИРОВКИ:\n" + correction_text if correction_text else "")
         )
         final, final_model = await route_ai_request(
             [{"role":"user","content":final_prompt}],
             "Ты финальный синтезатор ядра OMNIA. Выдай практический результат, отметь ограничения и источники. "
             "Не принимай выводы агентов за факты без доказательств.",
-            MAX_OUTPUT_TOKENS,preferred_provider="gemini",request_timeout=22.0)
-        trace[-1]["status"]="completed"
-        trace[-1]["model"]=final_model
-        with kernel_connection() as conn:
-            conn.execute("UPDATE omnia_kernel_runs SET status='completed',trace=%s::jsonb,result=%s,completed_at=NOW() WHERE id=%s",
-                         (json.dumps(trace,ensure_ascii=False),final,run_id))
-        return {"run_id":run_id,"status":"completed","execution_mode":"closed_agent_kernel_plan_execute_audit_correct",
-                "steps":trace,"team_stages":team["stages"],"audit":audit,"final":final,
-                "models":{"audit":audit_model,"final":final_model},
-                "tool_boundary":["relevant_memory","verified_web_research","specialist_agents","independent_audit"],
-                "external_side_effects":"disabled_creator_confirmation_required"}
+            MAX_OUTPUT_TOKENS, preferred_provider="gemini", request_timeout=22.0,
+        )
+        trace[-1]["status"] = "completed"
+        trace[-1]["model"] = final_model
+        persist_kernel_run(run_id, "completed", trace, str(final or ""))
     except Exception as exc:
-        trace.append({"step":"execution","status":"failed","error":type(exc).__name__})
-        with kernel_connection() as conn:
-            conn.execute("UPDATE omnia_kernel_runs SET status='failed',trace=%s::jsonb,completed_at=NOW() WHERE id=%s",
-                         (json.dumps(trace,ensure_ascii=False),run_id))
-        raise
+        trace.append({"step":"execution","status":"failed","error":type(exc).__name__,
+                      "detail":"Внутренний этап завершился ошибкой; подробности сохранены в серверном журнале без ключей."})
+        try:
+            persist_kernel_run(run_id, "failed", trace, "Задача ядра завершилась ошибкой: " + type(exc).__name__)
+        except Exception:
+            import logging
+            logging.getLogger("omnia.kernel").exception("Could not persist failed kernel run %s", run_id)
+        import logging
+        logging.getLogger("omnia.kernel").exception("Kernel run %s failed", run_id)
+
+
+@app.post("/v1/kernel/execute")
+async def execute_closed_kernel(request: KernelTaskRequest, http_request: Request,
+                                background_tasks: BackgroundTasks,
+                                _: None = Depends(require_session)) -> dict[str,object]:
+    """Accept a kernel run quickly; execute it independently of mobile HTTP timeouts."""
+    enforce_rate_limit(client_key(http_request, "kernel"), 2, 600)
+    if not available_providers():
+        raise HTTPException(status_code=503, detail="AI provider key is not configured")
+    run_id = str(uuid.uuid4())
+    task = request.task.strip()
+    memory = list(request.memory)
+    with kernel_connection() as conn:
+        conn.execute(
+            "INSERT INTO omnia_kernel_runs(id,task,status,trace) VALUES(%s,%s,%s,%s::jsonb)",
+            (run_id, task, "queued",
+             json.dumps([{"step":"accepted","status":"completed","detail":"Задача принята внутренним диспетчером OMNIA."}], ensure_ascii=False)),
+        )
+    background_tasks.add_task(run_closed_kernel, run_id, task, memory)
+    return {"run_id":run_id,"status":"queued","execution_mode":"background_closed_agent_kernel",
+            "steps":[{"step":"accepted","status":"completed","detail":"Задача принята; выполнение продолжится на сервере."}],
+            "audit":"","final":"","poll_url":"/v1/kernel/runs"}
 
 
 @app.get("/v1/kernel/runs")
