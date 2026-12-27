@@ -1647,7 +1647,7 @@ if (teamForm) teamForm.addEventListener("submit", async event => {
     (data.stages || []).forEach(stage => {
       const section = document.createElement("section");
       const heading = document.createElement("h4");
-      heading.textContent = ({coordinator:"Координатор",researcher:"Исследователь",archaeology_historian:"Археолог-историк",antiquarian:"Антиквар",financier:"Финансист",analyst:"Аналитик"})[stage.agent] || stage.agent;
+      heading.textContent = ({coordinator:"Координатор",researcher:"Исследователь",archaeology_historian:"Археолог-историк",antiquarian:"Антиквар",financier:"Финансист",lawyer:"Юрист",psychologist:"Психолог",medical:"Медицинский помощник",analyst:"Аналитик"})[stage.agent] || stage.agent;
       const body = document.createElement("p");
       body.textContent = stage.reply || "Нет ответа";
       section.append(heading, body);
