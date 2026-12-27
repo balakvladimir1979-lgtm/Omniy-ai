@@ -1736,3 +1736,41 @@ $("learning-form")?.addEventListener("submit",async event=>{
   finally{button.disabled=false;}
 });
 $("learning-refresh")?.addEventListener("click",loadLearningProposals);
+
+
+// Creator-owned learning dashboard: verified lessons feed future relevant tasks;
+// maturity is not guessed until repeatable benchmark evidence exists.
+async function loadLearningDashboard(){
+  const maturityTarget=$("learning-maturity"),lessonsTarget=$("learning-lessons-list");
+  if(!config().url||!token())return;
+  try{
+    const [maturityResponse,lessonsResponse]=await Promise.all([
+      fetch(config().url.replace(/\/$/,"")+"/v1/learning/maturity",{headers:{"Authorization":"Bearer "+token()}}),
+      fetch(config().url.replace(/\/$/,"")+"/v1/learning/lessons",{headers:{"Authorization":"Bearer "+token()}})
+    ]);
+    const maturity=await maturityResponse.json().catch(()=>({})),lessons=await lessonsResponse.json().catch(()=>({}));
+    if(!maturityResponse.ok)throw new Error(maturity.detail||"Не удалось получить шкалу зрелости.");
+    if(maturityTarget)maturityTarget.textContent="Функциональная зрелость OMNIA: НЕ ИЗМЕРЕНА. Уровень 3–4 года и выше будет присвоен только после повторяемых проверок по восьми направлениям: наблюдение, память, язык, планирование, проверка фактов, инструменты, перенос навыков и самокоррекция. Возрастная метафора не означает человеческий IQ или сознание.";
+    if(lessonsTarget){
+      lessonsTarget.replaceChildren();
+      if(!lessons.items?.length){lessonsTarget.textContent="Пока нет проверенных уроков. Добавь исправление и подтверждение — после сохранения оно будет применяться к подходящим задачам.";return;}
+      for(const item of lessons.items){
+        const card=document.createElement("article");card.className="memory-item";
+        const heading=document.createElement("strong");heading.textContent="["+item.category+"] "+item.lesson;
+        const evidence=document.createElement("p");evidence.className="hint";evidence.textContent="Подтверждение: "+item.evidence;
+        card.append(heading,evidence);lessonsTarget.append(card);
+      }
+    }
+  }catch(error){if(maturityTarget)maturityTarget.textContent=error.message||"Ошибка проверки саморазвития.";}
+}
+$("learning-lesson-form")?.addEventListener("submit",async event=>{
+  event.preventDefault();const form=$("learning-lesson-form"),button=form.querySelector('button[type="submit"]');button.disabled=true;
+  try{
+    const body={category:$("learning-lesson-category").value,lesson:$("learning-lesson").value,evidence:$("learning-lesson-evidence").value};
+    const response=await fetch(config().url.replace(/\/$/,"")+"/v1/learning/lessons",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+token()},body:JSON.stringify(body)});
+    const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.detail||"Урок не сохранён.");
+    form.reset();await loadLearningDashboard();$("server-state").textContent="Проверенный урок сохранён в ядре OMNIA.";
+  }catch(error){$("server-state").textContent=error.message||"Не удалось сохранить урок.";}
+  finally{button.disabled=false;}
+});
+if(config().url&&token()){loadLearningProposals();loadLearningDashboard();}
