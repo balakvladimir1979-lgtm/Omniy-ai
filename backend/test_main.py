@@ -1011,6 +1011,8 @@ def test_magic_touch_uses_multi_point_positive_and_negative_strokes_on_mobile():
     assert "positive.map(point=>makePromptStroke(point,1))" in scanner
     assert "makePromptStroke(point,2)" in scanner
     assert "point.x-radius" in scanner and "point.y+radius" in scanner
+    assert "Math.min(.045,Math.min(bw,bh)*.22)" in scanner
+    assert "0.3–1.2% scribbles were too short" in scanner
     assert "mask=interactiveSegmenter.segment(strokes)" in scanner
 
 
