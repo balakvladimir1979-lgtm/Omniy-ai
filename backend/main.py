@@ -1471,11 +1471,16 @@ async def scan_object(request: ImageAnalysisRequest, http_request: Request, _: N
     scan_logger = logging.getLogger("omnia.scanner")
     scan_logger.info("object_scan_received bytes=%d mime=%s", len(raw), request.mime_type)
     visual_prompt = (
-        "Выполни точную атрибуцию по одному предмету. Варианты изображения идут в порядке: исходник, "
-        "улучшенный кадр, центральный фрагмент того же предмета. Не воспринимай их как разные объекты. "
-        "Сначала дословно перепиши видимые маркировки. Не угадывай нечитаемые буквы/цифры. "
-        "Заполни отдельные поля «производитель/марка», «модель», «год»; не смешивай их. "
-        "Для каждого значения назови конкретное видимое доказательство. Без доказательства — «не установлено». "
+        "Выполни криминалистически осторожное распознавание одного предмета. Варианты изображения идут в порядке: "
+        "исходник, мягко улучшенный кадр, центральный фрагмент того же предмета; это один объект. "
+        "Сначала перечисли только непосредственно видимые признаки: форма, конструкция, материал только если он "
+        "визуально различим, цвет, орнамент, расположение деталей, надписи и клейма. "
+        "Отдельно дай дословную транскрипцию маркировок; сомнительные знаки помечай [?], нечитаемое — [не читается]. "
+        "Не угадывай производителя, страну, период, материал, модель, подлинность, редкость или цену по одному сходству. "
+        "Заполни отдельные поля категория, производитель/марка, модель/тип, год выпуска, материал, страна, "
+        "каталожный номер. Для каждого поля укажи: наблюдаемое доказательство, гипотеза или не установлено. "
+        "Не называй уверенность в процентах без калиброванной статистики. "
+        "Добавь краткий список поисковых формулировок, основанных на видимых признаках, не на догаданных атрибуциях. "
         "Запрос пользователя: " + request.prompt
     )
     scanner_instructions = OBJECT_SCANNER_INSTRUCTIONS
@@ -1514,8 +1519,13 @@ async def scan_object(request: ImageAnalysisRequest, http_request: Request, _: N
     if visible_marks.lower() in {"не читается", "не читаются", "не установлено", "[не читается]", "отсутствуют"}:
         visible_marks = ""
     user_terms = re.sub(r"\s+", " ", request.prompt).strip()[:180]
-    search_seed = ((visible_marks + " " + user_terms).strip() if visible_marks else
-                   (user_terms + " каталог идентификация предмета по маркировке").strip())[:320]
+    # Search both the literal mark transcription and the visual description. The model's
+    # object-name guesses are search hypotheses only; the page-reading verifier decides
+    # whether any candidate is actually supported.
+    visual_terms = re.sub(r"\\s+", " ", visual_reply[:700]).strip()
+    search_seed = re.sub(r"\\s+", " ", " ".join(
+        part for part in (visible_marks, user_terms, visual_terms) if part
+    )).strip()[:520]
     research_prompt = (
         "Проверь по независимым источникам только следующие исходные данные. Запрос пользователя: "
         + user_terms + ". Дословно читаемые маркировки: " + (visible_marks or "не выделены; не подменяй их догадками.")
@@ -1534,8 +1544,8 @@ async def scan_object(request: ImageAnalysisRequest, http_request: Request, _: N
     )
     try:
         queries = [
-            search_seed + " официальный каталог маркировка модель год",
-            search_seed + " музей каталог коллекция аукцион точное совпадение",
+            (visible_marks + " " if visible_marks else "") + visual_terms[:260] + " официальный каталог производитель маркировка",
+            visual_terms[:320] + " музейная коллекция каталог типология аукционная запись точное совпадение",
         ]
         batches = await asyncio.gather(
             *(independent_web_search(query, max_results=6, timeout_seconds=12) for query in queries)
