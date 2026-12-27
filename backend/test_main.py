@@ -1176,3 +1176,17 @@ def test_kernel_forces_correction_when_any_specialist_failed_even_if_audit_says_
     assert any("корректирующий агент" in instructions.lower() for _, instructions in prompts)
     assert any(step["step"] == "targeted_correction" and step["status"] == "completed"
                for step in persisted[-1][2])
+
+
+def test_specialist_registry_is_consistent_across_status_endpoints(monkeypatch):
+    expected = list(main.AGENT_INSTRUCTIONS.keys())
+    monkeypatch.setattr(main, "available_providers", lambda: [{"id": "test"}])
+    tools_status = main.build_tools_status()
+    assert tools_status["specialist_agents"] == expected
+    diagnostic = main.diagnostics_status(None)
+    assert diagnostic["agents"]["available_specialists"] == expected
+    assert set(expected) == {
+        "coordinator", "researcher", "analyst", "lawyer", "financier",
+        "psychologist", "medical", "antiquarian", "archaeology_historian",
+        "engineer", "security",
+    }
