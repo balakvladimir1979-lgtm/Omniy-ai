@@ -403,16 +403,31 @@ function selectAttachments(files) {
     $("camera-state").textContent = "За один запрос можно прикрепить не более 5 файлов.";
     return;
   }
-  selectedAttachmentFiles = selected;
+  // Android's system file picker may return photos through the paperclip input.
+  // Route image MIME types to the same vision pipeline as the dedicated photo picker;
+  // never send an image to the document-text extractor.
+  const images = selected.filter(file => file.type?.startsWith("image/") ||
+    /\.(jpe?g|png|webp|gif|heic|heif|avif|tiff?|bmp)$/i.test(file.name));
+  if (images.length > 1) {
+    $("camera-state").textContent = "Пока можно прикрепить одно фото за сообщение. Выберите одно изображение и повторите.";
+    return;
+  }
+  if (images.length) {
+    selectedImageFile = images[0];
+    if (selectedImagePreviewUrl) URL.revokeObjectURL(selectedImagePreviewUrl);
+    selectedImagePreviewUrl = URL.createObjectURL(selectedImageFile);
+  }
+  selectedAttachmentFiles = selected.filter(file => !images.includes(file));
   renderAttachmentPreview();
   if (chatImageName) {
-    const names = selected.map(file => file.name);
-    if (selectedImageFile) names.unshift(selectedImageFile.name);
+    const names = [...(selectedImageFile ? [selectedImageFile.name] : []), ...selectedAttachmentFiles.map(file => file.name)];
     chatImageName.textContent = names.length ? "Прикреплено: " + names.join(", ") : "Файлы не выбраны";
   }
-  $("camera-state").textContent = selected.length
-    ? "Файлы прикреплены. Нажмите отправку — OMNIA прочитает документы."
-    : "Файлы не выбраны.";
+  $("camera-state").textContent = selectedImageFile
+    ? "Фото прикреплено. Комментарий и фото будут переданы ИИ после нажатия «Отправить»."
+    : selectedAttachmentFiles.length
+      ? "Документы прикреплены. Нажмите «Отправить» — OMNIA прочитает их вместе с комментарием."
+      : "Файлы не выбраны.";
   document.querySelector(".media-menu")?.removeAttribute("open");
 }
 async function extractAttachment(file) {
