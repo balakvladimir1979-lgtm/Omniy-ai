@@ -358,3 +358,85 @@ def test_object_scanner_keeps_visual_result_when_web_search_crashes(monkeypatch)
     assert "ИНТЕРНЕТ-ПРОВЕРКА НЕ ВЫПОЛНЕНА" in body["reply"]
     assert body["scan_type"] == "object"
     assert body["model"].endswith("object-research:error")
+
+
+def test_object_scan_image_variants_keep_one_object_and_three_evidence_views():
+    from io import BytesIO
+    from PIL import Image
+
+    image = Image.new("RGB", (640, 480), (110, 90, 70))
+    buffer = BytesIO()
+    image.save(buffer, format="JPEG")
+    variants = main.prepare_object_scan_variants(buffer.getvalue(), "image/jpeg")
+
+    assert len(variants) == 3
+    assert all(item.startswith("data:image/jpeg;base64,") for item in variants)
+
+
+def test_object_scanner_instructions_separate_brand_model_and_year():
+    instructions = main.OBJECT_SCANNER_INSTRUCTIONS.lower()
+    assert "не путай" in instructions
+    assert "производитель/марка" in instructions
+    assert "модель" in instructions
+    assert "год" in instructions
+    assert "не установлено" in instructions
+    assert "дословную транскрипцию" in instructions
+
+
+def test_independent_search_accepts_shorter_scanner_timeout(monkeypatch):
+    captured = {}
+
+    class FakeDDGS:
+        def __init__(self, timeout):
+            captured["timeout"] = timeout
+
+        def text(self, **kwargs):
+            captured["query"] = kwargs["query"]
+            return [{"title":"Example", "href":"https://example.org/item", "body":"Catalog entry"}]
+
+    monkeypatch.setitem(__import__("sys").modules, "ddgs", type("FakeModule", (), {"DDGS": FakeDDGS}))
+    results = main.search_web_sync("test mark", max_results=2, timeout_seconds=7)
+    assert captured["timeout"] == 7
+    assert results[0]["url"] == "https://example.org/item"
+
+
+def test_object_scanner_does_not_search_unverified_ai_brand_or_year(monkeypatch):
+    from base64 import b64encode
+    from io import BytesIO
+    from PIL import Image
+
+    monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct-password")
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    monkeypatch.setattr(main, "available_providers", lambda: [{"id": "groq", "name": "Groq", "model": "vision-test"}])
+    monkeypatch.setattr(main, "PROVIDER_CONFIG", {"groq": {"key": "test-key", "model": "vision-test"}})
+    monkeypatch.setattr(main, "API_KEY", "")
+    captured = {"queries": [], "calls": 0}
+
+    async def fake_route_ai_request(*args, **kwargs):
+        captured["calls"] += 1
+        if captured["calls"] == 1:
+            return "Предположение: марка Zenith, год 1925. Маркировка на фото не читается.", "test-vision"
+        return "Точное совпадение не найдено; марка и год не подтверждены.", "test-research"
+
+    async def fake_search(query, max_results=6, timeout_seconds=20):
+        captured["queries"].append(query)
+        return [{"title": "General catalogue", "url": "https://example.org/catalog", "snippet": "General object catalogue"}]
+
+    monkeypatch.setattr(main, "route_ai_request", fake_route_ai_request)
+    monkeypatch.setattr(main, "independent_web_search", fake_search)
+    image = Image.new("RGB", (64, 64), "white")
+    buffer = BytesIO()
+    image.save(buffer, format="JPEG")
+    image_data = b64encode(buffer.getvalue()).decode("ascii")
+    login = client.post("/v1/session", json={"password": "correct-password"})
+    token = login.json()["access_token"]
+    response = client.post(
+        "/v1/scan-object",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"image_data": image_data, "mime_type": "image/jpeg", "prompt": "Определи настольные часы"},
+    )
+
+    assert response.status_code == 200
+    assert len(captured["queries"]) == 2
+    assert all("Zenith" not in query and "1925" not in query for query in captured["queries"])
+    assert "не подтверждены" in response.json()["reply"]
