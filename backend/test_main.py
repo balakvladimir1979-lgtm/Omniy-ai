@@ -1076,3 +1076,13 @@ def test_kernel_audit_receives_failed_specialist_diagnostics(monkeypatch):
     assert any("Агенты с ошибками: engineer" in prompt for prompt in prompts)
     assert any("обязательно отрази частичные сбои" in prompt for prompt in prompts)
     assert persisted[-1][1] == "completed"
+
+
+def test_frontend_exposes_all_kernel_specialist_roles():
+    root = main.STATIC_DIR
+    html = (root / "index.html").read_text(encoding="utf-8")
+    app_js = (root / "app.js").read_text(encoding="utf-8")
+    assert '<option value="engineer">Инженер ПО</option>' in html
+    assert '<option value="security">Специалист по безопасности</option>' in html
+    assert 'engineer:"Инженер ПО"' in app_js
+    assert 'security:"Специалист по безопасности"' in app_js
