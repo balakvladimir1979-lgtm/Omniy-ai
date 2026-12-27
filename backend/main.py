@@ -779,13 +779,48 @@ def create_learning_proposal(request: LearningProposalWrite, _: None = Depends(r
 def decide_learning_proposal(proposal_id:int,request:LearningDecision,_:None=Depends(require_creator_session))->dict[str,object]:
     with learning_connection() as conn:
         row=conn.execute(
-            "UPDATE omnia_learning_proposals SET status=%s,decided_at=NOW() WHERE id=%s AND status='pending' RETURNING id,title,status,decided_at",
+            "UPDATE omnia_learning_proposals SET status=%s,decided_at=NOW() WHERE id=%s AND status='pending' RETURNING id,title,observed_issue,proposed_change,validation_plan,status,decided_at",
             (request.decision,proposal_id)
         ).fetchone()
+        if row and request.decision=="approved":
+            conn.execute(
+                "INSERT INTO omnia_learning_lessons(category,lesson,evidence) VALUES(%s,%s,%s)",
+                ("other",row["proposed_change"],row["observed_issue"]+" | Проверка: "+row["validation_plan"])
+            )
     if not row: raise HTTPException(status_code=404,detail="Pending learning proposal not found")
-    return {"item":{**row,"decided_at":row["decided_at"].isoformat()},"message":"Решение создателя сохранено. Применение кода выполняется отдельным проверяемым релизом."}
+    message=("Исправление одобрено и добавлено в проверенные уроки; оно будет применяться к подходящим задачам. "
+             "Изменение кода по-прежнему требует отдельного проверенного релиза.") if request.decision=="approved" else "Предложение отклонено; в рабочую память оно не добавлено."
+    return {"item":{**row,"decided_at":row["decided_at"].isoformat()},"message":message}
 
  
+def is_creator_correction(text: str) -> bool:
+    normalized=re.sub(r"\\s+"," ",(text or "").casefold()).strip()
+    if len(normalized)<8:
+        return False
+    markers=("исправь","неправильно","ошибка","не так","не работает","переделай","я же говорю","снова говорю","ты опять","не тот результат","не распознал","не распознаёт")
+    return any(marker in normalized for marker in markers)
+
+
+def record_creator_correction(text: str) -> bool:
+    issue=re.sub(r"\\s+"," ",text).strip()[:3000]
+    if not is_creator_correction(issue):
+        return False
+    with learning_connection() as conn:
+        duplicate=conn.execute(
+            "SELECT id FROM omnia_learning_proposals WHERE status='pending' AND observed_issue=%s ORDER BY id DESC LIMIT 1",
+            (issue,)
+        ).fetchone()
+        if duplicate:
+            return False
+        conn.execute(
+            "INSERT INTO omnia_learning_proposals(title,observed_issue,proposed_change,validation_plan) VALUES(%s,%s,%s,%s)",
+            ("Автоматически зафиксированная обратная связь создателя",issue,
+             "Учесть исправление создателя при решении аналогичных задач: "+issue,
+             "На следующей аналогичной задаче проверить, что исправление учтено; сохранить как урок только после одобрения создателя.")
+        )
+    return True
+
+
 def retrieve_relevant_learning_lessons(query: str, limit: int = 6) -> list[dict[str,object]]:
     if not query.strip():
         return []
@@ -1046,6 +1081,11 @@ async def chat(request: ChatRequest, http_request: Request, _: None = Depends(re
     reply, used_model = await route_with_web_research(
         [{"role": item.role, "content": item.content} for item in request.messages],
         instructions, MAX_OUTPUT_TOKENS, preferred_provider="gemini")
+    try:
+        if is_creator_correction(last_user_text):
+            record_creator_correction(last_user_text)
+    except Exception:
+        pass
     history_saved = False
     try:
         last_user_message = next((item for item in reversed(request.messages) if item.role == "user"), None)
