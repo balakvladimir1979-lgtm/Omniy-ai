@@ -673,6 +673,10 @@ async function runObjectDetection() {
       }
     } else {
       targetScannerZoom=1;
+      if(Date.now()-lastOpticalZoomAt>1300){
+        lastOpticalZoomAt=Date.now();
+        applyScannerOpticalZoom(liveCameraStream.getVideoTracks()[0],1).catch(()=>{});
+      }
       if(!scannerNoDetectionSince) scannerNoDetectionSince=Date.now();
     }
     scannerZoom+=(targetScannerZoom-scannerZoom)*0.18;
