@@ -182,9 +182,10 @@ function composerMatchesSnapshot(snapshot) {
     currentFiles.length === snapshot.fileInputs.length &&
     currentFiles.every((file, index) => file === snapshot.fileInputs[index]);
 }
-async function sendChat(text, imageFile = null, attachmentNames = [], objectScan = false) {
-  // Do not erase text or files the user may add while this request is running.
-  const composerSnapshot = {
+async function sendChat(text, imageFile = null, attachmentNames = [], objectScan = false, submittedComposerSnapshot = null) {
+  // Use the snapshot captured when Send was pressed, before async attachment extraction.
+  // A late response must never clear a newer draft typed while the request was running.
+  const composerSnapshot = submittedComposerSnapshot || {
     prompt: $("prompt").value,
     image: selectedImageFile || null,
     attachments: selectedAttachmentFiles.slice(),
@@ -493,9 +494,16 @@ chatForm?.addEventListener("submit", async event => {
   if (chatSubmissionInProgress) return;
   chatSubmissionInProgress = true;
   try {
-    const prompt = $("prompt").value.trim();
-    const imageFile = selectedImageFile || chatImageInput?.files?.[0] || null;
-    const files = selectedAttachmentFiles.slice();
+    const submittedComposerSnapshot = {
+      prompt: $("prompt").value,
+      image: selectedImageFile || null,
+      attachments: selectedAttachmentFiles.slice(),
+      imageInput: chatImageInput?.files?.[0] || null,
+      fileInputs: Array.from(chatFilesInput?.files || [])
+    };
+    const prompt = submittedComposerSnapshot.prompt.trim();
+    const imageFile = submittedComposerSnapshot.image || submittedComposerSnapshot.imageInput || null;
+    const files = submittedComposerSnapshot.attachments.slice();
     if (!prompt && !imageFile && !files.length) {
       $("prompt").focus();
       setStatus("Напишите сообщение или прикрепите фото/файл");
@@ -518,10 +526,9 @@ chatForm?.addEventListener("submit", async event => {
     const fullPrompt = [prompt || fallbackPrompt, attachmentText].filter(Boolean).join("\n\n").slice(0,47000);
     const names = files.map(file => file.name);
     if (imageFile) names.unshift(imageFile.name);
-    const sent = await sendChat(fullPrompt, imageFile, names, selectedObjectScanMode);
+    const sent = await sendChat(fullPrompt, imageFile, names, selectedObjectScanMode, submittedComposerSnapshot);
     if (!sent) {
-      $("prompt").value = prompt;
-      setStatus("Сообщение не отправлено. Исправьте ошибку и повторите отправку.");
+      setStatus("Сообщение не отправлено. Черновик сохранён — исправьте ошибку и повторите отправку.");
     }
   } catch (error) {
     setStatus("Ошибка отправки");
