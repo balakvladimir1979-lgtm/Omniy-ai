@@ -1139,3 +1139,8 @@ def test_frontend_exposes_engineering_security_and_partial_status():
     assert 'security:"Специалист по безопасности"' in app_js
     assert "ЧАСТИЧНЫЙ РЕЗУЛЬТАТ: не все агенты завершили работу." in app_js
     assert 'data.failed_agents || []' in app_js
+
+
+def test_service_worker_cache_version_bumped_for_specialist_ui():
+    service_worker = (main.STATIC_DIR / "sw.js").read_text(encoding="utf-8")
+    assert 'const CACHE = "omnia-mobile-shell-v97"' in service_worker
