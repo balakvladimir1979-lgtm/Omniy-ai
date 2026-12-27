@@ -1804,8 +1804,10 @@ async def scan_object(request: ImageAnalysisRequest, http_request: Request, _: N
             return_exceptions=True,
         )
         sources, seen = [], set()
+        failed_search_batches = 0
         for batch in batches:
             if isinstance(batch, Exception):
+                failed_search_batches += 1
                 scan_logger.warning("object_scan_search_batch_failed error=%s", type(batch).__name__)
                 continue
             if not isinstance(batch, list):
@@ -1830,10 +1832,23 @@ async def scan_object(request: ImageAnalysisRequest, http_request: Request, _: N
             research_reply += search_footer(fetched_sources)
             research_model += "+targeted-search"
         else:
-            research_reply = ("Поисковые ссылки не найдены." if not sources else
-                              "Поисковые ссылки найдены, но страницы источников не удалось безопасно прочитать. "
-                              "Сниппеты не считаются подтверждением. Марка, модель и год остаются неподтверждёнными.")
-            research_model = "search-unavailable-or-unreadable"
+            if failed_search_batches == len(batches):
+                research_reply = (
+                    "ИНТЕРНЕТ-ПРОВЕРКА НЕ ВЫПОЛНЕНА: все независимые поисковые запросы завершились ошибкой. "
+                    "Марка, модель и год не считаются подтверждёнными."
+                )
+                research_model = "error"
+            elif failed_search_batches:
+                research_reply = (
+                    "ЧАСТИЧНЫЙ СБОЙ ИНТЕРНЕТ-ПОИСКА: часть поисковых запросов завершилась ошибкой, "
+                    "а доступных ссылок для проверки не найдено. Марка, модель и год не подтверждены."
+                )
+                research_model = "partial-search-failure"
+            else:
+                research_reply = ("Поисковые ссылки не найдены." if not sources else
+                                  "Поисковые ссылки найдены, но страницы источников не удалось безопасно прочитать. "
+                                  "Сниппеты не считаются подтверждением. Марка, модель и год остаются неподтверждёнными.")
+                research_model = "search-unavailable-or-unreadable"
         reply = (
             "ПЕРВИЧНОЕ РАСПОЗНАВАНИЕ (предварительное):\n" + visual_reply
             + "\n\nНЕЗАВИСИМАЯ ПРОВЕРКА:\n" + research_reply
