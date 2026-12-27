@@ -649,6 +649,12 @@ class LearningDecision(BaseModel):
     decision: Literal["approved","rejected"]
 
 
+class LearningLessonWrite(BaseModel):
+    category: Literal["scanner","reasoning","memory","research","agents","other"] = "other"
+    lesson: str = Field(min_length=5,max_length=3000)
+    evidence: str = Field(min_length=5,max_length=2000)
+
+
 def history_connection():
     if not DATABASE_URL:
         raise HTTPException(status_code=503, detail="Persistent history database is not configured")
@@ -738,6 +744,15 @@ def learning_connection():
                 decided_at TIMESTAMPTZ
             )
         """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS omnia_learning_lessons(
+                id BIGSERIAL PRIMARY KEY,
+                category TEXT NOT NULL,
+                lesson TEXT NOT NULL,
+                evidence TEXT NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """)
         return conn
     except Exception as exc:
         raise HTTPException(status_code=503,detail="Persistent learning store is unavailable") from exc
@@ -769,6 +784,56 @@ def decide_learning_proposal(proposal_id:int,request:LearningDecision,_:None=Dep
         ).fetchone()
     if not row: raise HTTPException(status_code=404,detail="Pending learning proposal not found")
     return {"item":{**row,"decided_at":row["decided_at"].isoformat()},"message":"Решение создателя сохранено. Применение кода выполняется отдельным проверяемым релизом."}
+
+ 
+def retrieve_relevant_learning_lessons(query: str, limit: int = 6) -> list[dict[str,object]]:
+    if not query.strip():
+        return []
+    stop={"это","как","что","для","или","при","над","под","его","ее","они","the","and","for","with","from","that","this"}
+    terms={t for t in re.findall(r"[a-zа-яё0-9]{3,}",query.casefold()) if t not in stop}
+    if not terms:
+        return []
+    with learning_connection() as conn:
+        rows=conn.execute("SELECT id,category,lesson,evidence,created_at FROM omnia_learning_lessons ORDER BY id DESC LIMIT 300").fetchall()
+    ranked=[]
+    for row in rows:
+        words={t for t in re.findall(r"[a-zа-яё0-9]{3,}",(row["lesson"]+" "+row["evidence"]).casefold()) if t not in stop}
+        overlap=terms & words
+        if overlap:
+            score=len(overlap)/max(1,len(terms))*.7+len(overlap)/max(1,len(words))*.3
+            if score>=.12: ranked.append((score,row))
+    ranked.sort(key=lambda x:(x[0],x[1]["id"]),reverse=True)
+    return [{"id":r["id"],"category":r["category"],"lesson":r["lesson"],"evidence":r["evidence"],"relevance":round(s,3)} for s,r in ranked[:max(1,min(limit,12))]]
+
+
+@app.get("/v1/learning/lessons")
+def list_learning_lessons(_: None = Depends(require_creator_session)) -> dict[str,object]:
+    with learning_connection() as conn:
+        rows=conn.execute("SELECT id,category,lesson,evidence,created_at FROM omnia_learning_lessons ORDER BY id DESC LIMIT 100").fetchall()
+    return {"items":[{**r,"created_at":r["created_at"].isoformat()} for r in rows],"policy":"creator_supplied_verified_lessons_only"}
+
+
+@app.post("/v1/learning/lessons")
+def create_learning_lesson(request:LearningLessonWrite,_:None=Depends(require_creator_session))->dict[str,object]:
+    with learning_connection() as conn:
+        row=conn.execute("INSERT INTO omnia_learning_lessons(category,lesson,evidence) VALUES(%s,%s,%s) RETURNING id,category,lesson,evidence,created_at",(request.category,request.lesson.strip(),request.evidence.strip())).fetchone()
+    return {"item":{**row,"created_at":row["created_at"].isoformat()},"message":"Проверенный урок сохранён и будет подмешиваться к подходящим задачам."}
+
+
+@app.get("/v1/learning/maturity")
+def get_learning_maturity(_:None=Depends(require_creator_session))->dict[str,object]:
+    levels=[
+      {"range":"0–2","label":"Реактивный уровень","criteria":"простое распознавание и реакция"},
+      {"range":"3–4","label":"Начальный","criteria":"короткие последовательности и базовые категории"},
+      {"range":"5–6","label":"Базовые навыки","criteria":"несколько связанных шагов с подсказками"},
+      {"range":"7–9","label":"Самостоятельность","criteria":"планирование, память и проверка результата"},
+      {"range":"10–12","label":"Перенос навыков","criteria":"абстрактные сравнения и несколько источников"},
+      {"range":"13–15","label":"Сложное мышление","criteria":"междисциплинарное планирование и контрпроверка"},
+      {"range":"16–18","label":"Системная зрелость","criteria":"долгосрочная стратегия и воспроизводимое улучшение"}
+    ]
+    return {"status":"not_measured","scale":"functional_maturity_metaphor_not_human_IQ","levels":levels,
+            "dimensions":["наблюдение","память","язык","планирование","проверка фактов","инструменты","перенос навыков","самокоррекция"],
+            "rule":"Возрастной эквивалент не присваивается без повторяемых стандартизированных тестов и журналов результатов."}
 
 
 def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, object]]:
@@ -961,6 +1026,14 @@ async def chat(request: ChatRequest, http_request: Request, _: None = Depends(re
         if relevant_memory:
             instructions += "\n\nРЕЛЕВАНТНАЯ ДОЛГОВРЕМЕННАЯ ПАМЯТЬ С СЕРВЕРА (явно сохранённые заметки; используй только если относятся к вопросу):\n" + "\n".join(
                 "- " + item["text"] for item in relevant_memory
+            )
+    except Exception:
+        pass
+    try:
+        learned = retrieve_relevant_learning_lessons(last_user_text, limit=6)
+        if learned:
+            instructions += "\n\nПРОВЕРЕННЫЕ УРОКИ СОЗДАТЕЛЯ (используй только при совпадении области задачи):\n" + "\n".join(
+                "- [" + item["category"] + "] " + item["lesson"] + " | Основание: " + item["evidence"] for item in learned
             )
     except Exception:
         pass
