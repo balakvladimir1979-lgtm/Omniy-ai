@@ -994,6 +994,88 @@ def test_service_worker_cache_version_refreshes_scanner_shell():
     assert '"./styles.css"' in service_worker
 
 
+def test_active_object_image_is_compacted_and_saved_for_followups(monkeypatch):
+    from io import BytesIO
+    from PIL import Image
+    image = Image.new("RGB", (1800, 1200), (120, 90, 60))
+    source = BytesIO()
+    image.save(source, format="PNG")
+    compact = main.compact_active_object_image(source.getvalue())
+    restored = Image.open(BytesIO(compact))
+    assert restored.format == "JPEG"
+    assert max(restored.size) <= 1280
+
+    saved = {}
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            if "INSERT INTO omnia_object_context" in query:
+                saved["params"] = params
+            return self
+    monkeypatch.setattr(main, "DATABASE_URL", "postgresql://test")
+    monkeypatch.setattr(main, "history_connection", lambda: FakeConnection())
+    assert main.save_active_object_context("Часы", "На фото часы", "vision-test", "a"*64, source.getvalue())
+    assert saved["params"][0:3] == ("Часы", "На фото часы", "vision-test")
+    assert saved["params"][4].startswith(b"\xff\xd8")
+    assert len(saved["params"][4]) < len(source.getvalue())
+
+
+def test_active_object_context_returns_saved_image_data_url(monkeypatch):
+    from datetime import datetime, timezone
+    encoded = "aGVsbG8="
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            class Cursor:
+                def fetchone(self):
+                    return {"prompt":"Ваза", "analysis":"Керамическая ваза", "model":"vision",
+                            "created_at":datetime.now(timezone.utc), "image_data_base64":encoded}
+            return Cursor()
+    monkeypatch.setattr(main, "DATABASE_URL", "postgresql://test")
+    monkeypatch.setattr(main, "history_connection", lambda: FakeConnection())
+    context = main.get_active_object_context()
+    assert context["image_data_url"] == "data:image/jpeg;base64," + encoded
+    assert context["analysis"] == "Керамическая ваза"
+
+
+def test_chat_uses_saved_object_image_for_followup_without_reupload(monkeypatch):
+    from types import SimpleNamespace
+    captured = {}
+    monkeypatch.setattr(main, "enforce_rate_limit", lambda *args, **kwargs: None)
+    monkeypatch.setattr(main, "available_providers", lambda: [{"id":"gemini", "model":"vision-test"}])
+    monkeypatch.setattr(main, "get_active_object_context", lambda: {
+        "prompt":"Определи вазу", "analysis":"Керамическая ваза с синей росписью",
+        "model":"vision-test", "image_data_url":"data:image/jpeg;base64,c2F2ZWQ="
+    })
+    monkeypatch.setattr(main, "retrieve_relevant_memories", lambda *args, **kwargs: [])
+    monkeypatch.setattr(main, "retrieve_relevant_learning_lessons", lambda *args, **kwargs: [])
+    async def fake_route_ai_request(messages, instructions, max_tokens, **kwargs):
+        captured["image_data_urls"] = kwargs.get("image_data_urls")
+        return "На сохранённом фото видна синяя роспись.", "vision-followup"
+    async def unused_research(*args, **kwargs):
+        raise AssertionError("This visual follow-up should not require web research.")
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            return self
+    monkeypatch.setattr(main, "route_ai_request", fake_route_ai_request)
+    monkeypatch.setattr(main, "route_with_web_research", unused_research)
+    monkeypatch.setattr(main, "history_connection", lambda: FakeConnection())
+    request = main.ChatRequest(messages=[main.ChatMessage(role="user", content="Опиши детали на этом предмете")])
+    response = main.asyncio.run(main.chat(request, SimpleNamespace(client=SimpleNamespace(host="test")), None))
+    assert response.reply == "На сохранённом фото видна синяя роспись."
+    assert captured["image_data_urls"] == ["data:image/jpeg;base64,c2F2ZWQ="]
+
+
 def test_kernel_supervisor_cancels_model_work_when_lease_is_lost(monkeypatch):
     import asyncio
     started = asyncio.Event()
