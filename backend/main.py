@@ -1886,7 +1886,10 @@ def system_diagnostics(_: None = Depends(require_session)) -> dict[str, object]:
             "macro_control": (STATIC_DIR / "index.html").is_file(),
             "frontend_script": (STATIC_DIR / "app.js").is_file(),
             "service_worker": (STATIC_DIR / "sw.js").is_file(),
-            "allowed_model_hosts": ["cdn.jsdelivr.net", "unpkg.com", "storage.googleapis.com"],
+            "allowed_model_hosts": ["cdn.jsdelivr.net", "unpkg.com", "storage.googleapis.com", "huggingface.co", "cdn-lfs.huggingface.co", "cas-bridge.xethub.hf.co"],
+            "full_viewport_overlay": True,
+            "pixel_silhouette_contour": True,
+            "capture_crop_source": "segmentation_mask_bounds",
         },
     }
 
