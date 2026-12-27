@@ -375,7 +375,7 @@ let stableDetection = null, stableDetectionFrames = 0, lostDetectionFrames = 0, 
 const liveVideo = $("live-camera-preview"), cameraDeviceSelect = $("live-camera-device");
 const detectionCanvas = $("scanner-detection-overlay");
 const scannerOverlay = $("scanner-fullscreen");
-let scannerZoom=1,targetScannerZoom=1,lightCompensation=1,lastLightSample=0,scannerDetectorFrame=0,scannerSessionId=0;
+let scannerZoom=1,targetScannerZoom=1,lightCompensation=1,lastLightSample=0,scannerDetectorFrame=0,scannerSessionId=0,scannerRetryAfter=0;
 const scannerCropCanvas=document.createElement("canvas");
 function cameraErrorText(error) {
   const name = error?.name || "";
@@ -453,7 +453,7 @@ async function loadObjectDetector() {
     const modelAssetPath = "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite";
     try {
       objectDetector = await vision.ObjectDetector.createFromOptions(fileset,{
-        baseOptions:{modelAssetPath,delegate:"GPU"},runningMode:"VIDEO",scoreThreshold:0.42,maxResults:6
+        baseOptions:{modelAssetPath,delegate:"GPU"},runningMode:"VIDEO",scoreThreshold:0.22,maxResults:12
       });
     } catch {
       objectDetector = await vision.ObjectDetector.createFromOptions(fileset,{
@@ -502,9 +502,13 @@ function detectionIsStable(candidate) {
   const box=candidate.boundingBox;
   const center={x:(box.originX+box.width/2)/liveVideo.videoWidth,y:(box.originY+box.height/2)/liveVideo.videoHeight};
   const label=candidate.categories?.[0]?.categoryName || "object";
-  if (stableDetection && stableDetection.label===label &&
-      Math.abs(stableDetection.center.x-center.x)<0.065 &&
-      Math.abs(stableDetection.center.y-center.y)<0.065) {
+  const previousBox=stableDetection?.detection?.boundingBox;
+  const sizeStable=Boolean(previousBox) &&
+      Math.abs(previousBox.width-box.width)/Math.max(previousBox.width,box.width,1)<0.28 &&
+      Math.abs(previousBox.height-box.height)/Math.max(previousBox.height,box.height,1)<0.28;
+  if (stableDetection && stableDetection.label===label && sizeStable &&
+      Math.abs(stableDetection.center.x-center.x)<0.08 &&
+      Math.abs(stableDetection.center.y-center.y)<0.08) {
     stableDetectionFrames++;
   } else stableDetectionFrames=1;
   stableDetection={label,center,detection:candidate};
@@ -536,7 +540,7 @@ async function runObjectDetection() {
     const candidates=detections.filter(item=>{
       const box=item.boundingBox, score=item.categories?.[0]?.score || 0;
       const area=(box.width*box.height)/(liveVideo.videoWidth*liveVideo.videoHeight);
-      return score>=0.42 && area>=0.025 && area<=0.92;
+      return score>=0.22 && area>=0.002 && area<=0.985;
     }).sort((a,b)=>(b.categories?.[0]?.score || 0)-(a.categories?.[0]?.score || 0));
     const candidate=candidates[0] || null;
     if(candidate) {
@@ -560,13 +564,20 @@ async function runObjectDetection() {
       }
     } else targetScannerZoom=1;
     scannerZoom+=(targetScannerZoom-scannerZoom)*0.18;
-    const zoomTransform="translateZ(0) scale("+scannerZoom.toFixed(3)+")";
+    const focusBox=candidate?.boundingBox;
+    const focusX=focusBox?(focusBox.originX+focusBox.width/2)/liveVideo.videoWidth:0.5;
+    const focusY=focusBox?(focusBox.originY+focusBox.height/2)/liveVideo.videoHeight:0.5;
+    const viewWidth=scannerOverlay.clientWidth || liveVideo.clientWidth || 1;
+    const viewHeight=scannerOverlay.clientHeight || liveVideo.clientHeight || 1;
+    const shiftX=(0.5-focusX)*viewWidth*(scannerZoom-1);
+    const shiftY=(0.5-focusY)*viewHeight*(scannerZoom-1);
+    const zoomTransform="translate3d("+shiftX.toFixed(1)+"px,"+shiftY.toFixed(1)+"px,0) scale("+scannerZoom.toFixed(3)+")";
     liveVideo.style.transform=zoomTransform;
     detectionCanvas.style.transform=zoomTransform;
     $("scanner-zoom-label").textContent="Зум "+scannerZoom.toFixed(1)+"×";
     drawDetectedObject(candidate);
     const stable=detectionIsStable(candidate);
-    if (stable && !capturedCurrentObject && !liveFrameBusy) {
+    if (stable && !capturedCurrentObject && !liveFrameBusy && Date.now()>=scannerRetryAfter) {
       capturedCurrentObject=true;
       $("live-camera-auto").textContent="Ⅱ Пауза";
       $("scanner-phase").textContent="Предмет зафиксирован · снимок";
@@ -576,6 +587,12 @@ async function runObjectDetection() {
         $("scanner-phase").textContent="Анализ отправлен · поиск продолжается";
         stableDetectionFrames=0;stableDetection=null;
         $("camera-state").textContent="Снимок передан на анализ. Уберите предмет из кадра — затем автоматически найду следующий.";
+      } else if (liveCameraStream) {
+        capturedCurrentObject=false;
+        stableDetectionFrames=0;
+        scannerRetryAfter=Date.now()+10000;
+        $("scanner-phase").textContent="Повторная попытка через 10 секунд";
+        $("camera-state").textContent="Не удалось передать снимок. Проверяю соединение и повторю автоматически.";
       }
     } else if (candidate) {
       $("camera-state").textContent="Обнаружен: "+(candidate.categories?.[0]?.categoryName || "предмет")+". Удерживайте его неподвижно — рамка зафиксирует объект автоматически.";
