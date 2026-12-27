@@ -1,3 +1,4 @@
+import json
 import re
 import struct
 
@@ -594,11 +595,12 @@ def test_creator_corrections_are_detected_for_supervised_learning():
     assert not main.is_creator_correction("Доброе утро, как дела?")
 
 
-def test_kernel_execution_is_queued_and_worker_is_scheduled(monkeypatch):
+def test_kernel_execution_is_persisted_for_database_worker(monkeypatch):
     monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct-password")
     monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
     monkeypatch.setattr(main, "available_providers", lambda: [{"id": "groq"}])
 
+    inserted = []
     class FakeConnection:
         def __enter__(self):
             return self
@@ -606,15 +608,12 @@ def test_kernel_execution_is_queued_and_worker_is_scheduled(monkeypatch):
             return False
         def execute(self, query, params=None):
             assert "INSERT INTO omnia_kernel_runs" in query
+            assert "memory" in query
             assert params[2] == "queued"
+            inserted.append(params)
             return self
 
-    scheduled = []
-    async def fake_worker(run_id, task, memory):
-        scheduled.append((run_id, task, memory))
-
     monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
-    monkeypatch.setattr(main, "run_closed_kernel", fake_worker)
     login = client.post("/v1/session", json={"password": "correct-password"})
     token = login.json()["access_token"]
     response = client.post(
@@ -625,9 +624,10 @@ def test_kernel_execution_is_queued_and_worker_is_scheduled(monkeypatch):
     assert response.status_code == 200
     body = response.json()
     assert body["status"] == "queued"
-    assert body["execution_mode"] == "background_closed_agent_kernel"
     assert body["run_id"]
-    assert scheduled == [(body["run_id"], "Проверь работу внутреннего ядра", ["контекст"])]
+    assert body["execution_mode"] == "durable_database_worker"
+    assert inserted[0][1] == "Проверь работу внутреннего ядра"
+    assert json.loads(inserted[0][4]) == ["контекст"]
 
 
 def test_kernel_endpoint_requires_authenticated_session():

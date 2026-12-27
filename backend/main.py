@@ -1959,11 +1959,16 @@ def kernel_connection():
                 status TEXT NOT NULL,
                 trace JSONB NOT NULL DEFAULT '[]'::jsonb,
                 result TEXT NOT NULL DEFAULT '',
+                memory JSONB NOT NULL DEFAULT '[]'::jsonb,
                 created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
                 completed_at TIMESTAMPTZ
             )
         """)
+        conn.execute("ALTER TABLE omnia_kernel_runs ADD COLUMN IF NOT EXISTS memory JSONB NOT NULL DEFAULT '[]'::jsonb")
+        conn.execute("ALTER TABLE omnia_kernel_runs ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_omnia_kernel_runs_created ON omnia_kernel_runs(created_at DESC)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_omnia_kernel_runs_queue ON omnia_kernel_runs(status, created_at)")
         return conn
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Kernel run history is unavailable") from exc
@@ -1982,7 +1987,7 @@ def persist_kernel_run(run_id: str, status: str, trace: list[dict[str, object]],
     """Persist progress after every stage so the mobile client can safely poll."""
     with kernel_connection() as conn:
         conn.execute(
-            "UPDATE omnia_kernel_runs SET status=%s,trace=%s::jsonb,result=%s,"
+            "UPDATE omnia_kernel_runs SET status=%s,trace=%s::jsonb,result=%s,updated_at=NOW(),"
             "completed_at=CASE WHEN %s IN ('completed','failed') THEN NOW() ELSE NULL END WHERE id=%s",
             (status, json.dumps(trace, ensure_ascii=False), result, status, run_id),
         )
@@ -2103,7 +2108,6 @@ async def run_closed_kernel(run_id: str, task: str, memory: list[str]) -> None:
 
 @app.post("/v1/kernel/execute")
 async def execute_closed_kernel(request: KernelTaskRequest, http_request: Request,
-                                background_tasks: BackgroundTasks,
                                 _: None = Depends(require_session)) -> dict[str,object]:
     """Accept a kernel run quickly; execute it independently of mobile HTTP timeouts."""
     enforce_rate_limit(client_key(http_request, "kernel"), 2, 600)
@@ -2114,14 +2118,48 @@ async def execute_closed_kernel(request: KernelTaskRequest, http_request: Reques
     memory = list(request.memory)
     with kernel_connection() as conn:
         conn.execute(
-            "INSERT INTO omnia_kernel_runs(id,task,status,trace) VALUES(%s,%s,%s,%s::jsonb)",
+            "INSERT INTO omnia_kernel_runs(id,task,status,trace,memory) VALUES(%s,%s,%s,%s::jsonb,%s::jsonb)",
             (run_id, task, "queued",
-             json.dumps([{"step":"accepted","status":"completed","detail":"Задача принята внутренним диспетчером OMNIA."}], ensure_ascii=False)),
+             json.dumps([{"step":"accepted","status":"completed","detail":"Задача принята внутренним диспетчером OMNIA."}], ensure_ascii=False),
+             json.dumps(memory, ensure_ascii=False)),
         )
-    background_tasks.add_task(run_closed_kernel, run_id, task, memory)
-    return {"run_id":run_id,"status":"queued","execution_mode":"background_closed_agent_kernel",
+    return {"run_id":run_id,"status":"queued","execution_mode":"durable_database_worker",
             "steps":[{"step":"accepted","status":"completed","detail":"Задача принята; выполнение продолжится на сервере."}],
             "audit":"","final":"","poll_url":"/v1/kernel/runs"}
+
+
+async def kernel_worker() -> None:
+    """Claim persisted kernel jobs from PostgreSQL; queued work survives web-process restarts."""
+    import logging
+    logger = logging.getLogger("omnia.kernel.worker")
+    while True:
+        try:
+            with kernel_connection() as conn:
+                # Recover only jobs with no persisted progress for ten minutes.
+                # Model calls have bounded timeouts; every completed stage refreshes updated_at.
+                conn.execute(
+                    "UPDATE omnia_kernel_runs SET status='queued',updated_at=NOW() "
+                    "WHERE status='running' AND updated_at < NOW() - INTERVAL '10 minutes'"
+                )
+                row = conn.execute(
+                    "WITH candidate AS ("
+                    " SELECT id FROM omnia_kernel_runs WHERE status='queued' "
+                    " ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED"
+                    ") "
+                    "UPDATE omnia_kernel_runs AS jobs "
+                    "SET status='running',updated_at=NOW() "
+                    "FROM candidate WHERE jobs.id=candidate.id "
+                    "RETURNING jobs.id,jobs.task,jobs.memory"
+                ).fetchone()
+            if row:
+                await run_closed_kernel(str(row["id"]), row["task"], list(row.get("memory") or []))
+            else:
+                await asyncio.sleep(2)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Kernel queue worker iteration failed")
+            await asyncio.sleep(5)
 
 
 @app.get("/v1/kernel/runs")
@@ -2313,13 +2351,19 @@ async def reminder_worker():
 @app.on_event("startup")
 async def start_reminder_worker():
     app.state.reminder_worker_task = asyncio.create_task(reminder_worker())
+    app.state.kernel_worker_task = asyncio.create_task(kernel_worker())
 
 
 @app.on_event("shutdown")
 async def stop_reminder_worker():
-    task = getattr(app.state, "reminder_worker_task", None)
-    if task:
-        task.cancel()
+    for task_name in ("reminder_worker_task", "kernel_worker_task"):
+        task = getattr(app.state, task_name, None)
+        if task:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
 
 
 class PushSubscriptionRequest(BaseModel):
