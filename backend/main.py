@@ -2149,15 +2149,20 @@ async def execute_closed_kernel(request: KernelTaskRequest, http_request: Reques
             "audit":"","final":"","poll_url":"/v1/kernel/runs"}
 
 
+def refresh_kernel_lease(run_id: str) -> None:
+    """Refresh only an actively running job; never resurrect completed or failed runs."""
+    with kernel_connection() as conn:
+        conn.execute(
+            "UPDATE omnia_kernel_runs SET updated_at=NOW() WHERE id=%s AND status='running'",
+            (run_id,),
+        )
+
+
 async def kernel_run_heartbeat(run_id: str) -> None:
     """Keep a live long-running kernel job leased; a dead process stops refreshing it."""
     while True:
         await asyncio.sleep(30)
-        with kernel_connection() as conn:
-            conn.execute(
-                "UPDATE omnia_kernel_runs SET updated_at=NOW() WHERE id=%s AND status='running'",
-                (run_id,),
-            )
+        refresh_kernel_lease(run_id)
 
 
 async def kernel_worker() -> None:
