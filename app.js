@@ -209,24 +209,39 @@ async function imageToDataUrl(file) {
   const mimeByExtension = {jpg:"image/jpeg",jpeg:"image/jpeg",png:"image/png",webp:"image/webp",gif:"image/gif",heic:"image/heic",heif:"image/heif",avif:"image/avif",tif:"image/tiff",tiff:"image/tiff",bmp:"image/bmp"};
   const detectedMime = file.type || mimeByExtension[extension] || "";
   if (!detectedMime.startsWith("image/") && !mimeByExtension[extension]) throw new Error("Неизвестный формат изображения. Поддерживаются JPG, PNG, WEBP, GIF, HEIC/HEIF, AVIF, TIFF и BMP.");
-  if (file.size > 8 * 1024 * 1024) throw new Error("Файл больше 8 МБ. Уменьшите размер или сохраните фото в JPG.");
+  if (file.size > 32 * 1024 * 1024) throw new Error("Файл больше 32 МБ. Выберите фото меньшего размера.");
   if (window.createImageBitmap) {
+    let bitmap=null;
     try {
-      const bitmap = await createImageBitmap(file);
-      const scale = Math.min(1, 2560 / Math.max(bitmap.width, bitmap.height));
+      bitmap = await createImageBitmap(file);
+      let scale = Math.min(1, 2400 / Math.max(bitmap.width, bitmap.height));
       const canvas = document.createElement("canvas");
-      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
       const context = canvas.getContext("2d");
       if (!context) throw new Error("Не удалось подготовить снимок.");
-      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      bitmap.close?.();
-      return canvas.toDataURL("image/jpeg", 0.90);
+      // Compress large phone/gallery images before base64 upload. The API accepts
+      // at most 8 MiB of decoded image bytes; keep a safety margin for JSON transport.
+      for (let attempt=0; attempt<7; attempt++) {
+        canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+        canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+        context.clearRect(0,0,canvas.width,canvas.height);
+        context.drawImage(bitmap,0,0,canvas.width,canvas.height);
+        const quality=[0.88,0.82,0.76,0.70,0.64,0.58,0.52][attempt];
+        const dataUrl=canvas.toDataURL("image/jpeg",quality);
+        const encoded=dataUrl.slice(dataUrl.indexOf(",")+1);
+        const decodedBytes=Math.floor(encoded.length*3/4);
+        if(decodedBytes<=7*1024*1024) return dataUrl;
+        scale*=0.82;
+      }
+      throw new Error("Не удалось уменьшить снимок до безопасного размера для отправки.");
     } catch (error) {
-      if (error instanceof Error && error.message.includes("подготовить")) throw error;
+      if (error instanceof Error && (error.message.includes("подготовить") || error.message.includes("уменьшить"))) throw error;
+    } finally {
+      bitmap?.close?.();
     }
   }
-  // Browser cannot decode some gallery formats (notably HEIC); pass original bytes to the server decoder.
+  // If this browser cannot decode the format (for example HEIC), only pass the
+  // original through when it is already within the server's 8 MiB limit.
+  if (file.size > 8 * 1024 * 1024) throw new Error("Браузер не смог сжать это фото, а исходный файл больше 8 МБ. Сохраните его в JPG.");
   if (mimeByExtension[extension]) {
     return await new Promise((resolve, reject) => {
       const reader = new FileReader();
