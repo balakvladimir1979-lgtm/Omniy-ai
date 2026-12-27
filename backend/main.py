@@ -69,7 +69,8 @@ def provider_retry_delay_seconds(error: Exception | None, error_text: str, defau
                 return min(7 * 24 * 3600.0, max(1.0, seconds))
         except (TypeError, ValueError):
             pass
-    match = re.search(r"try again in\s+([^.;]+)", str(error_text or ""), re.IGNORECASE)
+    duration_pattern = r"((?:\d+(?:\.\d+)?\s*(?:days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\s*)+)"
+    match = re.search(r"try again in\s+" + duration_pattern, str(error_text or ""), re.IGNORECASE)
     if match:
         units = re.findall(
             r"(\d+(?:\.\d+)?)\s*(days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b",
