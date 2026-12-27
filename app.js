@@ -728,7 +728,7 @@ function isMaskForDetection(detection) {
   );
   const widthDrift=Math.abs(a.width-b.width)/Math.max(1,a.width,b.width);
   const heightDrift=Math.abs(a.height-b.height)/Math.max(1,a.height,b.height);
-  return centerDistance<.055 && widthDrift<.32 && heightDrift<.32;
+  return centerDistance<.12 && widthDrift<.58 && heightDrift<.58;
 }
 function drawDetectedObject(detection) {
   if (!detectionCanvas || !liveVideo?.videoWidth) return;
@@ -738,11 +738,11 @@ function drawDetectedObject(detection) {
   // Match object-fit: cover used by the fullscreen camera preview.
   const scale=Math.max(width/liveVideo.videoWidth,height/liveVideo.videoHeight);
   const offsetX=(width-liveVideo.videoWidth*scale)/2,offsetY=(height-liveVideo.videoHeight*scale)/2;
-  const maskFresh=latestMaskCanvas&&latestMaskBounds&&Date.now()-latestMaskAt<1600&&isMaskForDetection(detection);
+  const maskFresh=latestMaskCanvas&&latestMaskBounds&&Date.now()-latestMaskAt<2100&&isMaskForDetection(detection);
   if(maskFresh){
     ctx.save();ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality="high";
     const transition=Math.max(0,Math.min(1,(Date.now()-maskTransitionStartedAt)/220));
-    ctx.shadowColor="#35ffd0";ctx.shadowBlur=16*devicePixelRatio;
+    ctx.shadowColor="#35ffd0";ctx.shadowBlur=24*devicePixelRatio;
     if(previousMaskCanvas&&transition<1){
       ctx.globalAlpha=.34*(1-transition);
       ctx.drawImage(previousMaskCanvas,offsetX,offsetY,liveVideo.videoWidth*scale,liveVideo.videoHeight*scale);
@@ -789,10 +789,14 @@ async function updateObjectContour(detection){
     // InteractiveSegmenter is an image task, not a streaming-video task.
     // Pin an immutable camera frame before each segmentation pass.
     const segmentationFrame=document.createElement("canvas");
-    segmentationFrame.width=vw;segmentationFrame.height=vh;
+    // Bound the image encoder workload on mobile; normalized strokes remain valid.
+    const frameScale=Math.min(1,960/Math.max(vw,vh));
+    const frameWidth=Math.max(1,Math.round(vw*frameScale));
+    const frameHeight=Math.max(1,Math.round(vh*frameScale));
+    segmentationFrame.width=frameWidth;segmentationFrame.height=frameHeight;
     const segmentationContext=segmentationFrame.getContext("2d",{willReadFrequently:true});
     if(!segmentationContext)throw new Error("Не удалось подготовить кадр для сегментации.");
-    segmentationContext.drawImage(liveVideo,0,0,vw,vh);
+    segmentationContext.drawImage(liveVideo,0,0,frameWidth,frameHeight);
     interactiveSegmenter.setImage(segmentationFrame);
     const positive=[{x:nx,y:ny},{x:nx-bw*.18,y:ny},{x:nx+bw*.18,y:ny},{x:nx,y:ny-bh*.18},{x:nx,y:ny+bh*.18}].map(p=>({x:Math.max(.002,Math.min(.998,p.x)),y:Math.max(.002,Math.min(.998,p.y))}));
     const negative=[{x:nx-bw*.62,y:ny},{x:nx+bw*.62,y:ny},{x:nx,y:ny-bh*.62},{x:nx,y:ny+bh*.62}].filter(p=>p.x>.005&&p.x<.995&&p.y>.005&&p.y<.995);
@@ -806,7 +810,7 @@ async function updateObjectContour(detection){
     let minX=mw,minY=mh,maxX=-1,maxY=-1,area=0;for(let y=0;y<mh;y++)for(let x=0;x<mw;x++)if(binary[y*mw+x]){area++;if(x<minX)minX=x;if(x>maxX)maxX=x;if(y<minY)minY=y;if(y>maxY)maxY=y;}
     const boxArea=maxX>=minX&&maxY>=minY?(maxX-minX+1)*(maxY-minY+1):0;if(!area||!boxArea||area/(mw*mh)<.0015||boxArea/(mw*mh)>.92)throw new Error("Не удалось надёжно отделить силуэт от фона.");
     const raw=document.createElement("canvas");raw.width=mw;raw.height=mh;const rawCtx=raw.getContext("2d"),out=rawCtx.createImageData(mw,mh),px=out.data;
-    for(let y=minY;y<=maxY;y++)for(let x=minX;x<=maxX;x++){const at=y*mw+x;if(!binary[at])continue;const edge=x===0||y===0||x===mw-1||y===mh-1||!binary[at-1]||!binary[at+1]||!binary[at-mw]||!binary[at+mw];if(!edge)continue;for(let oy=-1;oy<=1;oy++)for(let ox=-1;ox<=1;ox++){const xx=x+ox,yy=y+oy;if(xx<0||yy<0||xx>=mw||yy>=mh)continue;const p=(yy*mw+xx)*4;px[p]=44;px[p+1]=255;px[p+2]=207;px[p+3]=255;}}
+    for(let y=minY;y<=maxY;y++)for(let x=minX;x<=maxX;x++){const at=y*mw+x;if(!binary[at])continue;const edge=x===0||y===0||x===mw-1||y===mh-1||!binary[at-1]||!binary[at+1]||!binary[at-mw]||!binary[at+mw];if(!edge)continue;for(let oy=-3;oy<=3;oy++)for(let ox=-3;ox<=3;ox++){const xx=x+ox,yy=y+oy;if(xx<0||yy<0||xx>=mw||yy>=mh)continue;const p=(yy*mw+xx)*4;px[p]=44;px[p+1]=255;px[p+2]=207;px[p+3]=255;}}
     rawCtx.putImageData(out,0,0);const smooth=document.createElement("canvas");smooth.width=vw;smooth.height=vh;const smoothCtx=smooth.getContext("2d");smoothCtx.imageSmoothingEnabled=true;smoothCtx.imageSmoothingQuality="high";smoothCtx.drawImage(raw,0,0,vw,vh);
     previousMaskCanvas=latestMaskCanvas;maskTransitionStartedAt=Date.now();
     latestMaskCanvas=smooth;latestMaskBounds={x:minX/mw*vw,y:minY/mh*vh,width:(maxX-minX+1)/mw*vw,height:(maxY-minY+1)/mh*vh};latestMaskAt=Date.now();latestMaskDetection={originX:b.originX,originY:b.originY,width:b.width,height:b.height};scannerSegmentationErrors=0;scannerSegmentationFailed=false;
@@ -878,7 +882,7 @@ async function runObjectDetection() {
        latestMaskBounds && scanNow-latestMaskAt<1800) {
       candidate=centerScanCandidate;
     }
-    if(scanNow-lastSegmentationAt>760){
+    if(scanNow-lastSegmentationAt>520){
       lastSegmentationAt=scanNow;
       if(candidate&&interactiveSegmenter) {
         await updateObjectContour(candidate);
