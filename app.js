@@ -126,15 +126,19 @@ async function sendChat(text, imageFile = null, attachmentNames = [], objectScan
       const dataUrl = await imageToDataUrl(imageFile);
       const comma = dataUrl.indexOf(",");
       if (comma < 0) throw new Error("Не удалось подготовить изображение для отправки.");
-      response = await fetch(config().url.replace(/\/$/, "") + (objectScan ? "/v1/scan-object" : "/v1/analyze-image"), {
-        method:"POST",
-        headers:{"Content-Type":"application/json","Authorization":"Bearer " + token()},
-        body:JSON.stringify({
-          image_data:dataUrl.slice(comma + 1),
-          mime_type:dataUrl.slice(5, dataUrl.indexOf(";")),
-          prompt:text || "Опиши изображение подробно. Отдели видимые факты от предположений."
-        })
-      });
+      const imageController=new AbortController();
+      const imageTimeout=setTimeout(()=>imageController.abort(),120000);
+      try{
+        response=await fetch(config().url.replace(/\/$/,"")+(objectScan?"/v1/scan-object":"/v1/analyze-image"),{
+          method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+token()},
+          body:JSON.stringify({image_data:dataUrl.slice(comma+1),mime_type:dataUrl.slice(5,dataUrl.indexOf(";")),
+            prompt:text||"Опиши изображение подробно. Отдели видимые факты от предположений."}),
+          signal:imageController.signal
+        });
+      }catch(error){
+        if(error.name==="AbortError")throw new Error("Сервер не завершил анализ изображения за 120 секунд. Снимок не считается распознанным; повторите отправку.");
+        throw error;
+      }finally{clearTimeout(imageTimeout);}
     } else {
       response = await fetch(config().url.replace(/\/$/, "") + "/v1/chat", {
         method:"POST",
@@ -158,9 +162,10 @@ async function sendChat(text, imageFile = null, attachmentNames = [], objectScan
       throw new Error("Сессия закончилась. Войдите снова в настройках.");
     }
     if (!response.ok) throw new Error(data.detail || "Сервер не смог обработать запрос (HTTP " + response.status + ").");
-    const reply = String(data.reply || "").trim();
+    const reply = String(data.reply || data.analysis || "").trim();
     if (!reply) throw new Error("Модель вернула пустой ответ. Повторите запрос или выберите другое изображение.");
     if (data.history_saved) userMessage.serverSynced = true;
+    if(imageFile) $("camera-state").textContent="Сервер вернул результат анализа ("+String(data.model||"модель не указана")+").";
     messages.push({role:"assistant",text:reply,at:Date.now(),serverSynced:Boolean(data.history_saved)});
     store.write("omnia.messages",messages);
     setStatus("ИИ подключён · " + String(data.model || "модель не указана"));
@@ -377,6 +382,7 @@ const detectionCanvas = $("scanner-detection-overlay");
 const scannerOverlay = $("scanner-fullscreen");
 let scannerZoom=1,targetScannerZoom=1,lightCompensation=1,lastLightSample=0,scannerDetectorFrame=0,scannerSessionId=0,scannerRetryAfter=0,scannerMacroEnabled=true,scannerNoDetectionSince=0,scannerFallbackCaptured=false,scannerFallbackAttempts=0;
 const scannerCropCanvas=document.createElement("canvas");
+let interactiveSegmenter=null,segmenterLoading=false,lastSegmentationAt=0,latestContour=null;
 function cameraErrorText(error) {
   const name = error?.name || "";
   if (!window.isSecureContext) return "Камера доступна только по защищённому HTTPS-адресу.";
@@ -513,31 +519,74 @@ async function loadObjectDetector() {
 }
 function drawDetectedObject(detection) {
   if (!detectionCanvas || !liveVideo?.videoWidth) return;
-  const rect = detectionCanvas.getBoundingClientRect();
-  const width = Math.max(1,Math.round(rect.width * devicePixelRatio));
-  const height = Math.max(1,Math.round(rect.height * devicePixelRatio));
-  if (detectionCanvas.width !== width || detectionCanvas.height !== height) {
-    detectionCanvas.width = width; detectionCanvas.height = height;
+  const rect=detectionCanvas.getBoundingClientRect(),width=Math.max(1,Math.round(rect.width*devicePixelRatio)),height=Math.max(1,Math.round(rect.height*devicePixelRatio));
+  if(detectionCanvas.width!==width||detectionCanvas.height!==height){detectionCanvas.width=width;detectionCanvas.height=height;}
+  const ctx=detectionCanvas.getContext("2d");ctx.clearRect(0,0,width,height);if(!detection)return;
+  const box=detection.boundingBox,scale=Math.max(width/liveVideo.videoWidth,height/liveVideo.videoHeight);
+  const offsetX=(width-liveVideo.videoWidth*scale)/2,offsetY=(height-liveVideo.videoHeight*scale)/2;
+  const mapPoint=p=>({x:offsetX+p.x*liveVideo.videoWidth*scale,y:offsetY+p.y*liveVideo.videoHeight*scale});
+  ctx.lineWidth=Math.max(2.4,2.4*devicePixelRatio);ctx.strokeStyle="#6ee7a8";ctx.fillStyle="rgba(110,231,168,.075)";
+  ctx.shadowColor="#000";ctx.shadowBlur=7;ctx.lineJoin="round";ctx.lineCap="round";
+  if(latestContour?.length>=8){
+    const pts=latestContour.map(mapPoint);ctx.beginPath();ctx.moveTo(pts[0].x,pts[0].y);
+    for(let i=1;i<pts.length;i++){const p=pts[i],n=pts[(i+1)%pts.length];ctx.quadraticCurveTo(p.x,p.y,(p.x+n.x)/2,(p.y+n.y)/2);}
+    ctx.closePath();ctx.fill();ctx.stroke();
+  }else{
+    const x=offsetX+box.originX*scale,y=offsetY+box.originY*scale,w=box.width*scale,h=box.height*scale,r=Math.min(w,h)*.16;
+    ctx.beginPath();ctx.moveTo(x+r,y);ctx.lineTo(x+w-r,y);ctx.quadraticCurveTo(x+w,y,x+w,y+r);
+    ctx.lineTo(x+w,y+h-r);ctx.quadraticCurveTo(x+w,y+h,x+w-r,y+h);ctx.lineTo(x+r,y+h);
+    ctx.quadraticCurveTo(x,y+h,x,y+h-r);ctx.lineTo(x,y+r);ctx.quadraticCurveTo(x,y,x+r,y);ctx.closePath();ctx.fill();ctx.stroke();
   }
-  const ctx = detectionCanvas.getContext("2d");
-  ctx.clearRect(0,0,width,height);
-  if (!detection) return;
-  const box = detection.boundingBox;
-  const scale = Math.max(width/liveVideo.videoWidth,height/liveVideo.videoHeight);
-  const offsetX = (width-liveVideo.videoWidth*scale)/2;
-  const offsetY = (height-liveVideo.videoHeight*scale)/2;
-  const x=offsetX+box.originX*scale, y=offsetY+box.originY*scale;
-  const w=box.width*scale, h=box.height*scale;
-  ctx.lineWidth=Math.max(3,3*devicePixelRatio);
-  ctx.strokeStyle="#6ee7a8"; ctx.shadowColor="#000"; ctx.shadowBlur=8;
-  ctx.strokeRect(x,y,w,h); ctx.shadowBlur=0;
-  const category=detection.categories?.[0];
-  const label=(category?.categoryName || "Объект")+" · "+Math.round((category?.score || 0)*100)+"%";
+  ctx.shadowBlur=0;
+  const category=detection.categories?.[0],label=(category?.categoryName||"Объект")+" · "+Math.round((category?.score||0)*100)+"%";
   ctx.font="600 "+Math.max(12,13*devicePixelRatio)+"px system-ui";
-  const labelWidth=ctx.measureText(label).width+18*devicePixelRatio;
-  const labelHeight=27*devicePixelRatio;
-  ctx.fillStyle="#0b241beF"; ctx.fillRect(x,Math.max(0,y-labelHeight),labelWidth,labelHeight);
-  ctx.fillStyle="#eafff2"; ctx.fillText(label,x+9*devicePixelRatio,Math.max(17*devicePixelRatio,y-8*devicePixelRatio));
+  const labelWidth=ctx.measureText(label).width+18*devicePixelRatio,labelHeight=27*devicePixelRatio;
+  const bx=offsetX+box.originX*scale,by=offsetY+box.originY*scale,lx=Math.max(4,Math.min(width-labelWidth-4,bx)),ly=Math.max(4,by-labelHeight-5);
+  ctx.fillStyle="#0b241bef";ctx.fillRect(lx,ly,labelWidth,labelHeight);ctx.fillStyle="#eafff2";ctx.fillText(label,lx+9*devicePixelRatio,ly+18*devicePixelRatio);
+}
+async function loadInteractiveSegmenter(){
+  if(interactiveSegmenter)return interactiveSegmenter;
+  if(segmenterLoading){while(segmenterLoading)await new Promise(resolve=>setTimeout(resolve,100));return interactiveSegmenter;}
+  segmenterLoading=true;
+  try{
+    let vision=null,lastError=null;
+    for(const url of ["https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/vision_bundle.mjs","https://unpkg.com/@mediapipe/tasks-vision@0.10.35/vision_bundle.mjs"]){try{vision=await import(url);break;}catch(error){lastError=error;}}
+    if(!vision)throw lastError||new Error("Модуль сегментации недоступен.");
+    let fileset=null;
+    for(const url of ["https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/wasm","https://unpkg.com/@mediapipe/tasks-vision@0.10.35/wasm"]){try{fileset=await vision.FilesetResolver.forVisionTasks(url);break;}catch(error){lastError=error;}}
+    if(!fileset)throw lastError||new Error("WASM сегментации недоступен.");
+    const model="https://huggingface.co/litert-community/MediaPipe-InteractiveSegmenter-MagicTouch/resolve/main/interactive_segmentation.task";
+    try{interactiveSegmenter=await vision.InteractiveSegmenter.createFromOptions(fileset,{baseOptions:{modelAssetPath:model,delegate:"GPU"}});}
+    catch{interactiveSegmenter=await vision.InteractiveSegmenter.createFromOptions(fileset,{baseOptions:{modelAssetPath:model,delegate:"CPU"}});}
+    return interactiveSegmenter;
+  }finally{segmenterLoading=false;}
+}
+async function updateObjectContour(detection){
+  if(!detection||!interactiveSegmenter||!liveVideo?.videoWidth){latestContour=null;return;}
+  let mask=null;
+  try{
+    const b=detection.boundingBox,nx=Math.max(0,Math.min(1,(b.originX+b.width/2)/liveVideo.videoWidth)),ny=Math.max(0,Math.min(1,(b.originY+b.height/2)/liveVideo.videoHeight));
+    interactiveSegmenter.setImage(liveVideo);
+    mask=interactiveSegmenter.segment([{brushMode:1,point:[{x:nx,y:ny}],isCompleted:true}]);
+    const mw=mask.width,mh=mask.height,data=mask.getAsFloat32Array();if(!mw||!mh||!data?.length){latestContour=null;return;}
+    const x0=Math.max(0,Math.floor(b.originX/liveVideo.videoWidth*mw)-Math.round(mw*.025));
+    const x1=Math.min(mw-1,Math.ceil((b.originX+b.width)/liveVideo.videoWidth*mw)+Math.round(mw*.025));
+    const y0=Math.max(0,Math.floor(b.originY/liveVideo.videoHeight*mh)-Math.round(mh*.025));
+    const y1=Math.min(mh-1,Math.ceil((b.originY+b.height)/liveVideo.videoHeight*mh)+Math.round(mh*.025));
+    const seedX=Math.round(nx*mw),step=Math.max(1,Math.floor((y1-y0)/70)),left=[],right=[];
+    for(let y=y0;y<=y1;y+=step){
+      let best=null,bestDistance=Infinity,x=x0;
+      while(x<=x1){
+        while(x<=x1&&data[y*mw+x]<.42)x++;if(x>x1)break;
+        const start=x;while(x<=x1&&data[y*mw+x]>=.42)x++;
+        const end=x-1,dist=seedX<start?start-seedX:seedX>end?seedX-end:0;
+        if(end-start>=1&&dist<bestDistance){best={start,end};bestDistance=dist;}
+      }
+      if(best&&bestDistance<Math.max(12,(x1-x0)*.32)){left.push({x:best.start/mw,y:y/mh});right.push({x:best.end/mw,y:y/mh});}
+    }
+    const contour=[...left,...right.reverse()];latestContour=contour.length>=10?contour:null;
+  }catch(error){latestContour=null;console.warn("Pixel contour segmentation unavailable:",error);}
+  finally{try{mask?.close?.();}catch{}}
 }
 function detectionIsStable(candidate) {
   if (!candidate) {
@@ -591,6 +640,11 @@ async function runObjectDetection() {
       return score>=0.22 && area>=0.002 && area<=0.985;
     }).sort((a,b)=>(b.categories?.[0]?.score || 0)-(a.categories?.[0]?.score || 0));
     const candidate=candidates[0] || null;
+    if(Date.now()-lastSegmentationAt>520){
+      lastSegmentationAt=Date.now();
+      if(candidate&&interactiveSegmenter)await updateObjectContour(candidate);
+      else if(!candidate)latestContour=null;
+    }
     if(candidate) {
       scannerNoDetectionSince=0;
       const b=candidate.boundingBox;
@@ -722,6 +776,8 @@ async function startObjectDetection() {
   $("camera-state").textContent="Загружаю локальный детектор предметов…";
   try {
     await loadObjectDetector();
+    loadInteractiveSegmenter().then(()=>{if(liveCameraScanMode)$("scanner-phase").textContent="Поиск предмета · динамический контур · макро";})
+      .catch(error=>console.warn("Using adaptive tracking envelope; pixel segmentation did not load:",error));
     stableDetection=null; stableDetectionFrames=0; lostDetectionFrames=0; capturedCurrentObject=false; scannerNoDetectionSince=0; scannerFallbackCaptured=false; scannerFallbackAttempts=0;
     detectorActive=true;
     $("live-camera-auto").textContent="Ⅱ Пауза";
@@ -802,6 +858,8 @@ function stopLiveCamera() {
   if(liveCameraStream) liveCameraStream.getTracks().forEach(track=>track.stop());
   liveCameraStream=null; liveCameraScanMode=false; selectedObjectScanMode=false;
   if(objectDetector){try{objectDetector.close();}catch{} objectDetector=null;}
+  if(interactiveSegmenter){try{interactiveSegmenter.close();}catch{} interactiveSegmenter=null;}
+  latestContour=null;lastSegmentationAt=0;
   drawDetectedObject(null);
   if(liveVideo){liveVideo.pause();liveVideo.srcObject=null;liveVideo.hidden=true;}
   scannerOverlay?.classList.remove("is-open");
