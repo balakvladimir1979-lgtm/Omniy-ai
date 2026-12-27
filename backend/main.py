@@ -68,16 +68,17 @@ def available_providers() -> list[dict[str, str]]:
             configured_models = [
                 item.strip() for item in os.getenv("OPENROUTER_MODELS", "").split(",") if item.strip()
             ] or OPENROUTER_MODELS
-            if configured_models:
-                primary = configured_models[0]
-                PROVIDER_CONFIG["openrouter"] = {
-                    "key": key, "model": primary,
-                    "models": configured_models[1:],
+            for old_id in [key for key in PROVIDER_CONFIG if key.startswith("openrouter_")]:
+                PROVIDER_CONFIG.pop(old_id, None)
+            for model_index, model_name in enumerate(configured_models, start=1):
+                provider_id = f"openrouter_{model_index}"
+                PROVIDER_CONFIG[provider_id] = {
+                    "key": key, "model": model_name,
                     "base_url": "https://openrouter.ai/api/v1",
                 }
                 available.append({
-                    "id": "openrouter", "name": "OpenRouter model fallback pool",
-                    "model": primary,
+                    "id": provider_id, "name": f"OpenRouter model {model_index}",
+                    "model": model_name,
                 })
             continue
         config = PROVIDER_CONFIG.get(name)
@@ -105,7 +106,10 @@ def select_request_providers(providers, *, enable_web_search=False, web_search_e
             "openrouter" if item["id"].startswith("openrouter_") else item["id"], 99
         ))
         if preferred_provider and is_search_capable_provider(preferred_provider):
-            selected.sort(key=lambda item: item["id"] != preferred_provider)
+            selected.sort(key=lambda item: not (
+                item["id"] == preferred_provider
+                or (preferred_provider == "openrouter" and item["id"].startswith("openrouter_"))
+            ))
         return selected
     if preferred_provider:
         selected.sort(key=lambda item: item["id"] != preferred_provider)
