@@ -1086,3 +1086,9 @@ def test_frontend_exposes_all_kernel_specialist_roles():
     assert '<option value="security">Специалист по безопасности</option>' in html
     assert 'engineer:"Инженер ПО"' in app_js
     assert 'security:"Специалист по безопасности"' in app_js
+
+
+def test_team_ui_discloses_partial_specialist_failures():
+    app_js = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    assert "ЧАСТИЧНЫЙ РЕЗУЛЬТАТ: не все агенты завершили работу." in app_js
+    assert 'data.failed_agents || []' in app_js
