@@ -358,25 +358,6 @@ input,textarea,select{background:#212121;border-color:#555;color:#eee}
   object-fit:contain;
   background:#080808;
 }
-.scanner-target{
-  position:absolute;
-  inset:13% 12%;
-  pointer-events:none;
-  border:1px solid #ffffff35;
-  border-radius:12px;
-  box-shadow:0 0 0 999px #0002;
-}
-.scanner-target span{
-  position:absolute;
-  width:25px;
-  height:25px;
-  border-color:#f5f5f5;
-  border-style:solid;
-}
-.scanner-target span:nth-child(1){left:-1px;top:-1px;border-width:3px 0 0 3px;border-top-left-radius:10px}
-.scanner-target span:nth-child(2){right:-1px;top:-1px;border-width:3px 3px 0 0;border-top-right-radius:10px}
-.scanner-target span:nth-child(3){left:-1px;bottom:-1px;border-width:0 0 3px 3px;border-bottom-left-radius:10px}
-.scanner-target span:nth-child(4){right:-1px;bottom:-1px;border-width:0 3px 3px 0;border-bottom-right-radius:10px}
 .scanner-hint{
   position:absolute;
   left:8px;right:8px;bottom:8px;
@@ -463,27 +444,6 @@ body.scanner-open{position:fixed!important;inset:0!important;width:100%!importan
   position:absolute;inset:0;width:100%;height:100%;pointer-events:none;
   transform-origin:50% 50%;will-change:transform,filter
 }
-.scanner-fullscreen .scanner-target{
-  position:absolute;inset:10% 8%;border:0;border-radius:0;box-shadow:none;pointer-events:none
-}
-.scanner-fullscreen .scanner-target span{
-  width:34px;height:34px;border-color:#e7f4ff;border-width:3px
-}
-.scanner-fullscreen .scanner-target span:nth-child(1){border-width:3px 0 0 3px}
-.scanner-fullscreen .scanner-target span:nth-child(2){border-width:3px 3px 0 0}
-.scanner-fullscreen .scanner-target span:nth-child(3){border-width:0 0 3px 3px}
-.scanner-fullscreen .scanner-target span:nth-child(4){border-width:0 3px 3px 0}
-.scanner-sweep{
-  position:absolute;left:8%;right:8%;height:2px;top:10%;
-  background:linear-gradient(90deg,transparent,#7be7b5,#d8fff0,transparent);
-  box-shadow:0 0 16px #63e6b2;opacity:.8;pointer-events:none;
-  animation:omnia-scan-sweep 3.2s ease-in-out infinite alternate
-}
-@keyframes omnia-scan-sweep{from{top:10%}to{top:88%}}
-.scanner-center-reticle{
-  position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
-  color:#ffffff8c;font-size:24px;text-shadow:0 1px 8px #000;pointer-events:none
-}
 .scanner-bottom-panel{
   position:absolute;left:0;right:0;bottom:0;flex:0 0 auto;padding:12px 16px max(12px,env(safe-area-inset-bottom));
   background:linear-gradient(180deg,#10151cdd,#080b10f2);border-top:1px solid #ffffff18;z-index:4;backdrop-filter:blur(10px)
@@ -504,13 +464,7 @@ body.scanner-open{position:fixed!important;inset:0!important;width:100%!importan
   .scanner-status{font-size:12px;min-height:32px}
   .scanner-control{min-height:42px;padding:8px 12px;font-size:12px}
 }
-@media(prefers-reduced-motion:reduce){.scanner-sweep{animation:none}}
-
 /* The camera image occupies the whole viewport; only controls float above it. */
-.scanner-sweep{display:none!important}
-
-.scanner-fullscreen .scanner-target span{display:none!important}
-
 
 /* Hard viewport lock: the scanner is a body-level app surface, not an inline panel. */
 body.scanner-open{width:100%!important;height:100%!important;min-height:0!important;margin:0!important;padding:0!important;overflow:hidden!important}
