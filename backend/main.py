@@ -1412,10 +1412,10 @@ def build_tools_status() -> dict[str, object]:
         "chat": bool(available_providers()),
         "model_router": True,
         "model_providers": available_providers(),
-        "web_search": bool((API_KEY or os.getenv("OPENROUTER_API_KEY", "") or os.getenv("GEMINI_API_KEY", "")) and WEB_SEARCH_ENABLED),
+        "web_search": bool(WEB_SEARCH_ENABLED),
         "web_search_provider": (
-            "Google Search grounding (Gemini) / OpenAI Responses API / OpenRouter web search"
-            if (API_KEY or os.getenv("OPENROUTER_API_KEY", "") or os.getenv("GEMINI_API_KEY", "")) and WEB_SEARCH_ENABLED else None
+            "DDGS metasearch (no API key) + OpenAI/Gemini/OpenRouter native-search fallback"
+            if WEB_SEARCH_ENABLED else None
         ),
         "creator_context": True,
         "device_memory_context": True,
