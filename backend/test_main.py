@@ -416,6 +416,26 @@ def test_independent_search_accepts_shorter_scanner_timeout(monkeypatch):
     assert results[0]["url"] == "https://example.org/item"
 
 
+def test_independent_web_search_uses_distinct_fallback_chain(monkeypatch):
+    calls = []
+
+    def fake_search(query, max_results, timeout_seconds, backend):
+        calls.append(backend)
+        if len(calls) == 1:
+            raise RuntimeError("primary search engines blocked")
+        return [{"title":"Verified candidate", "url":"https://example.org/catalog", "snippet":"catalog"}]
+
+    monkeypatch.setattr(main, "search_web_sync", fake_search)
+    results = main.asyncio.run(main.independent_web_search("catalog object", max_results=3, timeout_seconds=12))
+
+    assert calls == [
+        "google,duckduckgo,mojeek,yandex,yahoo,bing,brave",
+        "startpage,wikipedia",
+    ]
+    assert results[0]["url"] == "https://example.org/catalog"
+    assert results[0]["search_backend"] == "startpage,wikipedia"
+
+
 def test_object_scanner_does_not_search_unverified_ai_brand_or_year(monkeypatch):
     from base64 import b64encode
     from io import BytesIO
