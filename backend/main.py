@@ -994,7 +994,7 @@ async def scan_object(request: ImageAnalysisRequest, http_request: Request, _: N
     visual_reply, vision_model = await route_ai_request(
         [{"role": "user", "content": visual_prompt}], OBJECT_SCANNER_INSTRUCTIONS,
         min(MAX_OUTPUT_TOKENS, 850), image_data_urls=image_urls, enable_web_search=False,
-        preferred_provider=preferred_vision, request_timeout=18.0, max_provider_attempts=3,
+        preferred_provider=preferred_vision, request_timeout=14.0, max_provider_attempts=2,
     )
     if not visual_reply:
         raise HTTPException(status_code=502, detail="Визуальная модель не вернула результат.")
@@ -1030,7 +1030,7 @@ async def scan_object(request: ImageAnalysisRequest, http_request: Request, _: N
             search_seed + " музей каталог коллекция аукцион точное совпадение",
         ]
         batches = await asyncio.gather(
-            *(independent_web_search(query, max_results=3, timeout_seconds=9) for query in queries)
+            *(independent_web_search(query, max_results=3, timeout_seconds=7) for query in queries)
         )
         sources, seen = [], set()
         for batch in batches:
@@ -1044,7 +1044,7 @@ async def scan_object(request: ImageAnalysisRequest, http_request: Request, _: N
             research_reply, research_model = await route_ai_request(
                 [{"role": "user", "content": enriched}], research_instructions,
                 min(MAX_OUTPUT_TOKENS, 650), enable_web_search=False,
-                preferred_provider=preferred_vision, request_timeout=18.0, max_provider_attempts=2,
+                preferred_provider=preferred_vision, request_timeout=12.0, max_provider_attempts=2,
             )
             research_reply += search_footer(sources)
             research_model += "+targeted-search"
