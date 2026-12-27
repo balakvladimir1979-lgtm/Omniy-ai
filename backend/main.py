@@ -2451,14 +2451,34 @@ async def kernel_worker() -> None:
                 idle_delay = 2.0
                 run_id = str(row["id"])
                 heartbeat = asyncio.create_task(kernel_run_heartbeat(run_id, worker_id))
+                execution = asyncio.create_task(
+                    run_closed_kernel(run_id, row["task"], list(row.get("memory") or []), worker_id)
+                )
                 try:
-                    await run_closed_kernel(run_id, row["task"], list(row.get("memory") or []), worker_id)
+                    done, _ = await asyncio.wait(
+                        {heartbeat, execution}, return_when=asyncio.FIRST_COMPLETED
+                    )
+                    if heartbeat in done:
+                        # A definite lease loss must stop model work too, not
+                        # merely stop renewing the lease in the background.
+                        error = heartbeat.exception()
+                        if error:
+                            execution.cancel()
+                            try:
+                                await execution
+                            except asyncio.CancelledError:
+                                pass
+                            raise error
+                    await execution
                 finally:
-                    heartbeat.cancel()
-                    try:
-                        await heartbeat
-                    except asyncio.CancelledError:
-                        pass
+                    for background in (heartbeat, execution):
+                        if not background.done():
+                            background.cancel()
+                    for background in (heartbeat, execution):
+                        try:
+                            await background
+                        except (asyncio.CancelledError, KernelLeaseLost):
+                            pass
             else:
                 await asyncio.sleep(idle_delay)
                 idle_delay = next_kernel_poll_delay(idle_delay)
