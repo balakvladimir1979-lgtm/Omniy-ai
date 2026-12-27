@@ -125,6 +125,11 @@
       <p class="eyebrow">УПРАВЛЕНИЕ И МЫШЛЕНИЕ</p><h2>Ядро OMNIA</h2>
       <p class="muted">Внутренний цикл: память → планировщик → профильные агенты → независимый аудит → исправление → итог. Внешние необратимые действия отключены без подтверждения создателя.</p>
       <div class="agent-card">
+        <h3>История запусков ядра</h3>
+        <button id="kernel-history-refresh" class="secondary" type="button">Обновить историю</button>
+        <div id="kernel-history" class="memory-list" aria-live="polite">История появится после подключения сервера.</div>
+      </div>
+      <div class="agent-card">
         <h3>Замкнутое ядро OMNIA</h3>
         <form id="kernel-form" class="stack">
           <label for="kernel-task">Задание автономному ядру</label>
