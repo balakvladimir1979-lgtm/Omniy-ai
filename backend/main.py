@@ -2063,7 +2063,12 @@ def select_team_specialists(task: str) -> list[tuple[str, str]]:
 
 
 @app.post("/v1/team/run")
-async def run_team(request: TeamRequest, http_request: Request, _: None = Depends(require_session), progress_callback=None) -> dict[str, object]:
+async def run_team(request: TeamRequest, http_request: Request, _: None = Depends(require_session)) -> dict[str, object]:
+    """HTTP endpoint for the team; internal kernel calls use the checkpoint-aware implementation."""
+    return await _run_team_impl(request, http_request, _)
+
+
+async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = None, progress_callback=None) -> dict[str, object]:
     """Run the full team resiliently: one provider/agent failure must not cancel other specialists."""
     if http_request is not None:
         enforce_rate_limit(client_key(http_request, "team"), TEAM_RATE_LIMIT, 600)
@@ -2312,7 +2317,7 @@ async def run_closed_kernel(run_id: str, task: str, memory: list[str], worker_id
             trace.append({"step":"agent_checkpoint", **checkpoint})
             persist_kernel_run(run_id, "running", trace, worker_id=worker_id)
 
-        team = await run_team(
+        team = await _run_team_impl(
             TeamRequest(task=task, memory=memory[:30]), None, None,
             progress_callback=save_agent_checkpoint
         )
