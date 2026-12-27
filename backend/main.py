@@ -58,22 +58,25 @@ _provider_cooldowns: dict[str, float] = {}
 
 
 def provider_cooldown_key(provider_id: str, error_text: str = "") -> str:
-    """Separate an upstream OpenRouter model throttle from account-wide limits."""
+    """Keep upstream model throttles and account-level limits in the right scope."""
     if not provider_id.startswith("openrouter_"):
         return provider_id
     lowered = (error_text or "").lower()
     if "provider_name" in lowered and "provider_error_code" in lowered:
         return provider_id
-    return "openrouter"
+    config = PROVIDER_CONFIG.get(provider_id, {})
+    return str(config.get("account_group") or "openrouter_shared")
 
 
 def provider_cooldown_until(provider_id: str) -> float:
-    """Honor both a model-specific upstream pause and a shared account pause."""
-    group = "openrouter" if provider_id.startswith("openrouter_") else provider_id
-    key = provider_cooldown_key(provider_id)
+    """Honor both model-specific upstream pauses and the relevant key/account pause."""
+    if not provider_id.startswith("openrouter_"):
+        return _provider_cooldowns.get(provider_id, 0.0)
+    config = PROVIDER_CONFIG.get(provider_id, {})
+    group = str(config.get("account_group") or "openrouter_shared")
     return max(
-        _provider_cooldowns.get(key, 0.0),
-        _provider_cooldowns.get(group, 0.0) if group == "openrouter" else 0.0,
+        _provider_cooldowns.get(provider_id, 0.0),
+        _provider_cooldowns.get(group, 0.0),
     )
 
 
@@ -101,9 +104,7 @@ def available_providers() -> list[dict[str, str]]:
     ]))
     for name in provider_order:
         if name == "openrouter":
-            key = os.getenv("OPENROUTER_API_KEY", "")
-            if not key:
-                continue
+            shared_key = os.getenv("OPENROUTER_API_KEY", "")
             configured_models = [
                 item.strip() for item in os.getenv("OPENROUTER_MODELS", "").split(",") if item.strip()
             ] or OPENROUTER_MODELS
@@ -111,9 +112,21 @@ def available_providers() -> list[dict[str, str]]:
                 PROVIDER_CONFIG.pop(old_id, None)
             for model_index, model_name in enumerate(configured_models, start=1):
                 provider_id = f"openrouter_{model_index}"
+                model_key = os.getenv(f"OPENROUTER_MODEL_{model_index}_API_KEY", "").strip()
+                key = model_key or shared_key
+                if not key:
+                    continue
                 PROVIDER_CONFIG[provider_id] = {
                     "key": key, "model": model_name,
                     "base_url": "https://openrouter.ai/api/v1",
+                    "account_group": (
+                        f"openrouter_model_key_{model_index}" if model_key
+                        else "openrouter_shared"
+                    ),
+                    "key_source": (
+                        f"OPENROUTER_MODEL_{model_index}_API_KEY" if model_key
+                        else "OPENROUTER_API_KEY"
+                    ),
                 }
                 available.append({
                     "id": provider_id, "name": f"OpenRouter model {model_index}",
@@ -2492,8 +2505,8 @@ def system_diagnostics(_: None = Depends(require_session)) -> dict[str, object]:
     provider_status = []
     for item in available_providers():
         provider_id = item["id"]
-        group = "openrouter" if provider_id.startswith("openrouter_") else provider_id
-        remaining = max(0, int(_provider_cooldowns.get(group, 0.0) - now))
+        group = str(PROVIDER_CONFIG.get(provider_id, {}).get("account_group") or "openrouter_shared") if provider_id.startswith("openrouter_") else provider_id
+        remaining = max(0, int(provider_cooldown_until(provider_id) - now))
         provider_status.append({
             "id": provider_id,
             "model": item["model"],
