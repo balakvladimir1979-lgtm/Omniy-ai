@@ -386,7 +386,7 @@ const detectionCanvas = $("scanner-detection-overlay");
 const scannerOverlay = $("scanner-fullscreen");
 let scannerZoom=1,targetScannerZoom=1,scannerOpticalZoom=1,lastOpticalZoomAt=0,lightCompensation=1,lastLightSample=0,scannerDetectorFrame=0,scannerSessionId=0,scannerRetryAfter=0,scannerMacroEnabled=true,scannerNoDetectionSince=0,scannerFallbackCaptured=false,scannerFallbackAttempts=0;
 const scannerCropCanvas=document.createElement("canvas");
-let interactiveSegmenter=null,segmenterLoading=false,lastSegmentationAt=0,latestContour=null,latestMaskCanvas=null,latestMaskBounds=null,latestMaskAt=0,scannerViewportSync=null,scannerSegmentationFailed=false;
+let interactiveSegmenter=null,segmenterLoading=false,lastSegmentationAt=0,latestContour=null,latestMaskCanvas=null,previousMaskCanvas=null,maskTransitionStartedAt=0,latestMaskBounds=null,latestMaskAt=0,scannerViewportSync=null,scannerSegmentationFailed=false;
 function cameraErrorText(error) {
   const name = error?.name || "";
   if (!window.isSecureContext) return "Камера доступна только по защищённому HTTPS-адресу.";
@@ -541,7 +541,18 @@ function drawDetectedObject(detection) {
   const scale=Math.max(width/liveVideo.videoWidth,height/liveVideo.videoHeight);
   const offsetX=(width-liveVideo.videoWidth*scale)/2,offsetY=(height-liveVideo.videoHeight*scale)/2;
   const maskFresh=latestMaskCanvas&&latestMaskBounds&&Date.now()-latestMaskAt<1600;
-  if(maskFresh){ctx.save();ctx.imageSmoothingEnabled=true;ctx.globalAlpha=.96;ctx.filter="blur(.38px)";ctx.drawImage(latestMaskCanvas,offsetX,offsetY,liveVideo.videoWidth*scale,liveVideo.videoHeight*scale);ctx.restore();}
+  if(maskFresh){
+    ctx.save();ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality="high";ctx.filter="blur(.55px)";
+    const transition=Math.max(0,Math.min(1,(Date.now()-maskTransitionStartedAt)/280));
+    if(previousMaskCanvas&&transition<1){
+      ctx.globalAlpha=.24*(1-transition);
+      ctx.drawImage(previousMaskCanvas,offsetX,offsetY,liveVideo.videoWidth*scale,liveVideo.videoHeight*scale);
+    }
+    ctx.globalAlpha=.76+.24*transition;
+    ctx.drawImage(latestMaskCanvas,offsetX,offsetY,liveVideo.videoWidth*scale,liveVideo.videoHeight*scale);
+    ctx.restore();
+    if(transition>=1)previousMaskCanvas=null;
+  }
   const category=detection.categories?.[0],label=(category?.categoryName||"Предмет")+" · "+Math.round((category?.score||0)*100)+"%";
   ctx.font="600 "+Math.max(12,13*devicePixelRatio)+"px system-ui";
   const labelWidth=ctx.measureText(label).width+18*devicePixelRatio,labelHeight=27*devicePixelRatio;
@@ -588,8 +599,9 @@ async function updateObjectContour(detection){
     const raw=document.createElement("canvas");raw.width=mw;raw.height=mh;const rawCtx=raw.getContext("2d"),out=rawCtx.createImageData(mw,mh),px=out.data;
     for(let y=minY;y<=maxY;y++)for(let x=minX;x<=maxX;x++){const at=y*mw+x;if(!binary[at])continue;const edge=x===0||y===0||x===mw-1||y===mh-1||!binary[at-1]||!binary[at+1]||!binary[at-mw]||!binary[at+mw];const p=at*4;px[p]=94;px[p+1]=255;px[p+2]=177;px[p+3]=edge?255:20;}
     rawCtx.putImageData(out,0,0);const smooth=document.createElement("canvas");smooth.width=vw;smooth.height=vh;const smoothCtx=smooth.getContext("2d");smoothCtx.imageSmoothingEnabled=true;smoothCtx.imageSmoothingQuality="high";smoothCtx.drawImage(raw,0,0,vw,vh);
+    previousMaskCanvas=latestMaskCanvas;maskTransitionStartedAt=Date.now();
     latestMaskCanvas=smooth;latestMaskBounds={x:minX/mw*vw,y:minY/mh*vh,width:(maxX-minX+1)/mw*vw,height:(maxY-minY+1)/mh*vh};latestMaskAt=Date.now();
-  }catch(error){latestMaskCanvas=null;latestMaskBounds=null;console.warn("Pixel silhouette segmentation failed; no fake circular frame will be drawn:",error);}
+  }catch(error){latestMaskCanvas=null;previousMaskCanvas=null;latestMaskBounds=null;console.warn("Pixel silhouette segmentation failed; no fake circular frame will be drawn:",error);}
   finally{try{mask?.close?.();}catch{}}
 }
 function detectionIsStable(candidate) {
@@ -647,7 +659,7 @@ async function runObjectDetection() {
     if(Date.now()-lastSegmentationAt>760){
       lastSegmentationAt=Date.now();
       if(candidate&&interactiveSegmenter)await updateObjectContour(candidate);
-      else if(!candidate)latestContour=null;
+      else if(!candidate){latestContour=null;latestMaskCanvas=null;previousMaskCanvas=null;latestMaskBounds=null;}
     }
     if(candidate) {
       scannerNoDetectionSince=0;
