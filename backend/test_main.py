@@ -1176,3 +1176,8 @@ def test_kernel_forces_correction_when_any_specialist_failed_even_if_audit_says_
     assert any("корректирующий агент" in instructions.lower() for _, instructions in prompts)
     assert any(step["step"] == "targeted_correction" and step["status"] == "completed"
                for step in persisted[-1][2])
+
+
+def test_service_worker_cache_version_bumped_for_specialist_ui():
+    service_worker = (main.STATIC_DIR / "sw.js").read_text(encoding="utf-8")
+    assert 'const CACHE = "omnia-mobile-shell-v97"' in service_worker
