@@ -137,7 +137,7 @@ def test_chat_rejects_oversized_combined_history(monkeypatch):
     token = login.json()["access_token"]
     payload = {"messages": [
         {"role": "user", "content": "x" * 8000}
-        for _ in range(5)
+        for _ in range(9)
     ]}
     response = client.post(
         "/v1/chat", headers={"Authorization": f"Bearer {token}"}, json=payload
