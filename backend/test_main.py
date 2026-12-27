@@ -428,7 +428,7 @@ def test_object_scanner_keeps_visual_result_when_web_search_crashes(monkeypatch)
     assert response.status_code == 200
     body = response.json()
     assert "видна керамическая ваза" in body["reply"]
-    assert "ИНТЕРНЕТ-ПРОВЕРКА НЕ ВЫПОЛНЕНА" in body["reply"]
+    assert "РЕЗЕРВНЫЙ ПОИСК МОДЕЛИ" in body["reply"]
     assert body["scan_type"] == "object"
     assert body["model"].endswith("object-research:error")
 
@@ -1304,7 +1304,7 @@ def test_object_scanner_uses_native_search_when_all_catalog_search_batches_fail(
     assert response.status_code == 200
     body = response.json()
     assert calls == [False, True]
-    assert "Резервный поиск модели" in body["reply"]
+    assert "резервный поиск модели" in body["reply"].casefold()
     assert "отдельную проверку доступности первоисточников" in body["reply"]
     assert body["model"].endswith("+native-search-fallback")
 
