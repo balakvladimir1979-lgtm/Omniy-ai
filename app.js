@@ -555,6 +555,7 @@ const scannerOverlay = $("scanner-fullscreen");
 let scannerZoom=1,targetScannerZoom=1,scannerOpticalZoom=1,lastOpticalZoomAt=0,lightCompensation=1,lastLightSample=0,scannerDetectorFrame=0,scannerSessionId=0,scannerRetryAfter=0,scannerMacroEnabled=true,scannerNoDetectionSince=0,scannerFallbackCaptured=false,scannerFallbackAttempts=0;
 let scannerTargetCenterX=.5,scannerTargetCenterY=.5,scannerDesiredCenterX=.5,scannerDesiredCenterY=.5,scannerZoomAnimationFrame=0,scannerZoomLastFrame=0;
 const scannerCropCanvas=document.createElement("canvas");
+let scannerSegmentationNotice="";
 let interactiveSegmenter=null,segmenterLoading=false,interactiveSegmenterCpuOnly=false,maskTracker=null,maskTrackerLoading=false,maskTrackerRegistered=false,maskTrackerBusy=false,maskTrackerTimestamp=0,maskTrackerLostFrames=0,lastSegmentationAt=0,latestContour=null,latestMaskCanvas=null,previousMaskCanvas=null,maskTransitionStartedAt=0,latestMaskBounds=null,latestMaskAt=0,latestMaskDetection=null,scannerViewportSync=null,scannerSegmentationFailed=false,scannerSegmentationErrors=0,centerScanCandidate=null;
 function cameraErrorText(error) {
   const name = error?.name || "";
@@ -1146,6 +1147,8 @@ async function updateGrabCutContour(detection){
     $("camera-state").textContent="Силуэт выделен пиксельным алгоритмом GrabCut. Удерживайте предмет неподвижно.";return true;
   }catch(error){
     scannerSegmentationErrors=(scannerSegmentationErrors||0)+1;
+    scannerSegmentationNotice="GrabCut не выделил силуэт ("+scannerSegmentationErrors+"/3): "+String(error?.message||error?.name||error||"неизвестная ошибка").replace(/[\\r\\n]+/g," ").slice(0,180);
+    $("camera-state").textContent=scannerSegmentationNotice;
     if(scannerSegmentationErrors>=3){scannerSegmentationFailed=true;$("scanner-phase").textContent="Не удалось выделить контур";
       $("camera-state").textContent="GrabCut не смог надёжно отделить предмет: "+String(error?.message||error).slice(0,140)+". Автосъёмка отключена; доступен ручной снимок.";}
     console.warn("GrabCut silhouette fallback failed:",error);return false;
@@ -1213,6 +1216,8 @@ async function updateObjectContour(detection){
     // Keep the last real contour briefly during a transient model/decoder hiccup.
     // It ages out through maskFresh; failed segmentation never fabricates geometry.
     scannerSegmentationErrors=(scannerSegmentationErrors||0)+1;
+    scannerSegmentationNotice="Сегментация кадра не смогла построить контур ("+scannerSegmentationErrors+"/3): "+String(error?.message||error?.name||error||"неизвестная ошибка").replace(/[\\r\\n]+/g," ").slice(0,180);
+    $("camera-state").textContent=scannerSegmentationNotice;
     console.warn("Pixel silhouette segmentation failed; retaining only the last fresh real mask:",error);
     if(scannerSegmentationErrors>=3&&!interactiveSegmenterCpuOnly){
       await fallbackInteractiveSegmenterToCpu(error?.message||error?.name||"GPU inference failed");
@@ -1436,6 +1441,7 @@ async function startObjectDetection() {
     }catch(trackerError){
       if(sessionAtStart!==scannerSessionId||!liveCameraStream)return;
       console.warn("Live MaskTracker unavailable; falling back to still-image segmentation:",trackerError);
+      scannerSegmentationNotice="Видеотрекер силуэта не запустился: "+String(trackerError?.message||trackerError?.name||trackerError||"неизвестная ошибка").replace(/[\\r\\n]+/g," ").slice(0,180)+". Проверяю покадровую сегментацию.";
       try{
         await loadInteractiveSegmenter();
         if(sessionAtStart!==scannerSessionId||!liveCameraStream)return;
@@ -1457,7 +1463,7 @@ async function startObjectDetection() {
     detectorActive=true;
     $("live-camera-auto").textContent="Ⅱ Пауза";
     $("scanner-phase").textContent="Поиск предмета · автофокус · адаптация света";
-    $("camera-state").textContent="Ищу предмет. Контур появится только после выделения его реального силуэта по пикселям; затем сделаю увеличенный снимок.";
+    $("camera-state").textContent=scannerSegmentationNotice||"Ищу предмет. Контур появится только после выделения его реального силуэта по пикселям; затем сделаю увеличенный снимок.";
     runObjectDetection();
   } catch (error) {
     await runScannerFallback(error.message || error.name || "не удалось загрузить детектор");
