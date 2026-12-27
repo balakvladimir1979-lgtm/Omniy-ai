@@ -513,7 +513,7 @@ body.scanner-open{position:fixed!important;inset:0!important;width:100%!importan
 
 
 /* Hard viewport lock: the scanner is a body-level app surface, not an inline panel. */
-html:has(body.scanner-open),body.scanner-open{width:100%!important;height:100%!important;min-height:0!important;margin:0!important;padding:0!important;overflow:hidden!important}
+body.scanner-open{width:100%!important;height:100%!important;min-height:0!important;margin:0!important;padding:0!important;overflow:hidden!important}
 #scanner-fullscreen:not([hidden]){
   display:block!important;position:fixed!important;
   top:var(--scanner-viewport-top,0px)!important;left:0!important;right:0!important;bottom:auto!important;
