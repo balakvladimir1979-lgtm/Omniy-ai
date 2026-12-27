@@ -277,7 +277,7 @@ async def fetch_search_page(item: dict[str,str], query: str, max_bytes: int = 65
                         continue
                     content_type = response.headers.get("content-type","").lower()
                     encoding = response.encoding or "utf-8"
-                    if status_code == 200 and any(kind in content_type for kind in ("text/html","text/plain","application/xhtml")):
+                    if status_code == 200 and any(kind in content_type for kind in ("text/html","text/plain","application/xhtml","application/pdf","application/json")):
                         async for chunk in response.aiter_bytes():
                             remaining = max_bytes-len(raw)
                             if remaining <= 0: break
@@ -285,17 +285,23 @@ async def fetch_search_page(item: dict[str,str], query: str, max_bytes: int = 65
                     break
             if status_code != 200:
                 return {**item,"page_status":"http_error","http_status":status_code,"page_text":""}
-            if not any(kind in content_type for kind in ("text/html","text/plain","application/xhtml")):
+            if not any(kind in content_type for kind in ("text/html","text/plain","application/xhtml","application/pdf","application/json")):
                 return {**item,"page_status":"unsupported_content_type","http_status":200,"page_text":""}
-            source_text = bytes(raw).decode(encoding,errors="replace")
-            parser = _SearchPageParser()
-            if "html" in content_type or "xhtml" in content_type:
-                parser.feed(source_text)
-                title = " ".join(parser.title_parts)[:240] or item.get("title","")
-                description = parser.description
-                body = " ".join(parser.text_parts)
+            if "application/pdf" in content_type or bytes(raw[:5]) == b"%PDF-":
+                from pypdf import PdfReader
+                pdf = PdfReader(BytesIO(bytes(raw)))
+                body = " ".join((page.extract_text() or "") for page in pdf.pages[:6])
+                title, description = item.get("title",""), "Текст извлечён из PDF, первые 6 страниц."
             else:
-                title, description, body = item.get("title",""), "", source_text
+                source_text = bytes(raw).decode(encoding,errors="replace")
+                parser = _SearchPageParser()
+                if "html" in content_type or "xhtml" in content_type:
+                    parser.feed(source_text)
+                    title = " ".join(parser.title_parts)[:240] or item.get("title","")
+                    description = parser.description
+                    body = " ".join(parser.text_parts)
+                else:
+                    title, description, body = item.get("title",""), "", source_text
             body = re.sub(r"\s+"," ",body).strip()[:9000]
             terms = [term for term in re.findall(r"[a-zа-яё0-9]{4,}",query.casefold())]
             matched = sorted({term for term in terms if term in (title+" "+description+" "+body).casefold()})
