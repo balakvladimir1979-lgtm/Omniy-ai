@@ -111,9 +111,9 @@ function renderMessages() {
   });
   $("messages").scrollTop = $("messages").scrollHeight;
 }
-async function sendChat(text, imageFile = null) {
+async function sendChat(text, imageFile = null, attachmentNames = []) {
   const messages = store.read("omnia.messages", []);
-  const userMessage = {role:"user", text, at:Date.now(), hasImage:Boolean(imageFile)};
+  const userMessage = {role:"user", text, at:Date.now(), hasImage:Boolean(imageFile), hasAttachment:attachmentNames.length > 0, attachmentNames};
   messages.push(userMessage);
   store.write("omnia.messages", messages);
   renderMessages();
@@ -223,13 +223,15 @@ async function imageToDataUrl(file) {
 }
 const chatForm = $("chat-form");
 const chatImageInput = $("chat-image");
+const chatFilesInput = $("chat-files");
 const chatImageName = $("chat-image-name");
 let selectedImageFile = null;
+let selectedAttachmentFiles = [];
 let selectedImagePreviewUrl = null;
 function selectImage(file) {
   if (!file) return;
   if (!file.type.startsWith("image/")) {
-    $("camera-state").textContent = "Формат файла не поддерживается. Выберите JPG, PNG или WEBP.";
+    $("camera-state").textContent = "Формат фото не поддерживается. Выберите JPG, PNG или WEBP.";
     return;
   }
   selectedImageFile = file;
@@ -245,28 +247,77 @@ function selectImage(file) {
   }
   preview.src = selectedImagePreviewUrl;
   if (chatImageName) chatImageName.textContent = "Фото готово: " + file.name;
-  $("camera-state").textContent = "Снимок отображается ниже. Автоматически передаю его в OMNIA для анализа…";
+  $("camera-state").textContent = "Фото готово к анализу. Можно добавить документы или отправить.";
   document.querySelector(".media-menu")?.removeAttribute("open");
   if (chatForm && !$("send-button").disabled) {
-    if (!$("prompt").value.trim()) $("prompt").value = "Исследуй фотографию подробно: опиши видимые объекты, надписи и детали; увеличь и проверь фрагменты; отдели подтверждённые факты от предположений. Если доступен интернет-поиск, сравни с независимыми источниками и укажи прямые ссылки.";
-    chatForm.requestSubmit();
+    if (!$("prompt").value.trim()) $("prompt").value = "Исследуй фотографию подробно: опиши видимые объекты, надписи и детали; отдели подтверждённые факты от предположений. Если доступен интернет-поиск, сравни признаки с независимыми источниками и укажи прямые ссылки.";
   }
 }
+function selectAttachments(files) {
+  const selected = Array.from(files || []);
+  if (selected.length > 5) {
+    $("camera-state").textContent = "За один запрос можно прикрепить не более 5 файлов.";
+    return;
+  }
+  selectedAttachmentFiles = selected;
+  if (chatImageName) {
+    const names = selected.map(file => file.name);
+    if (selectedImageFile) names.unshift(selectedImageFile.name);
+    chatImageName.textContent = names.length ? "Прикреплено: " + names.join(", ") : "Файлы не выбраны";
+  }
+  $("camera-state").textContent = selected.length
+    ? "Файлы прикреплены. Нажмите отправку — OMNIA прочитает документы."
+    : "Файлы не выбраны.";
+  document.querySelector(".media-menu")?.removeAttribute("open");
+}
+async function extractAttachment(file) {
+  const form = new FormData();
+  form.append("file", file, file.name);
+  const response = await fetch(config().url.replace(/\/$/, "") + "/v1/files/extract", {
+    method:"POST", headers:{"Authorization":"Bearer " + token()}, body:form
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.detail || ("Не удалось прочитать " + file.name));
+  return "[Прикреплённый файл: " + data.filename + "]\\n" + data.text +
+    (data.truncated ? "\\n[Текст файла сокращён до безопасного лимита.]" : "");
+}
 chatImageInput?.addEventListener("change", () => selectImage(chatImageInput.files?.[0]));
+chatFilesInput?.addEventListener("change", () => selectAttachments(chatFilesInput.files));
 chatForm?.addEventListener("submit", async event => {
   event.preventDefault();
   const prompt = $("prompt").value.trim();
-  const file = selectedImageFile || chatImageInput?.files?.[0] || null;
-  if (!prompt && !file) {
+  const imageFile = selectedImageFile || chatImageInput?.files?.[0] || null;
+  const files = selectedAttachmentFiles.slice();
+  if (!prompt && !imageFile && !files.length) {
     $("prompt").focus();
-    setStatus("Напишите вопрос или прикрепите фото");
+    setStatus("Напишите сообщение или прикрепите фото/файл");
     return;
   }
+  $("send-button").disabled = true;
+  let attachmentText = "";
+  try {
+    for (const file of files) {
+      $("camera-state").textContent = "Читаю документ: " + file.name;
+      attachmentText += "\\n\\n" + await extractAttachment(file);
+    }
+  } catch (error) {
+    $("send-button").disabled = false;
+    $("camera-state").textContent = "Ошибка чтения файла: " + (error.message || "неизвестная ошибка");
+    return;
+  }
+  const fallbackPrompt = imageFile
+    ? "Проанализируй фото: подробно опиши видимые объекты, надписи и детали. Отдели факты от предположений."
+    : "Проанализируй прикреплённые материалы. Составь содержательный ответ и укажи, если данных недостаточно.";
+  const fullPrompt = [prompt || fallbackPrompt, attachmentText].filter(Boolean).join("\\n\\n");
+  const names = files.map(file => file.name);
+  if (imageFile) names.unshift(imageFile.name);
   $("prompt").value = "";
   if (chatImageInput) chatImageInput.value = "";
+  if (chatFilesInput) chatFilesInput.value = "";
   selectedImageFile = null;
-  if (chatImageName) chatImageName.textContent = "Фото не выбрано";
-  await sendChat(prompt || "Проанализируй фото: подробно опиши видимые объекты, надписи и детали. Отдели факты от предположений.", file);
+  selectedAttachmentFiles = [];
+  if (chatImageName) chatImageName.textContent = "Фото и файлы не выбраны";
+  await sendChat(fullPrompt, imageFile, names);
 });
 
 // Live camera preview and still-frame analysis. Video is sampled only after the user enables it.
@@ -1024,14 +1075,35 @@ $("attach-open")?.addEventListener("click", () => {
   if (menu.open) menu.querySelector("summary")?.focus();
 });
 let voiceRecognition = null;
+window.omniaVoiceResult = transcript => {
+  const text = String(transcript || "").trim();
+  if (text) {
+    const prompt = $("prompt");
+    prompt.value = (prompt.value ? prompt.value.trimEnd() + " " : "") + text;
+    prompt.focus();
+    $("voice-state").textContent = "Речь распознана. Проверьте текст и отправьте сообщение.";
+  }
+  $("voice-button").textContent = "🎙";
+};
+window.omniaVoiceError = message => {
+  $("voice-button").textContent = "🎙";
+  $("voice-state").textContent = "Голосовой ввод: " + String(message || "распознавание не выполнено");
+};
 $("voice-button")?.addEventListener("click", () => {
+  if (window.OMNIA_NATIVE && typeof window.OMNIA_NATIVE.startVoiceInput === "function") {
+    $("voice-state").textContent = "Запускаю системное распознавание речи Android…";
+    $("voice-button").textContent = "■";
+    try { window.OMNIA_NATIVE.startVoiceInput(); }
+    catch (error) { window.omniaVoiceError(error.message || "не удалось открыть распознавание речи"); }
+    return;
+  }
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SpeechRecognition) {
-    $("voice-state").textContent = "Голосовой ввод не поддерживается этим браузером. Используйте клавиатуру телефона.";
+    $("voice-state").textContent = "Браузер не поддерживает распознавание речи. Откройте OMNIA в Chrome или Android-приложении.";
     return;
   }
   if (voiceRecognition) {
-    voiceRecognition.stop();
+    try { voiceRecognition.stop(); } catch {}
     voiceRecognition = null;
     $("voice-button").textContent = "🎙";
     $("voice-state").textContent = "Голосовой ввод остановлен.";
@@ -1050,9 +1122,7 @@ $("voice-button")?.addEventListener("click", () => {
     for (let i = 0; i < event.results.length; i++) transcript += event.results[i][0].transcript;
     $("prompt").value = transcript;
   };
-  voiceRecognition.onerror = event => {
-    $("voice-state").textContent = "Голосовой ввод: " + (event.error || "ошибка распознавания");
-  };
+  voiceRecognition.onerror = event => window.omniaVoiceError(event.error || "ошибка распознавания");
   voiceRecognition.onend = () => {
     voiceRecognition = null;
     $("voice-button").textContent = "🎙";
@@ -1060,9 +1130,5 @@ $("voice-button")?.addEventListener("click", () => {
     $("prompt").focus();
   };
   try { voiceRecognition.start(); }
-  catch (error) {
-    voiceRecognition = null;
-    $("voice-button").textContent = "🎙";
-    $("voice-state").textContent = "Не удалось запустить микрофон: " + (error.message || "проверьте разрешение");
-  }
+  catch (error) { voiceRecognition = null; window.omniaVoiceError(error.message || "проверьте разрешение микрофона"); }
 });
