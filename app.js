@@ -1272,6 +1272,8 @@ async function runObjectDetection() {
           centerScanCandidate=null;
           candidate=null;
         }
+      } else if(!maskTracker&&candidate&&grabCutCv) {
+        await updateGrabCutContour(candidate);
       } else if(!maskTracker && !candidate && liveCameraScanMode && (interactiveSegmenter||grabCutCv) &&
                 scanNow-scannerNoDetectionSince>=1200) {
         // COCO detectors miss coins, stamps, hallmarks and small antiques.
