@@ -1834,7 +1834,7 @@ def select_team_specialists(task: str) -> list[tuple[str, str]]:
 
 
 @app.post("/v1/team/run")
-async def run_team(request: TeamRequest, http_request: Request | None, _: None = Depends(require_session)) -> dict[str, object]:
+async def run_team(request: TeamRequest, http_request: Request, _: None = Depends(require_session)) -> dict[str, object]:
     """Run the full team resiliently: one provider/agent failure must not cancel other specialists."""
     if http_request is not None:
         enforce_rate_limit(client_key(http_request, "team"), TEAM_RATE_LIMIT, 600)
