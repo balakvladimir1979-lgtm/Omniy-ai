@@ -1008,7 +1008,22 @@ async function updateObjectContour(detection){
     interactiveSegmenter.setImage(segmentationFrame);
     const positive=[{x:nx,y:ny},{x:nx-bw*.18,y:ny},{x:nx+bw*.18,y:ny},{x:nx,y:ny-bh*.18},{x:nx,y:ny+bh*.18}].map(p=>({x:Math.max(.002,Math.min(.998,p.x)),y:Math.max(.002,Math.min(.998,p.y))}));
     const negative=[{x:nx-bw*.62,y:ny},{x:nx+bw*.62,y:ny},{x:nx,y:ny-bh*.62},{x:nx,y:ny+bh*.62}].filter(p=>p.x>.005&&p.x<.995&&p.y>.005&&p.y<.995);
-    const strokes=[{brushMode:1,point:positive,isCompleted:true}];if(negative.length)strokes.push({brushMode:2,point:negative,isCompleted:true});
+    // MagicTouch's browser GPU path can ignore one-point include/exclude strokes.
+    // Draw a tiny multi-point scribble around each prompt so the prior map is
+    // actually populated on mobile GPU and CPU delegates alike.
+    const makePromptStroke=(point,brushMode)=>{
+      const radius=Math.max(.003,Math.min(.012,bw*.035,bh*.035));
+      const clamp=value=>Math.max(.002,Math.min(.998,value));
+      return {brushMode,point:[
+        {x:clamp(point.x-radius),y:clamp(point.y)},
+        {x:clamp(point.x),y:clamp(point.y-radius)},
+        {x:clamp(point.x+radius),y:clamp(point.y)},
+        {x:clamp(point.x),y:clamp(point.y+radius)},
+        {x:clamp(point.x-radius),y:clamp(point.y)}
+      ],isCompleted:true};
+    };
+    const strokes=positive.map(point=>makePromptStroke(point,1));
+    for(const point of negative)strokes.push(makePromptStroke(point,2));
     mask=interactiveSegmenter.segment(strokes);
     const mw=mask.width,mh=mask.height,prob=mask.getAsFloat32Array();if(!mw||!mh||!prob||prob.length<mw*mh)throw new Error("Сегментатор вернул пустую маску.");
     const threshold=.48,seedX=Math.max(0,Math.min(mw-1,Math.round(nx*(mw-1)))),seedY=Math.max(0,Math.min(mh-1,Math.round(ny*(mh-1))));let seed=seedY*mw+seedX;
