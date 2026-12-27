@@ -1180,7 +1180,7 @@ def test_kernel_forces_correction_when_any_specialist_failed_even_if_audit_says_
 
 def test_specialist_registry_is_consistent_across_status_endpoints(monkeypatch):
     expected = list(main.AGENT_INSTRUCTIONS.keys())
-    monkeypatch.setattr(main, "available_providers", lambda: [{"id": "test"}])
+    monkeypatch.setattr(main, "available_providers", lambda: [{"id": "test", "model": "test-model"}])
     tools_status = main.build_tools_status()
     assert tools_status["specialist_agents"] == expected
     diagnostic = main.system_diagnostics(None)
