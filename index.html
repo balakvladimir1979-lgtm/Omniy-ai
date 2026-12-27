@@ -67,7 +67,8 @@
           <summary aria-label="Фото и файлы">＋ <span>Фото и файлы</span></summary>
           <div class="media-menu-items">
             <button id="live-camera-start" class="media-choice" type="button">🎥 Открыть камеру</button>
-            <label class="media-choice" for="chat-image">📷 Камера или галерея<input id="chat-image" class="camera-file-input" type="file" accept="image/*" capture="environment"></label>
+            <label class="media-choice" for="chat-image">🖼 Выбрать фото / сделать снимок<input id="chat-image" class="camera-file-input" type="file" accept="image/*" capture="environment"></label>
+            <label class="media-choice" for="chat-files">📎 Прикрепить файлы и документы<input id="chat-files" class="camera-file-input" type="file" multiple accept=".pdf,.docx,.xlsx,.pptx,.txt,.md,.csv,.json,.rtf"></label>
           </div>
         </details>
         <select id="live-camera-device" class="camera-device" aria-label="Выбор камеры" hidden><option value="">Автовыбор камеры</option></select>
@@ -83,7 +84,7 @@
         <div class="composer-inputs">
           <label class="sr-only" for="prompt">Ваш вопрос или сообщение</label>
           <textarea id="prompt" rows="2" placeholder="Спросите что угодно…"></textarea>
-          <div class="composer-actions"><button id="attach-open" class="composer-icon" type="button" aria-label="Добавить фото" title="Добавить фото">＋</button><button id="voice-button" class="composer-icon" type="button" aria-label="Голосовой ввод" title="Голосовой ввод">🎙</button><span id="voice-state" class="hint" aria-live="polite"></span></div>
+          <div class="composer-actions"><button id="attach-open" class="composer-icon" type="button" aria-label="Добавить фото или файл" title="Фото и файлы">＋</button><button id="voice-button" class="composer-icon" type="button" aria-label="Голосовой ввод" title="Голосовой ввод">🎙</button><span id="voice-state" class="hint" aria-live="polite"></span></div>
         </div>
         <button id="send-button" class="send-button" type="submit" aria-label="Отправить сообщение" title="Отправить">↑</button>
       </form>
