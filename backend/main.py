@@ -1985,7 +1985,7 @@ async def scan_object(request: ImageAnalysisRequest, http_request: Request, _: N
         history_saved = True
     except Exception:
         history_saved = False
-    context_saved = save_active_object_context(request.prompt, reply, used_model, __import__("hashlib").sha256(raw).hexdigest())
+    context_saved = save_active_object_context(request.prompt, reply, used_model, __import__("hashlib").sha256(raw).hexdigest(), raw)
     return {"reply": reply, "model": used_model, "history_saved": history_saved, "object_context_saved": context_saved, "scan_type": "object"}
 
 class AgentRequest(BaseModel):
