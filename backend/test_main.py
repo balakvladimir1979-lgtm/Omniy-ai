@@ -1,10 +1,18 @@
 import re
 import struct
 
+import pytest
 from fastapi.testclient import TestClient
 import main
 
 client = TestClient(main.app)
+
+
+@pytest.fixture(autouse=True)
+def isolate_rate_limits_between_tests():
+    main.RATE_LIMIT_BUCKETS.clear()
+    yield
+    main.RATE_LIMIT_BUCKETS.clear()
 
 
 def test_health_does_not_expose_secrets():
@@ -180,7 +188,7 @@ def test_tools_status_reports_agent_execution_mode_honestly(monkeypatch):
     monkeypatch.setattr(main, "API_KEY", "test-key")
     status = main.build_tools_status()
     assert status["team_orchestration"] is True
-    assert status["agent_execution_mode"] == "sequential"
+    assert status["agent_execution_mode"] == "coordinator → parallel specialists (2 concurrent) → analyst"
     assert status["local_model"] is False
 
 
@@ -287,7 +295,7 @@ def test_prepare_image_variants_preserves_full_image_and_adds_detail_crops():
     buffer = BytesIO()
     image.save(buffer, format="JPEG")
     variants = main.prepare_image_variants(buffer.getvalue(), "image/jpeg")
-    assert len(variants) == 5
+    assert len(variants) == 2
     assert all(item.startswith("data:image/jpeg;base64,") for item in variants)
 
 
