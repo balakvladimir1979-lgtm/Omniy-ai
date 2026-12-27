@@ -2063,7 +2063,7 @@ def select_team_specialists(task: str) -> list[tuple[str, str]]:
 
 
 @app.post("/v1/team/run")
-async def run_team(request: TeamRequest, http_request: Request, _: None = Depends(require_session)) -> dict[str, object]:
+async def run_team(request: TeamRequest, http_request: Request, _: None = Depends(require_session), progress_callback=None) -> dict[str, object]:
     """Run the full team resiliently: one provider/agent failure must not cancel other specialists."""
     if http_request is not None:
         enforce_rate_limit(client_key(http_request, "team"), TEAM_RATE_LIMIT, 600)
@@ -2118,16 +2118,24 @@ async def run_team(request: TeamRequest, http_request: Request, _: None = Depend
                         enable_web_search=False, preferred_provider=preferred)
             if not str(reply or "").strip():
                 raise RuntimeError("Провайдер вернул пустой ответ")
-            return {"agent": agent_name, "reply": str(reply).strip(), "model": model,
-                    "status": "completed", "error": ""}
+            result = {"agent": agent_name, "reply": str(reply).strip(), "model": model,
+                      "status": "completed", "error": ""}
         except Exception as exc:
             # Keep the failure local to this agent. asyncio.gather must never lose
             # successful specialists because one provider is rate-limited or down.
             import logging
             logging.getLogger("omnia.team").exception("Agent %s failed", agent_name)
             reason = str(getattr(exc, "detail", "") or str(exc) or type(exc).__name__)[:500]
-            return {"agent": agent_name, "reply": "", "model": "",
-                    "status": "failed", "error": reason}
+            result = {"agent": agent_name, "reply": "", "model": "",
+                      "status": "failed", "error": reason}
+        if progress_callback is not None:
+            try:
+                await progress_callback(dict(result))
+            except Exception:
+                import logging
+                logging.getLogger("omnia.kernel.checkpoint").exception(
+                    "Could not persist checkpoint for agent %s", agent_name)
+        return result
 
     coordinator = await ask_agent(
         "coordinator", "Составь план, выбери нужных специалистов и критерии проверки.", "", 0)
@@ -2291,7 +2299,23 @@ async def run_closed_kernel(run_id: str, task: str, memory: list[str], worker_id
         trace.append({"step":"planning_and_specialists","status":"running",
                       "detail":"Координатор назначает специалистов; команда работает в отдельной задаче сервера."})
         persist_kernel_run(run_id, "running", trace, worker_id=worker_id)
-        team = await run_team(TeamRequest(task=task, memory=memory[:30]), None, None)
+        async def save_agent_checkpoint(agent_result: dict[str, object]) -> None:
+            # Persist each completed specialist immediately, including failures,
+            # so a worker restart does not erase the visible execution history.
+            checkpoint = {
+                "agent": str(agent_result.get("agent") or "unknown"),
+                "status": str(agent_result.get("status") or "failed"),
+                "model": str(agent_result.get("model") or ""),
+                "summary": str(agent_result.get("reply") or agent_result.get("error") or "")[:1800],
+                "saved_at": datetime.now(timezone.utc).isoformat(),
+            }
+            trace.append({"step":"agent_checkpoint", **checkpoint})
+            persist_kernel_run(run_id, "running", trace, worker_id=worker_id)
+
+        team = await run_team(
+            TeamRequest(task=task, memory=memory[:30]), None, None,
+            progress_callback=save_agent_checkpoint
+        )
         trace[-1]["status"] = "completed"
         trace[-1]["agents"] = [item["agent"] for item in team["stages"]]
         evidence = "\n\n".join(
