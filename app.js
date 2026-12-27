@@ -793,6 +793,7 @@ async function loadMaskTracker(){
       try{vision=await import(url);break;}catch(error){lastError=error;}
     }
     if(!vision)throw lastError||new Error("Модуль видеоотслеживания не загружен.");
+    if(typeof WebAssembly.promising!=="function")throw new Error("Браузер не поддерживает JSPI, необходимый для непрерывного видеоотслеживания.");
     if(typeof vision.FilesetResolver?.forMaskTracker!=="function"||!vision.MaskTracker){
       throw new Error("В этой версии браузерного движка нет API MaskTracker.");
     }
@@ -1138,6 +1139,7 @@ async function startObjectDetection() {
   try {
     await loadObjectDetector();
     scannerSegmentationFailed=false;
+    $("camera-state").textContent="Загружаю модель непрерывного сопровождения силуэта предмета…";
     const sessionAtStart=scannerSessionId;
     let trackerTimeout;
     try{
@@ -1283,6 +1285,8 @@ function stopLiveCamera() {
   liveCameraStream=null; liveCameraScanMode=false; selectedObjectScanMode=false;
   if(objectDetector){try{objectDetector.close();}catch{} objectDetector=null;}
   if(interactiveSegmenter){try{interactiveSegmenter.close();}catch{} interactiveSegmenter=null;}
+  if(maskTracker){try{maskTracker.close();}catch{}maskTracker=null;}
+  maskTrackerRegistered=false;maskTrackerBusy=false;maskTrackerTimestamp=0;maskTrackerLostFrames=0;
   resetScannerTrackingState();
   drawDetectedObject(null);
   if(liveVideo){liveVideo.pause();liveVideo.srcObject=null;liveVideo.hidden=true;}
