@@ -1130,7 +1130,7 @@ async function refreshModulesStatus() {
     agents.textContent = "Доступные роли: " + (Array.isArray(data.specialist_agents) ? data.specialist_agents.map(name => labels[name] || name).join(", ") : "не получены") + ". Схема: координатор → до двух параллельных специалистов → аналитик. Облачный ответ зависит от доступности провайдеров.";
     list.append(agents);
     try {
-      const diagnosticsResponse = await fetch(config().url.replace(/\\/$/, "") + "/v1/diagnostics", {headers:{"Authorization":"Bearer " + token()}});
+      const diagnosticsResponse = await fetch(config().url.replace(/\/$/, "") + "/v1/diagnostics", {headers:{"Authorization":"Bearer " + token()}});
       if (diagnosticsResponse.ok) {
         const diagnostics = await diagnosticsResponse.json();
         const runtime = document.createElement("p");
