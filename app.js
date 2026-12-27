@@ -1070,7 +1070,10 @@ async function updateGrabCutContour(detection){
     const frame=document.createElement("canvas");frame.width=fw;frame.height=fh;
     const frameCtx=frame.getContext("2d",{willReadFrequently:true});if(!frameCtx)throw new Error("Не удалось подготовить кадр для GrabCut.");
     frameCtx.drawImage(liveVideo,0,0,fw,fh);src=cv.imread(frame);rgb=new cv.Mat();cv.cvtColor(src,rgb,cv.COLOR_RGBA2RGB);
-    mask=new cv.Mat();bgModel=new cv.Mat();fgModel=new cv.Mat();
+    if(typeof cv.CV_8UC1!=="number"||typeof cv.Mat.zeros!=="function")throw new Error("OpenCV.js не предоставляет создание одноканальной маски.");
+    // GrabCut requires an image-sized 8-bit, single-channel label matrix.
+    // An empty Mat() causes OpenCV to reject the input before segmentation.
+    mask=cv.Mat.zeros(fh,fw,cv.CV_8UC1);bgModel=new cv.Mat();fgModel=new cv.Mat();
     const b=detection.boundingBox,padX=Math.max(5,b.width*.09),padY=Math.max(5,b.height*.09);
     const x=Math.max(1,Math.floor((b.originX-padX)*scale)),y=Math.max(1,Math.floor((b.originY-padY)*scale));
     const right=Math.min(fw-1,Math.ceil((b.originX+b.width+padX)*scale)),bottom=Math.min(fh-1,Math.ceil((b.originY+b.height+padY)*scale));
