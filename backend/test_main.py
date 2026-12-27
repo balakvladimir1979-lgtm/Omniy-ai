@@ -655,3 +655,22 @@ def test_kernel_does_not_accept_clearance_phrase_embedded_in_negative_or_qualifi
     assert main.kernel_audit_requires_correction("Статус: ПРОВЕРЕНО, но остались неподтверждённые выводы.")
     assert main.kernel_audit_requires_correction("Комментарий: статус: проверено")
 
+def test_team_specialist_routing_avoids_unrelated_agents_for_general_questions():
+    selected = [name for name, _ in main.select_team_specialists("Объясни, как работает Wi-Fi роутер.")]
+    assert selected == ["researcher"]
+
+
+def test_team_specialist_routing_selects_collectible_experts():
+    selected = [name for name, _ in main.select_team_specialists("Определи клеймо на серебряной монете и оцени стоимость.")]
+    assert selected == ["researcher", "antiquarian", "financier"]
+
+
+def test_team_specialist_routing_adds_legal_and_financial_experts_for_pension_dispute():
+    selected = [name for name, _ in main.select_team_specialists("Проверь законность перерасчёта пенсии и недоплату.")]
+    assert selected == ["researcher", "financier", "lawyer"]
+
+
+def test_team_specialist_routing_selects_medical_and_psychological_experts_only_when_relevant():
+    selected = [name for name, _ in main.select_team_specialists("Тревога и боль в груди, какие симптомы опасны?")]
+    assert selected == ["researcher", "psychologist", "medical"]
+

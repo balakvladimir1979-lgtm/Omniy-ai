@@ -1782,6 +1782,27 @@ class TeamRequest(BaseModel):
     memory: list[str] = Field(default_factory=list, max_length=30)
 
 
+def select_team_specialists(task: str) -> list[tuple[str, str]]:
+    """Select domain experts from task signals instead of calling unrelated agents."""
+    task_lower = str(task or "").casefold()
+    specs = [
+        ("researcher", "Найди независимые источники и подтверждения; отделяй проверенные сведения от гипотез."),
+    ]
+    if re.search(r"археол|истор|древн|средневек|эпох|цивилизац|музе|раскоп|происхождени", task_lower):
+        specs.append(("archaeology_historian", "Проверь историческую, археологическую, культурную и технологическую атрибуцию."))
+    if re.search(r"антиквар|коллекц|монет|марок|клейм|фарфор|часов|фотоаппарат|предмет|редкост|значок|медал|банкнот|купюр|филател|нумизмат|серебр|золот|подлинност", task_lower):
+        specs.append(("antiquarian", "Проверь материал, клейма, производителя, разновидность, состояние и коллекционную атрибуцию."))
+    if re.search(r"цен[ауы]?|стоим|оцен|продаж|рын|бюджет|финанс|инвест|доход|расход|прибыл|валют|курс|налог|пенси", task_lower):
+        specs.append(("financier", "Проверь рыночные аналоги, реализованные продажи, валюту и ограничения оценки."))
+    if re.search(r"пенси|суд|иск|закон|договор|юрист|прав|наслед|штраф|жалоб|контракт", task_lower):
+        specs.append(("lawyer", "Проверь правовые нормы, юрисдикцию, сроки, доказательства и риски; не выдавай это за юридическое представительство."))
+    if re.search(r"стресс|тревог|отношен|конфликт|психолог|эмоци|пережив|одиночеств", task_lower):
+        specs.append(("psychologist", "Дай бережный психологический разбор без диагноза и манипуляций."))
+    if re.search(r"боль|симптом|лекар|медицин|здоров|диагноз|лечени|врач|анализ крови", task_lower):
+        specs.append(("medical", "Дай медицинскую справочную оценку, обозначь красные флаги и необходимость врача; не ставь диагноз."))
+    return specs
+
+
 @app.post("/v1/team/run")
 async def run_team(request: TeamRequest, http_request: Request, _: None = Depends(require_session)) -> dict[str, object]:
     """Run the full team resiliently: one provider/agent failure must not cancel other specialists."""
@@ -1850,19 +1871,7 @@ async def run_team(request: TeamRequest, http_request: Request, _: None = Depend
 
     coordinator = await ask_agent(
         "coordinator", "Составь план, выбери нужных специалистов и критерии проверки.", "", 0)
-    task_lower = request.task.lower()
-    specialist_specs = [
-        ("researcher", "Найди независимые источники, каталоги и подтверждения; помечай неизвестное."),
-        ("archaeology_historian", "Проверь историческую, археологическую, культурную и технологическую атрибуцию."),
-        ("antiquarian", "Проверь материал, клейма, производителя, разновидность, состояние и коллекционную атрибуцию."),
-        ("financier", "Проверь рыночные аналоги, реализованные продажи, валюту и ограничения оценки."),
-    ]
-    if re.search(r"пенси|суд|иск|закон|договор|юрист|прав|наслед|штраф", task_lower):
-        specialist_specs.append(("lawyer", "Проверь правовые нормы, юрисдикцию, сроки, доказательства и риски; не выдавай это за юридическое представительство."))
-    if re.search(r"стресс|тревог|отношен|конфликт|психолог|эмоци", task_lower):
-        specialist_specs.append(("psychologist", "Дай бережный психологический разбор без диагноза и манипуляций."))
-    if re.search(r"боль|симптом|лекар|медицин|здоров|диагноз|лечени", task_lower):
-        specialist_specs.append(("medical", "Дай медицинскую справочную оценку, обозначь красные флаги и необходимость врача; не ставь диагноз."))
+    specialist_specs = select_team_specialists(request.task)
     coordinator_context = coordinator["reply"] if coordinator["status"] == "completed" else (
         "Координатор недоступен; самостоятельно выполни назначенную проверку. Ошибка координатора: " + coordinator["error"])
     specialist_results = await asyncio.gather(*[
