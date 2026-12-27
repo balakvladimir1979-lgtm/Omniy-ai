@@ -1298,7 +1298,7 @@ def kernel_queue_snapshot() -> dict[str, int]:
         ).fetchall()
         expired = conn.execute(
             "SELECT COUNT(*) AS count FROM omnia_kernel_runs "
-            "WHERE status='running' AND lease_expires_at IS NOT NULL AND lease_expires_at < NOW()"
+            "WHERE status='running' AND (lease_expires_at IS NULL OR lease_expires_at < NOW())"
         ).fetchone()
     counts = {str(row["status"]): int(row["count"]) for row in rows}
     return {
