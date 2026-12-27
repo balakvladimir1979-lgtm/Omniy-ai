@@ -578,3 +578,10 @@ def test_live_provider_diagnostics_probes_each_provider_without_fallback(monkeyp
     assert calls == [{"openai"}, {"gemini"}]
     assert "test-session-secret" not in response.text
     assert "correct-password" not in response.text
+
+
+def test_openrouter_upstream_rate_limit_does_not_cool_down_other_models():
+    assert main.provider_cooldown_key("openrouter_1", "provider_name Google AI Studio provider_error_code 429") == "openrouter_1"
+    assert main.provider_cooldown_key("openrouter_2", "provider_name Anthropic provider_error_code 429") == "openrouter_2"
+    assert main.provider_cooldown_key("openrouter_3", "HTTP 429 rate limit exceeded") == "openrouter"
+    assert main.provider_cooldown_key("openai", "HTTP 429 rate limit exceeded") == "openai"
