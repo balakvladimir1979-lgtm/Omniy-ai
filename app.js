@@ -1457,7 +1457,7 @@ async function refreshModulesStatus() {
     providerLine.textContent = "Маршрутизатор ИИ: " + (providerNames.length ? providerNames.join(", ") : "нет настроенных ключей") + ". Модели с поддержкой изображений: " + visionNames + ". При ошибке OMNIA переключается на следующую совместимую независимую модель; модели OpenRouter используют общий лимит одного аккаунта.";
     list.append(providerLine);
     const agents = document.createElement("p");
-    const labels = {coordinator:"координатор",researcher:"исследователь",analyst:"аналитик",lawyer:"юрист",financier:"финансист",psychologist:"психологический помощник",medical:"медицинский помощник",antiquarian:"антиквар"};
+    const labels = {coordinator:"координатор",researcher:"исследователь",analyst:"аналитик",lawyer:"юрист",financier:"финансист",psychologist:"психологический помощник",medical:"медицинский помощник",antiquarian:"антиквар",archaeology_historian:"археолог-историк",engineer:"инженер ПО",security:"специалист по безопасности"};
     agents.textContent = "Доступные роли: " + (Array.isArray(data.specialist_agents) ? data.specialist_agents.map(name => labels[name] || name).join(", ") : "не получены") + ". Схема: координатор → до двух параллельных специалистов → аналитик. Облачный ответ зависит от доступности провайдеров.";
     list.append(agents);
     try {
@@ -1691,7 +1691,7 @@ if (teamForm) teamForm.addEventListener("submit", async event => {
   const task = $("team-task").value.trim();
   if (!task) return;
   $("team-run").disabled = true;
-  $("team-result").textContent = "Команда работает: координатор → исследователь → аналитик. Это может занять некоторое время…";
+  $("team-result").textContent = "Команда работает: координатор → профильные специалисты → аналитик. Это может занять некоторое время…";
   try {
     const response = await fetch(config().url.replace(/\/$/, "") + "/v1/team/run", {
       method: "POST",
@@ -1701,10 +1701,17 @@ if (teamForm) teamForm.addEventListener("submit", async event => {
     const data = await response.json();
     if (!response.ok) throw new Error(data.detail || "Не удалось запустить команду");
     const result = document.createElement("div");
+    if (data.partial) {
+      const warning = document.createElement("p");
+      warning.className = "hint";
+      const failed = (data.failed_agents || []).map(item => item.agent + (item.error ? ": " + item.error : "")).join("; ");
+      warning.textContent = "ЧАСТИЧНЫЙ РЕЗУЛЬТАТ: не все агенты завершили работу." + (failed ? " Сбои: " + failed : "");
+      result.append(warning);
+    }
     (data.stages || []).forEach(stage => {
       const section = document.createElement("section");
       const heading = document.createElement("h4");
-      heading.textContent = ({coordinator:"Координатор",researcher:"Исследователь",archaeology_historian:"Археолог-историк",antiquarian:"Антиквар",financier:"Финансист",lawyer:"Юрист",psychologist:"Психолог",medical:"Медицинский помощник",analyst:"Аналитик"})[stage.agent] || stage.agent;
+      heading.textContent = ({coordinator:"Координатор",researcher:"Исследователь",archaeology_historian:"Археолог-историк",antiquarian:"Антиквар",financier:"Финансист",lawyer:"Юрист",psychologist:"Психолог",medical:"Медицинский помощник",analyst:"Аналитик",engineer:"Инженер ПО",security:"Специалист по безопасности"})[stage.agent] || stage.agent;
       const body = document.createElement("p");
       body.textContent = stage.reply || "Нет ответа";
       section.append(heading, body);
