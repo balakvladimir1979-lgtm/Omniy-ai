@@ -154,7 +154,16 @@
       </div>
       <div class="agent-card">
         <strong>Контролируемое саморазвитие OMNIA</strong>
-        <p class="hint">ИИ может фиксировать уроки и предлагать улучшения. Изменение ядра или кода не активируется без твоего решения и отдельного проверенного релиза.</p>
+        <p class="hint">Ядро сохраняет проверенные уроки, использует их в подходящих задачах и формирует предложения улучшений. Код, модели и системные правила не меняются без твоего одобрения и отдельного тестового релиза.</p>
+        <div id="learning-maturity" class="hint">Функциональная зрелость: пока не измерена. Возрастная шкала — только инженерная метафора, не IQ и не человеческий возраст.</div>
+        <form id="learning-lesson-form" class="stack">
+          <label for="learning-lesson-category">Область урока</label>
+          <select id="learning-lesson-category"><option value="scanner">Сканер и изображения</option><option value="reasoning">Рассуждение</option><option value="memory">Память</option><option value="research">Поиск и проверка</option><option value="agents">Агенты</option><option value="other">Другое</option></select>
+          <label for="learning-lesson">Проверенный урок / исправление</label><textarea id="learning-lesson" rows="2" maxlength="3000" required placeholder="Какое правило OMNIA должна применять в будущем?"></textarea>
+          <label for="learning-lesson-evidence">Основание / подтверждение</label><textarea id="learning-lesson-evidence" rows="2" maxlength="2000" required placeholder="Что проверили и какой результат подтвердил урок?"></textarea>
+          <button class="secondary" type="submit">Сохранить проверенный урок</button>
+        </form>
+        <div id="learning-lessons-list" class="memory-list" aria-live="polite">Проверенные уроки появятся здесь.</div>
         <form id="learning-form" class="stack">
           <label for="learning-title">Название улучшения</label><input id="learning-title" maxlength="160" required placeholder="Например: точнее распознавать клейма">
           <label for="learning-issue">Что обнаружено / чему научились</label><textarea id="learning-issue" rows="2" maxlength="3000" required></textarea>

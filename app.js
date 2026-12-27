@@ -69,6 +69,8 @@ async function performLogin(event) {
     syncServerReminders();
     refreshTelegramStatus();
     refreshModulesStatus();
+    loadLearningProposals();
+    loadLearningDashboard();
     refreshPushStatus();
     cachePushPublicKey();
   } catch (error) {
@@ -380,7 +382,7 @@ let stableDetection = null, stableDetectionFrames = 0, lostDetectionFrames = 0, 
 const liveVideo = $("live-camera-preview"), cameraDeviceSelect = $("live-camera-device");
 const detectionCanvas = $("scanner-detection-overlay");
 const scannerOverlay = $("scanner-fullscreen");
-let scannerZoom=1,targetScannerZoom=1,lightCompensation=1,lastLightSample=0,scannerDetectorFrame=0,scannerSessionId=0,scannerRetryAfter=0,scannerMacroEnabled=true,scannerNoDetectionSince=0,scannerFallbackCaptured=false,scannerFallbackAttempts=0;
+let scannerZoom=1,targetScannerZoom=1,scannerOpticalZoom=1,lastOpticalZoomAt=0,lightCompensation=1,lastLightSample=0,scannerDetectorFrame=0,scannerSessionId=0,scannerRetryAfter=0,scannerMacroEnabled=true,scannerNoDetectionSince=0,scannerFallbackCaptured=false,scannerFallbackAttempts=0;
 const scannerCropCanvas=document.createElement("canvas");
 let interactiveSegmenter=null,segmenterLoading=false,lastSegmentationAt=0,latestContour=null,latestMaskCanvas=null,latestMaskBounds=null,latestMaskAt=0,scannerViewportSync=null,scannerSegmentationFailed=false;
 function cameraErrorText(error) {
@@ -395,9 +397,9 @@ function cameraErrorText(error) {
 async function requestCamera(deviceId = "") {
   const media = navigator.mediaDevices;
   const attempts = deviceId
-    ? [{audio:false,video:{deviceId:{exact:deviceId},width:{ideal:1280},height:{ideal:720}}}]
+    ? [{audio:false,video:{deviceId:{exact:deviceId},width:{ideal:1920},height:{ideal:1080}}}]
     : [
-      {audio:false,video:{facingMode:{ideal:"environment"},width:{ideal:1280},height:{ideal:720}}},
+      {audio:false,video:{facingMode:{ideal:"environment"},width:{ideal:1920},height:{ideal:1080}}},
       {audio:false,video:{facingMode:"environment"}},
       {audio:false,video:true}
     ];
@@ -427,6 +429,18 @@ async function populateCameraDevices() {
     const activeId = liveCameraStream?.getVideoTracks?.()[0]?.getSettings?.().deviceId;
     if (activeId) cameraDeviceSelect.value = activeId;
   } catch {}
+}
+async function applyScannerOpticalZoom(track,requested){
+  const range=track?.getCapabilities?.()?.zoom;
+  if(!range||!Number.isFinite(Number(range.max)))return false;
+  const min=Number(range.min??1),max=Number(range.max),value=Math.max(min,Math.min(max,requested));
+  if(Math.abs(value-scannerOpticalZoom)<.16)return true;
+  try{
+    await track.applyConstraints({advanced:[{zoom:value}]});
+    scannerOpticalZoom=value;
+    $("scanner-zoom-label").textContent="Оптический зум "+value.toFixed(1)+"×";
+    return true;
+  }catch(error){console.info("Hardware zoom unavailable; using sensor crop:",error);return false;}
 }
 async function applyScannerFocus(track) {
   const caps=track?.getCapabilities?.() || {};
@@ -524,25 +538,12 @@ function drawDetectedObject(detection) {
   const ctx=detectionCanvas.getContext("2d");ctx.clearRect(0,0,width,height);if(!detection)return;
   const scale=Math.max(width/liveVideo.videoWidth,height/liveVideo.videoHeight);
   const offsetX=(width-liveVideo.videoWidth*scale)/2,offsetY=(height-liveVideo.videoHeight*scale)/2;
-  ctx.save();ctx.lineJoin="round";ctx.lineCap="round";
-  if(latestMaskCanvas&&latestMaskBounds&&Date.now()-latestMaskAt<1500){
-    ctx.globalAlpha=.96;ctx.filter="blur(.45px)";
-    ctx.drawImage(latestMaskCanvas,offsetX,offsetY,liveVideo.videoWidth*scale,liveVideo.videoHeight*scale);
-    ctx.filter="none";
-  }else{
-    // Organic tracking halo while pixel segmentation is loading; never a rectangle.
-    const b=detection.boundingBox,cx=offsetX+(b.originX+b.width/2)*scale,cy=offsetY+(b.originY+b.height/2)*scale;
-    const rx=Math.max(12,b.width*scale*.57),ry=Math.max(12,b.height*scale*.57),pts=[];
-    for(let i=0;i<48;i++){const a=i*Math.PI*2/48,warp=1+.055*Math.sin(3*a+.4)+.025*Math.cos(5*a-1.1);pts.push({x:cx+Math.cos(a)*rx*warp,y:cy+Math.sin(a)*ry*(1+.035*Math.cos(4*a))*warp});}
-    ctx.beginPath();ctx.moveTo(pts[0].x,pts[0].y);
-    for(let i=0;i<pts.length;i++){const p=pts[i],n=pts[(i+1)%pts.length];ctx.quadraticCurveTo(p.x,p.y,(p.x+n.x)/2,(p.y+n.y)/2);}
-    ctx.closePath();ctx.strokeStyle="#6ee7a8";ctx.lineWidth=Math.max(2.2,2.2*devicePixelRatio);ctx.shadowColor="#54ffb2";ctx.shadowBlur=10*devicePixelRatio;ctx.stroke();
-  }
-  ctx.restore();
+  const maskFresh=latestMaskCanvas&&latestMaskBounds&&Date.now()-latestMaskAt<1600;
+  if(maskFresh){ctx.save();ctx.imageSmoothingEnabled=true;ctx.globalAlpha=.96;ctx.filter="blur(.38px)";ctx.drawImage(latestMaskCanvas,offsetX,offsetY,liveVideo.videoWidth*scale,liveVideo.videoHeight*scale);ctx.restore();}
   const category=detection.categories?.[0],label=(category?.categoryName||"Предмет")+" · "+Math.round((category?.score||0)*100)+"%";
   ctx.font="600 "+Math.max(12,13*devicePixelRatio)+"px system-ui";
   const labelWidth=ctx.measureText(label).width+18*devicePixelRatio,labelHeight=27*devicePixelRatio;
-  const anchor=latestMaskBounds&&Date.now()-latestMaskAt<1500?latestMaskBounds:detection.boundingBox;
+  const anchor=maskFresh?latestMaskBounds:detection.boundingBox;
   const ax=offsetX+(anchor.x??anchor.originX)*scale,ay=offsetY+(anchor.y??anchor.originY)*scale;
   const lx=Math.max(4,Math.min(width-labelWidth-4,ax)),ly=Math.max(4,ay-labelHeight-5);
   ctx.fillStyle="#0b241bef";ctx.fillRect(lx,ly,labelWidth,labelHeight);ctx.fillStyle="#eafff2";ctx.fillText(label,lx+9*devicePixelRatio,ly+18*devicePixelRatio);
@@ -568,50 +569,25 @@ async function updateObjectContour(detection){
   if(!detection||!interactiveSegmenter||!liveVideo?.videoWidth){latestMaskCanvas=null;latestMaskBounds=null;return;}
   let mask=null;
   try{
-    const b=detection.boundingBox,nx=Math.max(0,Math.min(1,(b.originX+b.width/2)/liveVideo.videoWidth)),ny=Math.max(0,Math.min(1,(b.originY+b.height/2)/liveVideo.videoHeight));
-    // Interactive Segmenter is a still-image task: encode this exact camera frame,
-    // then request a foreground mask at the detector's object-centre seed point.
+    const b=detection.boundingBox,vw=liveVideo.videoWidth,vh=liveVideo.videoHeight;
+    const nx=Math.max(0,Math.min(1,(b.originX+b.width/2)/vw)),ny=Math.max(0,Math.min(1,(b.originY+b.height/2)/vh)),bw=b.width/vw,bh=b.height/vh;
     interactiveSegmenter.setImage(liveVideo);
-    mask=interactiveSegmenter.segment([{brushMode:1,point:[{x:nx,y:ny}],isCompleted:true}]);
-    const mw=mask.width,mh=mask.height,prob=mask.getAsFloat32Array();
-    if(!mw||!mh||!prob||prob.length<mw*mh)throw new Error("Сегментатор вернул пустую маску.");
-    const threshold=.43,seedX=Math.max(0,Math.min(mw-1,Math.round(nx*(mw-1)))),seedY=Math.max(0,Math.min(mh-1,Math.round(ny*(mh-1))));
-    let seed=seedY*mw+seedX;
-    if(prob[seed]<threshold){
-      let best=-1,bestDistance=Infinity;
-      for(let radius=1;radius<=Math.max(8,Math.round(Math.min(mw,mh)*.12))&&best<0;radius++){
-        for(let dy=-radius;dy<=radius;dy++)for(let dx=-radius;dx<=radius;dx++){
-          if(Math.max(Math.abs(dx),Math.abs(dy))!==radius)continue;
-          const x=seedX+dx,y=seedY+dy;if(x<0||y<0||x>=mw||y>=mh)continue;
-          const at=y*mw+x;if(prob[at]>=threshold){const distance=dx*dx+dy*dy;if(distance<bestDistance){best=at;bestDistance=distance;}}
-        }
-      }
-      if(best>=0)seed=best;
-    }
+    const positive=[{x:nx,y:ny},{x:nx-bw*.18,y:ny},{x:nx+bw*.18,y:ny},{x:nx,y:ny-bh*.18},{x:nx,y:ny+bh*.18}].map(p=>({x:Math.max(.002,Math.min(.998,p.x)),y:Math.max(.002,Math.min(.998,p.y))}));
+    const negative=[{x:nx-bw*.62,y:ny},{x:nx+bw*.62,y:ny},{x:nx,y:ny-bh*.62},{x:nx,y:ny+bh*.62}].filter(p=>p.x>.005&&p.x<.995&&p.y>.005&&p.y<.995);
+    const strokes=[{brushMode:1,point:positive,isCompleted:true}];if(negative.length)strokes.push({brushMode:2,point:negative,isCompleted:true});
+    mask=interactiveSegmenter.segment(strokes);
+    const mw=mask.width,mh=mask.height,prob=mask.getAsFloat32Array();if(!mw||!mh||!prob||prob.length<mw*mh)throw new Error("Сегментатор вернул пустую маску.");
+    const threshold=.48,seedX=Math.max(0,Math.min(mw-1,Math.round(nx*(mw-1)))),seedY=Math.max(0,Math.min(mh-1,Math.round(ny*(mh-1))));let seed=seedY*mw+seedX;
+    if(prob[seed]<threshold){let best=-1,bestDistance=Infinity;for(let radius=1;radius<=Math.max(8,Math.round(Math.min(mw,mh)*.14))&&best<0;radius++){for(let dy=-radius;dy<=radius;dy++)for(let dx=-radius;dx<=radius;dx++){if(Math.max(Math.abs(dx),Math.abs(dy))!==radius)continue;const x=seedX+dx,y=seedY+dy;if(x<0||y<0||x>=mw||y>=mh)continue;const at=y*mw+x;if(prob[at]>=threshold){const distance=dx*dx+dy*dy;if(distance<bestDistance){best=at;bestDistance=distance;}}}}if(best>=0)seed=best;}
     const binary=new Uint8Array(mw*mh),queue=new Int32Array(mw*mh);let head=0,tail=0;
-    if(prob[seed]>=threshold){binary[seed]=1;queue[tail++]=seed;
-      while(head<tail){const at=queue[head++],x=at%mw,y=(at/mw)|0;
-        const neighbors=[x>0?at-1:-1,x<mw-1?at+1:-1,y>0?at-mw:-1,y<mh-1?at+mw:-1];
-        for(const n of neighbors)if(n>=0&&!binary[n]&&prob[n]>=threshold){binary[n]=1;queue[tail++]=n;}
-      }
-    }else{
-      for(let i=0;i<binary.length;i++)if(prob[i]>=.62)binary[i]=1;
-    }
-    let minX=mw,minY=mh,maxX=-1,maxY=-1;
-    for(let y=0;y<mh;y++)for(let x=0;x<mw;x++)if(binary[y*mw+x]){if(x<minX)minX=x;if(x>maxX)maxX=x;if(y<minY)minY=y;if(y>maxY)maxY=y;}
-    if(maxX<minX||maxY<minY||((maxX-minX+1)*(maxY-minY+1))/(mw*mh)>.985)throw new Error("Сегментатор не выделил отдельный силуэт предмета.");
-    const canvas=document.createElement("canvas");canvas.width=mw;canvas.height=mh;
-    const out=canvas.getContext("2d").createImageData(mw,mh),px=out.data;
-    for(let y=minY;y<=maxY;y++)for(let x=minX;x<=maxX;x++){
-      const at=y*mw+x;if(!binary[at])continue;
-      const edge=x===0||y===0||x===mw-1||y===mh-1||!binary[at-1]||!binary[at+1]||!binary[at-mw]||!binary[at+mw];
-      const p=at*4;px[p]=94;px[p+1]=255;px[p+2]=177;px[p+3]=edge?245:48;
-    }
-    canvas.getContext("2d").putImageData(out,0,0);
-    latestMaskCanvas=canvas;
-    latestMaskBounds={x:minX/mw*liveVideo.videoWidth,y:minY/mh*liveVideo.videoHeight,width:(maxX-minX+1)/mw*liveVideo.videoWidth,height:(maxY-minY+1)/mh*liveVideo.videoHeight};
-    latestMaskAt=Date.now();
-  }catch(error){latestMaskCanvas=null;latestMaskBounds=null;console.warn("Object contour segmentation failed; using organic tracking halo:",error);}
+    if(prob[seed]>=threshold){binary[seed]=1;queue[tail++]=seed;while(head<tail){const at=queue[head++],x=at%mw,y=(at/mw)|0;for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){if(!dx&&!dy)continue;const xx=x+dx,yy=y+dy;if(xx<0||yy<0||xx>=mw||yy>=mh)continue;const n=yy*mw+xx;if(!binary[n]&&prob[n]>=threshold){binary[n]=1;queue[tail++]=n;}}}}
+    let minX=mw,minY=mh,maxX=-1,maxY=-1,area=0;for(let y=0;y<mh;y++)for(let x=0;x<mw;x++)if(binary[y*mw+x]){area++;if(x<minX)minX=x;if(x>maxX)maxX=x;if(y<minY)minY=y;if(y>maxY)maxY=y;}
+    const boxArea=maxX>=minX&&maxY>=minY?(maxX-minX+1)*(maxY-minY+1):0;if(!area||!boxArea||area/(mw*mh)<.0015||boxArea/(mw*mh)>.92)throw new Error("Не удалось надёжно отделить силуэт от фона.");
+    const raw=document.createElement("canvas");raw.width=mw;raw.height=mh;const rawCtx=raw.getContext("2d"),out=rawCtx.createImageData(mw,mh),px=out.data;
+    for(let y=minY;y<=maxY;y++)for(let x=minX;x<=maxX;x++){const at=y*mw+x;if(!binary[at])continue;const edge=x===0||y===0||x===mw-1||y===mh-1||!binary[at-1]||!binary[at+1]||!binary[at-mw]||!binary[at+mw];const p=at*4;px[p]=94;px[p+1]=255;px[p+2]=177;px[p+3]=edge?255:20;}
+    rawCtx.putImageData(out,0,0);const smooth=document.createElement("canvas");smooth.width=vw;smooth.height=vh;const smoothCtx=smooth.getContext("2d");smoothCtx.imageSmoothingEnabled=true;smoothCtx.imageSmoothingQuality="high";smoothCtx.drawImage(raw,0,0,vw,vh);
+    latestMaskCanvas=smooth;latestMaskBounds={x:minX/mw*vw,y:minY/mh*vh,width:(maxX-minX+1)/mw*vw,height:(maxY-minY+1)/mh*vh};latestMaskAt=Date.now();
+  }catch(error){latestMaskCanvas=null;latestMaskBounds=null;console.warn("Pixel silhouette segmentation failed; no fake circular frame will be drawn:",error);}
   finally{try{mask?.close?.();}catch{}}
 }
 function detectionIsStable(candidate) {
@@ -666,7 +642,7 @@ async function runObjectDetection() {
       return score>=0.22 && area>=0.002 && area<=0.985;
     }).sort((a,b)=>(b.categories?.[0]?.score || 0)-(a.categories?.[0]?.score || 0));
     const candidate=candidates[0] || null;
-    if(Date.now()-lastSegmentationAt>520){
+    if(Date.now()-lastSegmentationAt>760){
       lastSegmentationAt=Date.now();
       if(candidate&&interactiveSegmenter)await updateObjectContour(candidate);
       else if(!candidate)latestContour=null;
@@ -676,6 +652,10 @@ async function runObjectDetection() {
       const b=candidate.boundingBox;
       const relative=Math.max(b.width/liveVideo.videoWidth,b.height/liveVideo.videoHeight);
       targetScannerZoom=Math.max(1,Math.min(2.4,0.58/Math.max(0.12,relative)));
+      if(Date.now()-lastOpticalZoomAt>1300){
+        lastOpticalZoomAt=Date.now();
+        applyScannerOpticalZoom(liveCameraStream.getVideoTracks()[0],targetScannerZoom).catch(()=>{});
+      }
       const now=performance.now();
       if(now-lastLightSample>900) {
         lastLightSample=now;
@@ -693,6 +673,10 @@ async function runObjectDetection() {
       }
     } else {
       targetScannerZoom=1;
+      if(Date.now()-lastOpticalZoomAt>1300){
+        lastOpticalZoomAt=Date.now();
+        applyScannerOpticalZoom(liveCameraStream.getVideoTracks()[0],1).catch(()=>{});
+      }
       if(!scannerNoDetectionSince) scannerNoDetectionSince=Date.now();
     }
     scannerZoom+=(targetScannerZoom-scannerZoom)*0.18;
@@ -701,9 +685,10 @@ async function runObjectDetection() {
     const focusY=focusBox?(focusBox.originY+focusBox.height/2)/liveVideo.videoHeight:0.5;
     const viewWidth=scannerOverlay.clientWidth || liveVideo.clientWidth || 1;
     const viewHeight=scannerOverlay.clientHeight || liveVideo.clientHeight || 1;
-    const shiftX=(0.5-focusX)*viewWidth*(scannerZoom-1);
-    const shiftY=(0.5-focusY)*viewHeight*(scannerZoom-1);
-    const zoomTransform="translate3d("+shiftX.toFixed(1)+"px,"+shiftY.toFixed(1)+"px,0) scale("+scannerZoom.toFixed(3)+")";
+    const residualZoom=Math.max(1,scannerZoom/Math.max(1,scannerOpticalZoom));
+    const shiftX=(0.5-focusX)*viewWidth*(residualZoom-1);
+    const shiftY=(0.5-focusY)*viewHeight*(residualZoom-1);
+    const zoomTransform="translate3d("+shiftX.toFixed(1)+"px,"+shiftY.toFixed(1)+"px,0) scale("+residualZoom.toFixed(3)+")";
     liveVideo.style.transform=zoomTransform;
     detectionCanvas.style.transform=zoomTransform;
     $("scanner-zoom-label").textContent="Зум "+scannerZoom.toFixed(1)+"×";
@@ -731,7 +716,7 @@ async function runObjectDetection() {
         $("camera-state").textContent="Не удалось передать снимок. Проверяю соединение и повторю автоматически.";
       }
     } else if (candidate) {
-      $("camera-state").textContent="Обнаружен: "+(candidate.categories?.[0]?.categoryName || "предмет")+". Удерживайте его неподвижно — рамка зафиксирует объект автоматически.";
+      $("camera-state").textContent=contourReady?"Силуэт предмета обведён по его границе. Удерживайте предмет неподвижно.":"Предмет найден. Выделяю его реальную форму; искусственную круглую рамку не показываю.";
     } else {
       $("camera-state").textContent="Ищу предмет в кадре… Для редких предметов держите его по центру рамки: включится резервный макроснимок для анализа ИИ.";
       // EfficientDet uses a fixed class list and misses many coins, stamps and antiques.
@@ -822,7 +807,7 @@ async function startObjectDetection() {
     detectorActive=true;
     $("live-camera-auto").textContent="Ⅱ Пауза";
     $("scanner-phase").textContent="Поиск предмета · автофокус · адаптация света";
-    $("camera-state").textContent="Ищу предмет. Рамка будет сопровождать его, плавно приближать и после устойчивой фиксации автоматически сделать снимок.";
+    $("camera-state").textContent="Ищу предмет. Контур появится только после выделения его реального силуэта по пикселям; затем сделаю увеличенный снимок.";
     runObjectDetection();
   } catch (error) {
     await runScannerFallback(error.message || error.name || "не удалось загрузить детектор");
@@ -963,47 +948,23 @@ function measureMacroSharpness(canvas) {
   } catch { return 0; }
 }
 async function captureMacroFocusBracket(canvas,context) {
-  if(!scannerMacroEnabled || !liveCameraStream) return false;
-  const track=liveCameraStream.getVideoTracks()[0];
-  const caps=track?.getCapabilities?.() || {};
-  const range=caps.focusDistance;
-  const modes=Array.isArray(caps.focusMode)?caps.focusMode:[];
-  if(!range || !modes.includes("manual") || !Number.isFinite(Number(range.max)) ||
-     !Number.isFinite(Number(range.min)) || Number(range.max)-Number(range.min)<0.15) return false;
-  const min=Number(range.min), max=Number(range.max);
-  const distances=[min+(max-min)*0.58,min+(max-min)*0.80,max];
-  let bestScore=-1,bestDistance=distances[0],bestCanvas=document.createElement("canvas");
-  bestCanvas.width=canvas.width; bestCanvas.height=canvas.height;
-  const bestContext=bestCanvas.getContext("2d");
-  $("scanner-focus-label").textContent="Макро: серия фокуса";
-  $("camera-state").textContent="Делаю три макрокадра с разной дистанцией фокуса и выбираю самый резкий…";
-  for(const distance of distances) {
-    try {
-      await track.applyConstraints({advanced:[{focusMode:"manual",focusDistance:distance}]});
-      await new Promise(resolve=>setTimeout(resolve,170));
-      context.clearRect(0,0,canvas.width,canvas.height);
-      context.filter="brightness("+Math.max(1.04,lightCompensation).toFixed(2)+") contrast(1.16) saturate(1.05)";
-      context.drawImage(liveVideo,0,0,canvas.width,canvas.height);
-      context.filter="none";
-      const score=measureMacroSharpness(canvas);
-      if(score>bestScore) {
-        bestScore=score; bestDistance=distance;
-        bestContext.clearRect(0,0,bestCanvas.width,bestCanvas.height);
-        bestContext.drawImage(canvas,0,0);
-      }
-    } catch { return false; }
-  }
-  context.clearRect(0,0,canvas.width,canvas.height);
-  context.drawImage(bestCanvas,0,0);
-  try { await track.applyConstraints({advanced:[{focusMode:"manual",focusDistance:bestDistance}]}); } catch {}
-  $("scanner-focus-label").textContent="Макро: лучший из 3";
-  return true;
+  if(!scannerMacroEnabled||!liveCameraStream)return false;
+  const track=liveCameraStream.getVideoTracks()[0],caps=track?.getCapabilities?.()||{},range=caps.focusDistance,modes=Array.isArray(caps.focusMode)?caps.focusMode:[];
+  const min=Number(range?.min),max=Number(range?.max),hasManual=Boolean(range&&modes.includes("manual")&&Number.isFinite(max)&&Number.isFinite(min)&&max-min>=.15);
+  const distances=hasManual?[min+(max-min)*.42,min+(max-min)*.70,max]:[null,null,null];
+  let bestScore=-1;const bestCanvas=document.createElement("canvas");bestCanvas.width=canvas.width;bestCanvas.height=canvas.height;const bestContext=bestCanvas.getContext("2d");
+  $("scanner-focus-label").textContent=hasManual?"Макро: серия фокуса":"Макро: серия автофокуса";
+  $("camera-state").textContent=hasManual?"Делаю три кадра с разной дистанцией фокуса и выбираю самый резкий…":"Оптический ручной фокус недоступен. Делаю серию кадров с автофокусом и выбираю наиболее резкий…";
+  for(let i=0;i<3;i++){try{if(hasManual)await track.applyConstraints({advanced:[{focusMode:"manual",focusDistance:distances[i]}]});else if(modes.includes("continuous"))await track.applyConstraints({advanced:[{focusMode:"continuous"}]});await new Promise(resolve=>setTimeout(resolve,hasManual?190:240));context.clearRect(0,0,canvas.width,canvas.height);context.filter="brightness("+Math.max(1.04,lightCompensation).toFixed(2)+") contrast(1.18) saturate(1.06)";context.drawImage(liveVideo,0,0,canvas.width,canvas.height);context.filter="none";const score=measureMacroSharpness(canvas);if(score>bestScore){bestScore=score;bestContext.clearRect(0,0,bestCanvas.width,bestCanvas.height);bestContext.drawImage(canvas,0,0);}}catch(error){console.warn("Macro bracket frame failed:",error);}}
+  if(bestScore<0)return false;context.clearRect(0,0,canvas.width,canvas.height);context.drawImage(bestCanvas,0,0);
+  if(hasManual){try{await track.applyConstraints({advanced:[{focusMode:"manual",focusDistance:distances[2]}]});}catch{}}else if(modes.includes("continuous")){try{await track.applyConstraints({advanced:[{focusMode:"continuous"}]});}catch{}}
+  $("scanner-focus-label").textContent=hasManual?"Макро: лучший фокус из 3":"Макро: лучший автофокус из 3";return true;
 }
 async function captureLiveFrame(sendAutomatically=false,objectScan=liveCameraScanMode,detection=null) {
   if(!liveVideo?.videoWidth || liveFrameBusy) return false;
   liveFrameBusy=true;
   try {
-    const source=document.createElement("canvas"), scale=Math.min(1,1800/liveVideo.videoWidth);
+    const source=document.createElement("canvas"), scale=Math.min(1,2400/liveVideo.videoWidth);
     source.width=Math.round(liveVideo.videoWidth*scale); source.height=Math.round(liveVideo.videoHeight*scale);
     const sourceCtx=source.getContext("2d");
     const bracketUsed=await captureMacroFocusBracket(source,sourceCtx);
@@ -1798,3 +1759,41 @@ $("learning-form")?.addEventListener("submit",async event=>{
   finally{button.disabled=false;}
 });
 $("learning-refresh")?.addEventListener("click",loadLearningProposals);
+
+
+// Creator-owned learning dashboard: verified lessons feed future relevant tasks;
+// maturity is not guessed until repeatable benchmark evidence exists.
+async function loadLearningDashboard(){
+  const maturityTarget=$("learning-maturity"),lessonsTarget=$("learning-lessons-list");
+  if(!config().url||!token())return;
+  try{
+    const [maturityResponse,lessonsResponse]=await Promise.all([
+      fetch(config().url.replace(/\/$/,"")+"/v1/learning/maturity",{headers:{"Authorization":"Bearer "+token()}}),
+      fetch(config().url.replace(/\/$/,"")+"/v1/learning/lessons",{headers:{"Authorization":"Bearer "+token()}})
+    ]);
+    const maturity=await maturityResponse.json().catch(()=>({})),lessons=await lessonsResponse.json().catch(()=>({}));
+    if(!maturityResponse.ok)throw new Error(maturity.detail||"Не удалось получить шкалу зрелости.");
+    if(maturityTarget)maturityTarget.textContent="Функциональная зрелость OMNIA: НЕ ИЗМЕРЕНА. Уровень 3–4 года и выше будет присвоен только после повторяемых проверок по восьми направлениям: наблюдение, память, язык, планирование, проверка фактов, инструменты, перенос навыков и самокоррекция. Возрастная метафора не означает человеческий IQ или сознание.";
+    if(lessonsTarget){
+      lessonsTarget.replaceChildren();
+      if(!lessons.items?.length){lessonsTarget.textContent="Пока нет проверенных уроков. Добавь исправление и подтверждение — после сохранения оно будет применяться к подходящим задачам.";return;}
+      for(const item of lessons.items){
+        const card=document.createElement("article");card.className="memory-item";
+        const heading=document.createElement("strong");heading.textContent="["+item.category+"] "+item.lesson;
+        const evidence=document.createElement("p");evidence.className="hint";evidence.textContent="Подтверждение: "+item.evidence;
+        card.append(heading,evidence);lessonsTarget.append(card);
+      }
+    }
+  }catch(error){if(maturityTarget)maturityTarget.textContent=error.message||"Ошибка проверки саморазвития.";}
+}
+$("learning-lesson-form")?.addEventListener("submit",async event=>{
+  event.preventDefault();const form=$("learning-lesson-form"),button=form.querySelector('button[type="submit"]');button.disabled=true;
+  try{
+    const body={category:$("learning-lesson-category").value,lesson:$("learning-lesson").value,evidence:$("learning-lesson-evidence").value};
+    const response=await fetch(config().url.replace(/\/$/,"")+"/v1/learning/lessons",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+token()},body:JSON.stringify(body)});
+    const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.detail||"Урок не сохранён.");
+    form.reset();await loadLearningDashboard();$("server-state").textContent="Проверенный урок сохранён в ядре OMNIA.";
+  }catch(error){$("server-state").textContent=error.message||"Не удалось сохранить урок.";}
+  finally{button.disabled=false;}
+});
+if(config().url&&token()){loadLearningProposals();loadLearningDashboard();}
