@@ -794,7 +794,7 @@ def decide_learning_proposal(proposal_id:int,request:LearningDecision,_:None=Dep
 
  
 def is_creator_correction(text: str) -> bool:
-    normalized=re.sub(r"\\s+"," ",(text or "").casefold()).strip()
+    normalized=re.sub(r"\s+"," ",(text or "").casefold()).strip()
     if len(normalized)<8:
         return False
     markers=("исправь","неправильно","ошибка","не так","не работает","переделай","я же говорю","снова говорю","ты опять","не тот результат","не распознал","не распознаёт")
@@ -802,7 +802,7 @@ def is_creator_correction(text: str) -> bool:
 
 
 def record_creator_correction(text: str) -> bool:
-    issue=re.sub(r"\\s+"," ",text).strip()[:3000]
+    issue=re.sub(r"\s+"," ",text).strip()[:3000]
     if not is_creator_correction(issue):
         return False
     with learning_connection() as conn:
