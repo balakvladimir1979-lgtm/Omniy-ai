@@ -814,7 +814,13 @@ async function updateObjectContour(detection){
     rawCtx.putImageData(out,0,0);const smooth=document.createElement("canvas");smooth.width=vw;smooth.height=vh;const smoothCtx=smooth.getContext("2d");smoothCtx.imageSmoothingEnabled=true;smoothCtx.imageSmoothingQuality="high";smoothCtx.drawImage(raw,0,0,vw,vh);
     previousMaskCanvas=latestMaskCanvas;maskTransitionStartedAt=Date.now();
     latestMaskCanvas=smooth;latestMaskBounds={x:minX/mw*vw,y:minY/mh*vh,width:(maxX-minX+1)/mw*vw,height:(maxY-minY+1)/mh*vh};latestMaskAt=Date.now();latestMaskDetection={originX:b.originX,originY:b.originY,width:b.width,height:b.height};scannerSegmentationErrors=0;scannerSegmentationFailed=false;
-  }catch(error){latestMaskCanvas=null;previousMaskCanvas=null;latestMaskBounds=null;latestMaskDetection=null;scannerSegmentationErrors=(scannerSegmentationErrors||0)+1;if(scannerSegmentationErrors>=3)scannerSegmentationFailed=true;console.warn("Pixel silhouette segmentation failed; no fake circular frame will be drawn:",error);}
+  }catch(error){
+    // Keep the last real contour briefly during a transient model/decoder hiccup.
+    // It ages out through maskFresh; failed segmentation never fabricates geometry.
+    scannerSegmentationErrors=(scannerSegmentationErrors||0)+1;
+    if(scannerSegmentationErrors>=3)scannerSegmentationFailed=true;
+    console.warn("Pixel silhouette segmentation failed; retaining only the last fresh real mask:",error);
+  }
   finally{try{mask?.close?.();}catch{}}
 }
 function detectionIsStable(candidate) {
@@ -909,7 +915,11 @@ async function runObjectDetection() {
         }
       } else if(!candidate) {
         centerScanCandidate=null;
-        latestContour=null;latestMaskCanvas=null;previousMaskCanvas=null;latestMaskBounds=null;latestMaskDetection=null;
+        // Do not erase a valid silhouette on a single missed detector frame.
+        // drawDetectedObject automatically hides it once its 2.1 s freshness expires.
+        if(!latestMaskCanvas || Date.now()-latestMaskAt>=2100) {
+          latestContour=null;latestMaskCanvas=null;previousMaskCanvas=null;latestMaskBounds=null;latestMaskDetection=null;
+        }
       }
     }
     if(candidate) {
