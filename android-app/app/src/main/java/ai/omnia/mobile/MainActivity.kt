@@ -1,6 +1,11 @@
 package ai.omnia.mobile
 
+import android.Manifest
 import android.annotation.SuppressLint
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.speech.RecognizerIntent
+import android.webkit.JavascriptInterface
 import android.net.Uri
 import android.os.Bundle
 import android.webkit.CookieManager
@@ -18,10 +23,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
+import androidx.core.content.ContextCompat
+import org.json.JSONObject
 import android.app.AlertDialog
 import java.io.File
 
 class MainActivity : ComponentActivity() {
+    private val trustedHost = "omnia-ai-mobile-production.up.railway.app"
     private lateinit var webView: WebView
     private var fileCallback: android.webkit.ValueCallback<Array<Uri>>? = null
     private var cameraUri: Uri? = null
@@ -37,6 +45,25 @@ class MainActivity : ComponentActivity() {
     ) { saved ->
         val uri = cameraUri
         if (saved && uri != null) deliverFile(uri) else finishFileSelection(null)
+    }
+
+    private val documentPicker = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri -> if (uri != null) deliverFile(uri) else finishFileSelection(null) }
+
+    private val microphonePermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) launchSpeechRecognition()
+        else notifyVoiceError("Разрешите доступ к микрофону в настройках Android.")
+    }
+
+    private val speechActivity = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val matches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+        if (result.resultCode == RESULT_OK && !matches.isNullOrEmpty()) notifyVoiceResult(matches.first())
+        else notifyVoiceError("Речь не распознана. Попробуйте ещё раз.")
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -56,7 +83,11 @@ class MainActivity : ComponentActivity() {
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                    return request.url.scheme != "https"
+                    if (request.url.scheme == "https" && request.url.host == trustedHost) return false
+                    if (request.url.scheme == "https") {
+                        startActivity(Intent(Intent.ACTION_VIEW, request.url))
+                    }
+                    return true
                 }
             }
             webChromeClient = object : WebChromeClient() {
@@ -71,6 +102,7 @@ class MainActivity : ComponentActivity() {
                     return true
                 }
             }
+            addJavascriptInterface(OmniaJavascriptBridge(), "OMNIA_NATIVE")
         }
         setContentView(webView)
         installBackNavigation()
@@ -78,6 +110,51 @@ class MainActivity : ComponentActivity() {
             webView.loadUrl("https://omnia-ai-mobile-production.up.railway.app")
         } else {
             webView.restoreState(savedInstanceState)
+        }
+    }
+
+    private inner class OmniaJavascriptBridge {
+        @JavascriptInterface
+        fun startVoiceInput() {
+            runOnUiThread {
+                if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO)
+                    == PackageManager.PERMISSION_GRANTED) {
+                    launchSpeechRecognition()
+                } else {
+                    microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+                }
+            }
+        }
+    }
+
+    private fun launchSpeechRecognition() {
+        try {
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ru-RU")
+                putExtra(RecognizerIntent.EXTRA_PROMPT, "Говорите — OMNIA преобразует речь в текст")
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            }
+            speechActivity.launch(intent)
+        } catch (_: Exception) {
+            notifyVoiceError("На телефоне не найдено системное приложение распознавания речи.")
+        }
+    }
+
+    private fun notifyVoiceResult(text: String) {
+        if (::webView.isInitialized) {
+            webView.post {
+                webView.evaluateJavascript("window.omniaVoiceResult && window.omniaVoiceResult(${JSONObject.quote(text)})", null)
+            }
+        }
+    }
+
+    private fun notifyVoiceError(message: String) {
+        if (::webView.isInitialized) {
+            webView.post {
+                webView.evaluateJavascript("window.omniaVoiceError && window.omniaVoiceError(${JSONObject.quote(message)})", null)
+            }
         }
     }
 
@@ -89,7 +166,7 @@ class MainActivity : ComponentActivity() {
             setBackgroundColor(Color.rgb(20, 29, 45))
         }
         val heading = TextView(this).apply {
-            text = "Добавить изображение"
+            text = "Фото, камера и файлы"
             textSize = 20f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER_VERTICAL
@@ -100,11 +177,15 @@ class MainActivity : ComponentActivity() {
             dialog.dismiss()
             launchCamera()
         })
-        panel.addView(choiceButton("🖼  Выбрать из галереи") {
+        panel.addView(choiceButton("🖼  Выбрать фото из галереи") {
             dialog.dismiss()
             galleryPicker.launch(androidx.activity.result.PickVisualMediaRequest(
                 ActivityResultContracts.PickVisualMedia.ImageOnly
             ))
+        })
+        panel.addView(choiceButton("📎  Прикрепить документ или файл") {
+            dialog.dismiss()
+            documentPicker.launch(arrayOf("*/*"))
         })
         panel.addView(choiceButton("Отмена") {
             dialog.dismiss()

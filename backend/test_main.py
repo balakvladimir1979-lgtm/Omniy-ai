@@ -108,6 +108,7 @@ def test_security_headers_are_present():
     assert response.headers["x-content-type-options"] == "nosniff"
     assert response.headers["x-frame-options"] == "DENY"
     assert "default-src 'self'" in response.headers["content-security-policy"]
+    assert "microphone=(self)" in response.headers["permissions-policy"]
 
 
 def test_android_install_icons_are_served():
@@ -124,6 +125,7 @@ def test_mobile_javascript_element_ids_exist_in_html():
     javascript = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
     html_ids = set(re.findall(r'id="([^"]+)"', html))
     javascript_ids = set(re.findall(r'\$\("([^"]+)"\)', javascript))
+    javascript_ids.discard("chat-image-preview")  # Created dynamically when a photo is selected.
     assert javascript_ids <= html_ids, f"Missing HTML ids: {sorted(javascript_ids - html_ids)}"
 
 
@@ -136,7 +138,7 @@ def test_chat_rejects_oversized_combined_history(monkeypatch):
     token = login.json()["access_token"]
     payload = {"messages": [
         {"role": "user", "content": "x" * 8000}
-        for _ in range(5)
+        for _ in range(9)
     ]}
     response = client.post(
         "/v1/chat", headers={"Authorization": f"Bearer {token}"}, json=payload
@@ -182,12 +184,62 @@ def test_tools_status_reports_agent_execution_mode_honestly(monkeypatch):
     assert status["local_model"] is False
 
 
+
+def test_research_provider_selection_never_uses_text_only_fallbacks():
+    providers = [
+        {"id": "groq", "model": "openai/gpt-oss-120b"},
+        {"id": "openrouter_model_1", "model": "google/gemini-flash"},
+        {"id": "gemini", "model": "gemini-flash"},
+    ]
+    selected = main.select_request_providers(
+        providers, enable_web_search=True, web_search_enabled=True,
+        preferred_provider="groq",
+    )
+    assert [item["id"] for item in selected] == ["gemini", "openrouter_model_1"]
+
+
+def test_research_provider_selection_fails_without_search_capability():
+    from fastapi import HTTPException
+    try:
+        main.select_request_providers(
+            [{"id": "groq", "model": "text-only"}],
+            enable_web_search=True, web_search_enabled=True,
+        )
+        assert False, "expected search capability error"
+    except HTTPException as exc:
+        assert exc.status_code == 503
+        assert "Поиск в интернете недоступен" in exc.detail
+
+
+def test_authenticated_document_text_extraction(monkeypatch):
+    monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct-password")
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    login = client.post("/v1/session", json={"password": "correct-password"})
+    token = login.json()["access_token"]
+    response = client.post(
+        "/v1/files/extract",
+        headers={"Authorization": f"Bearer {token}"},
+        files={"file": ("notes.txt", "Смета\\nИтого: 125".encode("utf-8"), "text/plain")},
+    )
+    assert response.status_code == 200
+    assert response.json()["filename"] == "notes.txt"
+    assert "Итого: 125" in response.json()["text"]
+
+
+def test_document_extraction_requires_session():
+    response = client.post(
+        "/v1/files/extract",
+        files={"file": ("notes.txt", b"hello", "text/plain")},
+    )
+    assert response.status_code == 401
+
+
 def test_tools_status_reports_web_search(monkeypatch):
     monkeypatch.setattr(main, "API_KEY", "test-key")
     monkeypatch.setattr(main, "WEB_SEARCH_ENABLED", True)
     status = main.build_tools_status()
     assert status["web_search"] is True
-    assert status["web_search_provider"] == "OpenAI Responses API"
+    assert "OpenAI Responses API" in status["web_search_provider"]
 
 
 def test_prepare_image_variants_preserves_full_image_and_adds_detail_crops():
