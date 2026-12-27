@@ -724,7 +724,7 @@ def test_closed_kernel_runs_correction_when_audit_is_not_explicitly_clear(monkey
     monkeypatch.setattr(main, "run_team", fake_team)
     monkeypatch.setattr(main, "route_ai_request", fake_route)
     monkeypatch.setattr(main, "persist_kernel_run",
-                        lambda run_id, status, trace, result="": persisted.append((status, trace, result)))
+                        lambda run_id, status, trace, result="", worker_id=None: persisted.append((status, trace, result, worker_id)))
     main.asyncio.run(main.run_closed_kernel("run-2", "Уточни задачу", [], "worker-1"))
     assert any("Исправь результат команды" in prompt for prompt in prompts)
     assert persisted[-1][0] == "completed"
@@ -995,7 +995,7 @@ def test_kernel_heartbeat_retries_after_transient_database_failure(monkeypatch):
     monkeypatch.setattr(main, "refresh_kernel_lease", flaky_refresh)
     monkeypatch.setattr(main.asyncio, "sleep", stop_after_retry)
     with pytest.raises(asyncio.CancelledError):
-        asyncio.run(main.kernel_run_heartbeat("run-123"))
+        asyncio.run(main.kernel_run_heartbeat("run-123", "worker-1"))
 
     assert refresh_calls == [("run-123", "worker-1"), ("run-123", "worker-1")]
     assert sleep_calls == [30, 30, 30]
