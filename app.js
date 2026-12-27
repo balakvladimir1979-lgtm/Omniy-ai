@@ -492,26 +492,25 @@ async function applyScannerOpticalZoom(track,requested){
 async function applyScannerFocus(track) {
   const caps=track?.getCapabilities?.() || {};
   const modes=Array.isArray(caps.focusMode)?caps.focusMode:[];
-  const distance=caps.focusDistance;
-  // focusDistance is expressed in diopters by the browser camera API; a larger
-  // supported value focuses closer to the lens. Never pretend this is optical macro.
-  if(scannerMacroEnabled && distance && Number.isFinite(Number(distance.max))) {
+  // Keep the camera in continuous autofocus while the object moves. Locking
+  // focusDistance to its maximum here pins focus at the nearest possible plane
+  // and was making ordinary objects blurry; manual distances belong only in
+  // the short focus-bracketing sequence at capture time.
+  if(modes.includes("continuous")) {
     try {
-      const near=Number(distance.max);
-      if(modes.includes("manual")) {
-        await track.applyConstraints({advanced:[{focusMode:"manual",focusDistance:near}]});
-        $("scanner-focus-label").textContent="Макро: ближний фокус";
-        return true;
-      }
-      await track.applyConstraints({advanced:[{focusDistance:near}]});
-      $("scanner-focus-label").textContent="Макро: близкий фокус";
+      await track.applyConstraints({advanced:[{focusMode:"continuous"}]});
+      $("scanner-focus-label").textContent=scannerMacroEnabled?"Макро: непрерывный автофокус":"Фокус: авто";
       return true;
     } catch {}
   }
-  if(modes.includes("continuous")) {
-    try { await track.applyConstraints({advanced:[{focusMode:"continuous"}]}); } catch {}
+  if(modes.includes("single-shot")) {
+    try {
+      await track.applyConstraints({advanced:[{focusMode:"single-shot"}]});
+      $("scanner-focus-label").textContent="Фокус: авто";
+      return true;
+    } catch {}
   }
-  $("scanner-focus-label").textContent=scannerMacroEnabled?"Макро: автофокус":"Фокус: авто";
+  $("scanner-focus-label").textContent=scannerMacroEnabled?"Макро: автофокус камеры":"Фокус: авто";
   return false;
 }
 async function toggleScannerMacro() {
@@ -583,7 +582,8 @@ function drawDetectedObject(detection) {
   const rect=detectionCanvas.getBoundingClientRect(),width=Math.max(1,Math.round(rect.width*devicePixelRatio)),height=Math.max(1,Math.round(rect.height*devicePixelRatio));
   if(detectionCanvas.width!==width||detectionCanvas.height!==height){detectionCanvas.width=width;detectionCanvas.height=height;}
   const ctx=detectionCanvas.getContext("2d");ctx.clearRect(0,0,width,height);if(!detection)return;
-  const scale=Math.max(width/liveVideo.videoWidth,height/liveVideo.videoHeight);
+  // Match object-fit: contain used by the live video, otherwise the silhouette is drawn outside the preview on 4:3 phone cameras.
+  const scale=Math.min(width/liveVideo.videoWidth,height/liveVideo.videoHeight);
   const offsetX=(width-liveVideo.videoWidth*scale)/2,offsetY=(height-liveVideo.videoHeight*scale)/2;
   const maskFresh=latestMaskCanvas&&latestMaskBounds&&Date.now()-latestMaskAt<1600;
   if(maskFresh){
@@ -825,7 +825,7 @@ async function runObjectDetection() {
       // EfficientDet uses a fixed class list and misses many coins, stamps and antiques.
       // After a short wait, send one centered close-up for vision analysis even without a COCO label.
       if(!scannerFallbackCaptured && !liveFrameBusy && scannerNoDetectionSince &&
-         Date.now()-scannerNoDetectionSince>=9000 && Date.now()>=scannerRetryAfter) {
+         Date.now()-scannerNoDetectionSince>=4500 && Date.now()>=scannerRetryAfter) {
         scannerFallbackCaptured=true;
         capturedCurrentObject=true;
         $("scanner-phase").textContent="Резервный макроснимок · анализ ИИ";
