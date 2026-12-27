@@ -471,3 +471,9 @@ def test_learning_lesson_and_maturity_routes_require_creator_session():
         "category":"scanner","lesson":"Сохранять видимый текст отдельно от гипотез.",
         "evidence":"Повторная проверка изображения подтвердила это правило."
     }).status_code == 401
+
+
+def test_creator_corrections_are_detected_for_supervised_learning():
+    assert main.is_creator_correction("Исправь, сканер снова не работает")
+    assert main.is_creator_correction("Это неправильно, результат не тот")
+    assert not main.is_creator_correction("Доброе утро, как дела?")
