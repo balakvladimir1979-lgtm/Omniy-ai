@@ -105,9 +105,36 @@ def is_search_capable_provider(provider_id: str) -> bool:
     return provider_id in {"openai", "gemini", "openrouter"} or provider_id.startswith("openrouter_")
 
 
-def select_request_providers(providers, *, enable_web_search=False, web_search_enabled=True, preferred_provider=None):
+def is_image_capable_provider(item: dict[str, str]) -> bool:
+    """Conservative capability filter: do not send photos to known text-only model IDs."""
+    provider_id = item.get("id", "")
+    model = item.get("model", "").casefold()
+    if provider_id in {"openai", "gemini", "anthropic"}:
+        return True
+    if provider_id == "groq":
+        return any(token in model for token in (
+            "qwen", "vision", "llama-4", "llama4"
+        ))
+    if provider_id.startswith("openrouter_"):
+        return any(token in model for token in (
+            "gemma-4", "-vl", "vision", "claude", "gpt-4o", "gpt-5",
+            "qwen2.5-vl", "qwen2-vl", "llama-4", "llama4"
+        ))
+    if provider_id == "mistral":
+        return any(token in model for token in ("pixtral", "ministral-3", "mistral-small-3"))
+    return False
+
+
+def select_request_providers(providers, *, enable_web_search=False, web_search_enabled=True, preferred_provider=None, image_request=False):
     """Only route research requests to providers with a real web-search tool."""
     selected = list(providers)
+    if image_request:
+        selected = [item for item in selected if is_image_capable_provider(item)]
+        if not selected:
+            raise HTTPException(
+                status_code=503,
+                detail="Не найден подключённый ИИ с подтверждённой поддержкой изображений. Добавьте мультимодальную модель или проверьте её имя в настройках провайдера."
+            )
     if enable_web_search and web_search_enabled:
         selected = [item for item in selected if is_search_capable_provider(item["id"])]
         if not selected:
@@ -265,6 +292,7 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
         enable_web_search=enable_web_search,
         web_search_enabled=WEB_SEARCH_ENABLED,
         preferred_provider=preferred_provider,
+        image_request=bool(image_urls),
     )
     failures = []
     provider_issues = []
@@ -1704,6 +1732,7 @@ def build_tools_status() -> dict[str, object]:
         "chat": bool(available_providers()),
         "model_router": True,
         "model_providers": available_providers(),
+        "image_capable_providers": [item["id"] for item in available_providers() if is_image_capable_provider(item)],
         "web_search": bool(WEB_SEARCH_ENABLED),
         "web_search_provider": (
             "DDGS metasearch (no API key) + OpenAI/Gemini/OpenRouter native-search fallback"
