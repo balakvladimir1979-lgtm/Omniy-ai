@@ -545,30 +545,35 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
                 # every message content value to be a string. Conversation history
                 # can contain multimodal content arrays from earlier image turns.
                 if name == "groq" and image_urls:
-                    # Groq is configured with Qwen 3.8 27B, a vision-capable model.
-                    # Keep the image payload intact and cap it at Groq's 3-image limit.
+                    # Groq's configured Qwen endpoint has a strict 7k input-token/minute
+                    # budget. Three near-duplicate images exceeded it (HTTP 413); send one
+                    # evidence image and a compact prompt so the fallback can actually run.
                     last = compatible_messages[-1]
-                    compatible_messages[-1] = {"role": last["role"], "content": [
-                        {"type": "text", "text": str(last.get("content", ""))},
-                        *[{"type": "image_url", "image_url": {"url": url}} for url in image_urls[:3]]
-                    ]}
+                    compact_system = str(compatible_messages[0].get("content", ""))[:2200]
+                    user_text = str(last.get("content", ""))[:1100]
+                    compatible_messages = [
+                        {"role": "system", "content": compact_system},
+                        {"role": last["role"], "content": [
+                            {"type": "text", "text": user_text},
+                            {"type": "image_url", "image_url": {"url": image_urls[0]}}
+                        ]}
+                    ]
                 elif name == "groq":
-                    # Older image turns in conversation history may contain multimodal
-                    # arrays. The text-only history entries are safely flattened here.
-                    for compatible_message in compatible_messages:
-                        content = compatible_message.get("content", "")
+                    # Bound text history to stay below the small provider input budget.
+                    compact_system = str(compatible_messages[0].get("content", ""))[:2600]
+                    compact_history = []
+                    for item in compatible_messages[1:][-4:]:
+                        content = item.get("content", "")
                         if isinstance(content, list):
                             text_parts = []
                             for part in content:
-                                if isinstance(part, dict):
-                                    text_value = part.get("text")
-                                    if text_value:
-                                        text_parts.append(str(text_value))
-                                    if part.get("type") in ("image_url", "input_image", "image") or "image_url" in part or "source" in part:
-                                        text_parts.append("[Ранее отправленное изображение недоступно в текстовой истории.]")
+                                if isinstance(part, dict) and part.get("text"):
+                                    text_parts.append(str(part["text"]))
                                 elif isinstance(part, str):
                                     text_parts.append(part)
-                            compatible_message["content"] = "\\n".join(text_parts) or "[Мультимодальное сообщение.]"
+                            content = "\\n".join(text_parts)
+                        compact_history.append({"role": item.get("role", "user"), "content": str(content)[-1200:]})
+                    compatible_messages = [{"role": "system", "content": compact_system}, *compact_history]
                 elif image_urls:
                     last = compatible_messages[-1]
                     compatible_messages[-1] = {"role": last["role"], "content": [
@@ -589,7 +594,8 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
                         extra_body["models"] = config["models"]
                     result = await client.chat.completions.create(
                         model=model, messages=compatible_messages,
-                        max_tokens=max_output_tokens, extra_body=extra_body or None,
+                        max_tokens=min(max_output_tokens, 480) if name == "groq" else max_output_tokens,
+                        extra_body=extra_body or None,
                         **request_options
                     )
                 message = result.choices[0].message
