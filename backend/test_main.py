@@ -477,3 +477,44 @@ def test_creator_corrections_are_detected_for_supervised_learning():
     assert main.is_creator_correction("Исправь, сканер снова не работает")
     assert main.is_creator_correction("Это неправильно, результат не тот")
     assert not main.is_creator_correction("Доброе утро, как дела?")
+
+
+def test_kernel_endpoint_requires_authenticated_session():
+    assert client.post("/v1/kernel/execute", json={"task":"Проверь работу поиска"}).status_code == 401
+    assert client.get("/v1/kernel/runs").status_code == 401
+
+
+def test_closed_kernel_is_reported_separately_from_team_orchestration(monkeypatch):
+    monkeypatch.setattr(main, "API_KEY", "test-key")
+    monkeypatch.setattr(main, "DATABASE_URL", "postgresql://unused")
+    status = main.build_tools_status()
+    assert status["closed_agent_kernel"] is True
+    assert status["closed_agent_kernel_mode"] == "plan → specialist team → independent audit → correction → final"
+    assert status["kernel_external_side_effects"] == "disabled_creator_confirmation_required"
+
+
+def test_search_page_parser_extracts_content_and_ignores_scripts():
+    parser = main._SearchPageParser()
+    parser.feed("<html><head><title>Catalog Entry</title><meta name='description' content='Museum record'></head><body><script>fake secret</script><p>Silver mark 925</p></body></html>")
+    assert "Catalog Entry" in " ".join(parser.title_parts)
+    assert "Silver mark 925" in " ".join(parser.text_parts)
+    assert "fake secret" not in " ".join(parser.text_parts)
+    assert parser.description == "Museum record"
+
+
+def test_search_footer_reports_readable_pages_and_not_found_pages():
+    footer = main.search_footer([
+        {"title":"Museum record","url":"https://museum.example/item","page_status":"page_readable","page_title":"Museum record"},
+        {"title":"Auction listing","url":"https://auction.example/item","page_status":"fetch_failed"},
+    ])
+    assert "страницы прочитаны: 1/2" in footer
+    assert "независимых доменов: 2" in footer
+    assert "[fetch_failed]" in footer
+
+
+def test_public_fetch_blocks_private_and_local_addresses():
+    import asyncio
+    assert asyncio.run(main._public_http_target("http://127.0.0.1/")) is False
+    assert asyncio.run(main._public_http_target("http://10.0.0.1/")) is False
+    assert asyncio.run(main._public_http_target("http://169.254.169.254/latest/meta-data/")) is False
+    assert asyncio.run(main._public_http_target("http://8.8.8.8/")) is True
