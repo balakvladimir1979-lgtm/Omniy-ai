@@ -238,7 +238,7 @@ async def route_with_web_research(
         return reply + "\n\nИНТЕРНЕТ-ПОИСК НЕ ВЕРНУЛ ПРОВЕРЯЕМЫХ РЕЗУЛЬТАТОВ; фактические сведения требуют внешней проверки.", model + "+search-unavailable"
 
 
-async def route_ai_request(messages, instructions, max_output_tokens, image_data_url=None, image_data_urls=None, enable_web_search=False, preferred_provider=None, request_timeout=request_timeout, max_provider_attempts=None):
+async def route_ai_request(messages, instructions, max_output_tokens, image_data_url=None, image_data_urls=None, enable_web_search=False, preferred_provider=None, request_timeout=25.0, max_provider_attempts=None):
     image_urls = image_data_urls or ([image_data_url] if image_data_url else [])
     import logging
     logger = logging.getLogger("omnia.router")
