@@ -1471,7 +1471,7 @@ $("ai-test-button")?.addEventListener("click", async () => {
     $("ai-test-state").textContent =
       "Проверено: " + (data.checked || 0) + ". Работают: " + (summary.working || 0) +
       "; ошибки: " + (summary.failed || 0) + "; пауза: " + (summary.cooldown || 0) +
-      (lines.length ? "\\n" + lines.join("\\n") : "\\nНет настроенных провайдеров.");
+      (lines.length ? "\n" + lines.join("\n") : "\nНет настроенных провайдеров.");
   } catch (error) {
     $("ai-test-state").textContent = error.message || "Проверка подключений не прошла.";
   } finally { $("ai-test-button").disabled = false; }
