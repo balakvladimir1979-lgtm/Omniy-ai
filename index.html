@@ -66,10 +66,10 @@
         <details class="media-menu">
           <summary aria-label="Фото и файлы">＋ <span>Фото и файлы</span></summary>
           <div class="media-menu-items">
-            <button id="live-camera-start" class="media-choice" type="button">🎥 Открыть камеру</button>
-            <button id="object-scan-button" class="media-choice" type="button">🔎 Сканер предметов — атрибуция и каталоги</button>
-            <label class="media-choice" for="chat-image">🖼 Выбрать фото / сделать снимок<input id="chat-image" class="camera-file-input" type="file" accept="image/*,.heic,.heif,.avif,.tif,.tiff,.bmp" capture="environment"></label>
-            <label class="media-choice" for="chat-files">📎 Прикрепить файлы и документы<input id="chat-files" class="camera-file-input" type="file" multiple accept=".pdf,.docx,.xlsx,.pptx,.txt,.md,.csv,.json,.rtf"></label>
+            <button id="live-camera-start" class="media-choice media-icon-choice" type="button" aria-label="Открыть камеру" title="Открыть камеру"><span aria-hidden="true">📷</span></button>
+            <button id="object-scan-button" class="media-choice media-icon-choice" type="button" aria-label="Сканер предметов: атрибуция и поиск по каталогам" title="Сканер предметов — выберите фото, и анализ начнётся автоматически"><span aria-hidden="true">🔎</span></button>
+            <label class="media-choice media-icon-choice" for="chat-image" aria-label="Выбрать фото из галереи или сделать снимок" title="Галерея / фото"><span aria-hidden="true">🖼️</span><input id="chat-image" class="camera-file-input" type="file" accept="image/*,.heic,.heif,.avif,.tif,.tiff,.bmp" capture="environment"></label>
+            <label class="media-choice media-icon-choice" for="chat-files" aria-label="Прикрепить документы и файлы" title="Документы и файлы"><span aria-hidden="true">📎</span><input id="chat-files" class="camera-file-input" type="file" multiple accept=".pdf,.docx,.xlsx,.pptx,.txt,.md,.csv,.json,.rtf"></label>
           </div>
         </details>
         <select id="live-camera-device" class="camera-device" aria-label="Выбор камеры" hidden><option value="">Автовыбор камеры</option></select>
