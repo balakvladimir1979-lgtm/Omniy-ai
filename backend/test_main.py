@@ -1207,7 +1207,10 @@ def test_kernel_heartbeat_retries_after_transient_database_failure(monkeypatch):
 def test_scanner_contour_is_thickened_and_mobile_segmentation_is_bounded():
     app_js = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
     assert "960/Math.max(vw,vh)" in app_js
-    assert "for(let oy=-3;oy<=3;oy++)for(let ox=-3;ox<=3;ox++)" in app_js
+    assert "for(let oy=-2;oy<=2;oy++)for(let ox=-2;ox<=2;ox++)" in app_js
+    assert 'format="rgba"' in app_js
+    assert 'const threshold=isFloat?0.44:128;' in app_js
+    assert "MaskTracker on Web returns ImageData" in app_js
     assert "lastSegmentationAt>520" in app_js
     assert "centerDistance<.12 && widthDrift<.58 && heightDrift<.58" in app_js
 
