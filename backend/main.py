@@ -2377,7 +2377,7 @@ async def kernel_worker() -> None:
             await asyncio.sleep(idle_delay)
 
 
-def kernel_run_diagnostics(trace: object) -> dict[str, object]:
+def kernel_run_diagnostics(trace: object, run_status: str = "") -> dict[str, object]:
     """Summarize partial execution and degraded subsystems for the history UI."""
     steps = trace if isinstance(trace, list) else []
     warnings: list[str] = []
@@ -2398,6 +2398,16 @@ def kernel_run_diagnostics(trace: object) -> dict[str, object]:
             warnings.append("Корректирующий этап не завершён; замечания аудита остались открытыми.")
         elif name == "independent_audit" and status == "failed":
             warnings.append("Независимый аудит не завершён.")
+    if run_status == "failed":
+        active_step = next(
+            (str(step.get("step") or "") for step in reversed(steps)
+             if isinstance(step, dict) and step.get("status") == "running"),
+            ""
+        )
+        warnings.append(
+            "Запуск ядра завершился ошибкой" +
+            (" на этапе «" + active_step + "»." if active_step else "; итоговый этап не сохранён.")
+        )
     return {"partial": bool(warnings), "warnings": warnings}
 
 
@@ -2408,7 +2418,7 @@ def list_kernel_runs(_: None = Depends(require_session)) -> dict[str,object]:
     items = []
     for row in rows:
         trace = row["trace"] if isinstance(row["trace"], list) else []
-        diagnostics = kernel_run_diagnostics(trace)
+        diagnostics = kernel_run_diagnostics(trace, str(row.get("status") or ""))
         items.append({
             **row, "id": str(row["id"]), "trace": trace,
             "created_at": row["created_at"].isoformat(),

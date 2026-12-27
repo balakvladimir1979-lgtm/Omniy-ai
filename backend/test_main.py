@@ -1239,3 +1239,14 @@ def test_scanner_prefers_temporal_mask_tracker_for_live_object_contours():
     assert "scannerSegmentationErrors>=3&&maskTracker" in app_js
     assert "await loadMaskTracker();" in app_js
     assert "trackerTimeout" not in app_js
+
+
+def test_kernel_run_diagnostics_identifies_last_active_stage_on_failed_run():
+    result = main.kernel_run_diagnostics([
+        {"step": "accepted", "status": "completed"},
+        {"step": "planning_and_specialists", "status": "completed", "partial": False},
+        {"step": "independent_audit", "status": "running"},
+        {"step": "execution", "status": "failed"},
+    ], "failed")
+    assert result["partial"] is True
+    assert any("independent_audit" in warning for warning in result["warnings"])
