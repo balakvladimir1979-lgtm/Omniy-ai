@@ -426,12 +426,11 @@ input,textarea,select{background:#212121;border-color:#555;color:#eee}
 
 
 /* Full-screen scanner layer: covers chat, navigation and every app menu. */
-body.scanner-open{overflow:hidden!important;overscroll-behavior:none;touch-action:pan-x pan-y}
+body.scanner-open{position:fixed!important;inset:0!important;width:100%!important;height:100%!important;overflow:hidden!important;overscroll-behavior:none;touch-action:none}
 .scanner-fullscreen{
   position:fixed!important;inset:0!important;z-index:2147483000!important;
-  width:100vw!important;height:100vh!important;height:100dvh!important;
-  display:flex;flex-direction:column;gap:0;
-  padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+  width:100vw!important;height:100vh!important;height:100svh!important;height:100dvh!important;
+  display:flex;flex-direction:column;gap:0;padding:0!important;
   margin:0!important;border:0!important;border-radius:0!important;
   background:#050607;color:#f7f8fa;overflow:hidden;
   isolation:isolate;overscroll-behavior:contain;
@@ -439,7 +438,7 @@ body.scanner-open{overflow:hidden!important;overscroll-behavior:none;touch-actio
 .scanner-fullscreen[hidden]{display:none!important}
 .scanner-fullscreen:fullscreen{width:100vw;height:100dvh;background:#050607}
 .scanner-topbar{
-  flex:0 0 auto;min-height:58px;display:flex;align-items:center;justify-content:space-between;
+  position:absolute;top:env(safe-area-inset-top);left:0;right:0;flex:0 0 auto;min-height:58px;display:flex;align-items:center;justify-content:space-between;
   padding:8px 16px;background:linear-gradient(180deg,#090d12,#090d12e8);
   border-bottom:1px solid #ffffff18;z-index:4
 }
@@ -451,8 +450,8 @@ body.scanner-open{overflow:hidden!important;overscroll-behavior:none;touch-actio
   background:#202833;color:#fff;font-size:22px;display:grid;place-items:center
 }
 .scanner-fullscreen .scanner-viewfinder{
-  position:relative;flex:1 1 auto;min-height:0;width:100%;max-width:none;
-  height:auto;aspect-ratio:auto;margin:0;border:0;border-radius:0;
+  position:absolute;inset:0;flex:none;min-height:0;width:100%;max-width:none;
+  height:100%;aspect-ratio:auto;margin:0;border:0;border-radius:0;
   overflow:hidden;background:#000;isolation:isolate
 }
 .scanner-fullscreen .live-camera-preview{
@@ -465,8 +464,7 @@ body.scanner-open{overflow:hidden!important;overscroll-behavior:none;touch-actio
   transform-origin:50% 50%;will-change:transform,filter
 }
 .scanner-fullscreen .scanner-target{
-  position:absolute;inset:9% 8%;border:1px solid #eaf5ff35;border-radius:18px;
-  box-shadow:inset 0 0 35px #0004,0 0 0 999px #0001;pointer-events:none
+  position:absolute;inset:10% 8%;border:0;border-radius:0;box-shadow:none;pointer-events:none
 }
 .scanner-fullscreen .scanner-target span{
   width:34px;height:34px;border-color:#e7f4ff;border-width:3px
@@ -487,8 +485,8 @@ body.scanner-open{overflow:hidden!important;overscroll-behavior:none;touch-actio
   color:#ffffff8c;font-size:24px;text-shadow:0 1px 8px #000;pointer-events:none
 }
 .scanner-bottom-panel{
-  flex:0 0 auto;padding:12px 16px max(12px,env(safe-area-inset-bottom));
-  background:linear-gradient(180deg,#10151c,#080b10);border-top:1px solid #ffffff18;z-index:4
+  position:absolute;left:0;right:0;bottom:0;flex:0 0 auto;padding:12px 16px max(12px,env(safe-area-inset-bottom));
+  background:linear-gradient(180deg,#10151cdd,#080b10f2);border-top:1px solid #ffffff18;z-index:4;backdrop-filter:blur(10px)
 }
 .scanner-status{min-height:34px;margin:0 0 8px;color:#edf4fa;font-size:13px;line-height:1.35}
 .scanner-live-metrics{display:flex;justify-content:space-between;gap:8px;margin:0 0 10px;color:#9eacbc;font-size:10px;font-variant-numeric:tabular-nums}
@@ -507,3 +505,6 @@ body.scanner-open{overflow:hidden!important;overscroll-behavior:none;touch-actio
   .scanner-control{min-height:42px;padding:8px 12px;font-size:12px}
 }
 @media(prefers-reduced-motion:reduce){.scanner-sweep{animation:none}}
+
+/* The camera image occupies the whole viewport; only controls float above it. */
+.scanner-sweep{display:none!important}
