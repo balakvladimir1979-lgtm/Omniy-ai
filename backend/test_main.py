@@ -1024,3 +1024,9 @@ def test_kernel_persist_refuses_to_overwrite_after_lease_is_lost(monkeypatch):
     monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
     with pytest.raises(RuntimeError, match="lease lost"):
         main.persist_kernel_run("run-123", "completed", [], "stale result", worker_id="old-worker")
+
+
+def test_scanner_keeps_last_real_mask_during_transient_failures():
+    app_js = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    assert "retaining only the last fresh real mask" in app_js
+    assert "Date.now()-latestMaskAt>=2100" in app_js
