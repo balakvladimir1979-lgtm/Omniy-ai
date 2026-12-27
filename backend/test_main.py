@@ -595,6 +595,38 @@ def test_creator_corrections_are_detected_for_supervised_learning():
     assert not main.is_creator_correction("Доброе утро, как дела?")
 
 
+def test_memory_retrieval_uses_postgres_fulltext_and_keyword_ranking(monkeypatch):
+    from datetime import datetime, timezone
+
+    captured = {}
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            captured["query"] = query
+            captured["params"] = params
+            class Result:
+                def fetchall(self):
+                    return [
+                        {"id": 12, "text": "Каталог редкие монеты и история коллекции",
+                         "created_at": datetime(2026, 1, 1, tzinfo=timezone.utc), "full_text_score": 0.8},
+                        {"id": 3, "text": "Монеты для коллекционера",
+                         "created_at": datetime(2025, 1, 1, tzinfo=timezone.utc), "full_text_score": 0.4},
+                    ]
+            return Result()
+
+    monkeypatch.setattr(main, "memory_connection", lambda: FakeConnection())
+    items = main.retrieve_relevant_memories("редкие монеты", limit=5)
+    assert "to_tsvector('simple', text)" in captured["query"]
+    assert "to_tsquery('simple', %s)" in captured["query"]
+    assert captured["params"][0] == captured["params"][1]
+    assert len(items) == 2
+    assert items[0]["id"] == 12
+    assert items[0]["relevance"] > items[1]["relevance"]
+
+
 def test_kernel_execution_is_persisted_for_database_worker(monkeypatch):
     monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct-password")
     monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")

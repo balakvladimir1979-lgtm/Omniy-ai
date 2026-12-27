@@ -1020,6 +1020,12 @@ def memory_connection():
                 created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
             )
         """)
+        # PostgreSQL's built-in simple configuration supports Cyrillic and Latin
+        # token search without extensions or an external embedding service.
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_omnia_memory_fulltext "
+            "ON omnia_memory USING GIN (to_tsvector('simple', text))"
+        )
         return conn
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Persistent memory database is unavailable") from exc
@@ -1183,9 +1189,18 @@ def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, obj
     }
     if not query_terms:
         return []
+    # Build a safe OR query from already-tokenized alphanumeric terms. This
+    # lets PostgreSQL's GIN index retrieve older matching notes, not only the
+    # latest 200 notes; the Python score still combines coverage and density.
+    tsquery = " | ".join(sorted(query_terms))
     with memory_connection() as conn:
         rows = conn.execute(
-            "SELECT id, text, created_at FROM omnia_memory ORDER BY id DESC LIMIT 200"
+            "SELECT id, text, created_at, "
+            "ts_rank_cd(to_tsvector('simple', text), to_tsquery('simple', %s)) AS full_text_score "
+            "FROM omnia_memory "
+            "WHERE to_tsvector('simple', text) @@ to_tsquery('simple', %s) "
+            "ORDER BY full_text_score DESC, id DESC LIMIT 200",
+            (tsquery, tsquery),
         ).fetchall()
     ranked = []
     for row in rows:
@@ -1200,7 +1215,8 @@ def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, obj
         coverage = len(overlap) / max(1, len(query_terms))
         density = len(overlap) / max(1, len(memory_terms))
         phrase_bonus = 0.35 if query.casefold() in text_value.casefold() else 0.0
-        score = coverage * 0.65 + density * 0.25 + phrase_bonus
+        full_text_score = float(row.get("full_text_score") or 0.0)
+        score = coverage * 0.55 + density * 0.20 + phrase_bonus + min(0.25, full_text_score * 0.25)
         if score >= 0.12:
             ranked.append((score, row))
     ranked.sort(key=lambda item: (item[0], item[1]["id"]), reverse=True)
@@ -1214,7 +1230,7 @@ def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, obj
 def search_memory(q: str = "", limit: int = 8, _: None = Depends(require_session)) -> dict[str, object]:
     if len(q) > 1200:
         raise HTTPException(status_code=400, detail="Search query is too long")
-    return {"items": retrieve_relevant_memories(q, limit=limit), "method": "keyword_relevance"}
+    return {"items": retrieve_relevant_memories(q, limit=limit), "method": "postgres_full_text_plus_keyword_ranking"}
 
 
 @app.get("/v1/memory")
@@ -2668,7 +2684,7 @@ def build_tools_status() -> dict[str, object]:
         "push_notifications": push_configured(),
         "scheduled_automation": bool(DATABASE_URL and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY and VAPID_SUBJECT and worker and not worker.done()),
         "persistent_server_memory": bool(DATABASE_URL),
-        "memory_retrieval": "keyword_relevance over explicitly saved memories" if DATABASE_URL else "unavailable",
+        "memory_retrieval": "PostgreSQL full-text (Cyrillic/Latin) plus keyword relevance over explicitly saved memories; no embeddings" if DATABASE_URL else "unavailable",
         "controlled_self_improvement": bool(DATABASE_URL),
         "learning_change_control": "creator_approval_required; versioned_tested_deployment_only",
         "persistent_chat_history": bool(DATABASE_URL),
