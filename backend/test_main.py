@@ -512,6 +512,13 @@ def test_independent_web_search_uses_distinct_fallback_chain(monkeypatch):
     assert results[0]["search_backend"] == "startpage,wikipedia"
 
 
+def test_image_research_query_uses_real_line_break_between_prompt_and_visual_evidence():
+    query = main.build_image_research_query("Определи предмет", "Наблюдаемые признаки: латунный корпус")
+
+    assert query == "Определи предмет\nНаблюдаемые признаки: латунный корпус"
+    assert "\\n" not in query
+
+
 def test_object_scan_queries_include_user_context_when_visual_markers_are_missing():
     queries = main.build_object_scan_queries("", "Определи настольные часы", "")
 
