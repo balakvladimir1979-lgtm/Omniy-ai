@@ -636,6 +636,15 @@ def test_memory_retrieval_uses_postgres_fulltext_and_keyword_ranking(monkeypatch
     assert items[0]["relevance"] > items[1]["relevance"]
 
 
+def test_kernel_memory_is_deduplicated_and_bounded():
+    items = ["  контекст  ", "контекст", "x" * 2000, "y" * 12000, "после лимита"]
+    bounded = main.bound_kernel_memory(items, max_items=5, max_item_chars=1500, max_total_chars=2500)
+    assert bounded[0] == "контекст"
+    assert len(bounded) == 2
+    assert len(bounded[1]) == 1500
+    assert sum(map(len, bounded)) <= 2500
+
+
 def test_kernel_queue_poll_delay_uses_bounded_backoff():
     delay = 2.0
     observed = []
