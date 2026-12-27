@@ -1250,3 +1250,63 @@ def test_kernel_run_diagnostics_identifies_last_active_stage_on_failed_run():
     ], "failed")
     assert result["partial"] is True
     assert any("independent_audit" in warning for warning in result["warnings"])
+
+
+
+def test_object_scan_keeps_successful_search_batch_when_another_batch_fails(monkeypatch):
+    from base64 import b64encode
+    from io import BytesIO
+    from PIL import Image
+
+    monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct-password")
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    monkeypatch.setattr(main, "available_providers", lambda: [{"id": "groq", "name": "Groq", "model": "vision-test"}])
+    monkeypatch.setattr(main, "PROVIDER_CONFIG", {"groq": {"key": "test-key", "model": "vision-test"}})
+    monkeypatch.setattr(main, "API_KEY", "")
+    captured = {"calls": 0, "queries": []}
+
+    async def fake_route_ai_request(*args, **kwargs):
+        captured["calls"] += 1
+        if captured["calls"] == 1:
+            return "Предмет похож на старинные часы; маркировка не читается.", "test-vision"
+        return "Прочитанная страница подтверждает только общий тип предмета.", "test-research"
+
+    async def fake_search(query, max_results=6, timeout_seconds=20):
+        captured["queries"].append(query)
+        if "музейный каталог" in query:
+            raise TimeoutError("one catalog source timed out")
+        return [{"title": "Readable catalog", "url": "https://catalog.example.org/item", "snippet": "Catalog entry"}]
+
+    async def fake_fetch(results, query, max_pages=6):
+        assert len(results) == 1
+        return [{
+            "title": "Readable catalog",
+            "page_title": "Readable catalog entry",
+            "url": results[0]["url"],
+            "page_status": "page_readable",
+            "http_status": 200,
+            "matched_query_terms": ["часы"],
+            "page_description": "Catalog entry",
+            "page_text": "A readable catalog record.",
+        }]
+
+    monkeypatch.setattr(main, "route_ai_request", fake_route_ai_request)
+    monkeypatch.setattr(main, "independent_web_search", fake_search)
+    monkeypatch.setattr(main, "fetch_search_sources", fake_fetch)
+    image = Image.new("RGB", (64, 64), "white")
+    buffer = BytesIO()
+    image.save(buffer, format="JPEG")
+    image_data = b64encode(buffer.getvalue()).decode("ascii")
+    login = client.post("/v1/session", json={"password": "correct-password"})
+    token = login.json()["access_token"]
+
+    response = client.post(
+        "/v1/scan-object",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"image_data": image_data, "mime_type": "image/jpeg", "prompt": "Определи настольные часы"},
+    )
+
+    assert response.status_code == 200
+    assert len(captured["queries"]) == 2
+    assert "test-research" in response.json()["model"]
+    assert "https://catalog.example.org/item" in response.json()["reply"]
