@@ -1005,9 +1005,18 @@ def test_scanner_switches_to_frame_segmentation_when_tracker_has_no_mask():
     assert "if(!maskTracker&&candidate&&interactiveSegmenter)" in scanner
 
 
+def test_magic_touch_uses_multi_point_positive_and_negative_strokes_on_mobile():
+    scanner = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    assert "const makePromptStroke=(point,brushMode)=>" in scanner
+    assert "positive.map(point=>makePromptStroke(point,1))" in scanner
+    assert "makePromptStroke(point,2)" in scanner
+    assert "point.x-radius" in scanner and "point.y+radius" in scanner
+    assert "mask=interactiveSegmenter.segment(strokes)" in scanner
+
+
 def test_service_worker_cache_version_refreshes_scanner_shell():
     service_worker = (main.STATIC_DIR / "sw.js").read_text(encoding="utf-8")
-    assert 'omnia-mobile-shell-v100' in service_worker
+    assert 'omnia-mobile-shell-v101' in service_worker
     assert '"./styles.css"' in service_worker
 
 
