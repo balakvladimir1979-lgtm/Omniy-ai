@@ -2178,7 +2178,7 @@ async def run_closed_kernel(run_id: str, task: str, memory: list[str], worker_id
         trace[-1]["summary"] = str(audit or "")[:6000]
         persist_kernel_run(run_id, "running", trace, worker_id=worker_id)
         correction_text = ""
-        if kernel_audit_requires_correction(audit):
+        if kernel_audit_requires_correction(audit) or bool(team.get("partial") or failed_agents):
             trace.append({"step":"targeted_correction","status":"running",
                           "detail":"Аудитор не подтвердил полноту результата или указал пробелы; выполняю один ограниченный проход исправления."})
             persist_kernel_run(run_id, "running", trace, worker_id=worker_id)
