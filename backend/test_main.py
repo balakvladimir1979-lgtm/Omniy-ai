@@ -358,3 +358,43 @@ def test_object_scanner_keeps_visual_result_when_web_search_crashes(monkeypatch)
     assert "ИНТЕРНЕТ-ПРОВЕРКА НЕ ВЫПОЛНЕНА" in body["reply"]
     assert body["scan_type"] == "object"
     assert body["model"].endswith("object-research:error")
+
+
+def test_object_scan_image_variants_keep_one_object_and_three_evidence_views():
+    from io import BytesIO
+    from PIL import Image
+
+    image = Image.new("RGB", (640, 480), (110, 90, 70))
+    buffer = BytesIO()
+    image.save(buffer, format="JPEG")
+    variants = main.prepare_object_scan_variants(buffer.getvalue(), "image/jpeg")
+
+    assert len(variants) == 3
+    assert all(item.startswith("data:image/jpeg;base64,") for item in variants)
+
+
+def test_object_scanner_instructions_separate_brand_model_and_year():
+    instructions = main.OBJECT_SCANNER_INSTRUCTIONS.lower()
+    assert "не путай" in instructions
+    assert "производитель/марка" in instructions
+    assert "модель" in instructions
+    assert "год" in instructions
+    assert "не установлено" in instructions
+    assert "дословную транскрипцию" in instructions
+
+
+def test_independent_search_accepts_shorter_scanner_timeout(monkeypatch):
+    captured = {}
+
+    class FakeDDGS:
+        def __init__(self, timeout):
+            captured["timeout"] = timeout
+
+        def text(self, **kwargs):
+            captured["query"] = kwargs["query"]
+            return [{"title":"Example", "href":"https://example.org/item", "body":"Catalog entry"}]
+
+    monkeypatch.setitem(__import__("sys").modules, "ddgs", type("FakeModule", (), {"DDGS": FakeDDGS}))
+    results = main.search_web_sync("test mark", max_results=2, timeout_seconds=7)
+    assert captured["timeout"] == 7
+    assert results[0]["url"] == "https://example.org/item"
