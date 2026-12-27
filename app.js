@@ -1452,16 +1452,28 @@ $("vision-test-button")?.addEventListener("click", async () => {
 });
 $("ai-test-button")?.addEventListener("click", async () => {
   $("ai-test-button").disabled = true;
-  $("ai-test-state").textContent = "Проверяю доступ к облачной модели…";
+  $("ai-test-state").textContent = "Проверяю каждое подключение отдельно. Проверка может расходовать лимит API…";
   try {
-    const response = await fetch(config().url.replace(/\/$/, "") + "/v1/diagnostics/model", {
+    const response = await fetch(config().url.replace(/\/$/, "") + "/v1/diagnostics/providers", {
       method:"POST", headers:{"Authorization":"Bearer " + token()}
     });
     const data = await response.json();
-    if (!response.ok) throw new Error(data.detail || "Модель не ответила.");
-    $("ai-test-state").textContent = "ИИ работает. Модель: " + data.model + ". Ответ: " + data.reply;
+    if (!response.ok) throw new Error(data.detail || "Не удалось проверить подключения.");
+    const statusLabels = {working:"работает",failed:"ошибка",cooldown:"временная пауза"};
+    const lines = (data.providers || []).map(item =>
+      (item.id || "модель") + " (" + (item.model || "модель не указана") + "): " +
+      (statusLabels[item.status] || item.status) +
+      (item.latency_ms != null ? ", " + item.latency_ms + " мс" : "") +
+      (item.reason ? " — " + item.reason : "") +
+      (item.cooldown_remaining_seconds ? " — ещё " + item.cooldown_remaining_seconds + " с" : "")
+    );
+    const summary = data.summary || {};
+    $("ai-test-state").textContent =
+      "Проверено: " + (data.checked || 0) + ". Работают: " + (summary.working || 0) +
+      "; ошибки: " + (summary.failed || 0) + "; пауза: " + (summary.cooldown || 0) +
+      (lines.length ? "\\n" + lines.join("\\n") : "\\nНет настроенных провайдеров.");
   } catch (error) {
-    $("ai-test-state").textContent = error.message || "Проверка ИИ не прошла.";
+    $("ai-test-state").textContent = error.message || "Проверка подключений не прошла.";
   } finally { $("ai-test-button").disabled = false; }
 });
 async function refreshTelegramStatus() {
