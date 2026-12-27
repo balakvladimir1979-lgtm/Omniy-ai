@@ -1047,3 +1047,32 @@ def test_kernel_specialist_router_keeps_medical_and_psychological_domains_separa
     assert "medical" in medical
     assert "psychologist" in psychological
     assert "medical" not in psychological
+
+
+def test_kernel_audit_receives_failed_specialist_diagnostics(monkeypatch):
+    persisted = []
+    prompts = []
+    async def fake_team(*args, **kwargs):
+        return {
+            "stages": [
+                {"agent": "coordinator", "status": "completed", "model": "test", "reply": "План"},
+                {"agent": "engineer", "status": "failed", "model": "", "reply": "", "error": "provider quota"},
+            ],
+            "completed_agents": ["coordinator"],
+            "failed_agents": [{"agent": "engineer", "error": "provider quota"}],
+            "partial": True,
+        }
+    async def fake_route(messages, instructions, max_tokens, **kwargs):
+        prompts.append(messages[0]["content"])
+        if "независимый аудитор" in instructions.lower():
+            return "СТАТУС: ЕСТЬ ПРОБЕЛЫ", "test-audit"
+        if "корректирующий агент" in instructions.lower():
+            return "Исправить после восстановления агента", "test-fix"
+        return "Частичный результат с оговоркой об ошибке агента.", "test-final"
+    monkeypatch.setattr(main, "run_team", fake_team)
+    monkeypatch.setattr(main, "route_ai_request", fake_route)
+    monkeypatch.setattr(main, "persist_kernel_run", lambda *args, **kwargs: persisted.append(args))
+    main.asyncio.run(main.run_closed_kernel("run-partial", "Проверь архитектуру OMNIA", [], "worker-1"))
+    assert any("Агенты с ошибками: engineer" in prompt for prompt in prompts)
+    assert any("обязательно отрази частичные сбои" in prompt for prompt in prompts)
+    assert persisted[-1][1] == "completed"
