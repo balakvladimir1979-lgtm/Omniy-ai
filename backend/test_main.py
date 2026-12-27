@@ -1007,3 +1007,9 @@ def test_scanner_contour_is_thickened_and_mobile_segmentation_is_bounded():
     assert "for(let oy=-3;oy<=3;oy++)for(let ox=-3;ox<=3;ox++)" in app_js
     assert "lastSegmentationAt>520" in app_js
     assert "centerDistance<.12 && widthDrift<.58 && heightDrift<.58" in app_js
+
+
+def test_scanner_keeps_last_real_mask_during_transient_failures():
+    app_js = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    assert "retaining only the last fresh real mask" in app_js
+    assert "Date.now()-latestMaskAt>=2100" in app_js
