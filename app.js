@@ -433,13 +433,14 @@ async function populateCameraDevices() {
 async function startLiveCamera(deviceId = "", scanMode = false) {
   liveCameraScanMode = Boolean(scanMode);
   if (cameraStarting) return;
-  if (!window.isSecureContext) { $("camera-state").textContent = "Для камеры откройте защищённый HTTPS-адрес OMNIA."; return; }
-  if (!navigator.mediaDevices?.getUserMedia) { $("camera-state").textContent = "Браузер не поддерживает камеру. Откройте OMNIA в Chrome и разрешите доступ."; return; }
+  if (!window.isSecureContext) { $("camera-state").textContent = "Для камеры откройте защищённый HTTPS-адрес OMNIA."; if (scanMode) chatImageInput?.click(); return; }
+  if (!navigator.mediaDevices?.getUserMedia) { $("camera-state").textContent = "Браузер не поддерживает камеру. Выберите фотографию из галереи."; if (scanMode) chatImageInput?.click(); return; }
   cameraStarting = true;
   $("live-camera-start").disabled = true;
   $("camera-state").textContent = "Запрашиваю доступ к камере телефона…";
   try {
     if (liveCameraStream) stopLiveCamera();
+    liveCameraScanMode = Boolean(scanMode);
     const stream = await requestCamera(deviceId);
     liveCameraStream = stream;
     liveVideo.muted = true; liveVideo.autoplay = true; liveVideo.playsInline = true;
@@ -486,7 +487,7 @@ async function startLiveCamera(deviceId = "", scanMode = false) {
   } finally { cameraStarting = false; $("live-camera-start").disabled = false; }
 }
 function stopLiveCamera() {
-  if (liveFrameTimer) clearInterval(liveFrameTimer);
+  if (liveFrameTimer) clearTimeout(liveFrameTimer);
   liveFrameTimer = null;
   if (liveCameraStream) liveCameraStream.getTracks().forEach(track => track.stop());
   liveCameraStream = null;
@@ -515,6 +516,7 @@ async function captureLiveFrame(sendAutomatically = false, objectScan = liveCame
     const prompt = $("prompt").value.trim() || "Проанализируй текущий кадр: опиши видимые детали и отдели факты от предположений.";
     $("camera-state").textContent = objectScan ? "Сканирую объект: читаю клейма, надписи и детали…" : "Анализирую кадр…";
     const analyzed = await sendChat(prompt,new File([blob],objectScan ? "omnia-object-scan.jpg" : "omnia-live-frame.jpg",{type:"image/jpeg"}),[],objectScan);
+    if (objectScan) selectedObjectScanMode = false;
     if (!sendAutomatically && !objectScan) $("prompt").value = "";
     $("camera-state").textContent = analyzed
       ? (objectScan ? "Сканирование завершено. Проверь маркировки и источники в ответе." : "Анализ кадра готов. Ответ добавлен в переписку.")
