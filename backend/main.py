@@ -1930,13 +1930,11 @@ def kernel_connection():
 
 
 def kernel_audit_requires_correction(audit: str) -> bool:
-    """Require a correction pass unless the auditor explicitly clears the result."""
-    normalized = re.sub(r"\s+", " ", str(audit or "")).strip().casefold()
-    if re.search(r"статус\s*:\s*проверено\b", normalized):
+    """Only an explicit first-line clearance may skip the correction pass."""
+    first_line = str(audit or "").splitlines()[0].strip().casefold() if str(audit or "").splitlines() else ""
+    if re.fullmatch(r"статус\s*:\s*проверено", first_line):
         return False
-    if re.search(r"статус\s*:\s*есть\s+пробелы\b", normalized):
-        return True
-    # Missing/ambiguous verdicts are not treated as approval.
+    # Any other, missing, qualified, or ambiguous verdict requires correction.
     return True
 
 
