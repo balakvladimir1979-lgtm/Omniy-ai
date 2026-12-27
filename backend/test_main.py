@@ -428,9 +428,9 @@ def test_object_scanner_keeps_visual_result_when_web_search_crashes(monkeypatch)
     assert response.status_code == 200
     body = response.json()
     assert "видна керамическая ваза" in body["reply"]
-    assert "ИНТЕРНЕТ-ПРОВЕРКА НЕ ВЫПОЛНЕНА" in body["reply"]
+    assert "РЕЗЕРВНЫЙ ПОИСК МОДЕЛИ" in body["reply"]
     assert body["scan_type"] == "object"
-    assert body["model"].endswith("object-research:error")
+    assert "native-search-fallback" in body["model"]
 
 
 def test_object_scan_image_variants_keep_one_object_and_three_evidence_views():
@@ -1260,6 +1260,53 @@ def test_kernel_run_diagnostics_identifies_last_active_stage_on_failed_run():
     assert result["partial"] is True
     assert any("independent_audit" in warning for warning in result["warnings"])
 
+
+
+def test_object_scanner_uses_native_search_when_all_catalog_search_batches_fail(monkeypatch):
+    from base64 import b64encode
+    from io import BytesIO
+    from PIL import Image
+
+    monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct-password")
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    monkeypatch.setattr(main, "available_providers", lambda: [{"id": "openai", "name": "OpenAI", "model": "test-vision"}])
+    calls = []
+
+    async def fake_route_ai_request(*args, **kwargs):
+        calls.append(kwargs.get("enable_web_search", False))
+        if kwargs.get("enable_web_search"):
+            return "Резервный поиск: найден каталог, ссылка требует проверки.", "test-native-search"
+        return (
+            "НАБЛЮДАЕМЫЕ ПРИЗНАКИ: керамическая ваза с узким горлышком.\n"
+            "ДОСЛОВНО ЧИТАЕМЫЕ НАДПИСИ: не читается.",
+            "test-vision",
+        )
+
+    async def broken_search(*args, **kwargs):
+        raise RuntimeError("all catalog engines unavailable")
+
+    monkeypatch.setattr(main, "route_ai_request", fake_route_ai_request)
+    monkeypatch.setattr(main, "independent_web_search", broken_search)
+
+    image = Image.new("RGB", (64, 64), "white")
+    buffer = BytesIO()
+    image.save(buffer, format="JPEG")
+    image_data = b64encode(buffer.getvalue()).decode("ascii")
+
+    login = client.post("/v1/session", json={"password": "correct-password"})
+    token = login.json()["access_token"]
+    response = client.post(
+        "/v1/scan-object",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"image_data": image_data, "mime_type": "image/jpeg", "prompt": "Определи вазу"},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert calls == [False, True]
+    assert "резервный поиск модели" in body["reply"].casefold()
+    assert "отдельную проверку доступности первоисточников" in body["reply"]
+    assert body["model"].endswith("+native-search-fallback")
 
 
 def test_object_scan_keeps_successful_search_batch_when_another_batch_fails(monkeypatch):

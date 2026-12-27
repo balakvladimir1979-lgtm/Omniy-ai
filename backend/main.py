@@ -1869,11 +1869,30 @@ async def scan_object(request: ImageAnalysisRequest, http_request: Request, _: N
             research_model += "+targeted-search"
         else:
             if failed_search_batches == len(batches):
-                research_reply = (
-                    "ИНТЕРНЕТ-ПРОВЕРКА НЕ ВЫПОЛНЕНА: все независимые поисковые запросы завершились ошибкой. "
-                    "Марка, модель и год не считаются подтверждёнными."
-                )
-                research_model = "error"
+                # The object scanner has its own catalog-search path, so explicitly
+                # try provider-native live search when every independent engine fails.
+                try:
+                    fallback_reply, fallback_model = await route_ai_request(
+                        [{"role": "user", "content": research_prompt}],
+                        research_instructions
+                        + " Все независимые поисковые движки недоступны. Выполни резервный живой веб-поиск, "
+                          "если провайдер его поддерживает. Приводи прямые ссылки и явно отделяй найденные "
+                          "сведения от неподтверждённых предположений; не заявляй о независимой проверке.",
+                        min(MAX_OUTPUT_TOKENS, 420), enable_web_search=True,
+                        preferred_provider=preferred_vision, request_timeout=18.0,
+                    )
+                    research_reply = (
+                        fallback_reply
+                        + "\n\nРЕЗЕРВНЫЙ ПОИСК МОДЕЛИ: независимые поисковые движки были недоступны. "
+                          "Результат резервного поиска не прошёл отдельную проверку доступности первоисточников."
+                    )
+                    research_model = fallback_model + "+native-search-fallback"
+                except HTTPException:
+                    research_reply = (
+                        "ИНТЕРНЕТ-ПРОВЕРКА НЕ ВЫПОЛНЕНА: все независимые поисковые запросы завершились ошибкой, "
+                        "а резервный веб-поиск модели недоступен. Марка, модель и год не считаются подтверждёнными."
+                    )
+                    research_model = "error"
             elif failed_search_batches:
                 research_reply = (
                     "ЧАСТИЧНЫЙ СБОЙ ИНТЕРНЕТ-ПОИСКА: часть поисковых запросов завершилась ошибкой, "
