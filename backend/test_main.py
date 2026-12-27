@@ -636,3 +636,16 @@ def test_openrouter_shared_cooldown_still_applies_to_all_models(monkeypatch):
     assert main.provider_cooldown_until("openrouter_1") == shared_pause
     assert main.provider_cooldown_until("openrouter_4") == shared_pause
     main._provider_cooldowns.clear()
+
+def test_kernel_requires_correction_when_auditor_reports_gaps():
+    assert main.kernel_audit_requires_correction("СТАТУС: ЕСТЬ ПРОБЕЛЫ\n- Не подтверждена дата выпуска.")
+
+
+def test_kernel_skips_correction_only_after_explicit_audit_clearance():
+    assert main.kernel_audit_requires_correction("СТАТУС: ПРОВЕРЕНО\nКритических пробелов не найдено.") is False
+
+
+def test_kernel_requires_correction_when_audit_verdict_is_missing_or_ambiguous():
+    assert main.kernel_audit_requires_correction("Есть замечания, но статус не указан.")
+    assert main.kernel_audit_requires_correction("")
+
