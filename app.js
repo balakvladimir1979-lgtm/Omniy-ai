@@ -210,7 +210,6 @@ async function sendChat(text, imageFile = null, attachmentNames = [], objectScan
   }
   $("send-button").disabled = true;
   setStatus(imageFile ? (objectScan ? "Сканирую предмет и проверяю маркировки…" : "Анализирую изображение…") : "ИИ отвечает…");
-  let responseSucceeded=false;
   try {
     let response;
     if (imageFile) {
@@ -274,7 +273,6 @@ async function sendChat(text, imageFile = null, attachmentNames = [], objectScan
     renderMessages();
     loadLearningProposals();
     loadLearningDashboard();
-    responseSucceeded=true;
     if (composerMatchesSnapshot(composerSnapshot)) clearComposerAfterSuccess();
     return true;
   } catch (error) {
@@ -292,11 +290,6 @@ async function sendChat(text, imageFile = null, attachmentNames = [], objectScan
     return false;
   } finally {
     $("send-button").disabled = false;
-    if (imageFile && responseSucceeded) {
-      $("chat-image-preview")?.remove();
-      if (selectedImagePreviewUrl) URL.revokeObjectURL(selectedImagePreviewUrl);
-      selectedImagePreviewUrl = null;
-    }
   }
 }
 
