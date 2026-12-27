@@ -2094,10 +2094,9 @@ def persist_kernel_run(run_id: str, status: str, trace: list[dict[str, object]],
         if worker_id:
             query += " AND lease_owner=%s"
             params += (worker_id,)
-        with conn.cursor() if hasattr(conn, "cursor") else _NullContext(conn) as cursor:
-            updated = cursor.execute(query, params)
-            if worker_id and updated is not None and getattr(updated, "rowcount", None) == 0:
-                raise RuntimeError("Kernel worker lease lost; refusing to overwrite another worker's result")
+        updated = conn.execute(query, params)
+        if worker_id and updated is not None and getattr(updated, "rowcount", None) == 0:
+            raise RuntimeError("Kernel worker lease lost; refusing to overwrite another worker's result")
 
 
 async def run_closed_kernel(run_id: str, task: str, memory: list[str], worker_id: str | None = None) -> None:
@@ -2297,8 +2296,9 @@ async def kernel_worker() -> None:
                     "SET status='running',updated_at=NOW(),lease_owner=%s,"
                     "lease_expires_at=NOW() + INTERVAL '90 seconds' "
                     "FROM candidate WHERE jobs.id=candidate.id "
-                    "RETURNING jobs.id,jobs.task,jobs.memory"
-                , (worker_id,)).fetchone()
+                    "RETURNING jobs.id,jobs.task,jobs.memory",
+                    (worker_id,),
+                ).fetchone()
             if row:
                 idle_delay = 2.0
                 run_id = str(row["id"])
