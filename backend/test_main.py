@@ -690,7 +690,7 @@ def test_closed_kernel_persists_all_stages_and_final_result(monkeypatch):
     persisted = []
     monkeypatch.setattr(main, "retrieve_relevant_memories", lambda task, limit=6: [])
     monkeypatch.setattr(main, "retrieve_relevant_learning_lessons", lambda task, limit=6: [])
-    async def fake_team(request, http_request, dependency):
+    async def fake_team(request, http_request, dependency, progress_callback=None):
         return {"stages": [{"agent": "coordinator", "model": "test-model", "reply": "План"}]}
     async def fake_route(messages, instructions, max_tokens, **kwargs):
         prompt = messages[0]["content"]
@@ -717,7 +717,7 @@ def test_closed_kernel_runs_correction_when_audit_is_not_explicitly_clear(monkey
     persisted = []
     monkeypatch.setattr(main, "retrieve_relevant_memories", lambda task, limit=6: [])
     monkeypatch.setattr(main, "retrieve_relevant_learning_lessons", lambda task, limit=6: [])
-    async def fake_team(request, http_request, dependency):
+    async def fake_team(request, http_request, dependency, progress_callback=None):
         return {"stages": [{"agent": "researcher", "model": "test-model", "reply": "Черновой результат"}]}
     async def fake_route(messages, instructions, max_tokens, **kwargs):
         prompt = messages[0]["content"]
