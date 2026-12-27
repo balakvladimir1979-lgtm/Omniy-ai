@@ -213,7 +213,10 @@ async function imageToDataUrl(file) {
   if (mimeByExtension[extension]) {
     return await new Promise((resolve, reject) => {
       const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result));
+      reader.onload = () => {
+        const value = String(reader.result);
+        resolve(value.replace(/^data:application\/octet-stream;/, "data:" + detectedMime + ";"));
+      };
       reader.onerror = () => reject(new Error("Не удалось прочитать файл из галереи."));
       reader.readAsDataURL(file);
     });
