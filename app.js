@@ -1056,15 +1056,23 @@ async function updateObjectContour(detection){
     // Draw a tiny multi-point scribble around each prompt so the prior map is
     // actually populated on mobile GPU and CPU delegates alike.
     const makePromptStroke=(point,brushMode)=>{
-      const radius=Math.max(.003,Math.min(.012,bw*.035,bh*.035));
+      // The previous 0.3–1.2% scribbles were too short for reliable mobile
+      // MagicTouch prompting. Use a visible, closed multi-point brush path
+      // while keeping it inside the detected object's normalized box.
+      const radius=Math.max(.006,Math.min(.045,Math.min(bw,bh)*.22));
       const clamp=value=>Math.max(.002,Math.min(.998,value));
-      return {brushMode,point:[
-        {x:clamp(point.x-radius),y:clamp(point.y)},
-        {x:clamp(point.x),y:clamp(point.y-radius)},
-        {x:clamp(point.x+radius),y:clamp(point.y)},
-        {x:clamp(point.x),y:clamp(point.y+radius)},
-        {x:clamp(point.x-radius),y:clamp(point.y)}
-      ],isCompleted:true};
+      const path=[
+        {x:point.x-radius,y:point.y},
+        {x:point.x-radius*.55,y:point.y-radius*.55},
+        {x:point.x,y:point.y-radius},
+        {x:point.x+radius*.55,y:point.y-radius*.55},
+        {x:point.x+radius,y:point.y},
+        {x:point.x+radius*.55,y:point.y+radius*.55},
+        {x:point.x,y:point.y+radius},
+        {x:point.x-radius*.55,y:point.y+radius*.55},
+        {x:point.x-radius,y:point.y}
+      ];
+      return {brushMode,point:path.map(p=>({x:clamp(p.x),y:clamp(p.y)})),isCompleted:true};
     };
     const strokes=positive.map(point=>makePromptStroke(point,1));
     for(const point of negative)strokes.push(makePromptStroke(point,2));
