@@ -457,7 +457,7 @@ body.scanner-open{overflow:hidden!important;overscroll-behavior:none;touch-actio
 }
 .scanner-fullscreen .live-camera-preview{
   position:absolute;inset:0;display:block;width:100%;height:100%;
-  max-height:none;object-fit:contain;background:#000;
+  max-height:none;object-fit:cover;background:#000;
   transform-origin:50% 50%;will-change:transform,filter
 }
 .scanner-fullscreen .scanner-detection-overlay{
