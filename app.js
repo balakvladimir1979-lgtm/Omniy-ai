@@ -379,19 +379,20 @@ chatForm?.addEventListener("submit", async event => {
   selectedObjectScanMode = false;
 });
 
-// Live camera preview and still-frame analysis. Video is sampled only after the user enables it.
-// Android-friendly camera access with fallbacks and explicit device selection.
-let liveCameraStream = null, liveFrameTimer = null, liveFrameBusy = false, cameraStarting = false, liveCameraScanMode = false;
+// Compact live camera + on-device object detection. No cloud request is sent while searching.
+let liveCameraStream = null, liveFrameBusy = false, cameraStarting = false, liveCameraScanMode = false;
+let objectDetector = null, detectorLoading = false, detectorTimer = null, detectorActive = false;
+let stableDetection = null, stableDetectionFrames = 0, lostDetectionFrames = 0, capturedCurrentObject = false;
 const liveVideo = $("live-camera-preview"), cameraDeviceSelect = $("live-camera-device");
+const detectionCanvas = $("scanner-detection-overlay");
 function cameraErrorText(error) {
   const name = error?.name || "";
-  if (!window.isSecureContext) return "Камера заблокирована: откройте OMNIA по HTTPS.";
-  if (["NotAllowedError","PermissionDeniedError"].includes(name)) return "Доступ запрещён. В настройках сайта разрешите «Камера», затем перезагрузите OMNIA.";
-  if (["NotFoundError","DevicesNotFoundError"].includes(name)) return "Телефон не обнаружил камеру. Проверьте, что она есть и не отключена.";
-  if (["NotReadableError","TrackStartError"].includes(name)) return "Камера занята другим приложением. Закройте Камеру и видеозвонки, затем повторите.";
-  if (["OverconstrainedError","ConstraintNotSatisfiedError"].includes(name)) return "Этот режим камеры не поддерживается. Попробуйте переключить камеру.";
-  if (name === "SecurityError") return "Браузер заблокировал камеру настройками безопасности сайта.";
-  return "Ошибка камеры (" + (name || "неизвестно") + "): " + (error?.message || "проверьте разрешения телефона.");
+  if (!window.isSecureContext) return "Камера доступна только по защищённому HTTPS-адресу.";
+  if (["NotAllowedError","PermissionDeniedError"].includes(name)) return "Разрешите доступ к камере в настройках сайта и повторите.";
+  if (["NotFoundError","DevicesNotFoundError"].includes(name)) return "Телефон не обнаружил камеру.";
+  if (["NotReadableError","TrackStartError"].includes(name)) return "Камера занята другим приложением. Закройте его и повторите.";
+  if (["OverconstrainedError","ConstraintNotSatisfiedError"].includes(name)) return "Этот режим камеры не поддерживается.";
+  return "Не удалось открыть камеру: " + (error?.message || name || "неизвестная ошибка");
 }
 async function requestCamera(deviceId = "") {
   const media = navigator.mediaDevices;
@@ -400,7 +401,6 @@ async function requestCamera(deviceId = "") {
     : [
       {audio:false,video:{facingMode:{ideal:"environment"},width:{ideal:1280},height:{ideal:720}}},
       {audio:false,video:{facingMode:"environment"}},
-      {audio:false,video:{facingMode:"user"}},
       {audio:false,video:true}
     ];
   let lastError;
@@ -411,7 +411,7 @@ async function requestCamera(deviceId = "") {
       if (["NotAllowedError","PermissionDeniedError","SecurityError"].includes(error.name)) throw error;
     }
   }
-  throw lastError || new Error("Не удалось открыть камеру.");
+  throw lastError || new Error("Не удалось получить видеопоток.");
 }
 async function populateCameraDevices() {
   if (!navigator.mediaDevices?.enumerateDevices || !cameraDeviceSelect) return;
@@ -430,125 +430,230 @@ async function populateCameraDevices() {
     if (activeId) cameraDeviceSelect.value = activeId;
   } catch {}
 }
-async function startLiveCamera(deviceId = "", scanMode = false) {
-  liveCameraScanMode = Boolean(scanMode);
-  if (cameraStarting) return;
-  if (!window.isSecureContext) { $("camera-state").textContent = "Для камеры откройте защищённый HTTPS-адрес OMNIA."; if (scanMode) chatImageInput?.click(); return; }
-  if (!navigator.mediaDevices?.getUserMedia) { $("camera-state").textContent = "Браузер не поддерживает камеру. Выберите фотографию из галереи."; if (scanMode) chatImageInput?.click(); return; }
-  cameraStarting = true;
-  $("live-camera-start").disabled = true;
-  $("camera-state").textContent = "Запрашиваю доступ к камере телефона…";
+async function loadObjectDetector() {
+  if (objectDetector) return objectDetector;
+  if (detectorLoading) {
+    while (detectorLoading) await new Promise(resolve => setTimeout(resolve,100));
+    return objectDetector;
+  }
+  detectorLoading = true;
   try {
-    if (liveCameraStream) stopLiveCamera();
-    liveCameraScanMode = Boolean(scanMode);
-    const stream = await requestCamera(deviceId);
-    liveCameraStream = stream;
-    liveVideo.muted = true; liveVideo.autoplay = true; liveVideo.playsInline = true;
-    liveVideo.srcObject = stream; liveVideo.hidden = false;
-    await liveVideo.play();
-    if (!liveVideo.videoWidth) await new Promise((resolve,reject) => {
-      const timer = setTimeout(() => reject(new Error("Камера открылась, но не передаёт изображение. Повторите запуск.")),10000);
-      liveVideo.addEventListener("loadedmetadata",() => {clearTimeout(timer);resolve();},{once:true});
-      liveVideo.addEventListener("error",() => {clearTimeout(timer);reject(new Error("Не удалось показать изображение камеры."));},{once:true});
-    });
-    const track = stream.getVideoTracks()[0];
-    if (!track || track.readyState !== "live") throw new Error("Видеопоток камеры не запущен.");
-    // Request continuous autofocus/exposure where supported by the phone camera.
+    const vision = await import("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22/+esm");
+    const wasm = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22/wasm";
+    const fileset = await vision.FilesetResolver.forVisionTasks(wasm);
+    const modelAssetPath = "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite";
     try {
-      const caps = track.getCapabilities?.() || {};
-      const advanced = {};
-      if (caps.focusMode?.includes("continuous")) advanced.focusMode = "continuous";
-      if (caps.exposureMode?.includes("continuous")) advanced.exposureMode = "continuous";
-      if (caps.whiteBalanceMode?.includes("continuous")) advanced.whiteBalanceMode = "continuous";
-      if (Object.keys(advanced).length) await track.applyConstraints({advanced:[advanced]});
-      if (scanMode && caps.torch) {
-        try { await track.applyConstraints({advanced:[{torch:true}]}); } catch { /* Torch is optional on this device. */ }
-      }
-    } catch { /* Some Android camera drivers do not expose manual controls. */ }
-    track.addEventListener("ended",() => {
-      if (liveCameraStream === stream) { stopLiveCamera(); $("camera-state").textContent = "Камера отключилась. Включите её снова."; }
-    },{once:true});
-    $("live-camera-start").hidden = true;
-    $("live-camera-capture").hidden = false;
-    $("live-camera-auto").hidden = false;
-    $("live-camera-stop").hidden = false;
-    await populateCameraDevices();
-    $("scanner-viewfinder") && ($("scanner-viewfinder").hidden = false);
-    $("live-camera-capture").textContent = scanMode ? "Сканировать объект" : "Снимок / кадр";
-    $("live-camera-auto").textContent = scanMode ? "Автопоиск в объективе" : "Автокадры каждые 5 секунд";
-    $("camera-state").textContent = scanMode
-      ? "Объект в рамке? Нажми «Сканировать объект». Автофокус и коррекция кадра включены, если поддерживаются камерой."
-      : "Камера включена. Нажмите «Снимок / кадр» для анализа.";
-  } catch (error) {
-    if (liveCameraStream) liveCameraStream.getTracks().forEach(track => track.stop());
-    liveCameraStream = null; liveVideo.srcObject = null; liveVideo.hidden = true;
-    $("camera-state").textContent = cameraErrorText(error);
-    if (scanMode && chatImageInput) {
-      $("camera-state").textContent += " Можно выбрать готовое фото из галереи.";
-      chatImageInput.click();
+      objectDetector = await vision.ObjectDetector.createFromOptions(fileset,{
+        baseOptions:{modelAssetPath,delegate:"GPU"},runningMode:"VIDEO",scoreThreshold:0.42,maxResults:6
+      });
+    } catch {
+      objectDetector = await vision.ObjectDetector.createFromOptions(fileset,{
+        baseOptions:{modelAssetPath,delegate:"CPU"},runningMode:"VIDEO",scoreThreshold:0.42,maxResults:6
+      });
     }
-  } finally { cameraStarting = false; $("live-camera-start").disabled = false; }
+    return objectDetector;
+  } finally { detectorLoading = false; }
 }
-function stopLiveCamera() {
-  if (liveFrameTimer) clearTimeout(liveFrameTimer);
-  liveFrameTimer = null;
-  if (liveCameraStream) liveCameraStream.getTracks().forEach(track => track.stop());
-  liveCameraStream = null;
-  liveCameraScanMode = false;
-  selectedObjectScanMode = false;
-  if ($("scanner-viewfinder")) $("scanner-viewfinder").hidden = true;
-  if (liveVideo) { liveVideo.pause(); liveVideo.srcObject = null; liveVideo.hidden = true; }
-  ["live-camera-capture","live-camera-auto","live-camera-stop","live-camera-switch","live-camera-device"].forEach(id => { if ($(id)) $(id).hidden = true; });
-  $("live-camera-start").hidden = false;
-  if ($("live-camera-auto")) $("live-camera-auto").textContent = "Автокадры каждые 5 секунд";
-  $("camera-state").textContent = "Камера выключена.";
+function drawDetectedObject(detection) {
+  if (!detectionCanvas || !liveVideo?.videoWidth) return;
+  const rect = detectionCanvas.getBoundingClientRect();
+  const width = Math.max(1,Math.round(rect.width * devicePixelRatio));
+  const height = Math.max(1,Math.round(rect.height * devicePixelRatio));
+  if (detectionCanvas.width !== width || detectionCanvas.height !== height) {
+    detectionCanvas.width = width; detectionCanvas.height = height;
+  }
+  const ctx = detectionCanvas.getContext("2d");
+  ctx.clearRect(0,0,width,height);
+  if (!detection) return;
+  const box = detection.boundingBox;
+  const scale = Math.min(width/liveVideo.videoWidth,height/liveVideo.videoHeight);
+  const offsetX = (width-liveVideo.videoWidth*scale)/2;
+  const offsetY = (height-liveVideo.videoHeight*scale)/2;
+  const x=offsetX+box.originX*scale, y=offsetY+box.originY*scale;
+  const w=box.width*scale, h=box.height*scale;
+  ctx.lineWidth=Math.max(3,3*devicePixelRatio);
+  ctx.strokeStyle="#6ee7a8"; ctx.shadowColor="#000"; ctx.shadowBlur=8;
+  ctx.strokeRect(x,y,w,h); ctx.shadowBlur=0;
+  const category=detection.categories?.[0];
+  const label=(category?.categoryName || "Объект")+" · "+Math.round((category?.score || 0)*100)+"%";
+  ctx.font="600 "+Math.max(12,13*devicePixelRatio)+"px system-ui";
+  const labelWidth=ctx.measureText(label).width+18*devicePixelRatio;
+  const labelHeight=27*devicePixelRatio;
+  ctx.fillStyle="#0b241beF"; ctx.fillRect(x,Math.max(0,y-labelHeight),labelWidth,labelHeight);
+  ctx.fillStyle="#eafff2"; ctx.fillText(label,x+9*devicePixelRatio,Math.max(17*devicePixelRatio,y-8*devicePixelRatio));
 }
-async function captureLiveFrame(sendAutomatically = false, objectScan = liveCameraScanMode) {
-  if (!liveVideo?.videoWidth || liveFrameBusy) return;
-  liveFrameBusy = true;
+function detectionIsStable(candidate) {
+  if (!candidate) {
+    lostDetectionFrames++;
+    stableDetectionFrames=0; stableDetection=null;
+    if (lostDetectionFrames>=8) capturedCurrentObject=false;
+    return false;
+  }
+  lostDetectionFrames=0;
+  const box=candidate.boundingBox;
+  const center={x:(box.originX+box.width/2)/liveVideo.videoWidth,y:(box.originY+box.height/2)/liveVideo.videoHeight};
+  const label=candidate.categories?.[0]?.categoryName || "object";
+  if (stableDetection && stableDetection.label===label &&
+      Math.abs(stableDetection.center.x-center.x)<0.065 &&
+      Math.abs(stableDetection.center.y-center.y)<0.065) {
+    stableDetectionFrames++;
+  } else stableDetectionFrames=1;
+  stableDetection={label,center,detection:candidate};
+  return stableDetectionFrames>=6;
+}
+async function runObjectDetection() {
+  if (!detectorActive || !liveCameraStream || !liveVideo?.videoWidth) return;
   try {
-    const canvas = document.createElement("canvas"), scale = Math.min(1,1600/liveVideo.videoWidth);
-    canvas.width = Math.round(liveVideo.videoWidth*scale); canvas.height = Math.round(liveVideo.videoHeight*scale);
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error("Не удалось подготовить кадр.");
-    context.filter = "brightness(1.10) contrast(1.12) saturate(1.04)";
-    context.drawImage(liveVideo,0,0,canvas.width,canvas.height);
-    context.filter = "none";
-    const blob = await new Promise(resolve => canvas.toBlob(resolve,"image/jpeg",0.90));
-    if (!blob) throw new Error("Камера не вернула изображение.");
-    if (!config().url || !token()) throw new Error("Сначала войдите в OMNIA.");
-    const prompt = $("prompt").value.trim() || "Проанализируй текущий кадр: опиши видимые детали и отдели факты от предположений.";
-    $("camera-state").textContent = objectScan ? "Сканирую объект: читаю клейма, надписи и детали…" : "Анализирую кадр…";
-    const analyzed = await sendChat(prompt,new File([blob],objectScan ? "omnia-object-scan.jpg" : "omnia-live-frame.jpg",{type:"image/jpeg"}),[],objectScan);
-    if (objectScan) selectedObjectScanMode = false;
-    if (!sendAutomatically && !objectScan) $("prompt").value = "";
-    $("camera-state").textContent = analyzed
-      ? (objectScan ? "Сканирование завершено. Проверь маркировки и источники в ответе." : "Анализ кадра готов. Ответ добавлен в переписку.")
-      : "Анализ не выполнен. Смотрите сообщение об ошибке.";
-  } catch (error) { $("camera-state").textContent = error.message || "Не удалось передать кадр."; }
-  finally { liveFrameBusy = false; }
+    const result=objectDetector.detectForVideo(liveVideo,performance.now());
+    const candidates=(result.detections || []).filter(item=>{
+      const box=item.boundingBox, score=item.categories?.[0]?.score || 0;
+      const area=(box.width*box.height)/(liveVideo.videoWidth*liveVideo.videoHeight);
+      return score>=0.42 && area>=0.025 && area<=0.92;
+    }).sort((a,b)=>(b.categories?.[0]?.score || 0)-(a.categories?.[0]?.score || 0));
+    const candidate=candidates[0] || null;
+    drawDetectedObject(candidate);
+    const stable=detectionIsStable(candidate);
+    if (stable && !capturedCurrentObject && !liveFrameBusy) {
+      capturedCurrentObject=true;
+      detectorActive=false;
+      $("live-camera-auto").textContent="↻ Поиск";
+      $("camera-state").textContent="Объект зафиксирован рамкой. Сохраняю чёткий кадр и запускаю анализ…";
+      await captureLiveFrame(true,true,stableDetection?.detection);
+      if (liveCameraStream) {
+        $("camera-state").textContent="Анализ завершён. Уберите предмет из кадра, чтобы сканер нашёл следующий.";
+      }
+    } else if (candidate) {
+      $("camera-state").textContent="Обнаружен: "+(candidate.categories?.[0]?.categoryName || "предмет")+". Удерживайте его неподвижно — рамка зафиксирует объект автоматически.";
+    } else {
+      $("camera-state").textContent="Ищу предмет в кадре… Наведите камеру на один объект целиком.";
+    }
+  } catch (error) {
+    detectorActive=false;
+    $("camera-state").textContent="Автораспознавание временно недоступно. Можно сделать снимок вручную. "+(error.message || "");
+  }
+  if (detectorActive) detectorTimer=setTimeout(runObjectDetection,220);
 }
-$("live-camera-start")?.addEventListener("click",() => { document.querySelector(".media-menu")?.removeAttribute("open"); startLiveCamera(); });
-$("live-camera-switch")?.addEventListener("click",() => { const id = cameraDeviceSelect?.value || ""; if (id) startLiveCamera(id); });
-$("live-camera-capture")?.addEventListener("click",() => captureLiveFrame(false,liveCameraScanMode));
-async function runAutomaticObjectSearch() {
-  if (!liveFrameTimer) return;
-  await captureLiveFrame(true,liveCameraScanMode);
-  if (liveFrameTimer) liveFrameTimer = setTimeout(runAutomaticObjectSearch,13000);
+async function startObjectDetection() {
+  if (!liveCameraStream) return;
+  $("camera-state").textContent="Загружаю локальный детектор предметов…";
+  try {
+    await loadObjectDetector();
+    stableDetection=null; stableDetectionFrames=0; lostDetectionFrames=0; capturedCurrentObject=false;
+    detectorActive=true;
+    $("live-camera-auto").textContent="Ⅱ Пауза";
+    $("camera-state").textContent="Детектор включён. Ищу предмет и выделяю его рамкой; отправка на сервер начнётся только после фиксации.";
+    runObjectDetection();
+  } catch (error) {
+    detectorActive=false;
+    $("camera-state").textContent="Не удалось загрузить детектор из сети. Доступен ручной снимок. "+(error.message || "");
+  }
 }
-$("live-camera-auto")?.addEventListener("click",() => {
-  if (liveFrameTimer) {
-    clearTimeout(liveFrameTimer); liveFrameTimer = null;
-    $("live-camera-auto").textContent = liveCameraScanMode ? "Автопоиск в объективе" : "Автокадры каждые 5 секунд";
-    $("camera-state").textContent = "Автоматическое сканирование остановлено.";
+async function startLiveCamera(deviceId = "", scanMode = false) {
+  if (cameraStarting) return;
+  if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+    $("camera-state").textContent="Камера недоступна в этом браузере. Выберите фото из галереи.";
+    if (scanMode) chatImageInput?.click();
     return;
   }
-  if (!liveCameraStream) return;
-  $("live-camera-auto").textContent = "Остановить автопоиск";
-  $("camera-state").textContent = "Автопоиск активен: анализирую последовательные кадры примерно раз в 13 секунд.";
-  liveFrameTimer = setTimeout(runAutomaticObjectSearch,0);
+  cameraStarting=true;
+  $("live-camera-start").disabled=true;
+  $("camera-state").textContent="Открываю камеру в компактном окне чата…";
+  try {
+    if (liveCameraStream) stopLiveCamera();
+    liveCameraScanMode=Boolean(scanMode);
+    liveCameraStream=await requestCamera(deviceId);
+    liveVideo.muted=true; liveVideo.autoplay=true; liveVideo.playsInline=true;
+    liveVideo.srcObject=liveCameraStream; liveVideo.hidden=false;
+    await liveVideo.play();
+    if (!liveVideo.videoWidth) await new Promise((resolve,reject)=>{
+      const timer=setTimeout(()=>reject(new Error("Камера не передаёт изображение.")),10000);
+      liveVideo.addEventListener("loadedmetadata",()=>{clearTimeout(timer);resolve();},{once:true});
+    });
+    const track=liveCameraStream.getVideoTracks()[0];
+    try {
+      const caps=track.getCapabilities?.() || {}, advanced={};
+      if (caps.focusMode?.includes("continuous")) advanced.focusMode="continuous";
+      if (caps.exposureMode?.includes("continuous")) advanced.exposureMode="continuous";
+      if (caps.whiteBalanceMode?.includes("continuous")) advanced.whiteBalanceMode="continuous";
+      if (Object.keys(advanced).length) await track.applyConstraints({advanced:[advanced]});
+      if (scanMode && caps.torch) { try { await track.applyConstraints({advanced:[{torch:true}]}); } catch {} }
+    } catch {}
+    track.addEventListener("ended",()=>{if(liveCameraStream){stopLiveCamera();$("camera-state").textContent="Камера отключилась.";}},{once:true});
+    $("live-camera-start").hidden=true;
+    ["live-camera-capture","live-camera-auto","live-camera-stop"].forEach(id=>$(id).hidden=false);
+    $("scanner-viewfinder").hidden=false;
+    $("live-camera-capture").hidden=false;
+    $("live-camera-auto").hidden=false;
+    $("live-camera-stop").hidden=false;
+    await populateCameraDevices();
+    $("scanner-viewfinder").scrollIntoView({behavior:"smooth",block:"nearest"});
+    if (scanMode) await startObjectDetection();
+    else $("camera-state").textContent="Камера открыта в общем поле. Нажмите снимок для анализа.";
+  } catch(error) {
+    if(liveCameraStream) liveCameraStream.getTracks().forEach(track=>track.stop());
+    liveCameraStream=null; liveVideo.srcObject=null; liveVideo.hidden=true;
+    $("camera-state").textContent=cameraErrorText(error);
+    if(scanMode) chatImageInput?.click();
+  } finally {cameraStarting=false;$("live-camera-start").disabled=false;}
+}
+function stopLiveCamera() {
+  detectorActive=false;
+  if(detectorTimer) clearTimeout(detectorTimer);
+  detectorTimer=null;
+  if(liveCameraStream) liveCameraStream.getTracks().forEach(track=>track.stop());
+  liveCameraStream=null; liveCameraScanMode=false; selectedObjectScanMode=false;
+  if(objectDetector){try{objectDetector.close();}catch{} objectDetector=null;}
+  drawDetectedObject(null);
+  if(liveVideo){liveVideo.pause();liveVideo.srcObject=null;liveVideo.hidden=true;}
+  $("scanner-viewfinder").hidden=true;
+  ["live-camera-capture","live-camera-auto","live-camera-stop","live-camera-switch","live-camera-device"].forEach(id=>{if($(id))$(id).hidden=true;});
+  $("live-camera-start").hidden=false;
+  $("live-camera-auto").textContent="↻ Поиск";
+  $("camera-state").textContent="Сканер закрыт.";
+}
+async function captureLiveFrame(sendAutomatically=false,objectScan=liveCameraScanMode,detection=null) {
+  if(!liveVideo?.videoWidth || liveFrameBusy) return false;
+  liveFrameBusy=true;
+  try {
+    const source=document.createElement("canvas"), scale=Math.min(1,1800/liveVideo.videoWidth);
+    source.width=Math.round(liveVideo.videoWidth*scale); source.height=Math.round(liveVideo.videoHeight*scale);
+    const sourceCtx=source.getContext("2d");
+    sourceCtx.filter="brightness(1.08) contrast(1.13) saturate(1.04)";
+    sourceCtx.drawImage(liveVideo,0,0,source.width,source.height);
+    sourceCtx.filter="none";
+    const output=document.createElement("canvas");
+    if(objectScan && detection?.boundingBox) {
+      const b=detection.boundingBox, padX=b.width*0.12, padY=b.height*0.12;
+      const sx=Math.max(0,Math.floor((b.originX-padX)*scale));
+      const sy=Math.max(0,Math.floor((b.originY-padY)*scale));
+      const sw=Math.min(source.width-sx,Math.ceil((b.width+padX*2)*scale));
+      const sh=Math.min(source.height-sy,Math.ceil((b.height+padY*2)*scale));
+      output.width=Math.max(1,sw); output.height=Math.max(1,sh);
+      output.getContext("2d").drawImage(source,sx,sy,sw,sh,0,0,sw,sh);
+    } else {output.width=source.width;output.height=source.height;output.getContext("2d").drawImage(source,0,0);}
+    const blob=await new Promise(resolve=>output.toBlob(resolve,"image/jpeg",0.94));
+    if(!blob) throw new Error("Не удалось сохранить кадр.");
+    if(!config().url || !token()) throw new Error("Сначала войдите в OMNIA.");
+    const prompt=$("prompt").value.trim() || (objectScan
+      ? "Проведи полную атрибуцию предмета по изображению. Сначала дословно прочитай видимые клейма и надписи, отдельно оцени производителя, модель, период изготовления, материал, состояние и редкость. Не угадывай нечитаемые данные. Выполни независимый поиск по каталогам и источникам, сопоставь найденные сведения и укажи ссылки."
+      : "Проанализируй изображение подробно и отдели подтверждённые факты от предположений.");
+    $("camera-state").textContent=objectScan?"Предмет зафиксирован. Передаю увеличенное изображение на анализ…":"Передаю снимок на анализ…";
+    const ok=await sendChat(prompt,new File([blob],objectScan?"omnia-detected-object.jpg":"omnia-camera-photo.jpg",{type:"image/jpeg"}),[],objectScan);
+    if(objectScan) selectedObjectScanMode=false;
+    if(!sendAutomatically && !objectScan) $("prompt").value="";
+    return Boolean(ok);
+  } catch(error) {$("camera-state").textContent=error.message || "Не удалось передать кадр.";return false;}
+  finally {liveFrameBusy=false;}
+}
+$("live-camera-start")?.addEventListener("click",()=>{document.querySelector(".media-menu")?.removeAttribute("open");startLiveCamera();});
+$("live-camera-switch")?.addEventListener("click",()=>{const id=cameraDeviceSelect?.value || "";if(id)startLiveCamera(id,liveCameraScanMode);});
+$("live-camera-capture")?.addEventListener("click",()=>captureLiveFrame(false,liveCameraScanMode,stableDetection?.detection));
+$("live-camera-auto")?.addEventListener("click",()=>{
+  if(detectorActive){detectorActive=false;if(detectorTimer)clearTimeout(detectorTimer);detectorTimer=null;$("live-camera-auto").textContent="↻ Поиск";$("camera-state").textContent="Поиск приостановлен.";}
+  else if(liveCameraStream && liveCameraScanMode) startObjectDetection();
 });
 $("live-camera-stop")?.addEventListener("click",stopLiveCamera);
+$("object-scan-button")?.addEventListener("click",()=>{document.querySelector(".media-menu")?.removeAttribute("open");startLiveCamera("",true);});
 window.addEventListener("pagehide",stopLiveCamera);
 
 function renderMemory() {
