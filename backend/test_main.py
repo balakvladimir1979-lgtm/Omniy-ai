@@ -1205,3 +1205,8 @@ def test_kernel_lease_recovery_has_lookup_index():
     source = (main.STATIC_DIR.parent / "main.py").read_text(encoding="utf-8")
     assert "idx_omnia_kernel_runs_lease" in source
     assert "ON omnia_kernel_runs(status, lease_expires_at)" in source
+
+
+def test_security_specialist_router_detects_passwords_and_tokens():
+    roles = [name for name, _ in main.select_team_specialists("Проверь пароль, токен и настройки доступа")]
+    assert "security" in roles
