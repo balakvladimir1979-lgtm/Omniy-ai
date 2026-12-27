@@ -430,6 +430,7 @@ const liveVideo = $("live-camera-preview"), cameraDeviceSelect = $("live-camera-
 const detectionCanvas = $("scanner-detection-overlay");
 const scannerOverlay = $("scanner-fullscreen");
 let scannerZoom=1,targetScannerZoom=1,scannerOpticalZoom=1,lastOpticalZoomAt=0,lightCompensation=1,lastLightSample=0,scannerDetectorFrame=0,scannerSessionId=0,scannerRetryAfter=0,scannerMacroEnabled=true,scannerNoDetectionSince=0,scannerFallbackCaptured=false,scannerFallbackAttempts=0;
+let scannerTargetCenterX=.5,scannerTargetCenterY=.5,scannerDesiredCenterX=.5,scannerDesiredCenterY=.5,scannerZoomAnimationFrame=0,scannerZoomLastFrame=0;
 const scannerCropCanvas=document.createElement("canvas");
 let interactiveSegmenter=null,segmenterLoading=false,lastSegmentationAt=0,latestContour=null,latestMaskCanvas=null,previousMaskCanvas=null,maskTransitionStartedAt=0,latestMaskBounds=null,latestMaskAt=0,scannerViewportSync=null,scannerSegmentationFailed=false,scannerSegmentationErrors=0,centerScanCandidate=null;
 function cameraErrorText(error) {
@@ -476,6 +477,32 @@ async function populateCameraDevices() {
     const activeId = liveCameraStream?.getVideoTracks?.()[0]?.getSettings?.().deviceId;
     if (activeId) cameraDeviceSelect.value = activeId;
   } catch {}
+}
+function animateScannerZoom(timestamp){
+  if(!liveCameraStream||!scannerOverlay?.classList.contains("is-open")){scannerZoomAnimationFrame=0;scannerZoomLastFrame=0;return;}
+  const dt=scannerZoomLastFrame?Math.min(64,timestamp-scannerZoomLastFrame):16;
+  scannerZoomLastFrame=timestamp;
+  // Frame-rate independent easing: the preview follows the target continuously,
+  // rather than jumping only when the slower object detector runs.
+  const ease=1-Math.exp(-dt/190);
+  scannerZoom+=(targetScannerZoom-scannerZoom)*ease;
+  scannerTargetCenterX+=(scannerDesiredCenterX-scannerTargetCenterX)*ease;
+  scannerTargetCenterY+=(scannerDesiredCenterY-scannerTargetCenterY)*ease;
+  const viewWidth=scannerOverlay.clientWidth||liveVideo.clientWidth||1;
+  const viewHeight=scannerOverlay.clientHeight||liveVideo.clientHeight||1;
+  const residualZoom=Math.max(1,scannerZoom/Math.max(1,scannerOpticalZoom));
+  const shiftX=(.5-scannerTargetCenterX)*viewWidth*(residualZoom-1);
+  const shiftY=(.5-scannerTargetCenterY)*viewHeight*(residualZoom-1);
+  const transform="translate3d("+shiftX.toFixed(1)+"px,"+shiftY.toFixed(1)+"px,0) scale("+residualZoom.toFixed(3)+")";
+  liveVideo.style.transform=transform;
+  detectionCanvas.style.transform=transform;
+  $("scanner-zoom-label").textContent="Зум "+scannerZoom.toFixed(1)+"×";
+  scannerZoomAnimationFrame=requestAnimationFrame(animateScannerZoom);
+}
+function startScannerZoomAnimation(){
+  if(scannerZoomAnimationFrame)cancelAnimationFrame(scannerZoomAnimationFrame);
+  scannerZoomLastFrame=0;
+  scannerZoomAnimationFrame=requestAnimationFrame(animateScannerZoom);
 }
 async function applyScannerOpticalZoom(track,requested){
   const range=track?.getCapabilities?.()?.zoom;
@@ -782,19 +809,9 @@ async function runObjectDetection() {
       }
       if(!scannerNoDetectionSince) scannerNoDetectionSince=Date.now();
     }
-    scannerZoom+=(targetScannerZoom-scannerZoom)*0.18;
     const focusBox=candidate?.boundingBox;
-    const focusX=focusBox?(focusBox.originX+focusBox.width/2)/liveVideo.videoWidth:0.5;
-    const focusY=focusBox?(focusBox.originY+focusBox.height/2)/liveVideo.videoHeight:0.5;
-    const viewWidth=scannerOverlay.clientWidth || liveVideo.clientWidth || 1;
-    const viewHeight=scannerOverlay.clientHeight || liveVideo.clientHeight || 1;
-    const residualZoom=Math.max(1,scannerZoom/Math.max(1,scannerOpticalZoom));
-    const shiftX=(0.5-focusX)*viewWidth*(residualZoom-1);
-    const shiftY=(0.5-focusY)*viewHeight*(residualZoom-1);
-    const zoomTransform="translate3d("+shiftX.toFixed(1)+"px,"+shiftY.toFixed(1)+"px,0) scale("+residualZoom.toFixed(3)+")";
-    liveVideo.style.transform=zoomTransform;
-    detectionCanvas.style.transform=zoomTransform;
-    $("scanner-zoom-label").textContent="Зум "+scannerZoom.toFixed(1)+"×";
+    scannerDesiredCenterX=focusBox?(focusBox.originX+focusBox.width/2)/liveVideo.videoWidth:.5;
+    scannerDesiredCenterY=focusBox?(focusBox.originY+focusBox.height/2)/liveVideo.videoHeight:.5;
     drawDetectedObject(candidate);
     const stable=detectionIsStable(candidate);
     const contourReady=Boolean(latestMaskBounds&&Date.now()-latestMaskAt<1800);
@@ -955,6 +972,7 @@ async function startLiveCamera(deviceId = "", scanMode = false) {
     liveVideo.muted=true; liveVideo.autoplay=true; liveVideo.playsInline=true;
     liveVideo.srcObject=liveCameraStream; liveVideo.hidden=false;
     await liveVideo.play();
+    startScannerZoomAnimation();
     if (!liveVideo.videoWidth) await new Promise((resolve,reject)=>{
       const timer=setTimeout(()=>reject(new Error("Камера не передаёт изображение.")),10000);
       liveVideo.addEventListener("loadedmetadata",()=>{clearTimeout(timer);resolve();},{once:true});
@@ -992,6 +1010,8 @@ async function startLiveCamera(deviceId = "", scanMode = false) {
 function stopLiveCamera() {
   scannerSessionId++;
   detectorActive=false;
+  if(scannerZoomAnimationFrame)cancelAnimationFrame(scannerZoomAnimationFrame);
+  scannerZoomAnimationFrame=0;scannerZoomLastFrame=0;
   if(detectorTimer) clearTimeout(detectorTimer);
   detectorTimer=null;
   if(liveCameraStream) liveCameraStream.getTracks().forEach(track=>track.stop());
