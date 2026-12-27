@@ -421,3 +421,5 @@ input,textarea,select{background:#212121;border-color:#555;color:#eee}
   .scanner-icon-button{min-width:34px;min-height:34px;padding:4px 7px;font-size:11px}
   .media-menu-items{min-width:210px}
 }
+
+.scanner-viewfinder .live-camera-preview[hidden]{display:none!important}
