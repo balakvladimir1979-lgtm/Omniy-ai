@@ -549,7 +549,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; img-src 'self' data: blob:; style-src 'self'; "
             "script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net https://unpkg.com; "
-            "connect-src 'self' https://cdn.jsdelivr.net https://unpkg.com https://storage.googleapis.com; "
+            "connect-src 'self' https://cdn.jsdelivr.net https://unpkg.com https://storage.googleapis.com https://huggingface.co https://cdn-lfs.huggingface.co https://cas-bridge.xethub.hf.co; "
             "worker-src 'self' blob:; object-src 'none'; "
             "base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
         )
@@ -1092,6 +1092,9 @@ async def scan_object(request: ImageAnalysisRequest, http_request: Request, _: N
     if not raw or len(raw) > 8 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="Изображение должно быть меньше 8 МБ.")
     image_urls = prepare_object_scan_variants(raw, request.mime_type)
+    import logging
+    scan_logger = logging.getLogger("omnia.scanner")
+    scan_logger.info("object_scan_received bytes=%d mime=%s", len(raw), request.mime_type)
     visual_prompt = (
         "Выполни точную атрибуцию по одному предмету. Варианты изображения идут в порядке: исходник, "
         "улучшенный кадр, центральный фрагмент того же предмета. Не воспринимай их как разные объекты. "
@@ -1113,7 +1116,9 @@ async def scan_object(request: ImageAnalysisRequest, http_request: Request, _: N
         preferred_provider=preferred_vision, request_timeout=18.0,
     )
     if not visual_reply:
+        scan_logger.warning("object_scan_empty_vision_reply model=%s", vision_model)
         raise HTTPException(status_code=502, detail="Визуальная модель не вернула результат.")
+    scan_logger.info("object_scan_vision_complete model=%s chars=%d", vision_model, len(visual_reply))
 
     # Never build catalog queries from an AI-generated brand/year guess.
     mark_match = re.search(
