@@ -888,6 +888,34 @@ function resetTrackedScannerObject(){
   maskTrackerRegistered=false;maskTrackerLostFrames=0;
   latestMaskCanvas=null;previousMaskCanvas=null;latestMaskBounds=null;latestMaskDetection=null;latestMaskAt=0;
 }
+async function switchMaskTrackerToFallback(reason){
+  const failedTracker=maskTracker;
+  maskTracker=null;
+  maskTrackerRegistered=false;
+  maskTrackerLostFrames=0;
+  // Do not leave a stale tracker contour visible while the fallback initializes.
+  latestMaskCanvas=null;
+  previousMaskCanvas=null;
+  latestMaskBounds=null;
+  latestMaskDetection=null;
+  latestMaskAt=0;
+  if(failedTracker){try{failedTracker.close();}catch{}}
+  try{
+    await loadInteractiveSegmenter();
+    if(!liveCameraStream||!liveCameraScanMode)return false;
+    scannerSegmentationErrors=0;
+    scannerSegmentationFailed=false;
+    $("scanner-phase").textContent="Резервный режим · контур по отдельным кадрам";
+    $("camera-state").textContent="Видеотрекер не выдал пригодную маску ("+(reason||"нет пиксельного контура")+"). Переключилась на независимую сегментацию кадра.";
+    return true;
+  }catch(error){
+    scannerSegmentationFailed=true;
+    $("scanner-phase").textContent="Пиксельная сегментация недоступна";
+    $("camera-state").textContent="Не удалось получить контур ни видеотрекером, ни резервным сегментатором. Автоматическая съёмка остановлена; ручной снимок доступен.";
+    console.warn("Interactive segmentation fallback failed:",error);
+    return false;
+  }
+}
 async function trackMaskFrame(candidate){
   if(!maskTracker||maskTrackerBusy||!liveVideo?.videoWidth||!liveCameraScanMode)return null;
   try{
@@ -912,29 +940,25 @@ async function trackMaskFrame(candidate){
     if(!tracked||Number(tracked.score)<0||!tracked.mask){
       maskTrackerLostFrames++;
       if(maskTrackerLostFrames>=5){
-        try{maskTracker.removeObject(1);}catch{}
-        maskTrackerRegistered=false;maskTrackerLostFrames=0;
+        await switchMaskTrackerToFallback("трекер не вернул маску объекта пять кадров подряд");
       }
       return null;
     }
     const detection=updateContourFromTrackedMask(tracked);
-    if(!detection){maskTrackerLostFrames++;return null;}
+    if(!detection){
+      maskTrackerLostFrames++;
+      if(maskTrackerLostFrames>=5){
+        await switchMaskTrackerToFallback("формат или содержимое маски не удалось преобразовать в контур");
+      }
+      return null;
+    }
     maskTrackerLostFrames=0;
     return detection;
   }catch(error){
     scannerSegmentationErrors++;
     console.warn("Live mask tracking failed:",error);
     if(scannerSegmentationErrors>=3&&maskTracker){
-      const failedTracker=maskTracker;maskTracker=null;maskTrackerRegistered=false;
-      try{failedTracker.close();}catch{}
-      try{
-        await loadInteractiveSegmenter();
-        scannerSegmentationErrors=0;scannerSegmentationFailed=false;
-        $("scanner-phase").textContent="Резервный режим · контур по отдельным кадрам";
-      }catch(fallbackError){
-        scannerSegmentationFailed=true;
-        console.warn("Fallback pixel segmentation also failed:",fallbackError);
-      }
+      await switchMaskTrackerToFallback(error?.message||"ошибка видеотрекера");
     }
     return null;
   }finally{maskTrackerBusy=false;}

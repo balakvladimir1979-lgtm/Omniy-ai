@@ -980,10 +980,177 @@ def test_fullscreen_scanner_shows_only_real_pixel_contour_not_static_frames():
     assert ".scanner-sweep" not in styles
 
 
+def test_scanner_switches_to_frame_segmentation_when_tracker_has_no_mask():
+    scanner = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    assert "async function switchMaskTrackerToFallback(reason)" in scanner
+    assert "await switchMaskTrackerToFallback(\"трекер не вернул маску объекта пять кадров подряд\")" in scanner
+    assert "await switchMaskTrackerToFallback(\"формат или содержимое маски не удалось преобразовать в контур\")" in scanner
+    assert "if(!maskTracker&&candidate&&interactiveSegmenter)" in scanner
+
+
 def test_service_worker_cache_version_refreshes_scanner_shell():
     service_worker = (main.STATIC_DIR / "sw.js").read_text(encoding="utf-8")
-    assert 'omnia-mobile-shell-v97' in service_worker
+    assert 'omnia-mobile-shell-v98' in service_worker
     assert '"./styles.css"' in service_worker
+
+
+def test_active_object_image_is_compacted_and_saved_for_followups(monkeypatch):
+    from io import BytesIO
+    from PIL import Image
+    image = Image.new("RGB", (1800, 1200), (120, 90, 60))
+    source = BytesIO()
+    image.save(source, format="PNG")
+    compact = main.compact_active_object_image(source.getvalue())
+    restored = Image.open(BytesIO(compact))
+    assert restored.format == "JPEG"
+    assert max(restored.size) <= 1280
+
+    saved = {}
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            if "INSERT INTO omnia_object_context" in query:
+                saved["params"] = params
+            return self
+    monkeypatch.setattr(main, "DATABASE_URL", "postgresql://test")
+    monkeypatch.setattr(main, "history_connection", lambda: FakeConnection())
+    assert main.save_active_object_context("Часы", "На фото часы", "vision-test", "a"*64, source.getvalue())
+    assert saved["params"][0:3] == ("Часы", "На фото часы", "vision-test")
+    assert saved["params"][4].startswith(b"\xff\xd8")
+    assert len(saved["params"][4]) < 2 * 1024 * 1024
+
+
+def test_active_object_context_returns_saved_image_data_url(monkeypatch):
+    from datetime import datetime, timezone
+    encoded = "aGVsbG8="
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            class Cursor:
+                def fetchone(self):
+                    return {"prompt":"Ваза", "analysis":"Керамическая ваза", "model":"vision",
+                            "created_at":datetime.now(timezone.utc), "image_data_base64":encoded}
+            return Cursor()
+    monkeypatch.setattr(main, "DATABASE_URL", "postgresql://test")
+    monkeypatch.setattr(main, "history_connection", lambda: FakeConnection())
+    context = main.get_active_object_context()
+    assert context["image_data_url"] == "data:image/jpeg;base64," + encoded
+    assert context["analysis"] == "Керамическая ваза"
+
+
+def test_chat_uses_saved_object_image_for_followup_without_reupload(monkeypatch):
+    from types import SimpleNamespace
+    captured = {}
+    monkeypatch.setattr(main, "enforce_rate_limit", lambda *args, **kwargs: None)
+    monkeypatch.setattr(main, "available_providers", lambda: [{"id":"gemini", "model":"vision-test"}])
+    monkeypatch.setattr(main, "get_active_object_context", lambda: {
+        "prompt":"Определи вазу", "analysis":"Керамическая ваза с синей росписью",
+        "model":"vision-test", "image_data_url":"data:image/jpeg;base64,c2F2ZWQ="
+    })
+    monkeypatch.setattr(main, "retrieve_relevant_memories", lambda *args, **kwargs: [])
+    monkeypatch.setattr(main, "retrieve_relevant_learning_lessons", lambda *args, **kwargs: [])
+    async def fake_route_ai_request(messages, instructions, max_tokens, **kwargs):
+        captured["image_data_urls"] = kwargs.get("image_data_urls")
+        return "На сохранённом фото видна синяя роспись.", "vision-followup"
+    async def unused_research(*args, **kwargs):
+        raise AssertionError("This visual follow-up should not require web research.")
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            return self
+    monkeypatch.setattr(main, "route_ai_request", fake_route_ai_request)
+    monkeypatch.setattr(main, "route_with_web_research", unused_research)
+    monkeypatch.setattr(main, "history_connection", lambda: FakeConnection())
+    request = main.ChatRequest(messages=[main.ChatMessage(role="user", content="Опиши детали на этом предмете")])
+    response = main.asyncio.run(main.chat(request, SimpleNamespace(client=SimpleNamespace(host="test")), None))
+    assert response.reply == "На сохранённом фото видна синяя роспись."
+    assert captured["image_data_urls"] == ["data:image/jpeg;base64,c2F2ZWQ="]
+
+
+def test_kernel_supervisor_cancels_model_work_when_lease_is_lost(monkeypatch):
+    import asyncio
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def lost_heartbeat(run_id, worker_id=None):
+        await started.wait()
+        raise main.KernelLeaseLost("lease lost")
+
+    async def long_model_work(run_id, task, memory, worker_id=None):
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    monkeypatch.setattr(main, "kernel_run_heartbeat", lost_heartbeat)
+    monkeypatch.setattr(main, "run_closed_kernel", long_model_work)
+
+    async def scenario():
+        with pytest.raises(main.KernelLeaseLost):
+            await main.run_kernel_task_with_lease("run-123", "task", [], "old-worker")
+        assert cancelled.is_set()
+
+    asyncio.run(scenario())
+
+
+def test_kernel_supervisor_cancels_heartbeat_after_success(monkeypatch):
+    import asyncio
+    cancelled = asyncio.Event()
+
+    async def live_heartbeat(run_id, worker_id=None):
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    async def finished_model_work(run_id, task, memory, worker_id=None):
+        return None
+
+    monkeypatch.setattr(main, "kernel_run_heartbeat", live_heartbeat)
+    monkeypatch.setattr(main, "run_closed_kernel", finished_model_work)
+
+    async def scenario():
+        await main.run_kernel_task_with_lease("run-123", "task", [], "worker")
+        assert cancelled.is_set()
+
+    asyncio.run(scenario())
+
+
+def test_kernel_heartbeat_stops_when_worker_loses_lease(monkeypatch):
+    import asyncio
+    monkeypatch.setattr(main, "refresh_kernel_lease", lambda run_id, worker_id=None: False)
+    async def immediate_sleep(seconds):
+        return None
+    monkeypatch.setattr(main.asyncio, "sleep", immediate_sleep)
+    with pytest.raises(main.KernelLeaseLost, match="lease lost"):
+        asyncio.run(main.kernel_run_heartbeat("run-123", "old-worker"))
+
+
+def test_kernel_lease_refresh_reports_missing_owned_run(monkeypatch):
+    class FakeCursor:
+        rowcount = 0
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            assert "AND lease_owner=%s" in query
+            return FakeCursor()
+    monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
+    assert main.refresh_kernel_lease("run-123", "old-worker") is False
 
 
 def test_kernel_heartbeat_retries_after_transient_database_failure(monkeypatch):
@@ -995,6 +1162,7 @@ def test_kernel_heartbeat_retries_after_transient_database_failure(monkeypatch):
         refresh_calls.append((run_id, worker_id))
         if len(refresh_calls) == 1:
             raise RuntimeError("temporary database connection failure")
+        return True
 
     async def stop_after_retry(seconds):
         sleep_calls.append(seconds)
