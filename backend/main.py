@@ -927,6 +927,7 @@ def list_chat_history(_: None = Depends(require_session)) -> dict[str, object]:
 def clear_chat_history(_: None = Depends(require_session)) -> dict[str, bool]:
     with history_connection() as conn:
         conn.execute("DELETE FROM omnia_chat_messages")
+        conn.execute("""CREATE TABLE IF NOT EXISTS omnia_object_context (id BIGSERIAL PRIMARY KEY, prompt TEXT NOT NULL, analysis TEXT NOT NULL, model TEXT NOT NULL DEFAULT '', image_sha256 TEXT NOT NULL DEFAULT '', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())""")
         conn.execute("DELETE FROM omnia_object_context")
     return {"deleted": True}
 
@@ -1548,7 +1549,13 @@ async def scan_object(request: ImageAnalysisRequest, http_request: Request, _: N
         "Добавь краткий список поисковых формулировок, основанных на видимых признаках, не на догаданных атрибуциях. "
         "Запрос пользователя: " + request.prompt
     )
-    scanner_instructions = OBJECT_SCANNER_INSTRUCTIONS
+    scanner_instructions = OBJECT_SCANNER_INSTRUCTIONS + (
+        "\\n\\nОБЯЗАТЕЛЬНЫЙ КРАТКИЙ ФОРМАТ ДЛЯ ПОЛЬЗОВАТЕЛЯ: максимум 10 коротких строк. "
+        "Только конкретные данные, без описания процесса, длинных рассуждений и повторов. "
+        "Поля: Предмет; Видимые признаки; Маркировка (дословно); Производитель/период; Материал; "
+        "Подтверждение источниками (ссылки); Не установлено; Оценка стоимости (только если есть сопоставимые продажи). "
+        "Каждое поле помечай ФАКТ / ГИПОТЕЗА / НЕ УСТАНОВЛЕНО. Если нет надёжного подтверждения — так и напиши."
+    )
     try:
         learned_scan_lessons = retrieve_relevant_learning_lessons(request.prompt, limit=6)
         if learned_scan_lessons:
@@ -1567,7 +1574,7 @@ async def scan_object(request: ImageAnalysisRequest, http_request: Request, _: N
                      [item["id"] + ":" + item["model"] for item in configured_vision], preferred_vision)
     visual_reply, vision_model = await route_ai_request(
         [{"role": "user", "content": visual_prompt}], scanner_instructions + "\n\nЯДРО САМОСТОЯТЕЛЬНОГО МЫШЛЕНИЯ И САМОРЕФЛЕКСИИ OMNIA:\nРаботай как автономная аналитическая система с проверяемым циклом принятия решений, а не как генератор первого правдоподобного ответа. Для каждой нетривиальной задачи: (1) сформулируй цель и критерии успеха; (2) выдели известные факты, неизвестные данные и ограничения; (3) составь несколько правдоподобных гипотез/вариантов; (4) проверь их логикой, вычислениями, профильными источниками и инструментами; (5) ищи контрпримеры и признаки, опровергающие предпочтительную гипотезу; (6) сравни варианты по точности, безопасности, стоимости, обратимости и практической пользе; (7) выбери обоснованный вариант либо прямо укажи, что данных недостаточно; (8) после результата проверь достижение цели и при ошибке скорректируй план. Не выдавай предположение за факт и не называй решение абсолютно истинным или безошибочным. Для важных утверждений указывай степень уверенности и основание. При поиске проверяй независимость источников, дату, первоисточник и согласованность; если поиск не сработал, сообщи об этом. Перед внешним действием оцени последствия и требуй подтверждение для необратимых или опасных действий. Поддерживай рабочую модель собственной архитектуры: доступные инструменты, выполненные проверки, повторяющиеся ошибки и приоритеты улучшения; обновляй её только по наблюдаемым результатам. Внутреннее рассуждение не раскрывай дословно — давай краткое проверяемое обоснование, выводы и источники. Не утверждай, что обладаешь доказанным субъективным опытом, чувствами или сознанием: саморефлексия здесь является инженерным механизмом контроля, а не доказательством феноменального сознания. Создатель сохраняет приоритет управления, но корректная система обязана честно возражать, если данные опровергают предположение." ,
-        min(MAX_OUTPUT_TOKENS, 850), image_data_urls=image_urls, enable_web_search=False,
+        min(MAX_OUTPUT_TOKENS, 560), image_data_urls=image_urls, enable_web_search=False,
         preferred_provider=preferred_vision, request_timeout=18.0,
     )
     if not visual_reply:
@@ -1627,7 +1634,7 @@ async def scan_object(request: ImageAnalysisRequest, http_request: Request, _: N
             enriched = (research_prompt + "\n\nПРОЧИТАННЫЕ СТРАНИЦЫ ИСТОЧНИКОВ. Только page_status=page_readable доступны для проверки утверждений. Остальные результаты — лишь поисковые подсказки:\n" + format_verified_search_sources(fetched_sources))
             research_reply, research_model = await route_ai_request(
                 [{"role": "user", "content": enriched}], research_instructions,
-                min(MAX_OUTPUT_TOKENS, 650), enable_web_search=False,
+                min(MAX_OUTPUT_TOKENS, 420), enable_web_search=False,
                 preferred_provider=preferred_vision, request_timeout=18.0,
             )
             research_reply += search_footer(fetched_sources)
