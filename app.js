@@ -314,12 +314,30 @@ async function extractAttachment(file) {
 }
 $("object-scan-button")?.addEventListener("click", () => {
   selectedObjectScanMode = true;
-  $("prompt").value = "Выполни полный экспертный скан предмета по фотографии: идентификация, каталоги, история, редкость, состояние, характеристики и найденные аукционные аналоги с источниками. Отдели подтверждённое от гипотез.";
-  $("camera-state").textContent = "Режим сканера предметов включён. Выберите фото и нажмите отправку.";
+  $("prompt").value = "Выполни полный экспертный скан предмета по фотографии: идентификация, читаемые клейма и надписи, каталоги, история, материал и технология, состояние, редкость и подтверждённые аукционные аналоги. Проведи независимый интернет-поиск, приложи прямые ссылки. Отдели факты от выводов и гипотез; не выдумывай цены и подлинность.";
+  $("camera-state").textContent = "Сканер готов. Выберите фотографию — анализ и поиск начнутся автоматически.";
   document.querySelector(".media-menu")?.removeAttribute("open");
-  if (!selectedImageFile && chatImageInput) chatImageInput.click();
+  if (selectedImageFile || chatImageInput?.files?.[0]) {
+    chatForm?.requestSubmit();
+    return;
+  }
+  if (chatImageInput) chatImageInput.click();
 });
-chatImageInput?.addEventListener("change", () => selectImage(chatImageInput.files?.[0]));
+chatImageInput?.addEventListener("change", () => {
+  const file = chatImageInput.files?.[0];
+  if (!file) {
+    if (selectedObjectScanMode) {
+      selectedObjectScanMode = false;
+      $("camera-state").textContent = "Выбор фото отменён. Сканер не запускался.";
+    }
+    return;
+  }
+  selectImage(file);
+  if (selectedObjectScanMode) {
+    $("camera-state").textContent = "Фото получено. Запускаю распознавание и поиск по каталогам…";
+    chatForm?.requestSubmit();
+  }
+});
 chatFilesInput?.addEventListener("change", () => selectAttachments(chatFilesInput.files));
 chatForm?.addEventListener("submit", async event => {
   event.preventDefault();
