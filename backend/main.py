@@ -622,9 +622,29 @@ async def require_session(authorization: str | None = Header(default=None)) -> N
     except (BadSignature, HTTPException) as exc:
         raise HTTPException(status_code=401, detail="Invalid session") from exc
 
+async def require_creator_session(authorization: str | None = Header(default=None)) -> None:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Sign in required")
+    try:
+        claims=serializer().loads(authorization[7:],max_age=SESSION_MAX_AGE)
+    except (BadSignature,SignatureExpired,HTTPException) as exc:
+        raise HTTPException(status_code=401,detail="Invalid or expired creator session") from exc
+    if not isinstance(claims,dict) or claims.get("scope")!="mobile-chat":
+        raise HTTPException(status_code=403,detail="Creator approval required")
+
 
 class MemoryWrite(BaseModel):
     text: str = Field(min_length=1, max_length=2000)
+
+class LearningProposalWrite(BaseModel):
+    title: str = Field(min_length=3,max_length=160)
+    observed_issue: str = Field(min_length=5,max_length=3000)
+    proposed_change: str = Field(min_length=5,max_length=4000)
+    validation_plan: str = Field(min_length=5,max_length=2000)
+
+
+class LearningDecision(BaseModel):
+    decision: Literal["approved","rejected"]
 
 
 def history_connection():
@@ -697,6 +717,56 @@ def memory_connection():
         return conn
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Persistent memory database is unavailable") from exc
+
+
+def learning_connection():
+    if not DATABASE_URL:
+        raise HTTPException(status_code=503,detail="Persistent learning database is not configured")
+    try:
+        conn=psycopg.connect(DATABASE_URL,connect_timeout=5,row_factory=dict_row)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS omnia_learning_proposals(
+                id BIGSERIAL PRIMARY KEY,
+                title TEXT NOT NULL,
+                observed_issue TEXT NOT NULL,
+                proposed_change TEXT NOT NULL,
+                validation_plan TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','rejected')),
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                decided_at TIMESTAMPTZ
+            )
+        """)
+        return conn
+    except Exception as exc:
+        raise HTTPException(status_code=503,detail="Persistent learning store is unavailable") from exc
+
+
+@app.get("/v1/learning/proposals")
+def list_learning_proposals(_: None = Depends(require_creator_session)) -> dict[str,object]:
+    with learning_connection() as conn:
+        rows=conn.execute("SELECT id,title,observed_issue,proposed_change,validation_plan,status,created_at,decided_at FROM omnia_learning_proposals ORDER BY id DESC LIMIT 50").fetchall()
+    return {"items":[{**row,"created_at":row["created_at"].isoformat(),"decided_at":row["decided_at"].isoformat() if row["decided_at"] else None} for row in rows],"activation_policy":"creator_approval_and_separate_versioned_deployment"}
+
+
+@app.post("/v1/learning/proposals")
+def create_learning_proposal(request: LearningProposalWrite, _: None = Depends(require_creator_session)) -> dict[str,object]:
+    with learning_connection() as conn:
+        row=conn.execute(
+            "INSERT INTO omnia_learning_proposals(title,observed_issue,proposed_change,validation_plan) VALUES(%s,%s,%s,%s) RETURNING id,title,observed_issue,proposed_change,validation_plan,status,created_at",
+            (request.title.strip(),request.observed_issue.strip(),request.proposed_change.strip(),request.validation_plan.strip())
+        ).fetchone()
+    return {"item":{**row,"created_at":row["created_at"].isoformat()},"message":"Предложение сохранено. Изменение не активировано."}
+
+
+@app.post("/v1/learning/proposals/{proposal_id}/decision")
+def decide_learning_proposal(proposal_id:int,request:LearningDecision,_:None=Depends(require_creator_session))->dict[str,object]:
+    with learning_connection() as conn:
+        row=conn.execute(
+            "UPDATE omnia_learning_proposals SET status=%s,decided_at=NOW() WHERE id=%s AND status='pending' RETURNING id,title,status,decided_at",
+            (request.decision,proposal_id)
+        ).fetchone()
+    if not row: raise HTTPException(status_code=404,detail="Pending learning proposal not found")
+    return {"item":{**row,"decided_at":row["decided_at"].isoformat()},"message":"Решение создателя сохранено. Применение кода выполняется отдельным проверяемым релизом."}
 
 
 def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, object]]:
@@ -1758,6 +1828,8 @@ def build_tools_status() -> dict[str, object]:
         "scheduled_automation": bool(DATABASE_URL and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY and VAPID_SUBJECT and worker and not worker.done()),
         "persistent_server_memory": bool(DATABASE_URL),
         "memory_retrieval": "keyword_relevance over explicitly saved memories" if DATABASE_URL else "unavailable",
+        "controlled_self_improvement": bool(DATABASE_URL),
+        "learning_change_control": "creator_approval_required; versioned_tested_deployment_only",
         "persistent_chat_history": bool(DATABASE_URL),
         "local_model": False,
     }
@@ -1807,6 +1879,7 @@ def system_diagnostics(_: None = Depends(require_session)) -> dict[str, object]:
         "web_search": {"enabled": bool(WEB_SEARCH_ENABLED), "independent_fallbacks": ["auto", "bing", "brave"]},
         "memory": memory_status,
         "agents": {"execution_mode": "coordinator_then_parallel_specialists_then_analyst", "max_parallel_specialists": 2},
+        "controlled_learning": {"storage_ready": bool(DATABASE_URL), "approval_required": True, "self_activation": False},
         "telegram": {"ready": not telegram_missing, "missing_variable_names": telegram_missing},
         "local_model": {"ready": False, "reason": "No on-device inference runtime is configured."},
         "scanner": {
