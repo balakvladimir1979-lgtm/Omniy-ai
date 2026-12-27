@@ -634,6 +634,24 @@ def test_memory_retrieval_uses_postgres_fulltext_and_keyword_ranking(monkeypatch
     assert items[0]["relevance"] > items[1]["relevance"]
 
 
+def test_kernel_lease_refresh_only_updates_running_jobs(monkeypatch):
+    captured = {}
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            captured["query"] = query
+            captured["params"] = params
+
+    monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
+    main.refresh_kernel_lease("run-123")
+    assert "WHERE id=%s AND status='running'" in captured["query"]
+    assert "updated_at=NOW()" in captured["query"]
+    assert captured["params"] == ("run-123",)
+
+
 def test_kernel_execution_is_persisted_for_database_worker(monkeypatch):
     monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct-password")
     monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
