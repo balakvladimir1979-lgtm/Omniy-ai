@@ -24,6 +24,14 @@ def test_health_does_not_expose_secrets():
     assert "OMNIA_SESSION_SECRET" not in body
 
 
+def test_learning_proposals_require_creator_session():
+    assert client.get("/v1/learning/proposals").status_code == 401
+    assert client.post("/v1/learning/proposals", json={
+        "title":"Проверка", "observed_issue":"Ошибка", "proposed_change":"Исправить",
+        "validation_plan":"Запустить тест"
+    }).status_code == 401
+
+
 def test_chat_rejects_missing_session():
     response = client.post("/v1/chat", json={"messages": [{"role": "user", "content": "Привет"}]})
     assert response.status_code == 401
