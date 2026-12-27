@@ -2110,6 +2110,8 @@ async def run_closed_kernel(run_id: str, task: str, memory: list[str], worker_id
     trace: list[dict[str, object]] = [
         {"step":"accepted","status":"completed","detail":"Задача принята внутренним диспетчером OMNIA."}
     ]
+    memory_diagnostics = "Контекст долговременной памяти: извлечение завершено успешно."
+    memory_state = "completed"
     try:
         try:
             remembered = retrieve_relevant_memories(task, limit=6)
@@ -2117,8 +2119,17 @@ async def run_closed_kernel(run_id: str, task: str, memory: list[str], worker_id
             memory.extend(item["text"] for item in remembered)
             memory.extend("[Проверенный урок] " + item["lesson"] for item in learned)
             memory = bound_kernel_memory(memory)
-        except Exception:
-            pass
+        except Exception as memory_error:
+            import logging
+            memory_state = "degraded"
+            memory_diagnostics = (
+                "Контекст долговременной памяти недоступен на этом запуске; "
+                "задача продолжена без новых извлечённых заметок. Ошибка: " + type(memory_error).__name__
+            )
+            logging.getLogger("omnia.kernel.memory").exception(
+                "Kernel memory retrieval failed for run %s; continuing without retrieved memories", run_id
+            )
+        trace.append({"step":"memory_retrieval","status":memory_state,"detail":memory_diagnostics})
         trace.append({"step":"planning_and_specialists","status":"running",
                       "detail":"Координатор назначает специалистов; команда работает в отдельной задаче сервера."})
         persist_kernel_run(run_id, "running", trace, worker_id=worker_id)
@@ -2150,6 +2161,7 @@ async def run_closed_kernel(run_id: str, task: str, memory: list[str], worker_id
         audit_prompt = (
             "Проведи независимый аудит результата внутренней команды OMNIA. Исходная задача:\n" + task +
             "\n\nРезультаты агентов:\n" + evidence + "\n\nДИАГНОСТИКА КОМАНДЫ:\n" + team_diagnostics +
+            "\n\nДИАГНОСТИКА ПАМЯТИ:\n" + memory_diagnostics +
             "\n\nНайди пропущенные критерии, логические противоречия, утверждения без доказательств, "
             "непроверенные ссылки и опасные допущения. Не повторяй выводы без проверки. "
             "В начале укажи СТАТУС: ПРОВЕРЕНО или СТАТУС: ЕСТЬ ПРОБЕЛЫ. Затем перечисли конкретные замечания "
@@ -2210,6 +2222,7 @@ async def run_closed_kernel(run_id: str, task: str, memory: list[str], worker_id
             "Разделяй подтверждённое, выводы и гипотезы. Не заявляй, что действие выполнено, если его не было.\n\n"
             "ЗАДАЧА:\n" + task + "\n\nРЕЗУЛЬТАТЫ КОМАНДЫ:\n" + evidence +
             "\n\nДИАГНОСТИКА КОМАНДЫ (обязательно отрази частичные сбои):\n" + team_diagnostics +
+            "\n\nДИАГНОСТИКА ПАМЯТИ:\n" + memory_diagnostics +
             "\n\nНЕЗАВИСИМЫЙ АУДИТ:\n" + audit +
             ("\n\nРЕЗУЛЬТАТ КОРРЕКТИРОВКИ:\n" + correction_text if correction_text else "")
         )

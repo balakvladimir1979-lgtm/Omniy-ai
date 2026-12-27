@@ -698,9 +698,9 @@ def test_closed_kernel_persists_all_stages_and_final_result(monkeypatch):
     assert persisted[-1][0] == "completed"
     assert persisted[-1][2] == "Итоговый проверенный ответ."
     steps = [item["step"] for item in persisted[-1][1]]
-    assert steps == ["accepted", "planning_and_specialists", "independent_audit",
+    assert steps == ["accepted", "memory_retrieval", "planning_and_specialists", "independent_audit",
                      "targeted_correction", "final_synthesis"]
-    assert persisted[-1][1][3]["status"] == "skipped"
+    assert persisted[-1][1][4]["status"] == "skipped"
 
 
 def test_closed_kernel_runs_correction_when_audit_is_not_explicitly_clear(monkeypatch):
@@ -1076,3 +1076,30 @@ def test_kernel_audit_receives_failed_specialist_diagnostics(monkeypatch):
     assert any("Агенты с ошибками: engineer" in prompt for prompt in prompts)
     assert any("обязательно отрази частичные сбои" in prompt for prompt in prompts)
     assert persisted[-1][1] == "completed"
+
+
+def test_kernel_memory_retrieval_failure_is_visible_but_nonfatal(monkeypatch):
+    persisted = []
+    prompts = []
+    def fail_memory(*args, **kwargs):
+        raise RuntimeError("database temporarily unavailable")
+    async def fake_team(*args, **kwargs):
+        return {
+            "stages": [{"agent": "coordinator", "status": "completed", "model": "test", "reply": "План"}],
+            "completed_agents": ["coordinator"], "failed_agents": [], "partial": False,
+        }
+    async def fake_route(messages, instructions, max_tokens, **kwargs):
+        prompts.append(messages[0]["content"])
+        if "независимый аудитор" in instructions.lower():
+            return "СТАТУС: ПРОВЕРЕНО", "test-audit"
+        return "Ответ с оговоркой.", "test-final"
+    monkeypatch.setattr(main, "retrieve_relevant_memories", fail_memory)
+    monkeypatch.setattr(main, "retrieve_relevant_learning_lessons", lambda *args, **kwargs: [])
+    monkeypatch.setattr(main, "run_team", fake_team)
+    monkeypatch.setattr(main, "route_ai_request", fake_route)
+    monkeypatch.setattr(main, "persist_kernel_run", lambda *args, **kwargs: persisted.append(args))
+    main.asyncio.run(main.run_closed_kernel("run-memory-down", "Проверь работу OMNIA", [], "worker-1"))
+    assert any("Контекст долговременной памяти недоступен" in prompt for prompt in prompts)
+    assert persisted[-1][1] == "completed"
+    assert any(step["step"] == "memory_retrieval" and step["status"] == "degraded"
+               for step in persisted[-1][2])
