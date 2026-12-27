@@ -582,7 +582,8 @@ function drawDetectedObject(detection) {
   const rect=detectionCanvas.getBoundingClientRect(),width=Math.max(1,Math.round(rect.width*devicePixelRatio)),height=Math.max(1,Math.round(rect.height*devicePixelRatio));
   if(detectionCanvas.width!==width||detectionCanvas.height!==height){detectionCanvas.width=width;detectionCanvas.height=height;}
   const ctx=detectionCanvas.getContext("2d");ctx.clearRect(0,0,width,height);if(!detection)return;
-  // Match object-fit: contain used by the live video, otherwise the silhouette is drawn outside the preview on 4:3 phone cameras.\n  const scale=Math.min(width/liveVideo.videoWidth,height/liveVideo.videoHeight);
+  // Match object-fit: contain used by the live video, otherwise the silhouette is drawn outside the preview on 4:3 phone cameras.
+  const scale=Math.min(width/liveVideo.videoWidth,height/liveVideo.videoHeight);
   const offsetX=(width-liveVideo.videoWidth*scale)/2,offsetY=(height-liveVideo.videoHeight*scale)/2;
   const maskFresh=latestMaskCanvas&&latestMaskBounds&&Date.now()-latestMaskAt<1600;
   if(maskFresh){
