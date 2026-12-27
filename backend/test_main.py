@@ -973,7 +973,7 @@ def test_fullscreen_scanner_shows_only_real_pixel_contour_not_static_frames():
 
 def test_service_worker_cache_version_refreshes_scanner_shell():
     service_worker = (main.STATIC_DIR / "sw.js").read_text(encoding="utf-8")
-    assert 'omnia-mobile-shell-v96' in service_worker
+    assert 'omnia-mobile-shell-v97' in service_worker
     assert '"./styles.css"' in service_worker
 
 
@@ -1222,3 +1222,20 @@ def test_specialist_registry_is_consistent_across_status_endpoints(monkeypatch):
         "psychologist", "medical", "antiquarian", "archaeology_historian",
         "engineer", "security",
     }
+
+
+def test_scanner_prefers_temporal_mask_tracker_for_live_object_contours():
+    app_js = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    assert "FilesetResolver.forMaskTracker" in app_js
+    assert "MaskTracker.createFromOptions" in app_js
+    assert "maskTracker.trackForVideo(liveVideo,timestamp)" in app_js
+    assert "maskTracker.addObject(1,{box:" in app_js
+    assert "updateContourFromTrackedMask(tracked)" in app_js
+    assert "maskTracker.close()" in app_js
+    assert "resetTrackedScannerObject()" in app_js
+    assert "edgetam_S512_m2_fp16.task" in app_js
+    assert "loadInteractiveSegmenter()" in app_js
+    assert "failedTracker.close()" in app_js
+    assert "scannerSegmentationErrors>=3&&maskTracker" in app_js
+    assert "await loadMaskTracker();" in app_js
+    assert "trackerTimeout" not in app_js
