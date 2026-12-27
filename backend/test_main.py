@@ -610,7 +610,7 @@ def test_memory_retrieval_uses_postgres_fulltext_and_keyword_ranking(monkeypatch
             class Result:
                 def fetchall(self):
                     return [
-                        {"id": 12, "text": "Каталог редких монет и история коллекции",
+                        {"id": 12, "text": "Каталог редкие монеты и история коллекции",
                          "created_at": datetime(2026, 1, 1, tzinfo=timezone.utc), "full_text_score": 0.8},
                         {"id": 3, "text": "Монеты для коллекционера",
                          "created_at": datetime(2025, 1, 1, tzinfo=timezone.utc), "full_text_score": 0.4},
