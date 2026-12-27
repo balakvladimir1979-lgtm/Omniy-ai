@@ -1334,6 +1334,7 @@ document.querySelectorAll(".tab").forEach(button => button.addEventListener("cli
   });
   document.querySelectorAll(".view").forEach(view => {
     view.hidden = view.id !== "view-" + button.dataset.view;
+    if (button.dataset.view === "kernel") refreshKernelHistory();
   });
   window.scrollTo({top:0, behavior:window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth"});
 }));
@@ -1658,6 +1659,55 @@ if (teamForm) teamForm.addEventListener("submit", async event => {
   } finally { $("team-run").disabled = false; }
 });
 
+async function refreshKernelHistory() {
+  const target=$("kernel-history");
+  if(!target)return;
+  if(!config().url||!token()){
+    target.textContent="Подключи сервер OMNIA в настройках, чтобы увидеть историю запусков.";
+    return;
+  }
+  target.textContent="Загружаю историю ядра…";
+  try{
+    const response=await fetch(config().url.replace(/\/$/,"")+"/v1/kernel/runs",{
+      headers:{"Authorization":"Bearer "+token()}
+    });
+    const data=await response.json().catch(()=>({}));
+    if(!response.ok)throw new Error(data.detail||"Не удалось загрузить историю ядра.");
+    const items=Array.isArray(data.items)?data.items:[];
+    if(!items.length){target.textContent="Запусков ядра пока нет.";return;}
+    const fragment=document.createDocumentFragment();
+    for(const item of items.slice(0,20)){
+      const card=document.createElement("article");
+      card.className="agent-card";
+      const heading=document.createElement("h4");
+      heading.textContent=String(item.task||"Задача без названия").slice(0,180);
+      const meta=document.createElement("p");
+      meta.className="hint";
+      const date=item.created_at?new Date(item.created_at).toLocaleString():"Дата неизвестна";
+      meta.textContent="Статус: "+String(item.status||"неизвестен")+" · "+date;
+      const details=document.createElement("details");
+      const summary=document.createElement("summary");
+      summary.textContent="Показать этапы и результат";
+      const steps=document.createElement("ol");
+      for(const step of Array.isArray(item.trace)?item.trace:[]){
+        const li=document.createElement("li");
+        li.textContent=String(step.step||"этап")+" — "+String(step.status||"неизвестно");
+        steps.append(li);
+      }
+      const result=document.createElement("p");
+      result.style.whiteSpace="pre-wrap";
+      result.textContent=String(item.result||"Итог пока не сохранён.");
+      details.append(summary,steps,result);
+      card.append(heading,meta,details);
+      fragment.append(card);
+    }
+    target.replaceChildren(fragment);
+  }catch(error){
+    target.textContent=error.message||"Ошибка загрузки истории ядра.";
+  }
+}
+$("kernel-history-refresh")?.addEventListener("click",refreshKernelHistory);
+
 const kernelForm=$("kernel-form");
 if(kernelForm)kernelForm.addEventListener("submit",async event=>{
   event.preventDefault();
@@ -1683,7 +1733,7 @@ if(kernelForm)kernelForm.addEventListener("submit",async event=>{
     const final=document.createElement("p");final.style.whiteSpace="pre-wrap";final.textContent=data.final||"Нет итогового ответа.";
     wrap.append(status,steps,auditTitle,audit,finalTitle,final);target.replaceChildren(wrap);
   }catch(error){target.textContent=error.message||"Ошибка выполнения ядра.";}
-  finally{button.disabled=false;}
+  finally{button.disabled=false;refreshKernelHistory();}
 });
 
 const reminderTimers = new Map();
