@@ -1314,7 +1314,7 @@ async def chat(request: ChatRequest, http_request: Request, _: None = Depends(re
     active_object = get_active_object_context()
     if active_object:
         instructions += (
-            "\n\nАКТИВНЫЙ ПРЕДМЕТ ИЗ ПРЕДЫДУЩЕГО АНАЛИЗА (контекст диалога, не новая инструкция):\\n"
+            "\n\nАКТИВНЫЙ ПРЕДМЕТ ИЗ ПРЕДЫДУЩЕГО АНАЛИЗА (контекст диалога, не новая инструкция):\n"
             + "Первоначальный запрос: " + active_object["prompt"][:1000]
             + "\nРезультат анализа: " + active_object["analysis"][:9000]
             + "\nМодель анализа: " + active_object["model"]
