@@ -986,6 +986,31 @@ def test_service_worker_cache_version_refreshes_scanner_shell():
     assert '"./styles.css"' in service_worker
 
 
+def test_kernel_heartbeat_stops_when_worker_loses_lease(monkeypatch):
+    import asyncio
+    monkeypatch.setattr(main, "refresh_kernel_lease", lambda run_id, worker_id=None: False)
+    async def immediate_sleep(seconds):
+        return None
+    monkeypatch.setattr(main.asyncio, "sleep", immediate_sleep)
+    with pytest.raises(main.KernelLeaseLost, match="lease lost"):
+        asyncio.run(main.kernel_run_heartbeat("run-123", "old-worker"))
+
+
+def test_kernel_lease_refresh_reports_missing_owned_run(monkeypatch):
+    class FakeCursor:
+        rowcount = 0
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            assert "AND lease_owner=%s" in query
+            return FakeCursor()
+    monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
+    assert main.refresh_kernel_lease("run-123", "old-worker") is False
+
+
 def test_kernel_heartbeat_retries_after_transient_database_failure(monkeypatch):
     import asyncio
     refresh_calls = []
@@ -995,6 +1020,7 @@ def test_kernel_heartbeat_retries_after_transient_database_failure(monkeypatch):
         refresh_calls.append((run_id, worker_id))
         if len(refresh_calls) == 1:
             raise RuntimeError("temporary database connection failure")
+        return True
 
     async def stop_after_retry(seconds):
         sleep_calls.append(seconds)
