@@ -1030,3 +1030,20 @@ def test_scanner_keeps_last_real_mask_during_transient_failures():
     app_js = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
     assert "retaining only the last fresh real mask" in app_js
     assert "Date.now()-latestMaskAt>=2100" in app_js
+
+
+def test_kernel_specialist_router_selects_engineering_and_security_agents():
+    engineering = main.select_team_specialists("Проверь архитектуру API, код, сервер, интеграцию модулей и ошибки сканера")
+    security = main.select_team_specialists("Проведи аудит безопасности, авторизации, ключей API и защиты персональных данных")
+    assert "engineer" in [name for name, _ in engineering]
+    assert "security" in [name for name, _ in security]
+    assert "engineer" in main.AGENT_INSTRUCTIONS
+    assert "security" in main.AGENT_INSTRUCTIONS
+
+
+def test_kernel_specialist_router_keeps_medical_and_psychological_domains_separate():
+    medical = [name for name, _ in main.select_team_specialists("Есть боль, температура и симптомы, что проверить?")]
+    psychological = [name for name, _ in main.select_team_specialists("Тревога, стресс и эмоциональный конфликт")]
+    assert "medical" in medical
+    assert "psychologist" in psychological
+    assert "medical" not in psychological
