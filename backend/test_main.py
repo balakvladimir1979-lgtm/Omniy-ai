@@ -1232,5 +1232,6 @@ def test_scanner_prefers_temporal_mask_tracker_for_live_object_contours():
     assert "maskTracker.addObject(1,{box:" in app_js
     assert "updateContourFromTrackedMask(tracked)" in app_js
     assert "maskTracker.close()" in app_js
+    assert "resetTrackedScannerObject()" in app_js
     assert "edgetam_S512_m2_fp16.task" in app_js
     assert "loadInteractiveSegmenter()" in app_js
