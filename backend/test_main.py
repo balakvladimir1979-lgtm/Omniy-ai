@@ -988,6 +988,15 @@ def test_fullscreen_scanner_contour_canvas_stacks_above_transformed_video():
     assert "z-index:2" in overlay_rule
 
 
+def test_scanner_retries_gpu_segmentation_failures_on_cpu():
+    scanner = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    assert "interactiveSegmenterCpuOnly=false" in scanner
+    assert "async function fallbackInteractiveSegmenterToCpu(reason)" in scanner
+    assert "delegate:\"CPU\"" in scanner
+    assert "if(scannerSegmentationErrors>=3&&!interactiveSegmenterCpuOnly)" in scanner
+    assert "Проверены GPU и CPU-сегментация" in scanner
+
+
 def test_scanner_switches_to_frame_segmentation_when_tracker_has_no_mask():
     scanner = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
     assert "async function switchMaskTrackerToFallback(reason)" in scanner
@@ -998,7 +1007,7 @@ def test_scanner_switches_to_frame_segmentation_when_tracker_has_no_mask():
 
 def test_service_worker_cache_version_refreshes_scanner_shell():
     service_worker = (main.STATIC_DIR / "sw.js").read_text(encoding="utf-8")
-    assert 'omnia-mobile-shell-v99' in service_worker
+    assert 'omnia-mobile-shell-v100' in service_worker
     assert '"./styles.css"' in service_worker
 
 
