@@ -862,6 +862,11 @@ function updateContourFromTrackedMask(tracked){
   const score=Number.isFinite(tracked.score)?1/(1+Math.exp(-tracked.score)):.72;
   return {categories:[{categoryName:"Предмет",score}],boundingBox:box};
 }
+function resetTrackedScannerObject(){
+  if(maskTracker&&maskTrackerRegistered){try{maskTracker.removeObject(1);}catch{try{maskTracker.reset();}catch{}}}
+  maskTrackerRegistered=false;maskTrackerLostFrames=0;
+  latestMaskCanvas=null;previousMaskCanvas=null;latestMaskBounds=null;latestMaskDetection=null;latestMaskAt=0;
+}
 async function trackMaskFrame(candidate){
   if(!maskTracker||maskTrackerBusy||!liveVideo?.videoWidth||!liveCameraScanMode)return null;
   try{
@@ -1102,7 +1107,7 @@ async function runObjectDetection() {
       const scanSucceeded = await captureLiveFrame(true,true,stableDetection?.detection);
       if (liveCameraStream && scanSucceeded) {
         $("scanner-phase").textContent="Анализ отправлен · поиск продолжается";
-        stableDetectionFrames=0;stableDetection=null;
+        stableDetectionFrames=0;stableDetection=null;resetTrackedScannerObject();
         $("camera-state").textContent="Снимок передан на анализ. Уберите предмет из кадра — затем автоматически найду следующий.";
       } else if (liveCameraStream) {
         capturedCurrentObject=false;
