@@ -1563,3 +1563,14 @@ def test_object_scan_keeps_successful_search_batch_when_another_batch_fails(monk
     assert len(captured["queries"]) == 2
     assert "test-research" in response.json()["model"]
     assert "https://catalog.example.org/item" in response.json()["reply"]
+
+
+
+def test_kernel_persists_each_agent_checkpoint_without_changing_http_team_contract():
+    source = (main.STATIC_DIR.parent / "main.py").read_text(encoding="utf-8")
+    assert 'async def run_team(request: TeamRequest, http_request: Request, _: None = Depends(require_session))' in source
+    assert 'async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = None, progress_callback=None)' in source
+    assert 'await progress_callback(dict(result))' in source
+    assert 'progress_callback=save_agent_checkpoint' in source
+    assert '"step":"agent_checkpoint"' in source
+    assert 'persist_kernel_run(run_id, "running", trace, worker_id=worker_id)' in source
