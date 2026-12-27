@@ -1753,9 +1753,18 @@ async function refreshKernelHistory() {
       const summary=document.createElement("summary");
       summary.textContent="Показать этапы и результат";
       const steps=document.createElement("ol");
-      for(const step of Array.isArray(item.trace)?item.trace:[]){
+      const trace = Array.isArray(item.trace) ? item.trace : [];
+      const partialStep = trace.find(step => step.partial || (Array.isArray(step.failed_agents) && step.failed_agents.length));
+      if(partialStep) {
+        const warning = document.createElement("p");
+        warning.className = "hint";
+        warning.textContent = "ЧАСТИЧНЫЙ ЗАПУСК: сбои агентов — " + (partialStep.failed_agents || []).join(", ");
+        details.append(warning);
+      }
+      for(const step of trace){
         const li=document.createElement("li");
-        li.textContent=String(step.step||"этап")+" — "+String(step.status||"неизвестно");
+        const extra = [step.detail, step.summary, step.error ? "Ошибка: " + step.error : ""].filter(Boolean).join(" · ");
+        li.textContent=String(step.step||"этап")+" — "+String(step.status||"неизвестно")+(extra ? " · "+extra : "");
         steps.append(li);
       }
       const result=document.createElement("p");
