@@ -198,27 +198,46 @@ def search_web_sync(query: str, max_results: int = 6, timeout_seconds: int = 12,
 
 
 async def independent_web_search(query: str, max_results: int = 6, timeout_seconds: int = 20) -> list[dict[str, str]]:
+    """Search several genuinely different public indexes with bounded fallback.
+
+    DDGS accepts a comma-separated backend chain and moves to another engine
+    when one is blocked. Avoid launching three overlapping DDGS requests
+    (auto often already fans out to the same engines).
+    """
     import logging
     logger = logging.getLogger("omnia.search")
-    per_engine_timeout = max(3, min(6, timeout_seconds // 3))
-    async def run_engine(backend: str):
+    safe_timeout = max(5, min(14, int(timeout_seconds) - 2))
+    backend_chains = (
+        "google,duckduckgo,mojeek,yandex,yahoo,bing,brave",
+        "startpage,wikipedia",
+    )
+    combined, seen = [], set()
+    for backend_chain in backend_chains:
         try:
-            return await asyncio.wait_for(
-                asyncio.to_thread(search_web_sync, query[:700], max_results, per_engine_timeout, backend),
-                timeout=per_engine_timeout + 2,
+            batch = await asyncio.wait_for(
+                asyncio.to_thread(
+                    search_web_sync, query[:700], max_results,
+                    safe_timeout, backend_chain,
+                ),
+                timeout=safe_timeout + 3,
             )
         except Exception as exc:
-            logger.warning("Web search backend %s failed: %s", backend, type(exc).__name__)
-            return []
-    batches = await asyncio.gather(*(run_engine(engine) for engine in ("auto", "bing", "brave")))
-    combined, seen = [], set()
-    for backend, batch in zip(("auto", "bing", "brave"), batches):
+            logger.warning(
+                "Web search backend chain %s failed: %s",
+                backend_chain, type(exc).__name__,
+            )
+            continue
         for item in batch:
             url = item.get("url", "").strip()
             if url and url not in seen:
                 seen.add(url)
-                combined.append({**item, "search_backend": backend})
-    logger.info("Independent search query returned %s unique links across %s engines", len(combined), sum(bool(x) for x in batches))
+                combined.append({**item, "search_backend": backend_chain})
+        if len(combined) >= max_results:
+            break
+    logger.info(
+        "Independent search query returned %s unique links across fallback chains",
+        len(combined),
+    )
     return combined[:max_results]
 
 
