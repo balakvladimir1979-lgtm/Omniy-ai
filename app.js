@@ -375,7 +375,7 @@ let stableDetection = null, stableDetectionFrames = 0, lostDetectionFrames = 0, 
 const liveVideo = $("live-camera-preview"), cameraDeviceSelect = $("live-camera-device");
 const detectionCanvas = $("scanner-detection-overlay");
 const scannerOverlay = $("scanner-fullscreen");
-let scannerZoom=1,targetScannerZoom=1,lightCompensation=1,lastLightSample=0,scannerDetectorFrame=0,scannerSessionId=0,scannerRetryAfter=0;
+let scannerZoom=1,targetScannerZoom=1,lightCompensation=1,lastLightSample=0,scannerDetectorFrame=0,scannerSessionId=0,scannerRetryAfter=0,scannerMacroEnabled=true;
 const scannerCropCanvas=document.createElement("canvas");
 function cameraErrorText(error) {
   const name = error?.name || "";
@@ -421,6 +421,54 @@ async function populateCameraDevices() {
     const activeId = liveCameraStream?.getVideoTracks?.()[0]?.getSettings?.().deviceId;
     if (activeId) cameraDeviceSelect.value = activeId;
   } catch {}
+}
+async function applyScannerFocus(track) {
+  const caps=track?.getCapabilities?.() || {};
+  const modes=Array.isArray(caps.focusMode)?caps.focusMode:[];
+  const distance=caps.focusDistance;
+  // focusDistance is expressed in diopters by the browser camera API; a larger
+  // supported value focuses closer to the lens. Never pretend this is optical macro.
+  if(scannerMacroEnabled && distance && Number.isFinite(Number(distance.max))) {
+    try {
+      const near=Number(distance.max);
+      if(modes.includes("manual")) {
+        await track.applyConstraints({advanced:[{focusMode:"manual",focusDistance:near}]});
+        $("scanner-focus-label").textContent="Макро: ближний фокус";
+        return true;
+      }
+      await track.applyConstraints({advanced:[{focusDistance:near}]});
+      $("scanner-focus-label").textContent="Макро: близкий фокус";
+      return true;
+    } catch {}
+  }
+  if(modes.includes("continuous")) {
+    try { await track.applyConstraints({advanced:[{focusMode:"continuous"}]}); } catch {}
+  }
+  $("scanner-focus-label").textContent=scannerMacroEnabled?"Макро: автофокус":"Фокус: авто";
+  return false;
+}
+async function toggleScannerMacro() {
+  scannerMacroEnabled=!scannerMacroEnabled;
+  const button=$("scanner-macro-toggle");
+  if(button) button.textContent=scannerMacroEnabled?"🔬 Макро: вкл.":"🔬 Макро: авто";
+  const options=Array.from(cameraDeviceSelect?.options || []);
+  const macroCamera=options.find(option=>/macro|close.?up|tele.?macro|макро/i.test(option.textContent || ""));
+  const activeId=liveCameraStream?.getVideoTracks?.()[0]?.getSettings?.().deviceId || "";
+  if(scannerMacroEnabled && macroCamera?.value && macroCamera.value!==activeId) {
+    cameraDeviceSelect.value=macroCamera.value;
+    await startLiveCamera(macroCamera.value,liveCameraScanMode);
+    $("camera-state").textContent="Переключаюсь на отдельную макрокамеру…";
+    return;
+  }
+  if(!scannerMacroEnabled && macroCamera?.value && macroCamera.value===activeId) {
+    await startLiveCamera("",liveCameraScanMode);
+    return;
+  }
+  const track=liveCameraStream?.getVideoTracks?.()[0];
+  if(track) await applyScannerFocus(track);
+  $("camera-state").textContent=scannerMacroEnabled
+    ?"Режим макро включён: использую доступный ближний фокус; если телефон не отдаёт макрообъектив, включится автофокус."
+    :"Режим макро отключён: обычный автофокус камеры.";
 }
 async function loadObjectDetector() {
   if (objectDetector) return objectDetector;
@@ -657,14 +705,13 @@ async function startLiveCamera(deviceId = "", scanMode = false) {
     const track=liveCameraStream.getVideoTracks()[0];
     try {
       const caps=track.getCapabilities?.() || {}, advanced={};
-      if (caps.focusMode?.includes("continuous")) advanced.focusMode="continuous";
       if (caps.exposureMode?.includes("continuous")) advanced.exposureMode="continuous";
       if (caps.whiteBalanceMode?.includes("continuous")) advanced.whiteBalanceMode="continuous";
       if (Object.keys(advanced).length) await track.applyConstraints({advanced:[advanced]});
       if(caps.exposureCompensation){const range=caps.exposureCompensation;try{await track.applyConstraints({advanced:[{exposureCompensation:Math.max(range.min,Math.min(range.max,0.5))}]});}catch{}}
       if (scanMode && caps.torch) { try { await track.applyConstraints({advanced:[{torch:true}]}); } catch {} }
-      $("scanner-focus-label").textContent=caps.focusMode?.includes("continuous")?"Фокус: авто":"Фокус: камера";
-    } catch {}
+      await applyScannerFocus(track);
+    } catch { $("scanner-focus-label").textContent="Фокус: авто"; }
     track.addEventListener("ended",()=>{if(liveCameraStream){stopLiveCamera();$("camera-state").textContent="Камера отключилась.";}},{once:true});
     $("live-camera-start").hidden=true;
     ["live-camera-capture","live-camera-auto","live-camera-stop"].forEach(id=>$(id).hidden=false);
@@ -759,6 +806,7 @@ async function captureLiveFrame(sendAutomatically=false,objectScan=liveCameraSca
   finally {liveFrameBusy=false;}
 }
 $("live-camera-start")?.addEventListener("click",()=>{document.querySelector(".media-menu")?.removeAttribute("open");startLiveCamera();});
+$("scanner-macro-toggle")?.addEventListener("click",toggleScannerMacro);
 $("live-camera-switch")?.addEventListener("click",()=>{const id=cameraDeviceSelect?.value || "";if(id)startLiveCamera(id,liveCameraScanMode);});
 $("live-camera-capture")?.addEventListener("click",()=>captureLiveFrame(false,liveCameraScanMode,stableDetection?.detection));
 $("live-camera-auto")?.addEventListener("click",()=>{
