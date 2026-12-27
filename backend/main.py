@@ -1929,6 +1929,17 @@ def kernel_connection():
         raise HTTPException(status_code=503, detail="Kernel run history is unavailable") from exc
 
 
+def kernel_audit_requires_correction(audit: str) -> bool:
+    """Require a correction pass unless the auditor explicitly clears the result."""
+    normalized = re.sub(r"\s+", " ", str(audit or "")).strip().casefold()
+    if re.search(r"статус\s*:\s*проверено\b", normalized):
+        return False
+    if re.search(r"статус\s*:\s*есть\s+пробелы\b", normalized):
+        return True
+    # Missing/ambiguous verdicts are not treated as approval.
+    return True
+
+
 @app.post("/v1/kernel/execute")
 async def execute_closed_kernel(request: KernelTaskRequest, http_request: Request,
                                 _: None = Depends(require_session)) -> dict[str,object]:
@@ -1977,14 +1988,48 @@ async def execute_closed_kernel(request: KernelTaskRequest, http_request: Reques
             min(MAX_OUTPUT_TOKENS,650),preferred_provider="gemini",request_timeout=20.0)
         trace[-1]["status"]="completed"
         trace[-1]["model"]=audit_model
-        trace.append({"step":"correction_and_finalization","status":"running",
-                      "detail":"Финальный синтез учитывает замечания независимого аудитора."})
+        correction_text = ""
+        correction_model = ""
+        if kernel_audit_requires_correction(audit):
+            trace.append({"step":"targeted_correction","status":"running",
+                          "detail":"Аудитор не подтвердил полноту результата или указал пробелы; выполняю один ограниченный проход исправления."})
+            correction_prompt = (
+                "Исправь результат команды OMNIA строго по замечаниям независимого аудитора. "
+                "Не добавляй неподтверждённые сведения и не скрывай ограничения. "
+                "Для каждого замечания укажи: исправлено, не исправлено или требует данных пользователя. "
+                "Сохрани ссылки и доказательства только если они реально присутствуют в исходных материалах. "
+                "Верни исправленный рабочий вариант и короткий список оставшихся пробелов.\n\n"
+                "ИСХОДНАЯ ЗАДАЧА:\n"+task+
+                "\n\nРЕЗУЛЬТАТЫ КОМАНДЫ:\n"+evidence+
+                "\n\nЗАМЕЧАНИЯ АУДИТОРА:\n"+audit
+            )
+            try:
+                correction_text, correction_model = await route_ai_request(
+                    [{"role":"user","content":correction_prompt}],
+                    "Ты корректирующий агент OMNIA. Исправляй только конкретные замечания аудитора; "
+                    "если доказательств не хватает, явно оставляй пункт нерешённым. Не выдумывай проверки.",
+                    min(MAX_OUTPUT_TOKENS,700),preferred_provider="gemini",request_timeout=20.0)
+                if not str(correction_text or "").strip():
+                    raise RuntimeError("Корректирующая модель вернула пустой ответ")
+                trace[-1]["status"]="completed"
+                trace[-1]["model"]=correction_model
+            except Exception as correction_error:
+                trace[-1]["status"]="failed"
+                trace[-1]["error"]=type(correction_error).__name__
+                correction_text = "Корректирующий проход не завершён; замечания аудитора остаются открытыми."
+        else:
+            trace.append({"step":"targeted_correction","status":"skipped",
+                          "detail":"Аудитор явно подтвердил результат; дополнительное исправление не требуется."})
+        trace.append({"step":"final_synthesis","status":"running",
+                      "detail":"Финальный синтез учитывает аудит и результат корректирующего прохода."})
         final_prompt = (
             "Подготовь окончательный ответ по исходной задаче. Используй результаты команды и аудит. "
             "Исправь найденные ошибки, не скрывай неустранённые пробелы. "
+            "Если корректирующий проход не завершён, прямо обозначь открытые замечания. "
             "Разделяй подтверждённое, выводы и гипотезы. Не заявляй, что действие выполнено, если его не было.\n\n"
             "ЗАДАЧА:\n"+task+"\n\nРЕЗУЛЬТАТЫ КОМАНДЫ:\n"+evidence+
-            "\n\nНЕЗАВИСИМЫЙ АУДИТ:\n"+audit
+            "\n\nНЕЗАВИСИМЫЙ АУДИТ:\n"+audit+
+            ( "\n\nРЕЗУЛЬТАТ КОРРЕКТИРОВКИ:\n"+correction_text if correction_text else "")
         )
         final, final_model = await route_ai_request(
             [{"role":"user","content":final_prompt}],
