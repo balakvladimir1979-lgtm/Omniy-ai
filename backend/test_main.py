@@ -1103,3 +1103,11 @@ def test_kernel_memory_retrieval_failure_is_visible_but_nonfatal(monkeypatch):
     assert persisted[-1][1] == "completed"
     assert any(step["step"] == "memory_retrieval" and step["status"] == "degraded"
                for step in persisted[-1][2])
+
+
+def test_legal_specialist_router_does_not_match_russian_word_isprav():
+    repair_task = [name for name, _ in main.select_team_specialists("Исправь сканер и проверь код ядра")]
+    legal_task = [name for name, _ in main.select_team_specialists("Проверь правовую норму, договор и судебную практику")]
+    assert "engineer" in repair_task
+    assert "lawyer" not in repair_task
+    assert "lawyer" in legal_task
