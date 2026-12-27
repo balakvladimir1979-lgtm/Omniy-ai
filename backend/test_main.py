@@ -975,3 +975,27 @@ def test_service_worker_cache_version_refreshes_scanner_shell():
     service_worker = (main.STATIC_DIR / "sw.js").read_text(encoding="utf-8")
     assert 'omnia-mobile-shell-v95' in service_worker
     assert '"./styles.css"' in service_worker
+
+
+def test_kernel_heartbeat_retries_after_transient_database_failure(monkeypatch):
+    import asyncio
+    refresh_calls = []
+    sleep_calls = []
+
+    def flaky_refresh(run_id):
+        refresh_calls.append(run_id)
+        if len(refresh_calls) == 1:
+            raise RuntimeError("temporary database connection failure")
+
+    async def stop_after_retry(seconds):
+        sleep_calls.append(seconds)
+        if len(sleep_calls) > 2:
+            raise asyncio.CancelledError()
+
+    monkeypatch.setattr(main, "refresh_kernel_lease", flaky_refresh)
+    monkeypatch.setattr(main.asyncio, "sleep", stop_after_retry)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(main.kernel_run_heartbeat("run-123"))
+
+    assert refresh_calls == ["run-123", "run-123"]
+    assert sleep_calls == [30, 30, 30]
