@@ -103,19 +103,65 @@ function renderMessages() {
     const p = document.createElement("p");
     p.textContent = item.text;
     el.append(name, p);
-    if (item.hasImage) {
+    if (item.role === "user" && (item.imagePreview || item.attachmentNames?.length)) {
+      const gallery = document.createElement("div");
+      gallery.className = "message-attachment-gallery";
+      if (item.imagePreview) {
+        const image = document.createElement("img");
+        image.className = "message-attachment-thumb";
+        image.src = item.imagePreview;
+        image.alt = "Фото, отправленное в OMNIA";
+        gallery.append(image);
+      }
+      (item.attachmentNames || []).forEach(filename => {
+        const tile = document.createElement("div");
+        tile.className = "message-file-chip";
+        const icon = document.createElement("span");
+        icon.textContent = /\.(pdf)$/i.test(filename) ? "📕" : /\.(doc|docx|rtf|txt|md)$/i.test(filename) ? "📄" : /\.(xls|xlsx|csv)$/i.test(filename) ? "📊" : /\.(ppt|pptx)$/i.test(filename) ? "📑" : "📎";
+        const label = document.createElement("span");
+        label.textContent = filename;
+        tile.append(icon, label);
+        gallery.append(tile);
+      });
+      el.append(gallery);
+    }
+    if (item.role === "user" && (item.hasImage || item.hasAttachment)) {
       const attachment = document.createElement("small");
-      attachment.className = "message-attachment";
-      attachment.textContent = "📎 Изображение отправлено на анализ";
+      attachment.className = "message-attachment " + (item.deliveryState || "");
+      attachment.textContent = item.deliveryState === "analyzed"
+        ? "✓ Фото и файлы переданы ИИ · анализ получен"
+        : item.deliveryState === "sending"
+          ? "↗ Передаю вложения ИИ…"
+          : item.deliveryState === "failed"
+            ? "⚠ Передача не завершена"
+            : "✓ Вложения добавлены к сообщению";
       el.append(attachment);
     }
     $("messages").append(el);
   });
   $("messages").scrollTop = $("messages").scrollHeight;
 }
+async function makeImageThumbnail(file) {
+  if (!file || !file.type?.startsWith("image/")) return null;
+  let bitmap = null;
+  try {
+    if (window.createImageBitmap) {
+      bitmap = await createImageBitmap(file);
+      const scale = Math.min(1, 260 / Math.max(bitmap.width, bitmap.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL("image/jpeg", 0.68);
+    }
+  } catch {}
+  finally { bitmap?.close?.(); }
+  return null;
+}
 async function sendChat(text, imageFile = null, attachmentNames = [], objectScan = false) {
   const messages = store.read("omnia.messages", []);
-  const userMessage = {role:"user", text, at:Date.now(), hasImage:Boolean(imageFile), hasAttachment:attachmentNames.length > 0, attachmentNames};
+  const userMessage = {role:"user", text, at:Date.now(), hasImage:Boolean(imageFile), hasAttachment:attachmentNames.length > 0, attachmentNames, deliveryState:(imageFile||attachmentNames.length)?"sending":"sent"};
+  userMessage.imagePreview = await makeImageThumbnail(imageFile);
   messages.push(userMessage);
   store.write("omnia.messages", messages);
   renderMessages();
@@ -186,7 +232,10 @@ async function sendChat(text, imageFile = null, attachmentNames = [], objectScan
     const reply = String(data.reply || data.analysis || "").trim();
     if (!reply) throw new Error("Модель вернула пустой ответ. Повторите запрос или выберите другое изображение.");
     if (data.history_saved) userMessage.serverSynced = true;
+    if (imageFile || attachmentNames.length) userMessage.deliveryState = "analyzed";
     if(imageFile) $("camera-state").textContent="Сервер вернул результат анализа ("+String(data.model||"модель не указана")+").";
+    store.write("omnia.messages",messages);
+    renderMessages();
     messages.push({role:"assistant",text:reply,at:Date.now(),serverSynced:Boolean(data.history_saved)});
     store.write("omnia.messages",messages);
     setStatus("ИИ подключён · " + String(data.model || "модель не указана"));
@@ -198,7 +247,7 @@ async function sendChat(text, imageFile = null, attachmentNames = [], objectScan
   } catch (error) {
     const latest=store.read("omnia.messages",[]);
     const lastMessage=latest[latest.length-1];
-    if(lastMessage?.role==="user" && lastMessage.at===userMessage.at) latest.pop();
+    if(lastMessage?.role==="user" && lastMessage.at===userMessage.at) lastMessage.deliveryState="failed";
     store.write("omnia.messages",latest);
     renderMessages();
     setStatus("Ошибка обработки");
@@ -304,6 +353,31 @@ let selectedImageFile = null;
 let selectedAttachmentFiles = [];
 let selectedImagePreviewUrl = null;
 let selectedObjectScanMode = false;
+let attachmentPreviewUrls = [];
+function renderAttachmentPreview() {
+  const host=$("attachment-preview");
+  if(!host)return;
+  attachmentPreviewUrls.forEach(url=>URL.revokeObjectURL(url));
+  attachmentPreviewUrls=[];
+  host.replaceChildren();
+  const files=[...(selectedImageFile?[selectedImageFile]:[]),...selectedAttachmentFiles];
+  host.hidden=!files.length;
+  files.forEach(file=>{
+    const tile=document.createElement("div");tile.className="attachment-preview-item";
+    if(file.type?.startsWith("image/")){
+      const image=document.createElement("img");image.alt="Предпросмотр "+file.name;
+      const url=URL.createObjectURL(file);attachmentPreviewUrls.push(url);image.src=url;tile.append(image);
+    }else{
+      const icon=document.createElement("span");icon.className="attachment-preview-icon";
+      const ext=(file.name.split(".").pop()||"").toLowerCase();
+      icon.textContent=ext==="pdf"?"📕":["doc","docx","rtf","txt","md"].includes(ext)?"📄":["xls","xlsx","csv"].includes(ext)?"📊":["ppt","pptx"].includes(ext)?"📑":"📎";
+      tile.append(icon);
+    }
+    const name=document.createElement("span");name.className="attachment-preview-name";name.textContent=file.name;tile.append(name);
+    const size=document.createElement("small");size.textContent=file.size<1024*1024?Math.max(1,Math.round(file.size/1024))+" КБ":(file.size/1024/1024).toFixed(1)+" МБ";tile.append(size);
+    host.append(tile);
+  });
+}
 function selectImage(file) {
   if (!file) return;
   const ext = (file.name.split(".").pop() || "").toLowerCase();
@@ -315,18 +389,8 @@ function selectImage(file) {
   selectedImageFile = file;
   if (selectedImagePreviewUrl) URL.revokeObjectURL(selectedImagePreviewUrl);
   selectedImagePreviewUrl = URL.createObjectURL(file);
-  let preview = $("chat-image-preview");
-  if (!preview) {
-    preview = document.createElement("img");
-    preview.id = "chat-image-preview";
-    preview.alt = "Фотография, подготовленная для анализа";
-    preview.style.cssText = "display:block;max-width:160px;max-height:120px;object-fit:contain;margin-top:8px;border-radius:12px;";
-    chatImageName?.after(preview);
-  }
-  preview.src = selectedImagePreviewUrl;
-  preview.onerror = () => { preview.hidden = true; $("camera-state").textContent = "Файл выбран. Предпросмотр этого формата не поддерживается браузером; сервер попробует его декодировать."; };
-  preview.onload = () => { preview.hidden = false; };
   if (chatImageName) chatImageName.textContent = "Фото готово: " + file.name;
+  renderAttachmentPreview();
   $("camera-state").textContent = "Фото готово к анализу. Можно добавить документы или отправить.";
   document.querySelector(".media-menu")?.removeAttribute("open");
   if (chatForm && !$("send-button").disabled) {
@@ -340,6 +404,7 @@ function selectAttachments(files) {
     return;
   }
   selectedAttachmentFiles = selected;
+  renderAttachmentPreview();
   if (chatImageName) {
     const names = selected.map(file => file.name);
     if (selectedImageFile) names.unshift(selectedImageFile.name);
@@ -414,6 +479,7 @@ chatForm?.addEventListener("submit", async event => {
     if (chatFilesInput) chatFilesInput.value = "";
     selectedImageFile = null;
     selectedAttachmentFiles = [];
+    renderAttachmentPreview();
     if (chatImageName) chatImageName.textContent = "Фото и файлы не выбраны";
     selectedObjectScanMode = false;
   } else {
@@ -484,7 +550,7 @@ function animateScannerZoom(timestamp){
   scannerZoomLastFrame=timestamp;
   // Frame-rate independent easing: the preview follows the target continuously,
   // rather than jumping only when the slower object detector runs.
-  const ease=1-Math.exp(-dt/190);
+  const ease=1-Math.exp(-dt/430);
   scannerZoom+=(targetScannerZoom-scannerZoom)*ease;
   scannerTargetCenterX+=(scannerDesiredCenterX-scannerTargetCenterX)*ease;
   scannerTargetCenterY+=(scannerDesiredCenterY-scannerTargetCenterY)*ease;
@@ -508,13 +574,9 @@ async function applyScannerOpticalZoom(track,requested){
   const range=track?.getCapabilities?.()?.zoom;
   if(!range||!Number.isFinite(Number(range.max)))return false;
   const min=Number(range.min??1),max=Number(range.max),value=Math.max(min,Math.min(max,requested));
-  if(Math.abs(value-scannerOpticalZoom)<.16)return true;
-  try{
-    await track.applyConstraints({advanced:[{zoom:value}]});
-    scannerOpticalZoom=value;
-    $("scanner-zoom-label").textContent="Оптический зум "+value.toFixed(1)+"×";
-    return true;
-  }catch(error){console.info("Hardware zoom unavailable; using sensor crop:",error);return false;}
+  // Hardware zoom constraints are discrete on many Android cameras and cause visible jumps.
+  // Keep optical zoom fixed; the animation loop performs continuous sensor-space zoom instead.
+  return Math.abs(value-scannerOpticalZoom)<.16;
 }
 async function applyScannerFocus(track) {
   const caps=track?.getCapabilities?.() || {};
@@ -609,21 +671,28 @@ function drawDetectedObject(detection) {
   const rect=detectionCanvas.getBoundingClientRect(),width=Math.max(1,Math.round(rect.width*devicePixelRatio)),height=Math.max(1,Math.round(rect.height*devicePixelRatio));
   if(detectionCanvas.width!==width||detectionCanvas.height!==height){detectionCanvas.width=width;detectionCanvas.height=height;}
   const ctx=detectionCanvas.getContext("2d");ctx.clearRect(0,0,width,height);if(!detection)return;
-  // Match object-fit: contain used by the live video, otherwise the silhouette is drawn outside the preview on 4:3 phone cameras.
-  const scale=Math.min(width/liveVideo.videoWidth,height/liveVideo.videoHeight);
+  // Match object-fit: cover used by the fullscreen camera preview.
+  const scale=Math.max(width/liveVideo.videoWidth,height/liveVideo.videoHeight);
   const offsetX=(width-liveVideo.videoWidth*scale)/2,offsetY=(height-liveVideo.videoHeight*scale)/2;
   const maskFresh=latestMaskCanvas&&latestMaskBounds&&Date.now()-latestMaskAt<1600;
   if(maskFresh){
-    ctx.save();ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality="high";ctx.filter="blur(.55px)";
-    const transition=Math.max(0,Math.min(1,(Date.now()-maskTransitionStartedAt)/280));
+    ctx.save();ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality="high";
+    const transition=Math.max(0,Math.min(1,(Date.now()-maskTransitionStartedAt)/220));
+    ctx.shadowColor="#35ffd0";ctx.shadowBlur=16*devicePixelRatio;
     if(previousMaskCanvas&&transition<1){
-      ctx.globalAlpha=.24*(1-transition);
+      ctx.globalAlpha=.34*(1-transition);
       ctx.drawImage(previousMaskCanvas,offsetX,offsetY,liveVideo.videoWidth*scale,liveVideo.videoHeight*scale);
     }
-    ctx.globalAlpha=.76+.24*transition;
+    ctx.globalAlpha=1;
     ctx.drawImage(latestMaskCanvas,offsetX,offsetY,liveVideo.videoWidth*scale,liveVideo.videoHeight*scale);
     ctx.restore();
     if(transition>=1)previousMaskCanvas=null;
+  }else{
+    // Always show a visible tracking envelope while segmentation is loading or unavailable.
+    // It is explicitly an approximate detector frame, never presented as a pixel-accurate contour.
+    const b=detection.boundingBox,x=offsetX+b.originX*scale,y=offsetY+b.originY*scale,w=b.width*scale,h=b.height*scale;
+    ctx.save();ctx.strokeStyle="#39ffd0";ctx.lineWidth=3*devicePixelRatio;ctx.setLineDash([9*devicePixelRatio,5*devicePixelRatio]);
+    ctx.shadowColor="#35ffd0";ctx.shadowBlur=14*devicePixelRatio;ctx.strokeRect(x,y,w,h);ctx.restore();
   }
   const category=detection.categories?.[0],label=(category?.categoryName||"Предмет")+" · "+Math.round((category?.score||0)*100)+"%";
   ctx.font="600 "+Math.max(12,13*devicePixelRatio)+"px system-ui";
@@ -676,7 +745,7 @@ async function updateObjectContour(detection){
     let minX=mw,minY=mh,maxX=-1,maxY=-1,area=0;for(let y=0;y<mh;y++)for(let x=0;x<mw;x++)if(binary[y*mw+x]){area++;if(x<minX)minX=x;if(x>maxX)maxX=x;if(y<minY)minY=y;if(y>maxY)maxY=y;}
     const boxArea=maxX>=minX&&maxY>=minY?(maxX-minX+1)*(maxY-minY+1):0;if(!area||!boxArea||area/(mw*mh)<.0015||boxArea/(mw*mh)>.92)throw new Error("Не удалось надёжно отделить силуэт от фона.");
     const raw=document.createElement("canvas");raw.width=mw;raw.height=mh;const rawCtx=raw.getContext("2d"),out=rawCtx.createImageData(mw,mh),px=out.data;
-    for(let y=minY;y<=maxY;y++)for(let x=minX;x<=maxX;x++){const at=y*mw+x;if(!binary[at])continue;const edge=x===0||y===0||x===mw-1||y===mh-1||!binary[at-1]||!binary[at+1]||!binary[at-mw]||!binary[at+mw];const p=at*4;px[p]=94;px[p+1]=255;px[p+2]=177;px[p+3]=edge?255:20;}
+    for(let y=minY;y<=maxY;y++)for(let x=minX;x<=maxX;x++){const at=y*mw+x;if(!binary[at])continue;const edge=x===0||y===0||x===mw-1||y===mh-1||!binary[at-1]||!binary[at+1]||!binary[at-mw]||!binary[at+mw];if(!edge)continue;for(let oy=-1;oy<=1;oy++)for(let ox=-1;ox<=1;ox++){const xx=x+ox,yy=y+oy;if(xx<0||yy<0||xx>=mw||yy>=mh)continue;const p=(yy*mw+xx)*4;px[p]=44;px[p+1]=255;px[p+2]=207;px[p+3]=255;}}
     rawCtx.putImageData(out,0,0);const smooth=document.createElement("canvas");smooth.width=vw;smooth.height=vh;const smoothCtx=smooth.getContext("2d");smoothCtx.imageSmoothingEnabled=true;smoothCtx.imageSmoothingQuality="high";smoothCtx.drawImage(raw,0,0,vw,vh);
     previousMaskCanvas=latestMaskCanvas;maskTransitionStartedAt=Date.now();
     latestMaskCanvas=smooth;latestMaskBounds={x:minX/mw*vw,y:minY/mh*vh,width:(maxX-minX+1)/mw*vw,height:(maxY-minY+1)/mh*vh};latestMaskAt=Date.now();scannerSegmentationErrors=0;scannerSegmentationFailed=false;
@@ -810,8 +879,10 @@ async function runObjectDetection() {
       if(!scannerNoDetectionSince) scannerNoDetectionSince=Date.now();
     }
     const focusBox=candidate?.boundingBox;
-    scannerDesiredCenterX=focusBox?(focusBox.originX+focusBox.width/2)/liveVideo.videoWidth:.5;
-    scannerDesiredCenterY=focusBox?(focusBox.originY+focusBox.height/2)/liveVideo.videoHeight:.5;
+    const nextCenterX=focusBox?(focusBox.originX+focusBox.width/2)/liveVideo.videoWidth:.5;
+    const nextCenterY=focusBox?(focusBox.originY+focusBox.height/2)/liveVideo.videoHeight:.5;
+    scannerDesiredCenterX+=(nextCenterX-scannerDesiredCenterX)*.34;
+    scannerDesiredCenterY+=(nextCenterY-scannerDesiredCenterY)*.34;
     drawDetectedObject(candidate);
     const stable=detectionIsStable(candidate);
     const contourReady=Boolean(latestMaskBounds&&Date.now()-latestMaskAt<1800);
