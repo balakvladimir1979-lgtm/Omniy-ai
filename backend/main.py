@@ -72,7 +72,7 @@ def provider_retry_delay_seconds(error: Exception | None, error_text: str, defau
     match = re.search(r"try again in\s+([^.;]+)", str(error_text or ""), re.IGNORECASE)
     if match:
         units = re.findall(
-            r"(\d+(?:\.\d+)?)\s*(days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\\b",
+            r"(\d+(?:\.\d+)?)\s*(days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b",
             match.group(1),
             re.IGNORECASE,
         )
