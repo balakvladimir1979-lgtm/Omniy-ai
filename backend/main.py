@@ -2400,18 +2400,23 @@ async def kernel_run_heartbeat(run_id: str, worker_id: str | None = None) -> Non
     """Keep a live long-running kernel job leased; stop immediately on ownership loss."""
     import logging
     logger = logging.getLogger("omnia.kernel.heartbeat")
+    retry_delay = 30
     while True:
-        await asyncio.sleep(30)
+        await asyncio.sleep(retry_delay)
         try:
             if not refresh_kernel_lease(run_id, worker_id):
                 raise KernelLeaseLost(f"Kernel worker lease lost for run {run_id}")
+            retry_delay = 30
         except asyncio.CancelledError:
             raise
         except KernelLeaseLost:
             logger.error("Kernel worker lost lease for run %s; heartbeat stopped", run_id)
             raise
         except Exception:
-            logger.exception("Kernel lease heartbeat failed for run %s; retrying", run_id)
+            # Retry transient storage faults quickly so a brief outage does not
+            # consume most of the 90-second lease window.
+            retry_delay = 5
+            logger.exception("Kernel lease heartbeat failed for run %s; retrying in %s seconds", run_id, retry_delay)
 
 
 async def run_kernel_task_with_lease(run_id: str, task: str, memory: list[str], worker_id: str) -> None:
