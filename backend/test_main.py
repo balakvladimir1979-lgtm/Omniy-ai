@@ -456,3 +456,18 @@ def test_object_scanner_does_not_search_unverified_ai_brand_or_year(monkeypatch)
     assert len(captured["queries"]) == 2
     assert all("Zenith" not in query and "1925" not in query for query in captured["queries"])
     assert "не подтверждены" in response.json()["reply"]
+
+
+def test_openrouter_gemini_and_qwen_vision_models_are_accepted():
+    assert main.is_image_capable_provider({"id":"openrouter_1","model":"google/gemini-3.8-flash"})
+    assert main.is_image_capable_provider({"id":"openrouter_2","model":"qwen/qwen3-vl-8b-instruct"})
+    assert not main.is_image_capable_provider({"id":"openrouter_3","model":"openai/gpt-oss-120b"})
+
+
+def test_learning_lesson_and_maturity_routes_require_creator_session():
+    assert client.get("/v1/learning/lessons").status_code == 401
+    assert client.get("/v1/learning/maturity").status_code == 401
+    assert client.post("/v1/learning/lessons",json={
+        "category":"scanner","lesson":"Сохранять видимый текст отдельно от гипотез.",
+        "evidence":"Повторная проверка изображения подтвердила это правило."
+    }).status_code == 401
