@@ -1018,7 +1018,7 @@ def test_magic_touch_uses_multi_point_positive_and_negative_strokes_on_mobile():
 
 def test_service_worker_cache_version_refreshes_scanner_shell():
     service_worker = (main.STATIC_DIR / "sw.js").read_text(encoding="utf-8")
-    assert 'omnia-mobile-shell-v101' in service_worker
+    assert 'omnia-mobile-shell-v102' in service_worker
     assert '"./styles.css"' in service_worker
 
 
