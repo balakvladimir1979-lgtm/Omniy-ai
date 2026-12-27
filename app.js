@@ -937,6 +937,9 @@ async function runObjectDetection() {
     if(stable&&!contourReady&&!scannerSegmentationFailed){
       $("scanner-phase").textContent="Уточняю силуэт предмета";
       $("camera-state").textContent="Объект найден. Сейчас обвожу его реальные границы по пикселям — снимок будет после уточнения контура.";
+    } else if(stable&&!contourReady&&scannerSegmentationFailed){
+      $("scanner-phase").textContent="Не удалось выделить контур";
+      $("camera-state").textContent="Предмет обнаружен, но настоящий пиксельный контур пока не получен. Автоматическую съёмку не выполняю, чтобы не отправить случайный кадр. Измените освещение или фон; можно сделать ручной снимок.";
     } else if (stable && contourReady && !capturedCurrentObject && !liveFrameBusy && Date.now()>=scannerRetryAfter) {
       capturedCurrentObject=true;
       $("live-camera-auto").textContent="Ⅱ Пауза";
@@ -955,7 +958,7 @@ async function runObjectDetection() {
         $("camera-state").textContent="Не удалось передать снимок. Проверяю соединение и повторю автоматически.";
       }
     } else if (candidate) {
-      $("camera-state").textContent=contourReady?"Силуэт предмета обведён по его границе. Удерживайте предмет неподвижно.":"Предмет найден. Выделяю его реальную форму; искусственную круглую рамку не показываю.";
+      $("camera-state").textContent=contourReady?"Силуэт предмета обведён по его границе. Удерживайте предмет неподвижно.":scannerSegmentationFailed?"Предмет найден, но модуль настоящего контура недоступен. Автосъёмка не выполняется; можно сделать ручной снимок.":"Предмет найден. Выделяю его реальную форму; искусственную круглую рамку не показываю.";
     } else {
       $("camera-state").textContent="Ищу предмет и его настоящий силуэт. Автосъёмка начнётся только после выделения пиксельного контура; прямоугольник вместо контура не показываю.";
     }
@@ -991,8 +994,9 @@ async function startObjectDetection() {
       if(liveCameraScanMode)$("scanner-phase").textContent="Поиск предмета · пиксельный силуэт · макро";
     }).catch(error=>{
       scannerSegmentationFailed=true;
-      $("scanner-phase").textContent="Резервный контур · макросканирование";
-      console.warn("Pixel segmentation unavailable; using non-rectangular tracking fallback:",error);
+      $("scanner-phase").textContent="Пиксельная сегментация недоступна";
+      $("camera-state").textContent="Модуль выделения реального силуэта не загрузился. Автоматическая съёмка останется остановленной до получения настоящего контура; ручной снимок доступен.";
+      console.warn("Pixel segmentation unavailable; automatic object capture is safely withheld:",error);
     }).finally(()=>clearTimeout(segmenterTimeout));
     stableDetection=null; stableDetectionFrames=0; lostDetectionFrames=0; capturedCurrentObject=false; scannerNoDetectionSince=0; scannerFallbackCaptured=false; scannerFallbackAttempts=0; centerScanCandidate=null;
     detectorActive=true;
