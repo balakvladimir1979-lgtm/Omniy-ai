@@ -791,6 +791,64 @@ function sharpenCapturedImage(canvas) {
     ctx.putImageData(image,0,0);
   } catch(error) { console.warn("Image sharpening skipped:",error); }
 }
+function measureMacroSharpness(canvas) {
+  try {
+    const sample=document.createElement("canvas");
+    sample.width=128; sample.height=128;
+    const ctx=sample.getContext("2d",{willReadFrequently:true});
+    ctx.drawImage(canvas,0,0,sample.width,sample.height);
+    const pixels=ctx.getImageData(0,0,sample.width,sample.height).data;
+    let sum=0,sumSq=0,count=0;
+    for(let y=1;y<127;y+=2) for(let x=1;x<127;x+=2) {
+      const at=(y*128+x)*4;
+      const left=(pixels[at-4]+pixels[at-3]+pixels[at-2])/3;
+      const right=(pixels[at+4]+pixels[at+5]+pixels[at+6])/3;
+      const up=(pixels[at-512]+pixels[at-511]+pixels[at-510])/3;
+      const down=(pixels[at+512]+pixels[at+513]+pixels[at+514])/3;
+      const edge=Math.abs(right-left)+Math.abs(down-up);
+      sum+=edge; sumSq+=edge*edge; count++;
+    }
+    const mean=sum/Math.max(1,count);
+    return sumSq/Math.max(1,count)-mean*mean;
+  } catch { return 0; }
+}
+async function captureMacroFocusBracket(canvas,context) {
+  if(!scannerMacroEnabled || !liveCameraStream) return false;
+  const track=liveCameraStream.getVideoTracks()[0];
+  const caps=track?.getCapabilities?.() || {};
+  const range=caps.focusDistance;
+  const modes=Array.isArray(caps.focusMode)?caps.focusMode:[];
+  if(!range || !modes.includes("manual") || !Number.isFinite(Number(range.max)) ||
+     !Number.isFinite(Number(range.min)) || Number(range.max)-Number(range.min)<0.15) return false;
+  const min=Number(range.min), max=Number(range.max);
+  const distances=[min+(max-min)*0.58,min+(max-min)*0.80,max];
+  let bestScore=-1,bestDistance=distances[0],bestCanvas=document.createElement("canvas");
+  bestCanvas.width=canvas.width; bestCanvas.height=canvas.height;
+  const bestContext=bestCanvas.getContext("2d");
+  $("scanner-focus-label").textContent="Макро: серия фокуса";
+  $("camera-state").textContent="Делаю три макрокадра с разной дистанцией фокуса и выбираю самый резкий…";
+  for(const distance of distances) {
+    try {
+      await track.applyConstraints({advanced:[{focusMode:"manual",focusDistance:distance}]});
+      await new Promise(resolve=>setTimeout(resolve,170));
+      context.clearRect(0,0,canvas.width,canvas.height);
+      context.filter="brightness("+Math.max(1.04,lightCompensation).toFixed(2)+") contrast(1.16) saturate(1.05)";
+      context.drawImage(liveVideo,0,0,canvas.width,canvas.height);
+      context.filter="none";
+      const score=measureMacroSharpness(canvas);
+      if(score>bestScore) {
+        bestScore=score; bestDistance=distance;
+        bestContext.clearRect(0,0,bestCanvas.width,bestCanvas.height);
+        bestContext.drawImage(canvas,0,0);
+      }
+    } catch { return false; }
+  }
+  context.clearRect(0,0,canvas.width,canvas.height);
+  context.drawImage(bestCanvas,0,0);
+  try { await track.applyConstraints({advanced:[{focusMode:"manual",focusDistance:bestDistance}]}); } catch {}
+  $("scanner-focus-label").textContent="Макро: лучший из 3";
+  return true;
+}
 async function captureLiveFrame(sendAutomatically=false,objectScan=liveCameraScanMode,detection=null) {
   if(!liveVideo?.videoWidth || liveFrameBusy) return false;
   liveFrameBusy=true;
@@ -798,9 +856,12 @@ async function captureLiveFrame(sendAutomatically=false,objectScan=liveCameraSca
     const source=document.createElement("canvas"), scale=Math.min(1,1800/liveVideo.videoWidth);
     source.width=Math.round(liveVideo.videoWidth*scale); source.height=Math.round(liveVideo.videoHeight*scale);
     const sourceCtx=source.getContext("2d");
-    sourceCtx.filter="brightness("+Math.max(1.04,lightCompensation).toFixed(2)+") contrast(1.16) saturate(1.05)";
-    sourceCtx.drawImage(liveVideo,0,0,source.width,source.height);
-    sourceCtx.filter="none";
+    const bracketUsed=await captureMacroFocusBracket(source,sourceCtx);
+    if(!bracketUsed) {
+      sourceCtx.filter="brightness("+Math.max(1.04,lightCompensation).toFixed(2)+") contrast(1.16) saturate(1.05)";
+      sourceCtx.drawImage(liveVideo,0,0,source.width,source.height);
+      sourceCtx.filter="none";
+    }
     const output=document.createElement("canvas");
     if(objectScan && detection?.boundingBox) {
       const b=detection.boundingBox, padX=b.width*0.12, padY=b.height*0.12;
