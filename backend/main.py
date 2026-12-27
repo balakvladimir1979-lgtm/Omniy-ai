@@ -281,6 +281,7 @@ async def independent_web_search(query: str, max_results: int = 6, timeout_secon
         "startpage,wikipedia",
     )
     combined, seen = [], set()
+    failed_chains = 0
     for backend_chain in backend_chains:
         try:
             batch = await asyncio.wait_for(
@@ -291,6 +292,7 @@ async def independent_web_search(query: str, max_results: int = 6, timeout_secon
                 timeout=safe_timeout + 3,
             )
         except Exception as exc:
+            failed_chains += 1
             logger.warning(
                 "Web search backend chain %s failed: %s",
                 backend_chain, type(exc).__name__,
@@ -303,6 +305,8 @@ async def independent_web_search(query: str, max_results: int = 6, timeout_secon
                 combined.append({**item, "search_backend": backend_chain})
         if len(combined) >= max_results:
             break
+    if failed_chains == len(backend_chains):
+        raise RuntimeError("all_independent_search_backends_failed")
     logger.info(
         "Independent search query returned %s unique links across fallback chains",
         len(combined),
@@ -470,7 +474,39 @@ async def route_with_web_research(
             messages, instructions, max_output_tokens,
             enable_web_search=False, preferred_provider=preferred_provider,
         )
-    results = await independent_web_search(query, max_results=9)
+    try:
+        results = await independent_web_search(query, max_results=9)
+    except Exception as exc:
+        import logging
+        logging.getLogger("omnia.search").warning(
+            "All independent web search backends failed: %s", type(exc).__name__
+        )
+        try:
+            reply, model = await route_ai_request(
+                messages,
+                instructions + " Независимые поисковые движки недоступны. Используй собственный живой веб-поиск, "
+                "если он доступен; не выдавай неподтверждённые сведения за факты.",
+                max_output_tokens,
+                enable_web_search=True,
+                preferred_provider=preferred_provider,
+            )
+            return (
+                reply + "\\n\\nНЕЗАВИСИМЫЙ ПОИСК НЕДОСТУПЕН: выполнена попытка резервного поиска средствами модели.",
+                model + "+native-search-fallback",
+            )
+        except HTTPException:
+            reply, model = await route_ai_request(
+                messages,
+                instructions + " Независимые поисковые движки и резервный веб-поиск недоступны. "
+                "Прямо сообщи, что внешняя проверка не выполнена.",
+                max_output_tokens,
+                enable_web_search=False,
+                preferred_provider=preferred_provider,
+            )
+            return (
+                reply + "\\n\\nИНТЕРНЕТ-ПРОВЕРКА НЕ ВЫПОЛНЕНА: все независимые и резервные поисковые средства недоступны.",
+                model + "+search-unavailable",
+            )
     if results:
         fetched_sources = await fetch_search_sources(results, query, max_pages=6)
         readable_sources = [item for item in fetched_sources if item.get("page_status") == "page_readable"]
