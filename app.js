@@ -549,7 +549,7 @@ const scannerOverlay = $("scanner-fullscreen");
 let scannerZoom=1,targetScannerZoom=1,scannerOpticalZoom=1,lastOpticalZoomAt=0,lightCompensation=1,lastLightSample=0,scannerDetectorFrame=0,scannerSessionId=0,scannerRetryAfter=0,scannerMacroEnabled=true,scannerNoDetectionSince=0,scannerFallbackCaptured=false,scannerFallbackAttempts=0;
 let scannerTargetCenterX=.5,scannerTargetCenterY=.5,scannerDesiredCenterX=.5,scannerDesiredCenterY=.5,scannerZoomAnimationFrame=0,scannerZoomLastFrame=0;
 const scannerCropCanvas=document.createElement("canvas");
-let interactiveSegmenter=null,segmenterLoading=false,lastSegmentationAt=0,latestContour=null,latestMaskCanvas=null,previousMaskCanvas=null,maskTransitionStartedAt=0,latestMaskBounds=null,latestMaskAt=0,scannerViewportSync=null,scannerSegmentationFailed=false,scannerSegmentationErrors=0,centerScanCandidate=null;
+let interactiveSegmenter=null,segmenterLoading=false,lastSegmentationAt=0,latestContour=null,latestMaskCanvas=null,previousMaskCanvas=null,maskTransitionStartedAt=0,latestMaskBounds=null,latestMaskAt=0,latestMaskDetection=null,scannerViewportSync=null,scannerSegmentationFailed=false,scannerSegmentationErrors=0,centerScanCandidate=null;
 function cameraErrorText(error) {
   const name = error?.name || "";
   if (!window.isSecureContext) return "Камера доступна только по защищённому HTTPS-адресу.";
@@ -717,6 +717,19 @@ async function loadObjectDetector() {
     return objectDetector;
   } finally { detectorLoading = false; }
 }
+function isMaskForDetection(detection) {
+  if(!detection?.boundingBox || !latestMaskDetection) return false;
+  const a=detection.boundingBox,b=latestMaskDetection;
+  const acx=a.originX+a.width/2,acy=a.originY+a.height/2;
+  const bcx=b.originX+b.width/2,bcy=b.originY+b.height/2;
+  const centerDistance=Math.hypot(
+    (acx-bcx)/Math.max(1,liveVideo.videoWidth),
+    (acy-bcy)/Math.max(1,liveVideo.videoHeight)
+  );
+  const widthDrift=Math.abs(a.width-b.width)/Math.max(1,a.width,b.width);
+  const heightDrift=Math.abs(a.height-b.height)/Math.max(1,a.height,b.height);
+  return centerDistance<.055 && widthDrift<.32 && heightDrift<.32;
+}
 function drawDetectedObject(detection) {
   if (!detectionCanvas || !liveVideo?.videoWidth) return;
   const rect=detectionCanvas.getBoundingClientRect(),width=Math.max(1,Math.round(rect.width*devicePixelRatio)),height=Math.max(1,Math.round(rect.height*devicePixelRatio));
@@ -725,7 +738,7 @@ function drawDetectedObject(detection) {
   // Match object-fit: cover used by the fullscreen camera preview.
   const scale=Math.max(width/liveVideo.videoWidth,height/liveVideo.videoHeight);
   const offsetX=(width-liveVideo.videoWidth*scale)/2,offsetY=(height-liveVideo.videoHeight*scale)/2;
-  const maskFresh=latestMaskCanvas&&latestMaskBounds&&Date.now()-latestMaskAt<1600;
+  const maskFresh=latestMaskCanvas&&latestMaskBounds&&Date.now()-latestMaskAt<1600&&isMaskForDetection(detection);
   if(maskFresh){
     ctx.save();ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality="high";
     const transition=Math.max(0,Math.min(1,(Date.now()-maskTransitionStartedAt)/220));
@@ -796,8 +809,8 @@ async function updateObjectContour(detection){
     for(let y=minY;y<=maxY;y++)for(let x=minX;x<=maxX;x++){const at=y*mw+x;if(!binary[at])continue;const edge=x===0||y===0||x===mw-1||y===mh-1||!binary[at-1]||!binary[at+1]||!binary[at-mw]||!binary[at+mw];if(!edge)continue;for(let oy=-1;oy<=1;oy++)for(let ox=-1;ox<=1;ox++){const xx=x+ox,yy=y+oy;if(xx<0||yy<0||xx>=mw||yy>=mh)continue;const p=(yy*mw+xx)*4;px[p]=44;px[p+1]=255;px[p+2]=207;px[p+3]=255;}}
     rawCtx.putImageData(out,0,0);const smooth=document.createElement("canvas");smooth.width=vw;smooth.height=vh;const smoothCtx=smooth.getContext("2d");smoothCtx.imageSmoothingEnabled=true;smoothCtx.imageSmoothingQuality="high";smoothCtx.drawImage(raw,0,0,vw,vh);
     previousMaskCanvas=latestMaskCanvas;maskTransitionStartedAt=Date.now();
-    latestMaskCanvas=smooth;latestMaskBounds={x:minX/mw*vw,y:minY/mh*vh,width:(maxX-minX+1)/mw*vw,height:(maxY-minY+1)/mh*vh};latestMaskAt=Date.now();scannerSegmentationErrors=0;scannerSegmentationFailed=false;
-  }catch(error){latestMaskCanvas=null;previousMaskCanvas=null;latestMaskBounds=null;scannerSegmentationErrors=(scannerSegmentationErrors||0)+1;if(scannerSegmentationErrors>=3)scannerSegmentationFailed=true;console.warn("Pixel silhouette segmentation failed; no fake circular frame will be drawn:",error);}
+    latestMaskCanvas=smooth;latestMaskBounds={x:minX/mw*vw,y:minY/mh*vh,width:(maxX-minX+1)/mw*vw,height:(maxY-minY+1)/mh*vh};latestMaskAt=Date.now();latestMaskDetection={originX:b.originX,originY:b.originY,width:b.width,height:b.height};scannerSegmentationErrors=0;scannerSegmentationFailed=false;
+  }catch(error){latestMaskCanvas=null;previousMaskCanvas=null;latestMaskBounds=null;latestMaskDetection=null;scannerSegmentationErrors=(scannerSegmentationErrors||0)+1;if(scannerSegmentationErrors>=3)scannerSegmentationFailed=true;console.warn("Pixel silhouette segmentation failed; no fake circular frame will be drawn:",error);}
   finally{try{mask?.close?.();}catch{}}
 }
 function detectionIsStable(candidate) {
@@ -888,11 +901,11 @@ async function runObjectDetection() {
           candidate=centerCandidate;
         } else {
           centerScanCandidate=null;
-          latestContour=null;latestMaskCanvas=null;previousMaskCanvas=null;latestMaskBounds=null;
+          latestContour=null;latestMaskCanvas=null;previousMaskCanvas=null;latestMaskBounds=null;latestMaskDetection=null;
         }
       } else if(!candidate) {
         centerScanCandidate=null;
-        latestContour=null;latestMaskCanvas=null;previousMaskCanvas=null;latestMaskBounds=null;
+        latestContour=null;latestMaskCanvas=null;previousMaskCanvas=null;latestMaskBounds=null;latestMaskDetection=null;
       }
     }
     if(candidate) {
@@ -933,7 +946,7 @@ async function runObjectDetection() {
     scannerDesiredCenterY+=(nextCenterY-scannerDesiredCenterY)*.34;
     drawDetectedObject(candidate);
     const stable=detectionIsStable(candidate);
-    const contourReady=Boolean(latestMaskBounds&&Date.now()-latestMaskAt<1800);
+    const contourReady=Boolean(latestMaskBounds&&Date.now()-latestMaskAt<1800&&isMaskForDetection(candidate));
     if(stable&&!contourReady&&!scannerSegmentationFailed){
       $("scanner-phase").textContent="Уточняю силуэт предмета";
       $("camera-state").textContent="Объект найден. Сейчас обвожу его реальные границы по пикселям — снимок будет после уточнения контура.";
@@ -1172,7 +1185,7 @@ async function captureLiveFrame(sendAutomatically=false,objectScan=liveCameraSca
       sourceCtx.filter="none";
     }
     const output=document.createElement("canvas");
-    const maskFresh=objectScan&&latestMaskBounds&&Date.now()-latestMaskAt<1800;
+    const maskFresh=objectScan&&latestMaskBounds&&Date.now()-latestMaskAt<1800&&isMaskForDetection(detection);
     // Automatic object scans must never degrade to a detector rectangle or a
     // guessed centre crop. Manual shutter capture remains available.
     if(sendAutomatically&&objectScan&&!maskFresh) {
