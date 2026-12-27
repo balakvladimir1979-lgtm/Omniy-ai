@@ -15,6 +15,50 @@ def isolate_rate_limits_between_tests():
     main.RATE_LIMIT_BUCKETS.clear()
 
 
+def test_telegram_uses_shared_provider_router_without_openai_key(monkeypatch):
+    monkeypatch.setattr(main, "TELEGRAM_BOT_TOKEN", "test-bot-token")
+    monkeypatch.setattr(main, "TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret-long-enough")
+    monkeypatch.setattr(main, "TELEGRAM_ALLOWED_USER_IDS", {"123"})
+    monkeypatch.setattr(main, "API_KEY", "")
+    monkeypatch.setattr(main, "available_providers", lambda: [{"id": "groq"}])
+
+    async def fake_route(messages, instructions, max_output_tokens, **kwargs):
+        assert messages[-1]["content"] == "Найди актуальную информацию"
+        assert "Разделяй подтверждённые факты" in instructions
+        assert kwargs["search_query"] == "Найди актуальную информацию"
+        return "Ответ от резервного провайдера", "groq/test-model"
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            return False
+        async def post(self, url, json):
+            assert url.endswith("/sendMessage")
+            assert json["text"] == "Ответ от резервного провайдера"
+            return FakeResponse()
+
+    monkeypatch.setattr(main, "route_with_web_research", fake_route)
+    monkeypatch.setattr(main.httpx, "AsyncClient", FakeAsyncClient)
+    response = client.post(
+        "/v1/telegram/webhook",
+        headers={"X-Telegram-Bot-Api-Secret-Token": "test-webhook-secret-long-enough"},
+        json={"message": {
+            "text": "Найди актуальную информацию",
+            "from": {"id": 123},
+            "chat": {"id": 456},
+        }},
+    )
+    assert response.status_code == 200
+    assert response.json() == {"ok": True}
+
+
 def test_health_does_not_expose_secrets():
     response = client.get("/health")
     assert response.status_code == 200
