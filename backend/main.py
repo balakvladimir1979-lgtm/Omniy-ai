@@ -998,7 +998,7 @@ async def scan_object(request: ImageAnalysisRequest, http_request: Request, _: N
     visual_reply, vision_model = await route_ai_request(
         [{"role": "user", "content": visual_prompt}], OBJECT_SCANNER_INSTRUCTIONS,
         min(MAX_OUTPUT_TOKENS, 850), image_data_urls=image_urls, enable_web_search=False,
-        preferred_provider=preferred_vision, request_timeout=14.0, max_provider_attempts=2,
+        preferred_provider=preferred_vision, request_timeout=18.0,
     )
     if not visual_reply:
         raise HTTPException(status_code=502, detail="Визуальная модель не вернула результат.")
