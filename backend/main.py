@@ -982,7 +982,7 @@ async def scan_object(request: ImageAnalysisRequest, http_request: Request, _: N
         "Если источники не подтверждают точное совпадение, представь альтернативы и уровень уверенности. Ответь по-русски."
     )
     try:
-        search_seed = re.sub(r"\\s+", " ", (request.prompt + " " + visual_reply[:1800])).strip()[:420]
+        search_seed = re.sub(r"\s+", " ", (request.prompt + " " + visual_reply[:1800])).strip()[:420]
         source_queries = [
             search_seed + " official catalog identification specifications",
             search_seed + " numismatic catalogue coin database reference",
