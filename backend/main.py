@@ -2377,14 +2377,45 @@ async def kernel_worker() -> None:
             await asyncio.sleep(idle_delay)
 
 
+def kernel_run_diagnostics(trace: object) -> dict[str, object]:
+    """Summarize partial execution and degraded subsystems for the history UI."""
+    steps = trace if isinstance(trace, list) else []
+    warnings: list[str] = []
+    for step in steps:
+        if not isinstance(step, dict):
+            continue
+        name = str(step.get("step") or "")
+        status = str(step.get("status") or "")
+        if name == "planning_and_specialists" and (step.get("partial") or step.get("failed_agents")):
+            agents = [str(item) for item in (step.get("failed_agents") or []) if str(item).strip()]
+            warnings.append(
+                "Не все специалисты завершили работу" +
+                (": " + ", ".join(agents) if agents else "")
+            )
+        elif name == "memory_retrieval" and status == "degraded":
+            warnings.append("Долговременная память временно недоступна; задача выполнялась без новых заметок.")
+        elif name == "targeted_correction" and status == "failed":
+            warnings.append("Корректирующий этап не завершён; замечания аудита остались открытыми.")
+        elif name == "independent_audit" and status == "failed":
+            warnings.append("Независимый аудит не завершён.")
+    return {"partial": bool(warnings), "warnings": warnings}
+
+
 @app.get("/v1/kernel/runs")
 def list_kernel_runs(_: None = Depends(require_session)) -> dict[str,object]:
     with kernel_connection() as conn:
         rows=conn.execute("SELECT id,task,status,trace,result,created_at,completed_at FROM omnia_kernel_runs ORDER BY created_at DESC LIMIT 30").fetchall()
-    return {"items":[{**row,"id":str(row["id"]),"trace":row["trace"],
-                      "created_at":row["created_at"].isoformat(),
-                      "completed_at":row["completed_at"].isoformat() if row["completed_at"] else None}
-                     for row in rows],
+    items = []
+    for row in rows:
+        trace = row["trace"] if isinstance(row["trace"], list) else []
+        diagnostics = kernel_run_diagnostics(trace)
+        items.append({
+            **row, "id": str(row["id"]), "trace": trace,
+            "created_at": row["created_at"].isoformat(),
+            "completed_at": row["completed_at"].isoformat() if row["completed_at"] else None,
+            **diagnostics,
+        })
+    return {"items": items,
             "policy":"bounded_internal_agent_execution_no_unapproved_external_side_effects"}
 
 
