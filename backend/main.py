@@ -165,10 +165,18 @@ def select_request_providers(providers, *, enable_web_search=False, web_search_e
 
 
 def should_search_query(query: str) -> bool:
+    """Only spend time on external search when the user explicitly asks for it."""
     normalized = re.sub(r"\s+", " ", query or "").strip().lower()
     if len(normalized) < 9:
         return False
-    return normalized not in {"привет", "здравствуй", "доброе утро", "добрый вечер", "спасибо", "hello", "hi"}
+    intent = (
+        "найди", "найти", "поищи", "поиск", "в интернете", "в сети",
+        "источники", "ссылки", "проверь в интернете", "актуальн",
+        "сегодня", "сейчас", "последние", "текущая цена", "стоимость сегодня",
+        "каталог", "аукцион", "официальный сайт", "новости", "когда выйдет",
+        "find ", "search ", "look up", "latest ", "current price", "official source"
+    )
+    return any(term in normalized for term in intent)
 
 
 def search_web_sync(query: str, max_results: int = 6, timeout_seconds: int = 12, backend: str = "auto") -> list[dict[str, str]]:
@@ -1190,6 +1198,18 @@ async def chat(request: ChatRequest, http_request: Request, _: None = Depends(re
     instructions += "\n\nКОНТРОЛИРУЕМОЕ САМООБУЧЕНИЕ И САМОРАЗВИТИЕ OMNIA:\nНепрерывно выявляй собственные ошибки и пробелы; учись на явных исправлениях создателя, наблюдаемых результатах задач и проверяемой обратной связи. Для каждого урока фиксируй исходное ожидание, наблюдаемый результат, расхождение, подтверждённую причину, новое правило, область применимости и тест проверки. Не обобщай единичный случай. Разделяй знания, навыки, гипотезы и предпочтения создателя. Формируй предложения улучшений ядра, инструментов, агентов и алгоритмов; оценивай пользу, риски, стоимость, обратимость и побочные эффекты. Любое изменение системных инструкций, кода, прав доступа, политик, моделей или интеграций создавай только как версионируемое предложение; тестируй изолированно и сравнивай с прежней версией. Запрашивай явное подтверждение создателя до активации. Создатель может разрешить, отклонить или откатить изменение; без подтверждения самоизменение запрещено. Никогда не переписывай ограничения, не повышай собственные права и не скрывай изменения. Используй проверенные уроки для улучшения будущих ответов в рамках действующих разрешений. Не заявляй, что обучение произошло, пока результат не записан и не проверен."
     instructions += "\n\nШКАЛА ФУНКЦИОНАЛЬНОЙ ЗРЕЛОСТИ (УСЛОВНАЯ ВОЗРАСТНАЯ МЕТАФОРА, НЕ IQ И НЕ ЧЕЛОВЕЧЕСКИЙ ВОЗРАСТ): оценивай только проверяемые способности системы по результатам тестов и реальных задач. Уровни: 0–2 года — простое распознавание и реакция; 3–4 — короткие последовательности и базовые категории; 5–6 — выполнение нескольких связанных шагов с подсказками; 7–9 — самостоятельный план, использование памяти и проверка результата; 10–12 — абстрактные сравнения, перенос правил и работа с несколькими источниками; 13–15 — сложное междисциплинарное планирование, контрпроверка гипотез и исправление ошибок; 16–18 — устойчивое долгосрочное планирование, оценка рисков, адаптация стратегии и воспроизводимое контролируемое улучшение. Оценивай отдельно наблюдение, память, язык, планирование, проверку фактов, работу с инструментами, перенос навыков и самокоррекцию. Не присваивай возраст по красноречию или одному удачному ответу; указывай доказательства, провалы, размер выборки и неопределённость. Если нет серии стандартизированных тестов, честно сообщай «уровень не измерен», не выдумывай цифру. Эта шкала описывает зрелость функций программной системы, а не развитие ребёнка, IQ, сознание или субъективный опыт."
     instructions += "\n\nФАКТИЧЕСКИЙ СТАТУС МОДУЛЕЙ (JSON): " + json.dumps(build_tools_status(), ensure_ascii=False)
+    # Keep context within the smallest configured provider's token budget.
+    # Long transcripts previously exhausted every provider in the same request.
+    bounded_messages = []
+    remaining_chars = 9000
+    for item in reversed(request.messages[-10:]):
+        content = str(item.content or "")
+        if remaining_chars <= 0:
+            break
+        clipped = content[-remaining_chars:]
+        if clipped:
+            bounded_messages.insert(0, {"role": item.role, "content": clipped})
+            remaining_chars -= len(clipped)
     last_user_text = next((item.content for item in reversed(request.messages) if item.role == "user"), "")
     try:
         relevant_memory = retrieve_relevant_memories(last_user_text, limit=8)
@@ -1214,7 +1234,7 @@ async def chat(request: ChatRequest, http_request: Request, _: None = Depends(re
     # Prefer the creator's configured Gemini Pro model for chat and research;
     # provider fallback remains enabled if its API quota or service is unavailable.
     reply, used_model = await route_with_web_research(
-        [{"role": item.role, "content": item.content} for item in request.messages],
+        bounded_messages,
         instructions, MAX_OUTPUT_TOKENS, preferred_provider="gemini")
     try:
         if is_creator_correction(last_user_text):
