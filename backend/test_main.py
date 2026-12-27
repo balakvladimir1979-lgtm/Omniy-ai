@@ -1183,7 +1183,7 @@ def test_specialist_registry_is_consistent_across_status_endpoints(monkeypatch):
     monkeypatch.setattr(main, "available_providers", lambda: [{"id": "test"}])
     tools_status = main.build_tools_status()
     assert tools_status["specialist_agents"] == expected
-    diagnostic = main.diagnostics_status(None)
+    diagnostic = main.system_diagnostics(None)
     assert diagnostic["agents"]["available_specialists"] == expected
     assert set(expected) == {
         "coordinator", "researcher", "analyst", "lawyer", "financier",
