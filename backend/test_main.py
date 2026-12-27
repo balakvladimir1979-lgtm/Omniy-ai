@@ -999,3 +999,20 @@ def test_kernel_heartbeat_retries_after_transient_database_failure(monkeypatch):
 
     assert refresh_calls == [("run-123", "worker-1"), ("run-123", "worker-1")]
     assert sleep_calls == [30, 30, 30]
+
+
+def test_kernel_persist_refuses_to_overwrite_after_lease_is_lost(monkeypatch):
+    class FakeCursor:
+        rowcount = 0
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            assert "AND lease_owner=%s" in query
+            assert params[-1] == "old-worker"
+            return FakeCursor()
+    monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
+    with pytest.raises(RuntimeError, match="lease lost"):
+        main.persist_kernel_run("run-123", "completed", [], "stale result", worker_id="old-worker")
