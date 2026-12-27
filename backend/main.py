@@ -2160,11 +2160,11 @@ async def run_closed_kernel(run_id: str, task: str, memory: list[str], worker_id
         trace[-1]["agents"] = [item["agent"] for item in team["stages"]]
         evidence = "\n\n".join(
             "АГЕНТ " + item["agent"] + " (" + item["model"] + "):\n" + item["reply"][:4500]
-            for item in team["stages"] if item.get("status") == "completed" and item.get("reply")
+            for item in team["stages"] if item.get("status", "completed") == "completed" and item.get("reply")
         )
         failed_agents = team.get("failed_agents") or [
             {"agent": item.get("agent", "unknown"), "error": item.get("error", "unknown")}
-            for item in team["stages"] if item.get("status") != "completed"
+            for item in team["stages"] if item.get("status", "completed") != "completed"
         ]
         team_diagnostics = (
             "Статус команды: " + ("ЧАСТИЧНЫЙ РЕЗУЛЬТАТ" if team.get("partial") or failed_agents else "все этапы команды завершены") +
