@@ -463,6 +463,7 @@ def test_mobile_scanner_does_not_claim_fallback_contour_when_segmentation_fails(
 
     assert "Пиксельная сегментация недоступна" in app_source
     assert "Автоматическую съёмку не выполняю" in app_source
+    assert "Причина: "+'"+detail+"' in app_source
     assert "Резервный контур · макросканирование" not in app_source
     assert "using non-rectangular tracking fallback" not in app_source
 
@@ -1011,12 +1012,14 @@ def test_magic_touch_uses_multi_point_positive_and_negative_strokes_on_mobile():
     assert "positive.map(point=>makePromptStroke(point,1))" in scanner
     assert "makePromptStroke(point,2)" in scanner
     assert "point.x-radius" in scanner and "point.y+radius" in scanner
+    assert "Math.min(.045,Math.min(bw,bh)*.22)" in scanner
+    assert "0.3–1.2% scribbles were too short" in scanner
     assert "mask=interactiveSegmenter.segment(strokes)" in scanner
 
 
 def test_service_worker_cache_version_refreshes_scanner_shell():
     service_worker = (main.STATIC_DIR / "sw.js").read_text(encoding="utf-8")
-    assert 'omnia-mobile-shell-v101' in service_worker
+    assert 'omnia-mobile-shell-v102' in service_worker
     assert '"./styles.css"' in service_worker
 
 
