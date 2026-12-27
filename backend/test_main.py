@@ -655,3 +655,56 @@ def test_kernel_does_not_accept_clearance_phrase_embedded_in_negative_or_qualifi
     assert main.kernel_audit_requires_correction("Статус: ПРОВЕРЕНО, но остались неподтверждённые выводы.")
     assert main.kernel_audit_requires_correction("Комментарий: статус: проверено")
 
+def test_kernel_progress_is_persisted_after_each_stage(monkeypatch):
+    captured = {}
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            return False
+
+        def execute(self, query, params):
+            captured["query"] = query
+            captured["params"] = params
+
+    monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
+    trace = [{"step": "independent_audit", "status": "running"}]
+
+    main.persist_kernel_progress("run-123", "auditing", trace)
+
+    query = captured["query"]
+    params = captured["params"]
+    assert "UPDATE omnia_kernel_runs SET status=%s" in query
+    assert "trace=%s::jsonb" in query
+    assert params[0] == "auditing"
+    assert '"independent_audit"' in params[1]
+    assert params[2] is None
+    assert params[3] is False
+    assert params[4] == "run-123"
+
+
+def test_kernel_progress_can_store_final_result_and_completion(monkeypatch):
+    captured = {}
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            return False
+
+        def execute(self, query, params):
+            captured["query"] = query
+            captured["params"] = params
+
+    monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
+    main.persist_kernel_progress("run-456", "completed", [], result="Готово", completed=True)
+
+    assert "completed_at=CASE WHEN %s THEN NOW()" in captured["query"]
+    assert captured["params"][0] == "completed"
+    assert captured["params"][2] == "Готово"
+    assert captured["params"][3] is True
+    assert captured["params"][4] == "run-456"
+
