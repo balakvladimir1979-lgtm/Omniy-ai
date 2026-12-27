@@ -661,7 +661,7 @@ def test_closed_kernel_persists_all_stages_and_final_result(monkeypatch):
     async def fake_route(messages, instructions, max_tokens, **kwargs):
         prompt = messages[0]["content"]
         if "Проведи независимый аудит" in prompt:
-            return "СТАТУС: ПРОВЕРЕНО\\nКритических пробелов нет.", "audit-model"
+            return "СТАТУС: ПРОВЕРЕНО\nКритических пробелов нет.", "audit-model"
         if "Подготовь окончательный ответ" in prompt:
             return "Итоговый проверенный ответ.", "final-model"
         raise AssertionError("Unexpected kernel model call")
