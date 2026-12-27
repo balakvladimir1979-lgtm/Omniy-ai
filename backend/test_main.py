@@ -1076,3 +1076,28 @@ def test_kernel_audit_receives_failed_specialist_diagnostics(monkeypatch):
     assert any("Агенты с ошибками: engineer" in prompt for prompt in prompts)
     assert any("обязательно отрази частичные сбои" in prompt for prompt in prompts)
     assert persisted[-1][1] == "completed"
+
+
+def test_kernel_queue_snapshot_reports_counts_without_task_content(monkeypatch):
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            if "GROUP BY status" in query or "lease_expires_at IS NOT NULL" in query:
+                return self
+            raise AssertionError("Unexpected queue health query")
+        def fetchall(self):
+            return [
+                {"status": "queued", "count": 2},
+                {"status": "running", "count": 1},
+                {"status": "completed", "count": 8},
+                {"status": "failed", "count": 3},
+            ]
+        def fetchone(self):
+            return {"count": 1}
+    monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
+    assert main.kernel_queue_snapshot() == {
+        "queued": 2, "running": 1, "completed": 8, "failed": 3, "expired_leases": 1
+    }
