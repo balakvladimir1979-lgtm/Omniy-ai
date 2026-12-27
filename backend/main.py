@@ -1214,27 +1214,27 @@ def extract_attachment_text(filename: str, raw: bytes) -> str:
         value = raw.decode("utf-8-sig", errors="replace")
         if suffix in {".html", ".htm"}:
             value = re.sub(r"<[^>]+>", " ", value)
-        return re.sub(r"[ \\t]+", " ", value).strip()[:MAX_ATTACHMENT_TEXT]
+        return re.sub(r"[ \t]+", " ", value).strip()[:MAX_ATTACHMENT_TEXT]
     try:
         if suffix == ".pdf":
             from pypdf import PdfReader
             reader = PdfReader(BytesIO(raw))
             parts = [(page.extract_text() or "") for page in reader.pages[:100]]
-            return "\\n".join(parts).strip()[:MAX_ATTACHMENT_TEXT]
+            return "\n".join(parts).strip()[:MAX_ATTACHMENT_TEXT]
         if suffix == ".docx":
             with ZipFile(BytesIO(raw)) as archive:
                 root = ET.fromstring(archive.read("word/document.xml"))
             ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
-            return "\\n".join("".join(node.itertext()) for node in root.findall(".//w:p", ns)).strip()[:MAX_ATTACHMENT_TEXT]
+            return "\n".join("".join(node.itertext()) for node in root.findall(".//w:p", ns)).strip()[:MAX_ATTACHMENT_TEXT]
         if suffix == ".pptx":
             with ZipFile(BytesIO(raw)) as archive:
-                names = sorted((n for n in archive.namelist() if re.fullmatch(r"ppt/slides/slide[0-9]+\\.xml", n)),
+                names = sorted((n for n in archive.namelist() if re.fullmatch(r"ppt/slides/slide[0-9]+\.xml", n)),
                                key=lambda n: int(re.search(r"slide([0-9]+)", n).group(1)))
                 parts = []
                 for name in names[:100]:
                     root = ET.fromstring(archive.read(name))
                     parts.append(" ".join(node.text or "" for node in root.iter() if node.tag.endswith("}t")))
-            return "\\n".join(parts).strip()[:MAX_ATTACHMENT_TEXT]
+            return "\n".join(parts).strip()[:MAX_ATTACHMENT_TEXT]
         if suffix == ".xlsx":
             from openpyxl import load_workbook
             workbook = load_workbook(BytesIO(raw), read_only=True, data_only=True)
@@ -1248,7 +1248,7 @@ def extract_attachment_text(filename: str, raw: bytes) -> str:
                     if sum(map(len, parts)) >= MAX_ATTACHMENT_TEXT:
                         break
             workbook.close()
-            return "\\n".join(parts).strip()[:MAX_ATTACHMENT_TEXT]
+            return "\n".join(parts).strip()[:MAX_ATTACHMENT_TEXT]
     except (BadZipFile, KeyError, ValueError, OSError) as exc:
         raise HTTPException(status_code=400, detail="Не удалось прочитать файл. Проверьте, что документ не повреждён.") from exc
     except Exception as exc:
