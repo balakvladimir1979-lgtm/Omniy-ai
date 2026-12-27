@@ -375,7 +375,7 @@ let stableDetection = null, stableDetectionFrames = 0, lostDetectionFrames = 0, 
 const liveVideo = $("live-camera-preview"), cameraDeviceSelect = $("live-camera-device");
 const detectionCanvas = $("scanner-detection-overlay");
 const scannerOverlay = $("scanner-fullscreen");
-let scannerZoom=1,targetScannerZoom=1,lightCompensation=1,lastLightSample=0,scannerDetectorFrame=0;
+let scannerZoom=1,targetScannerZoom=1,lightCompensation=1,lastLightSample=0,scannerDetectorFrame=0,scannerSessionId=0;
 const scannerCropCanvas=document.createElement("canvas");
 function cameraErrorText(error) {
   const name = error?.name || "";
@@ -430,9 +430,26 @@ async function loadObjectDetector() {
   }
   detectorLoading = true;
   try {
-    const vision = await import("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22/+esm");
-    const wasm = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22/wasm";
-    const fileset = await vision.FilesetResolver.forVisionTasks(wasm);
+    let vision=null, importError=null;
+    const moduleUrls=[
+      "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22/+esm",
+      "https://unpkg.com/@mediapipe/tasks-vision@0.10.22/vision_bundle.mjs"
+    ];
+    for(const moduleUrl of moduleUrls) {
+      try { vision=await import(moduleUrl); break; }
+      catch(error) { importError=error; }
+    }
+    if(!vision) throw importError || new Error("Не удалось загрузить движок компьютерного зрения.");
+    let fileset=null,wasmError=null;
+    const wasmUrls=[
+      "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22/wasm",
+      "https://unpkg.com/@mediapipe/tasks-vision@0.10.22/wasm"
+    ];
+    for(const wasmUrl of wasmUrls) {
+      try { fileset=await vision.FilesetResolver.forVisionTasks(wasmUrl); break; }
+      catch(error) { wasmError=error; }
+    }
+    if(!fileset) throw wasmError || new Error("Не удалось загрузить WASM-движок сканера.");
     const modelAssetPath = "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite";
     try {
       objectDetector = await vision.ObjectDetector.createFromOptions(fileset,{
@@ -596,6 +613,7 @@ async function startLiveCamera(deviceId = "", scanMode = false) {
     return;
   }
   cameraStarting=true;
+  const sessionId=++scannerSessionId;
   $("live-camera-start").disabled=true;
   $("camera-state").textContent="Открываю полноэкранный сканер…";
   scannerOverlay.hidden=false;
@@ -606,7 +624,12 @@ async function startLiveCamera(deviceId = "", scanMode = false) {
     if (liveCameraStream) { liveCameraStream.getTracks().forEach(track=>track.stop()); liveCameraStream=null; }
     liveCameraScanMode=Boolean(scanMode);
     scannerZoom=1;targetScannerZoom=1;lightCompensation=1;
-    liveCameraStream=await requestCamera(deviceId);
+    const acquiredStream=await requestCamera(deviceId);
+    if(sessionId!==scannerSessionId) {
+      acquiredStream.getTracks().forEach(track=>track.stop());
+      return;
+    }
+    liveCameraStream=acquiredStream;
     liveVideo.muted=true; liveVideo.autoplay=true; liveVideo.playsInline=true;
     liveVideo.srcObject=liveCameraStream; liveVideo.hidden=false;
     await liveVideo.play();
@@ -646,6 +669,7 @@ async function startLiveCamera(deviceId = "", scanMode = false) {
   } finally {cameraStarting=false;$("live-camera-start").disabled=false;}
 }
 function stopLiveCamera() {
+  scannerSessionId++;
   detectorActive=false;
   if(detectorTimer) clearTimeout(detectorTimer);
   detectorTimer=null;
