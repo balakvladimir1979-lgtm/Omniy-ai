@@ -1162,6 +1162,7 @@ def test_kernel_heartbeat_retries_after_transient_database_failure(monkeypatch):
         refresh_calls.append((run_id, worker_id))
         if len(refresh_calls) == 1:
             raise RuntimeError("temporary database connection failure")
+        return True
 
     async def stop_after_retry(seconds):
         sleep_calls.append(seconds)
