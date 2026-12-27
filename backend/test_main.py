@@ -108,6 +108,7 @@ def test_security_headers_are_present():
     assert response.headers["x-content-type-options"] == "nosniff"
     assert response.headers["x-frame-options"] == "DENY"
     assert "default-src 'self'" in response.headers["content-security-policy"]
+    assert "microphone=(self)" in response.headers["permissions-policy"]
 
 
 def test_android_install_icons_are_served():
@@ -180,6 +181,56 @@ def test_tools_status_reports_agent_execution_mode_honestly(monkeypatch):
     assert status["team_orchestration"] is True
     assert status["agent_execution_mode"] == "sequential"
     assert status["local_model"] is False
+
+
+
+def test_research_provider_selection_never_uses_text_only_fallbacks():
+    providers = [
+        {"id": "groq", "model": "openai/gpt-oss-120b"},
+        {"id": "openrouter_model_1", "model": "google/gemini-flash"},
+        {"id": "gemini", "model": "gemini-flash"},
+    ]
+    selected = main.select_request_providers(
+        providers, enable_web_search=True, web_search_enabled=True,
+        preferred_provider="groq",
+    )
+    assert [item["id"] for item in selected] == ["gemini", "openrouter_model_1"]
+
+
+def test_research_provider_selection_fails_without_search_capability():
+    from fastapi import HTTPException
+    try:
+        main.select_request_providers(
+            [{"id": "groq", "model": "text-only"}],
+            enable_web_search=True, web_search_enabled=True,
+        )
+        assert False, "expected search capability error"
+    except HTTPException as exc:
+        assert exc.status_code == 503
+        assert "Поиск в интернете недоступен" in exc.detail
+
+
+def test_authenticated_document_text_extraction(monkeypatch):
+    monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct-password")
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    login = client.post("/v1/session", json={"password": "correct-password"})
+    token = login.json()["access_token"]
+    response = client.post(
+        "/v1/files/extract",
+        headers={"Authorization": f"Bearer {token}"},
+        files={"file": ("notes.txt", "Смета\\nИтого: 125".encode("utf-8"), "text/plain")},
+    )
+    assert response.status_code == 200
+    assert response.json()["filename"] == "notes.txt"
+    assert "Итого: 125" in response.json()["text"]
+
+
+def test_document_extraction_requires_session():
+    response = client.post(
+        "/v1/files/extract",
+        files={"file": ("notes.txt", b"hello", "text/plain")},
+    )
+    assert response.status_code == 401
 
 
 def test_tools_status_reports_web_search(monkeypatch):
