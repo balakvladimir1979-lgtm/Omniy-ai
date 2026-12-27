@@ -436,6 +436,26 @@ def test_independent_web_search_uses_distinct_fallback_chain(monkeypatch):
     assert results[0]["search_backend"] == "startpage,wikipedia"
 
 
+def test_object_scan_queries_include_user_context_when_visual_markers_are_missing():
+    queries = main.build_object_scan_queries("", "Определи настольные часы", "")
+
+    assert len(queries) == 2
+    assert all("настольные часы" in query for query in queries)
+    assert "официальный каталог" in queries[0]
+    assert "музейный каталог" in queries[1]
+
+
+def test_object_scan_queries_use_only_literal_marks_observed_traits_and_user_context():
+    queries = main.build_object_scan_queries("АБ 123", "старинная лампа", "латунный корпус с зелёным стеклом")
+
+    joined = " ".join(queries)
+    assert "АБ 123" in joined
+    assert "латунный корпус с зелёным стеклом" in joined
+    assert "старинная лампа" in joined
+    assert "Zenith" not in joined
+    assert "1925" not in joined
+
+
 def test_object_scanner_does_not_search_unverified_ai_brand_or_year(monkeypatch):
     from base64 import b64encode
     from io import BytesIO
