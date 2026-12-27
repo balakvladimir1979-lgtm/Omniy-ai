@@ -640,9 +640,11 @@ def test_kernel_memory_is_deduplicated_and_bounded():
     items = ["  контекст  ", "контекст", "x" * 2000, "y" * 12000, "после лимита"]
     bounded = main.bound_kernel_memory(items, max_items=5, max_item_chars=1500, max_total_chars=2500)
     assert bounded[0] == "контекст"
-    assert len(bounded) == 2
+    assert len(bounded) == 3
     assert len(bounded[1]) == 1500
-    assert sum(map(len, bounded)) <= 2500
+    assert len(bounded[2]) == 2500 - len(bounded[0]) - len(bounded[1])
+    assert sum(map(len, bounded)) == 2500
+    assert "после лимита" not in bounded
 
 
 def test_kernel_queue_poll_delay_uses_bounded_backoff():
