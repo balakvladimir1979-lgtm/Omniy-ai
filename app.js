@@ -375,7 +375,7 @@ let stableDetection = null, stableDetectionFrames = 0, lostDetectionFrames = 0, 
 const liveVideo = $("live-camera-preview"), cameraDeviceSelect = $("live-camera-device");
 const detectionCanvas = $("scanner-detection-overlay");
 const scannerOverlay = $("scanner-fullscreen");
-let scannerZoom=1,targetScannerZoom=1,lightCompensation=1,lastLightSample=0,scannerDetectorFrame=0,scannerSessionId=0,scannerRetryAfter=0,scannerMacroEnabled=true,scannerNoDetectionSince=0,scannerFallbackCaptured=false;
+let scannerZoom=1,targetScannerZoom=1,lightCompensation=1,lastLightSample=0,scannerDetectorFrame=0,scannerSessionId=0,scannerRetryAfter=0,scannerMacroEnabled=true,scannerNoDetectionSince=0,scannerFallbackCaptured=false,scannerFallbackAttempts=0;
 const scannerCropCanvas=document.createElement("canvas");
 function cameraErrorText(error) {
   const name = error?.name || "";
@@ -660,11 +660,20 @@ async function runObjectDetection() {
         $("camera-state").textContent="Локальный детектор не распознал класс предмета. Делаю центральный макроснимок и передаю его визуальной модели…";
         const fallbackOk=await captureLiveFrame(true,true,null);
         if(fallbackOk) {
-          $("camera-state").textContent="Центральный снимок передан ИИ. Для следующего предмета перезапустите поиск или используйте ручной снимок.";
+          scannerFallbackAttempts=0;
+        $("camera-state").textContent="Центральный снимок передан ИИ. Для следующего предмета перезапустите поиск или используйте ручной снимок.";
         } else {
           scannerFallbackCaptured=false;
-          scannerRetryAfter=Date.now()+10000;
-          $("camera-state").textContent="Не удалось передать резервный снимок. Повторю попытку позже.";
+          scannerFallbackAttempts++;
+          if(scannerFallbackAttempts>=3) {
+            detectorActive=false;
+            $("live-camera-auto").textContent="↻ Повторить поиск";
+            $("scanner-phase").textContent="Нужна проверка соединения";
+            $("camera-state").textContent="Три попытки передачи не удались. Автопоиск остановлен, чтобы не расходовать лимит API. Проверьте соединение и повторите поиск.";
+          } else {
+            scannerRetryAfter=Date.now()+12000;
+            $("camera-state").textContent="Не удалось передать резервный снимок. Повторю попытку "+(scannerFallbackAttempts+1)+"/3 позже.";
+          }
         }
       }
     }
@@ -686,6 +695,7 @@ async function runScannerFallback(reason) {
     scannerFallbackCaptured=true;
     const ok=await captureLiveFrame(true,true,null);
     if(ok) {
+      scannerFallbackAttempts=0;
       detectorActive=false;
       $("live-camera-auto").textContent="↻ Новый поиск";
       $("scanner-phase").textContent="Снимок отправлен на анализ";
@@ -693,8 +703,16 @@ async function runScannerFallback(reason) {
       return;
     }
     scannerFallbackCaptured=false;
+    scannerFallbackAttempts++;
+    if(scannerFallbackAttempts>=3) {
+      detectorActive=false;
+      $("live-camera-auto").textContent="↻ Повторить поиск";
+      $("scanner-phase").textContent="Нужна проверка соединения";
+      $("camera-state").textContent="Три попытки передачи не удались. Автоповторы остановлены, чтобы не расходовать лимит API. Проверьте соединение и нажмите «Повторить поиск».";
+      return;
+    }
     scannerRetryAfter=Date.now()+12000;
-    $("camera-state").textContent="Не удалось передать снимок. Проверяю соединение и повторю через 12 секунд.";
+    $("camera-state").textContent="Не удалось передать снимок. Повторю попытку "+(scannerFallbackAttempts+1)+"/3 через 12 секунд.";
   }
   if(detectorActive) detectorTimer=setTimeout(()=>runScannerFallback(reason),12000);
 }
@@ -704,7 +722,7 @@ async function startObjectDetection() {
   $("camera-state").textContent="Загружаю локальный детектор предметов…";
   try {
     await loadObjectDetector();
-    stableDetection=null; stableDetectionFrames=0; lostDetectionFrames=0; capturedCurrentObject=false; scannerNoDetectionSince=0; scannerFallbackCaptured=false;
+    stableDetection=null; stableDetectionFrames=0; lostDetectionFrames=0; capturedCurrentObject=false; scannerNoDetectionSince=0; scannerFallbackCaptured=false; scannerFallbackAttempts=0;
     detectorActive=true;
     $("live-camera-auto").textContent="Ⅱ Пауза";
     $("scanner-phase").textContent="Поиск предмета · автофокус · адаптация света";
