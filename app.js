@@ -1106,7 +1106,8 @@ async function refreshModulesStatus() {
       ["Память телефона", data.device_memory_context, "не включена"],
       ["Долговременная память PostgreSQL", data.persistent_server_memory, "не подключена"],
       ["История диалога на сервере", data.persistent_chat_history, "не подключена"],
-      ["Последовательная команда агентов", data.team_orchestration, "не включена"],
+      ["Параллельная команда агентов", data.team_orchestration, "не включена"],
+      ["Поиск по долговременной памяти", Boolean(data.memory_retrieval && data.persistent_server_memory), "не подключён"],
       ["Анализ изображений", data.image_analysis, "не настроен"],
       ["Сервер push-уведомлений", data.push_notifications, "не настроен"],
       ["Автоматизация напоминаний", data.scheduled_automation, "не запущена"],
@@ -1121,12 +1122,24 @@ async function refreshModulesStatus() {
     });
     const providerLine = document.createElement("p");
     const providerNames = Array.isArray(data.model_providers) ? data.model_providers.map(item => item.name + " (" + item.model + ")") : [];
-    providerLine.textContent = "Маршрутизатор ИИ: " + (providerNames.length ? providerNames.join(", ") : "нет настроенных ключей") + ". При ошибке OMNIA пробует следующую модель. Командный запуск может обращаться к трём моделям и расходовать квоту каждой.";
+    const visionNames = Array.isArray(data.image_capable_providers) ? data.image_capable_providers.join(", ") : "не определены";
+    providerLine.textContent = "Маршрутизатор ИИ: " + (providerNames.length ? providerNames.join(", ") : "нет настроенных ключей") + ". Модели с поддержкой изображений: " + visionNames + ". При ошибке OMNIA переключается на следующую совместимую независимую модель; модели OpenRouter используют общий лимит одного аккаунта.";
     list.append(providerLine);
     const agents = document.createElement("p");
     const labels = {coordinator:"координатор",researcher:"исследователь",analyst:"аналитик",lawyer:"юрист",financier:"финансист",psychologist:"психологический помощник",medical:"медицинский помощник",antiquarian:"антиквар"};
-    agents.textContent = "Доступные роли: " + (Array.isArray(data.specialist_agents) ? data.specialist_agents.map(name => labels[name] || name).join(", ") : "не получены") + ". Каждый специалист запускается отдельно; облачный ответ зависит от доступности провайдеров.";
+    agents.textContent = "Доступные роли: " + (Array.isArray(data.specialist_agents) ? data.specialist_agents.map(name => labels[name] || name).join(", ") : "не получены") + ". Схема: координатор → до двух параллельных специалистов → аналитик. Облачный ответ зависит от доступности провайдеров.";
     list.append(agents);
+    try {
+      const diagnosticsResponse = await fetch(config().url.replace(/\\/$/, "") + "/v1/diagnostics", {headers:{"Authorization":"Bearer " + token()}});
+      if (diagnosticsResponse.ok) {
+        const diagnostics = await diagnosticsResponse.json();
+        const runtime = document.createElement("p");
+        const cooling = (diagnostics.providers || []).filter(item => item.cooldown_remaining_seconds > 0).map(item => item.id + ": пауза " + item.cooldown_remaining_seconds + " с");
+        const memoryCount = diagnostics.memory?.saved_note_count;
+        runtime.textContent = "Диагностика: серверная память " + (diagnostics.memory?.ready ? "доступна (" + memoryCount + " заметок)" : "недоступна") + "; модели на паузе: " + (cooling.join(", ") || "нет") + "; Telegram: " + (diagnostics.telegram?.ready ? "настроен" : "не хватает переменных " + (diagnostics.telegram?.missing_variable_names || []).join(", ")) + "; локальная модель: " + (diagnostics.local_model?.ready ? "готова" : "не установлена");
+        list.append(runtime);
+      }
+    } catch {}
     container.replaceChildren(list);
   } catch (error) {
     container.textContent = error.message || "Ошибка проверки модулей.";
