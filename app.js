@@ -139,7 +139,17 @@ async function sendChat(text, imageFile = null, attachmentNames = []) {
       response = await fetch(config().url.replace(/\/$/, "") + "/v1/chat", {
         method:"POST",
         headers:{"Content-Type":"application/json","Authorization":"Bearer " + token()},
-        body:JSON.stringify({messages:messages.slice(-20).map(m => ({role:m.role,content:m.text})),memory:store.read("omnia.memory", []).slice(0,30).map(item => item.text)})
+        body:JSON.stringify({messages:(() => {
+          const selected = [];
+          let remaining = 64000;
+          for (const item of messages.slice(-20).reverse()) {
+            const content = String(item.text || "");
+            const clipped = content.length > remaining ? content.slice(-remaining) : content;
+            if (clipped) { selected.unshift({role:item.role,content:clipped}); remaining -= clipped.length; }
+            if (remaining <= 0) break;
+          }
+          return selected;
+        })(),memory:store.read("omnia.memory", []).slice(0,30).map(item => item.text)})
       });
     }
     const data = await response.json().catch(() => ({}));
@@ -308,7 +318,7 @@ chatForm?.addEventListener("submit", async event => {
   const fallbackPrompt = imageFile
     ? "Проанализируй фото: подробно опиши видимые объекты, надписи и детали. Отдели факты от предположений."
     : "Проанализируй прикреплённые материалы. Составь содержательный ответ и укажи, если данных недостаточно.";
-  const fullPrompt = [prompt || fallbackPrompt, attachmentText].filter(Boolean).join("\n\n");
+  const fullPrompt = [prompt || fallbackPrompt, attachmentText].filter(Boolean).join("\n\n").slice(0,47000);
   const names = files.map(file => file.name);
   if (imageFile) names.unshift(imageFile.name);
   $("prompt").value = "";
