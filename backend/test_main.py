@@ -671,10 +671,10 @@ def test_kernel_lease_refresh_only_updates_running_jobs(monkeypatch):
             captured["params"] = params
 
     monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
-    main.refresh_kernel_lease("run-123")
-    assert "WHERE id=%s AND status='running'" in captured["query"]
-    assert "updated_at=NOW()" in captured["query"]
-    assert captured["params"] == ("run-123",)
+    main.refresh_kernel_lease("run-123", "worker-1")
+    assert "WHERE id=%s AND status='running' AND lease_owner=%s" in captured["query"]
+    assert "lease_expires_at=NOW() + INTERVAL '90 seconds'" in captured["query"]
+    assert captured["params"] == ("run-123", "worker-1")
 
 
 def test_closed_kernel_persists_all_stages_and_final_result(monkeypatch):
@@ -693,8 +693,8 @@ def test_closed_kernel_persists_all_stages_and_final_result(monkeypatch):
     monkeypatch.setattr(main, "run_team", fake_team)
     monkeypatch.setattr(main, "route_ai_request", fake_route)
     monkeypatch.setattr(main, "persist_kernel_run",
-                        lambda run_id, status, trace, result="": persisted.append((status, trace, result)))
-    main.asyncio.run(main.run_closed_kernel("run-1", "Проверь задачу", []))
+                        lambda run_id, status, trace, result="", worker_id=None: persisted.append((status, trace, result, worker_id)))
+    main.asyncio.run(main.run_closed_kernel("run-1", "Проверь задачу", [], "worker-1"))
     assert persisted[-1][0] == "completed"
     assert persisted[-1][2] == "Итоговый проверенный ответ."
     steps = [item["step"] for item in persisted[-1][1]]
@@ -725,7 +725,7 @@ def test_closed_kernel_runs_correction_when_audit_is_not_explicitly_clear(monkey
     monkeypatch.setattr(main, "route_ai_request", fake_route)
     monkeypatch.setattr(main, "persist_kernel_run",
                         lambda run_id, status, trace, result="": persisted.append((status, trace, result)))
-    main.asyncio.run(main.run_closed_kernel("run-2", "Уточни задачу", []))
+    main.asyncio.run(main.run_closed_kernel("run-2", "Уточни задачу", [], "worker-1"))
     assert any("Исправь результат команды" in prompt for prompt in prompts)
     assert persisted[-1][0] == "completed"
     assert persisted[-1][2] == "Итог с открытым пунктом."
@@ -982,8 +982,8 @@ def test_kernel_heartbeat_retries_after_transient_database_failure(monkeypatch):
     refresh_calls = []
     sleep_calls = []
 
-    def flaky_refresh(run_id):
-        refresh_calls.append(run_id)
+    def flaky_refresh(run_id, worker_id=None):
+        refresh_calls.append((run_id, worker_id))
         if len(refresh_calls) == 1:
             raise RuntimeError("temporary database connection failure")
 
@@ -997,5 +997,5 @@ def test_kernel_heartbeat_retries_after_transient_database_failure(monkeypatch):
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(main.kernel_run_heartbeat("run-123"))
 
-    assert refresh_calls == ["run-123", "run-123"]
+    assert refresh_calls == [("run-123", "worker-1"), ("run-123", "worker-1")]
     assert sleep_calls == [30, 30, 30]
