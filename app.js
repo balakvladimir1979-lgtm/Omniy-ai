@@ -506,8 +506,8 @@ async function runObjectDetection() {
       capturedCurrentObject=true;
       $("live-camera-auto").textContent="Ⅱ Пауза";
       $("camera-state").textContent="Объект зафиксирован рамкой. Сохраняю чёткий кадр и запускаю анализ…";
-      await captureLiveFrame(true,true,stableDetection?.detection);
-      if (liveCameraStream) {
+      const scanSucceeded = await captureLiveFrame(true,true,stableDetection?.detection);
+      if (liveCameraStream && scanSucceeded) {
         $("camera-state").textContent="Анализ завершён. Уберите предмет из кадра, чтобы сканер нашёл следующий.";
       }
     } else if (candidate) {
