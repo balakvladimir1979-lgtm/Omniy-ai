@@ -992,6 +992,7 @@ def test_kernel_supervisor_cancels_model_work_when_lease_is_lost(monkeypatch):
     cancelled = asyncio.Event()
 
     async def lost_heartbeat(run_id, worker_id=None):
+        await started.wait()
         raise main.KernelLeaseLost("lease lost")
 
     async def long_model_work(run_id, task, memory, worker_id=None):
