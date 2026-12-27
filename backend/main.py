@@ -762,7 +762,7 @@ async def chat(request: ChatRequest, http_request: Request, _: None = Depends(re
         "Контекст проекта: OMNIA — мобильная система ИИ. Доступные функции и их фактический статус "
         "передаются ниже в JSON; опирайся на него, не выдумывай инструменты и не объявляй незавершённые "
         "возможности готовыми. Сейчас есть облачный чат, локальная и серверная память, история диалога, "
-        "восемь специализированных ролей и последовательная команда, анализ изображений, серверные "
+        "девять специализированных ролей и единая последовательная команда, анализ изображений, серверные "
         "напоминания и Web Push backend. Telegram требует токен бота и разрешённый ID пользователя. "
         "Локальная языковая модель на устройстве пока не реализована. Push на конкретном телефоне "
         "считай активным только после его подписки и разрешения браузера. Агенты пока не управляют "
@@ -1548,10 +1548,12 @@ def build_tools_status() -> dict[str, object]:
         ),
         "creator_context": True,
         "device_memory_context": True,
-        "specialist_agents": ["coordinator", "researcher", "analyst", "lawyer", "financier", "psychologist", "medical", "antiquarian"] if available_providers() else [],
+        "specialist_agents": ["coordinator", "researcher", "analyst", "lawyer", "financier", "psychologist", "medical", "antiquarian", "archaeology_historian"] if available_providers() else [],
         "team_orchestration": bool(available_providers()),
         "agent_execution_mode": "sequential" if available_providers() else "unavailable",
         "image_analysis": bool(available_providers()),
+        "object_scanner": bool(available_providers()),
+        "supported_image_formats": sorted(SUPPORTED_IMAGE_MIME_TYPES),
         "telegram": bool(TELEGRAM_BOT_TOKEN and len(TELEGRAM_WEBHOOK_SECRET) >= 16 and TELEGRAM_ALLOWED_USER_IDS),
         "push_notifications": push_configured(),
         "scheduled_automation": bool(DATABASE_URL and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY and VAPID_SUBJECT and worker and not worker.done()),
