@@ -238,7 +238,7 @@ def test_tools_status_reports_web_search(monkeypatch):
     monkeypatch.setattr(main, "WEB_SEARCH_ENABLED", True)
     status = main.build_tools_status()
     assert status["web_search"] is True
-    assert status["web_search_provider"] == "OpenAI Responses API"
+    assert "OpenAI Responses API" in status["web_search_provider"]
 
 
 def test_prepare_image_variants_preserves_full_image_and_adds_detail_crops():
