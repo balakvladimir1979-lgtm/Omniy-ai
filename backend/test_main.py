@@ -389,6 +389,15 @@ def test_object_scan_image_variants_keep_one_object_and_three_evidence_views():
     assert all(item.startswith("data:image/jpeg;base64,") for item in variants)
 
 
+def test_mobile_scanner_does_not_claim_fallback_contour_when_segmentation_fails():
+    app_source = (__import__("pathlib").Path(__file__).resolve().parents[1] / "app.js").read_text(encoding="utf-8")
+
+    assert "Пиксельная сегментация недоступна" in app_source
+    assert "Автоматическую съёмку не выполняю" in app_source
+    assert "Резервный контур · макросканирование" not in app_source
+    assert "using non-rectangular tracking fallback" not in app_source
+
+
 def test_object_scanner_instructions_separate_brand_model_and_year():
     instructions = main.OBJECT_SCANNER_INSTRUCTIONS.lower()
     assert "не путай" in instructions
