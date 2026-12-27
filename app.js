@@ -1173,6 +1173,11 @@ async function captureLiveFrame(sendAutomatically=false,objectScan=liveCameraSca
     }
     const output=document.createElement("canvas");
     const maskFresh=objectScan&&latestMaskBounds&&Date.now()-latestMaskAt<1800;
+    // Automatic object scans must never degrade to a detector rectangle or a
+    // guessed centre crop. Manual shutter capture remains available.
+    if(sendAutomatically&&objectScan&&!maskFresh) {
+      throw new Error("Настоящий контур предмета устарел или не получен. Автоматический снимок отменён; продолжаю поиск силуэта.");
+    }
     if(objectScan && (maskFresh||detection?.boundingBox)) {
       const bounds=maskFresh?latestMaskBounds:{x:detection.boundingBox.originX,y:detection.boundingBox.originY,width:detection.boundingBox.width,height:detection.boundingBox.height};
       const padX=bounds.width*.12,padY=bounds.height*.12;
