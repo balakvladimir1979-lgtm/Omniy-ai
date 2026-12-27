@@ -67,7 +67,8 @@
           <summary aria-label="Фото и файлы">＋ <span>Фото и файлы</span></summary>
           <div class="media-menu-items">
             <button id="live-camera-start" class="media-choice" type="button">🎥 Открыть камеру</button>
-            <label class="media-choice" for="chat-image">🖼 Выбрать фото / сделать снимок<input id="chat-image" class="camera-file-input" type="file" accept="image/*" capture="environment"></label>
+            <button id="object-scan-button" class="media-choice" type="button">🔎 Сканер предметов — атрибуция и каталоги</button>
+            <label class="media-choice" for="chat-image">🖼 Выбрать фото / сделать снимок<input id="chat-image" class="camera-file-input" type="file" accept="image/*,.heic,.heif,.avif,.tif,.tiff,.bmp" capture="environment"></label>
             <label class="media-choice" for="chat-files">📎 Прикрепить файлы и документы<input id="chat-files" class="camera-file-input" type="file" multiple accept=".pdf,.docx,.xlsx,.pptx,.txt,.md,.csv,.json,.rtf"></label>
           </div>
         </details>
@@ -107,7 +108,7 @@
       
       <form id="agent-form" class="stack">
         <label for="agent-kind">Выбрать специалиста</label>
-        <select id="agent-kind"><option value="coordinator">Координатор</option><option value="researcher">Исследователь</option><option value="analyst">Аналитик</option><option value="lawyer">Юрист</option><option value="financier">Финансист</option><option value="psychologist">Психологический помощник</option><option value="medical">Медицинский помощник</option><option value="antiquarian">Антиквар</option></select>
+        <select id="agent-kind"><option value="coordinator">Координатор</option><option value="researcher">Исследователь</option><option value="analyst">Аналитик</option><option value="lawyer">Юрист</option><option value="financier">Финансист</option><option value="psychologist">Психологический помощник</option><option value="medical">Медицинский помощник</option><option value="antiquarian">Антиквар</option><option value="archaeology_historian">Археолог-историк</option></select>
         <label for="agent-task">Задача агенту</label>
         <textarea id="agent-task" rows="3" placeholder="Опишите задачу…" required></textarea>
         <button id="agent-run" class="primary" type="submit">Запустить агента</button>
@@ -115,7 +116,7 @@
       <div id="agent-result" class="agent-card" aria-live="polite">Результат работы появится здесь.</div>
       <div class="agent-card">
         <h3>Совместная работа команды</h3>
-        <p class="muted">Координатор → исследователь → аналитик. Этапы выполняются последовательно, каждый проверяет результат предыдущего.</p>
+        <p class="muted">Координатор → исследователь → археолог-историк → антиквар → финансист → аналитик. Профильные агенты последовательно сверяют выводы.</p>
         <form id="team-form" class="stack">
           <label for="team-task">Общая задача команде</label>
           <textarea id="team-task" rows="3" maxlength="8000" placeholder="Опишите задачу для всей команды…" required></textarea>
