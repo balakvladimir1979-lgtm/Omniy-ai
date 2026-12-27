@@ -555,7 +555,7 @@ const scannerOverlay = $("scanner-fullscreen");
 let scannerZoom=1,targetScannerZoom=1,scannerOpticalZoom=1,lastOpticalZoomAt=0,lightCompensation=1,lastLightSample=0,scannerDetectorFrame=0,scannerSessionId=0,scannerRetryAfter=0,scannerMacroEnabled=true,scannerNoDetectionSince=0,scannerFallbackCaptured=false,scannerFallbackAttempts=0;
 let scannerTargetCenterX=.5,scannerTargetCenterY=.5,scannerDesiredCenterX=.5,scannerDesiredCenterY=.5,scannerZoomAnimationFrame=0,scannerZoomLastFrame=0;
 const scannerCropCanvas=document.createElement("canvas");
-let interactiveSegmenter=null,segmenterLoading=false,maskTracker=null,maskTrackerLoading=false,maskTrackerRegistered=false,maskTrackerBusy=false,maskTrackerTimestamp=0,maskTrackerLostFrames=0,lastSegmentationAt=0,latestContour=null,latestMaskCanvas=null,previousMaskCanvas=null,maskTransitionStartedAt=0,latestMaskBounds=null,latestMaskAt=0,latestMaskDetection=null,scannerViewportSync=null,scannerSegmentationFailed=false,scannerSegmentationErrors=0,centerScanCandidate=null;
+let interactiveSegmenter=null,segmenterLoading=false,interactiveSegmenterCpuOnly=false,maskTracker=null,maskTrackerLoading=false,maskTrackerRegistered=false,maskTrackerBusy=false,maskTrackerTimestamp=0,maskTrackerLostFrames=0,lastSegmentationAt=0,latestContour=null,latestMaskCanvas=null,previousMaskCanvas=null,maskTransitionStartedAt=0,latestMaskBounds=null,latestMaskAt=0,latestMaskDetection=null,scannerViewportSync=null,scannerSegmentationFailed=false,scannerSegmentationErrors=0,centerScanCandidate=null;
 function cameraErrorText(error) {
   const name = error?.name || "";
   if (!window.isSecureContext) return "Камера доступна только по защищённому HTTPS-адресу.";
@@ -781,10 +781,35 @@ async function loadInteractiveSegmenter(){
     for(const url of ["https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/wasm","https://unpkg.com/@mediapipe/tasks-vision@0.10.35/wasm"]){try{fileset=await vision.FilesetResolver.forVisionTasks(url);break;}catch(error){lastError=error;}}
     if(!fileset)throw lastError||new Error("WASM сегментации недоступен.");
     const model="https://huggingface.co/litert-community/MediaPipe-InteractiveSegmenter-MagicTouch/resolve/main/interactive_segmentation.task";
-    try{interactiveSegmenter=await vision.InteractiveSegmenter.createFromOptions(fileset,{baseOptions:{modelAssetPath:model,delegate:"GPU"}});}
-    catch{interactiveSegmenter=await vision.InteractiveSegmenter.createFromOptions(fileset,{baseOptions:{modelAssetPath:model,delegate:"CPU"}});}
+    if(interactiveSegmenterCpuOnly){
+      interactiveSegmenter=await vision.InteractiveSegmenter.createFromOptions(fileset,{baseOptions:{modelAssetPath:model,delegate:"CPU"}});
+    }else{
+      try{interactiveSegmenter=await vision.InteractiveSegmenter.createFromOptions(fileset,{baseOptions:{modelAssetPath:model,delegate:"GPU"}});}
+      catch{interactiveSegmenter=await vision.InteractiveSegmenter.createFromOptions(fileset,{baseOptions:{modelAssetPath:model,delegate:"CPU"}});}
+    }
     return interactiveSegmenter;
   }finally{segmenterLoading=false;}
+}
+async function fallbackInteractiveSegmenterToCpu(reason){
+  if(interactiveSegmenterCpuOnly)return false;
+  interactiveSegmenterCpuOnly=true;
+  const failed=interactiveSegmenter;
+  interactiveSegmenter=null;
+  try{failed?.close?.();}catch{}
+  try{
+    await loadInteractiveSegmenter();
+    scannerSegmentationErrors=0;
+    scannerSegmentationFailed=false;
+    $("scanner-phase").textContent="Резервный CPU · точный контур";
+    $("camera-state").textContent="Графический ускоритель дал сбой ("+(reason||"ошибка обработки") + "). Переключилась на стабильную CPU-сегментацию.";
+    return true;
+  }catch(error){
+    scannerSegmentationFailed=true;
+    $("scanner-phase").textContent="Сегментация недоступна";
+    $("camera-state").textContent="Не удалось запустить сегментацию даже на CPU. Автоматический снимок остановлен; ручная съёмка доступна.";
+    console.warn("CPU segmentation fallback failed:",error);
+    return false;
+  }
 }
 async function loadMaskTracker(){
   if(maskTracker)return maskTracker;
@@ -1001,8 +1026,14 @@ async function updateObjectContour(detection){
     // Keep the last real contour briefly during a transient model/decoder hiccup.
     // It ages out through maskFresh; failed segmentation never fabricates geometry.
     scannerSegmentationErrors=(scannerSegmentationErrors||0)+1;
-    if(scannerSegmentationErrors>=3)scannerSegmentationFailed=true;
     console.warn("Pixel silhouette segmentation failed; retaining only the last fresh real mask:",error);
+    if(scannerSegmentationErrors>=3&&!interactiveSegmenterCpuOnly){
+      await fallbackInteractiveSegmenterToCpu(error?.message||error?.name||"GPU inference failed");
+    }else if(scannerSegmentationErrors>=3&&interactiveSegmenterCpuOnly){
+      scannerSegmentationFailed=true;
+      $("scanner-phase").textContent="Не удалось выделить пиксельный контур";
+      $("camera-state").textContent="Проверены GPU и CPU-сегментация, но маска предмета не получена. Автоснимок отключён; можно изменить фон или освещение либо сделать ручной снимок.";
+    }
   }
   finally{try{mask?.close?.();}catch{}}
 }
