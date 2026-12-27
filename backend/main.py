@@ -65,7 +65,7 @@ def provider_cooldown_key(provider_id: str, error_text: str = "") -> str:
     if "provider_name" in lowered and "provider_error_code" in lowered:
         return provider_id
     config = PROVIDER_CONFIG.get(provider_id, {})
-    return str(config.get("account_group") or "openrouter_shared")
+    return str(config.get("account_group") or "openrouter")
 
 
 def provider_cooldown_until(provider_id: str) -> float:
@@ -73,7 +73,7 @@ def provider_cooldown_until(provider_id: str) -> float:
     if not provider_id.startswith("openrouter_"):
         return _provider_cooldowns.get(provider_id, 0.0)
     config = PROVIDER_CONFIG.get(provider_id, {})
-    group = str(config.get("account_group") or "openrouter_shared")
+    group = str(config.get("account_group") or "openrouter")
     return max(
         _provider_cooldowns.get(provider_id, 0.0),
         _provider_cooldowns.get(group, 0.0),
@@ -121,7 +121,7 @@ def available_providers() -> list[dict[str, str]]:
                     "base_url": "https://openrouter.ai/api/v1",
                     "account_group": (
                         f"openrouter_model_key_{model_index}" if model_key
-                        else "openrouter_shared"
+                        else "openrouter"
                     ),
                     "key_source": (
                         f"OPENROUTER_MODEL_{model_index}_API_KEY" if model_key
@@ -2510,7 +2510,7 @@ def system_diagnostics(_: None = Depends(require_session)) -> dict[str, object]:
     provider_status = []
     for item in available_providers():
         provider_id = item["id"]
-        group = str(PROVIDER_CONFIG.get(provider_id, {}).get("account_group") or "openrouter_shared") if provider_id.startswith("openrouter_") else provider_id
+        group = str(PROVIDER_CONFIG.get(provider_id, {}).get("account_group") or "openrouter") if provider_id.startswith("openrouter_") else provider_id
         remaining = max(0, int(provider_cooldown_until(provider_id) - now))
         provider_status.append({
             "id": provider_id,
