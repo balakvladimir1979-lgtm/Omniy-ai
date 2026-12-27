@@ -1797,15 +1797,27 @@ async def scan_object(request: ImageAnalysisRequest, http_request: Request, _: N
     )
     try:
         queries = build_object_scan_queries(visible_marks, user_terms, visual_terms)
+        # A timeout/provider error for one query must not discard successful
+        # results from the other independent catalog searches.
         batches = await asyncio.gather(
-            *(independent_web_search(query, max_results=6, timeout_seconds=12) for query in queries)
+            *(independent_web_search(query, max_results=6, timeout_seconds=12) for query in queries),
+            return_exceptions=True,
         )
         sources, seen = [], set()
         for batch in batches:
+            if isinstance(batch, Exception):
+                scan_logger.warning("object_scan_search_batch_failed error=%s", type(batch).__name__)
+                continue
+            if not isinstance(batch, list):
+                continue
             for item in batch:
-                if item["url"] not in seen:
-                    seen.add(item["url"])
-                    sources.append(item)
+                if not isinstance(item, dict):
+                    continue
+                url = str(item.get("url") or "").strip()
+                if not url or url in seen:
+                    continue
+                seen.add(url)
+                sources.append(item)
         sources = sources[:12]
         fetched_sources = await fetch_search_sources(sources, search_seed, max_pages=8) if sources else []
         if fetched_sources:
