@@ -2373,8 +2373,12 @@ async def execute_closed_kernel(request: KernelTaskRequest, http_request: Reques
             "audit":"","final":"","poll_url":"/v1/kernel/runs"}
 
 
-def refresh_kernel_lease(run_id: str, worker_id: str | None = None) -> None:
-    """Extend a running job lease only for its current owner."""
+class KernelLeaseLost(RuntimeError):
+    """Raised when a worker no longer owns the persisted kernel run."""
+
+
+def refresh_kernel_lease(run_id: str, worker_id: str | None = None) -> bool:
+    """Extend a running job lease and report if the caller still owns it."""
     with kernel_connection() as conn:
         query = (
             "UPDATE omnia_kernel_runs SET updated_at=NOW(),"
@@ -2385,22 +2389,29 @@ def refresh_kernel_lease(run_id: str, worker_id: str | None = None) -> None:
         if worker_id:
             query += " AND lease_owner=%s"
             params += (worker_id,)
-        conn.execute(query, params)
+        updated = conn.execute(query, params)
+        rowcount = getattr(updated, "rowcount", None)
+        if rowcount == 0:
+            return False
+        return True
 
 
 async def kernel_run_heartbeat(run_id: str, worker_id: str | None = None) -> None:
-    """Keep a live long-running kernel job leased, retrying transient database failures."""
+    """Keep a live long-running kernel job leased; stop immediately on ownership loss."""
     import logging
     logger = logging.getLogger("omnia.kernel.heartbeat")
     while True:
         await asyncio.sleep(30)
         try:
-            refresh_kernel_lease(run_id, worker_id)
+            if not refresh_kernel_lease(run_id, worker_id):
+                raise KernelLeaseLost(f"Kernel worker lease lost for run {run_id}")
         except asyncio.CancelledError:
             raise
+        except KernelLeaseLost:
+            logger.error("Kernel worker lost lease for run %s; heartbeat stopped", run_id)
+            raise
         except Exception:
-            # A single transient PostgreSQL error must not silently kill the
-            # heartbeat and allow another replica to reclaim a still-live run.
+            # Transient PostgreSQL errors are retried; ownership loss is not.
             logger.exception("Kernel lease heartbeat failed for run %s; retrying", run_id)
 
 
