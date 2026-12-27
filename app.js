@@ -312,18 +312,7 @@ async function extractAttachment(file) {
   return "[Прикреплённый файл: " + data.filename + "]\n" + data.text +
     (data.truncated ? "\n[Текст файла сокращён до безопасного лимита.]" : "");
 }
-$("object-scan-button")?.addEventListener("click", () => {
-  selectedObjectScanMode = true;
-  liveCameraScanMode = true;
-  $("prompt").value = "Определи предмет по видимым признакам. Дословно перепиши маркировку и отдельно проверь производителя, модель и год по каталогам. Не угадывай нечитаемые символы; неподтверждённые поля отметь как «не установлено».";
-  $("camera-state").textContent = "Сканер включён. Наведи объектив на один предмет и нажми «Сканировать объект».";
-  document.querySelector(".media-menu")?.removeAttribute("open");
-  if (selectedImageFile || chatImageInput?.files?.[0]) {
-    chatForm?.requestSubmit();
-    return;
-  }
-  startLiveCamera("", true);
-});
+
 chatImageInput?.addEventListener("change", () => {
   const file = chatImageInput?.files?.[0];
   if (!file) {
@@ -515,8 +504,7 @@ async function runObjectDetection() {
     const stable=detectionIsStable(candidate);
     if (stable && !capturedCurrentObject && !liveFrameBusy) {
       capturedCurrentObject=true;
-      detectorActive=false;
-      $("live-camera-auto").textContent="↻ Поиск";
+      $("live-camera-auto").textContent="Ⅱ Пауза";
       $("camera-state").textContent="Объект зафиксирован рамкой. Сохраняю чёткий кадр и запускаю анализ…";
       await captureLiveFrame(true,true,stableDetection?.detection);
       if (liveCameraStream) {
