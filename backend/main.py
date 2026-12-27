@@ -57,6 +57,16 @@ PROVIDER_CONFIG = {
 _provider_cooldowns: dict[str, float] = {}
 
 
+def provider_cooldown_key(provider_id: str, error_text: str = "") -> str:
+    """Separate an upstream OpenRouter model throttle from account-wide limits."""
+    if not provider_id.startswith("openrouter_"):
+        return provider_id
+    lowered = (error_text or "").lower()
+    if "provider_name" in lowered and "provider_error_code" in lowered:
+        return provider_id
+    return "openrouter"
+
+
 OPENROUTER_MODELS = [
     item.strip() for item in os.getenv(
         "OPENROUTER_MODELS",
@@ -471,7 +481,8 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
             break
         name = item["id"]
         provider_group = "openrouter" if name.startswith("openrouter_") else name
-        cooldown_until = _provider_cooldowns.get(provider_group, 0.0)
+        cooldown_key = provider_cooldown_key(name)
+        cooldown_until = _provider_cooldowns.get(cooldown_key, 0.0)
         if time.monotonic() < cooldown_until:
             logger.info("Skipping provider %s during shared quota cooldown", name)
             failures.append(f"{name}:cooldown")
@@ -658,9 +669,12 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
             )
             rate_limited = rate_limited or is_rate_limited
             if is_rate_limited:
-                # All model IDs under one OpenRouter key share the same quota.
-                # Cool down the whole account group so fallback does not hammer it.
-                _provider_cooldowns[provider_group] = time.monotonic() + (60.0 if provider_group == "openrouter" else 30.0)
+                # OpenRouter account-level throttles cool down the shared account.
+                # An upstream provider throttle applies only to that model route;
+                # other OpenRouter models may use a different upstream provider.
+                cooldown_key = provider_cooldown_key(name, error_text)
+                cooldown_seconds = 30.0 if cooldown_key == name else 60.0
+                _provider_cooldowns[cooldown_key] = time.monotonic() + cooldown_seconds
             if is_credit_limited:
                 reason = "недостаточно кредитов (402)"
                 retry_hint = ""
@@ -2272,7 +2286,12 @@ async def diagnose_all_providers(http_request: Request, _: None = Depends(requir
     for item in configured:
         provider_id = item["id"]
         group = "openrouter" if provider_id.startswith("openrouter_") else provider_id
-        remaining = max(0, int(_provider_cooldowns.get(group, 0.0) - time.monotonic()))
+        cooldown_key = provider_cooldown_key(provider_id)
+        remaining_until = max(
+            _provider_cooldowns.get(cooldown_key, 0.0),
+            _provider_cooldowns.get(group, 0.0) if group == "openrouter" else 0.0,
+        )
+        remaining = max(0, int(remaining_until - time.monotonic()))
         if remaining:
             results.append({
                 "id": provider_id, "model": item["model"], "status": "cooldown",
