@@ -1290,6 +1290,28 @@ def delete_memory(memory_id: int, _: None = Depends(require_session)) -> dict[st
 
 
 @app.get("/health")
+async def kernel_queue_snapshot() -> dict[str, int]:
+    """Return bounded queue counters for health diagnostics without exposing task contents."""
+    with kernel_connection() as conn:
+        rows = conn.execute(
+            "SELECT status,COUNT(*) AS count FROM omnia_kernel_runs "
+            "WHERE status IN ('queued','running','completed','failed') GROUP BY status"
+        ).fetchall()
+        expired = conn.execute(
+            "SELECT COUNT(*) AS count FROM omnia_kernel_runs "
+            "WHERE status='running' AND lease_expires_at IS NOT NULL AND lease_expires_at < NOW()"
+        ).fetchone()
+    counts = {str(row["status"]): int(row["count"]) for row in rows}
+    return {
+        "queued": counts.get("queued", 0),
+        "running": counts.get("running", 0),
+        "completed": counts.get("completed", 0),
+        "failed": counts.get("failed", 0),
+        "expired_leases": int((expired or {}).get("count", 0)),
+    }
+
+
+@app.get("/health")
 async def health() -> dict[str, object]:
     database_ready = False
     if DATABASE_URL:
@@ -1349,10 +1371,10 @@ async def health() -> dict[str, object]:
     kernel_worker = getattr(app.state, "kernel_worker_task", None)
     kernel_worker_running = bool(kernel_worker and not kernel_worker.done())
     kernel_queue_ready = False
+    kernel_queue_metrics = {"queued": 0, "running": 0, "completed": 0, "failed": 0, "expired_leases": 0}
     if DATABASE_URL:
         try:
-            with kernel_connection() as conn:
-                conn.execute("SELECT COUNT(*) FROM omnia_kernel_runs").fetchone()
+            kernel_queue_metrics = kernel_queue_snapshot()
             kernel_queue_ready = True
         except Exception:
             kernel_queue_ready = False
@@ -1368,6 +1390,7 @@ async def health() -> dict[str, object]:
             "scheduled_automation_configured": bool(DATABASE_URL and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY and VAPID_SUBJECT),
             "scheduled_automation_running": worker_running,
             "kernel_queue_storage_ready": kernel_queue_ready,
+            "kernel_queue": kernel_queue_metrics,
             "kernel_worker_running": kernel_worker_running}
 
 
@@ -1396,7 +1419,7 @@ async def chat(request: ChatRequest, http_request: Request, _: None = Depends(re
         "Контекст проекта: OMNIA — мобильная система ИИ. Доступные функции и их фактический статус "
         "передаются ниже в JSON; опирайся на него, не выдумывай инструменты и не объявляй незавершённые "
         "возможности готовыми. Сейчас есть облачный чат, локальная и серверная память, история диалога, "
-        "девять специализированных ролей и единая последовательная команда, анализ изображений, серверные "
+        "одиннадцать специализированных ролей и единая последовательная команда, анализ изображений, серверные "
         "напоминания и Web Push backend. Telegram требует токен бота и разрешённый ID пользователя. "
         "Локальная языковая модель на устройстве пока не реализована. Push на конкретном телефоне "
         "считай активным только после его подписки и разрешения браузера. Агенты пока не управляют "
