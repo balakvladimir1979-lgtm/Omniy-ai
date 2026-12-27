@@ -158,6 +158,20 @@ async function makeImageThumbnail(file) {
   finally { bitmap?.close?.(); }
   return null;
 }
+function clearComposerAfterSuccess() {
+  $("prompt").value = "";
+  if (chatImageInput) chatImageInput.value = "";
+  if (chatFilesInput) chatFilesInput.value = "";
+  selectedImageFile = null;
+  selectedAttachmentFiles = [];
+  selectedObjectScanMode = false;
+  if (selectedImagePreviewUrl) URL.revokeObjectURL(selectedImagePreviewUrl);
+  selectedImagePreviewUrl = null;
+  attachmentPreviewUrls.forEach(url => URL.revokeObjectURL(url));
+  attachmentPreviewUrls = [];
+  renderAttachmentPreview();
+  if (chatImageName) chatImageName.textContent = "Фото и файлы не выбраны";
+}
 async function sendChat(text, imageFile = null, attachmentNames = [], objectScan = false) {
   const messages = store.read("omnia.messages", []);
   const userMessage = {role:"user", text, at:Date.now(), hasImage:Boolean(imageFile), hasAttachment:attachmentNames.length > 0, attachmentNames, deliveryState:(imageFile||attachmentNames.length)?"sending":"sent"};
@@ -243,6 +257,7 @@ async function sendChat(text, imageFile = null, attachmentNames = [], objectScan
     loadLearningProposals();
     loadLearningDashboard();
     responseSucceeded=true;
+    clearComposerAfterSuccess();
     return true;
   } catch (error) {
     const latest=store.read("omnia.messages",[]);
@@ -703,11 +718,9 @@ function drawDetectedObject(detection) {
     ctx.restore();
     if(transition>=1)previousMaskCanvas=null;
   }else{
-    // Always show a visible tracking envelope while segmentation is loading or unavailable.
-    // It is explicitly an approximate detector frame, never presented as a pixel-accurate contour.
-    const b=detection.boundingBox,x=offsetX+b.originX*scale,y=offsetY+b.originY*scale,w=b.width*scale,h=b.height*scale;
-    ctx.save();ctx.strokeStyle="#39ffd0";ctx.lineWidth=3*devicePixelRatio;ctx.setLineDash([9*devicePixelRatio,5*devicePixelRatio]);
-    ctx.shadowColor="#35ffd0";ctx.shadowBlur=14*devicePixelRatio;ctx.strokeRect(x,y,w,h);ctx.restore();
+    // Never draw a rectangle as a substitute for a missing pixel-accurate silhouette.
+    ctx.restore();
+    return;
   }
   const category=detection.categories?.[0],label=(category?.categoryName||"Предмет")+" · "+Math.round((category?.score||0)*100)+"%";
   ctx.font="600 "+Math.max(12,13*devicePixelRatio)+"px system-ui";
