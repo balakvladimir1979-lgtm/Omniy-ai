@@ -534,7 +534,7 @@ $("live-camera-capture")?.addEventListener("click",() => captureLiveFrame(false,
 async function runAutomaticObjectSearch() {
   if (!liveFrameTimer) return;
   await captureLiveFrame(true,liveCameraScanMode);
-  if (liveFrameTimer) liveFrameTimer = setTimeout(runAutomaticObjectSearch,7000);
+  if (liveFrameTimer) liveFrameTimer = setTimeout(runAutomaticObjectSearch,13000);
 }
 $("live-camera-auto")?.addEventListener("click",() => {
   if (liveFrameTimer) {
@@ -545,7 +545,7 @@ $("live-camera-auto")?.addEventListener("click",() => {
   }
   if (!liveCameraStream) return;
   $("live-camera-auto").textContent = "Остановить автопоиск";
-  $("camera-state").textContent = "Автопоиск активен: анализирую последовательные кадры с паузой между запросами.";
+  $("camera-state").textContent = "Автопоиск активен: анализирую последовательные кадры примерно раз в 13 секунд.";
   liveFrameTimer = setTimeout(runAutomaticObjectSearch,0);
 });
 $("live-camera-stop")?.addEventListener("click",stopLiveCamera);
