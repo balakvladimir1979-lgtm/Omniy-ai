@@ -538,3 +538,60 @@ def test_public_fetch_blocks_private_and_local_addresses():
     assert asyncio.run(main._public_http_target("http://10.0.0.1/")) is False
     assert asyncio.run(main._public_http_target("http://169.254.169.254/latest/meta-data/")) is False
     assert asyncio.run(main._public_http_target("http://8.8.8.8/")) is True
+
+
+
+def test_live_provider_diagnostics_requires_creator_session():
+    response = client.post("/v1/diagnostics/providers")
+    assert response.status_code == 401
+
+
+def test_live_provider_diagnostics_probes_each_provider_without_fallback(monkeypatch):
+    monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct-password")
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    providers = [
+        {"id": "openai", "name": "OpenAI", "model": "test-openai"},
+        {"id": "gemini", "name": "Google Gemini", "model": "test-gemini"},
+    ]
+    monkeypatch.setattr(main, "available_providers", lambda: providers)
+    calls = []
+
+    async def fake_route(messages, instructions, max_output_tokens, **kwargs):
+        calls.append(kwargs.get("allowed_provider_ids"))
+        provider_id = next(iter(kwargs["allowed_provider_ids"]))
+        if provider_id == "gemini":
+            raise RuntimeError("simulated provider failure")
+        return "ГОТОВО", "openai:test-openai"
+
+    monkeypatch.setattr(main, "route_ai_request", fake_route)
+    login = client.post("/v1/session", json={"password": "correct-password"})
+    token = login.json()["access_token"]
+    response = client.post(
+        "/v1/diagnostics/providers",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["summary"] == {"working": 1, "failed": 1, "cooldown": 0}
+    assert [item["status"] for item in body["providers"]] == ["working", "failed"]
+    assert calls == [{"openai"}, {"gemini"}]
+    assert "test-session-secret" not in response.text
+    assert "correct-password" not in response.text
+
+
+def test_openrouter_upstream_rate_limit_does_not_cool_down_other_models():
+    assert main.provider_cooldown_key("openrouter_1", "provider_name Google AI Studio provider_error_code 429") == "openrouter_1"
+    assert main.provider_cooldown_key("openrouter_2", "provider_name Anthropic provider_error_code 429") == "openrouter_2"
+    assert main.provider_cooldown_key("openrouter_3", "HTTP 429 rate limit exceeded") == "openrouter"
+    assert main.provider_cooldown_key("openai", "HTTP 429 rate limit exceeded") == "openai"
+
+
+def test_openrouter_shared_cooldown_still_applies_to_all_models(monkeypatch):
+    import time
+    main._provider_cooldowns.clear()
+    shared_pause = time.monotonic() + 45
+    monkeypatch.setitem(main._provider_cooldowns, "openrouter", shared_pause)
+    assert main.provider_cooldown_until("openrouter_1") == shared_pause
+    assert main.provider_cooldown_until("openrouter_4") == shared_pause
+    main._provider_cooldowns.clear()
