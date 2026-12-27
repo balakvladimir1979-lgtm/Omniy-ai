@@ -142,21 +142,29 @@ async function sendChat(text, imageFile = null, attachmentNames = [], objectScan
         throw error;
       }finally{clearTimeout(imageTimeout);}
     } else {
-      response = await fetch(config().url.replace(/\/$/, "") + "/v1/chat", {
-        method:"POST",
-        headers:{"Content-Type":"application/json","Authorization":"Bearer " + token()},
-        body:JSON.stringify({messages:(() => {
-          const selected = [];
-          let remaining = 64000;
-          for (const item of messages.slice(-20).reverse()) {
-            const content = String(item.text || "");
-            const clipped = content.length > remaining ? content.slice(-remaining) : content;
-            if (clipped) { selected.unshift({role:item.role,content:clipped}); remaining -= clipped.length; }
-            if (remaining <= 0) break;
-          }
-          return selected;
-        })(),memory:store.read("omnia.memory", []).slice(0,30).map(item => item.text)})
-      });
+      const chatController = new AbortController();
+      const chatTimeout = setTimeout(() => chatController.abort(), 55000);
+      try {
+        response = await fetch(config().url.replace(/\/$/, "") + "/v1/chat", {
+          method:"POST",
+          headers:{"Content-Type":"application/json","Authorization":"Bearer " + token()},
+          signal:chatController.signal,
+          body:JSON.stringify({messages:(() => {
+            const selected = [];
+            let remaining = 9000;
+            for (const item of messages.slice(-10).reverse()) {
+              const content = String(item.text || "");
+              const clipped = content.length > remaining ? content.slice(-remaining) : content;
+              if (clipped) { selected.unshift({role:item.role,content:clipped}); remaining -= clipped.length; }
+              if (remaining <= 0) break;
+            }
+            return selected;
+          })(),memory:store.read("omnia.memory", []).slice(0,8).map(item => String(item.text || "").slice(0,500))})
+        });
+      } catch (error) {
+        if (error.name === "AbortError") throw new Error("Ответ OMNIA не получен за 55 секунд. Проверьте доступность моделей и повторите запрос.");
+        throw error;
+      } finally { clearTimeout(chatTimeout); }
     }
     const data = await response.json().catch(() => ({}));
     if (response.status === 401) {
