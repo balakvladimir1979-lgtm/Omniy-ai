@@ -192,7 +192,7 @@ async function imageToDataUrl(file) {
   const mimeByExtension = {jpg:"image/jpeg",jpeg:"image/jpeg",png:"image/png",webp:"image/webp",gif:"image/gif",heic:"image/heic",heif:"image/heif",avif:"image/avif",tif:"image/tiff",tiff:"image/tiff",bmp:"image/bmp"};
   const detectedMime = file.type || mimeByExtension[extension] || "";
   if (!detectedMime.startsWith("image/") && !mimeByExtension[extension]) throw new Error("Неизвестный формат изображения. Поддерживаются JPG, PNG, WEBP, GIF, HEIC/HEIF, AVIF, TIFF и BMP.");
-  if (file.size > 12 * 1024 * 1024) throw new Error("Файл больше 12 МБ. Выберите снимок меньшего размера.");
+  if (file.size > 8 * 1024 * 1024) throw new Error("Файл больше 8 МБ. Уменьшите размер или сохраните фото в JPG.");
   if (window.createImageBitmap) {
     try {
       const bitmap = await createImageBitmap(file);
