@@ -1047,3 +1047,29 @@ def test_kernel_specialist_router_keeps_medical_and_psychological_domains_separa
     assert "medical" in medical
     assert "psychologist" in psychological
     assert "medical" not in psychological
+
+
+def test_kernel_queue_snapshot_reports_counts_without_task_content(monkeypatch):
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            if "GROUP BY status" in query:
+                return self
+            if "lease_expires_at IS NOT NULL" in query:
+                return self
+            raise AssertionError("Unexpected queue health query")
+        def fetchall(self):
+            return [
+                {"status": "queued", "count": 2},
+                {"status": "running", "count": 1},
+                {"status": "completed", "count": 8},
+                {"status": "failed", "count": 3},
+            ]
+        def fetchone(self):
+            return {"count": 1}
+    monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
+    snapshot = main.kernel_queue_snapshot()
+    assert snapshot == {"queued": 2, "running": 1, "completed": 8, "failed": 3, "expired_leases": 1}
