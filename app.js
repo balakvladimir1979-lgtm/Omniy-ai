@@ -375,7 +375,8 @@ let stableDetection = null, stableDetectionFrames = 0, lostDetectionFrames = 0, 
 const liveVideo = $("live-camera-preview"), cameraDeviceSelect = $("live-camera-device");
 const detectionCanvas = $("scanner-detection-overlay");
 const scannerOverlay = $("scanner-fullscreen");
-let scannerZoom=1,targetScannerZoom=1,lightCompensation=1,lastLightSample=0;
+let scannerZoom=1,targetScannerZoom=1,lightCompensation=1,lastLightSample=0,scannerDetectorFrame=0;
+const scannerCropCanvas=document.createElement("canvas");
 function cameraErrorText(error) {
   const name = error?.name || "";
   if (!window.isSecureContext) return "Камера доступна только по защищённому HTTPS-адресу.";
@@ -495,8 +496,27 @@ function detectionIsStable(candidate) {
 async function runObjectDetection() {
   if (!detectorActive || !liveCameraStream || !liveVideo?.videoWidth) return;
   try {
-    const result=objectDetector.detectForVideo(liveVideo,performance.now());
-    const candidates=(result.detections || []).filter(item=>{
+    const frameTime=performance.now();
+    const result=objectDetector.detectForVideo(liveVideo,frameTime);
+    let detections=[...(result.detections || [])];
+    // Every fourth pass, inspect a magnified center crop as a second detection scale.
+    // This improves pickup of smaller objects without continuously uploading frames.
+    if(scannerDetectorFrame++ % 4===0) {
+      const cropScale=1.8;
+      const cropWidth=liveVideo.videoWidth/cropScale, cropHeight=liveVideo.videoHeight/cropScale;
+      const cropX=(liveVideo.videoWidth-cropWidth)/2, cropY=(liveVideo.videoHeight-cropHeight)/2;
+      scannerCropCanvas.width=640;
+      scannerCropCanvas.height=Math.max(1,Math.round(640*cropHeight/cropWidth));
+      const cropCtx=scannerCropCanvas.getContext("2d");
+      cropCtx.drawImage(liveVideo,cropX,cropY,cropWidth,cropHeight,0,0,scannerCropCanvas.width,scannerCropCanvas.height);
+      const cropResult=objectDetector.detectForVideo(scannerCropCanvas,frameTime+0.01);
+      const scaleX=cropWidth/scannerCropCanvas.width,scaleY=cropHeight/scannerCropCanvas.height;
+      for(const item of (cropResult.detections || [])) {
+        const b=item.boundingBox;
+        detections.push({...item,boundingBox:{originX:cropX+b.originX*scaleX,originY:cropY+b.originY*scaleY,width:b.width*scaleX,height:b.height*scaleY}});
+      }
+    }
+    const candidates=detections.filter(item=>{
       const box=item.boundingBox, score=item.categories?.[0]?.score || 0;
       const area=(box.width*box.height)/(liveVideo.videoWidth*liveVideo.videoHeight);
       return score>=0.42 && area>=0.025 && area<=0.92;
