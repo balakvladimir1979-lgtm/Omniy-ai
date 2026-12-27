@@ -304,3 +304,17 @@ def test_image_analysis_rejects_invalid_base64(monkeypatch):
     )
     assert response.status_code == 400
     assert response.json()["detail"] == "Invalid image encoding"
+
+
+def test_gallery_image_formats_include_heic_avif_tiff_and_bmp():
+    assert {"image/heic", "image/heif", "image/avif", "image/tiff", "image/bmp"} <= main.SUPPORTED_IMAGE_MIME_TYPES
+
+
+def test_archaeology_historian_agent_is_registered():
+    assert "archaeology_historian" in main.AGENT_INSTRUCTIONS
+    assert "археологические" in main.AGENT_INSTRUCTIONS["archaeology_historian"].lower()
+
+
+def test_object_scanner_route_is_registered():
+    paths = {route.path for route in main.app.routes}
+    assert "/v1/scan-object" in paths

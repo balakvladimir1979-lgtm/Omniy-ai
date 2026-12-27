@@ -111,7 +111,7 @@ function renderMessages() {
   });
   $("messages").scrollTop = $("messages").scrollHeight;
 }
-async function sendChat(text, imageFile = null, attachmentNames = []) {
+async function sendChat(text, imageFile = null, attachmentNames = [], objectScan = false) {
   const messages = store.read("omnia.messages", []);
   const userMessage = {role:"user", text, at:Date.now(), hasImage:Boolean(imageFile), hasAttachment:attachmentNames.length > 0, attachmentNames};
   messages.push(userMessage);
@@ -126,7 +126,7 @@ async function sendChat(text, imageFile = null, attachmentNames = []) {
       const dataUrl = await imageToDataUrl(imageFile);
       const comma = dataUrl.indexOf(",");
       if (comma < 0) throw new Error("Не удалось подготовить изображение для отправки.");
-      response = await fetch(config().url.replace(/\/$/, "") + "/v1/analyze-image", {
+      response = await fetch(config().url.replace(/\/$/, "") + (objectScan ? "/v1/scan-object" : "/v1/analyze-image"), {
         method:"POST",
         headers:{"Content-Type":"application/json","Authorization":"Bearer " + token()},
         body:JSON.stringify({
@@ -187,8 +187,12 @@ async function sendChat(text, imageFile = null, attachmentNames = []) {
 
 // Chat composer bindings: these handlers were missing, so typing never reached the API.
 async function imageToDataUrl(file) {
-  if (!file || !file.type.startsWith("image/")) throw new Error("Выберите файл изображения или снимок камеры.");
-  if (file.size > 12 * 1024 * 1024) throw new Error("Файл больше 12 МБ. Выберите снимок меньшего размера.");
+  if (!file) throw new Error("Выберите файл изображения или снимок камеры.");
+  const extension = (file.name.split(".").pop() || "").toLowerCase();
+  const mimeByExtension = {jpg:"image/jpeg",jpeg:"image/jpeg",png:"image/png",webp:"image/webp",gif:"image/gif",heic:"image/heic",heif:"image/heif",avif:"image/avif",tif:"image/tiff",tiff:"image/tiff",bmp:"image/bmp"};
+  const detectedMime = file.type || mimeByExtension[extension] || "";
+  if (!detectedMime.startsWith("image/") && !mimeByExtension[extension]) throw new Error("Неизвестный формат изображения. Поддерживаются JPG, PNG, WEBP, GIF, HEIC/HEIF, AVIF, TIFF и BMP.");
+  if (file.size > 8 * 1024 * 1024) throw new Error("Файл больше 8 МБ. Уменьшите размер или сохраните фото в JPG.");
   if (window.createImageBitmap) {
     try {
       const bitmap = await createImageBitmap(file);
@@ -204,6 +208,18 @@ async function imageToDataUrl(file) {
     } catch (error) {
       if (error instanceof Error && error.message.includes("подготовить")) throw error;
     }
+  }
+  // Browser cannot decode some gallery formats (notably HEIC); pass original bytes to the server decoder.
+  if (mimeByExtension[extension]) {
+    return await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const value = String(reader.result);
+        resolve(value.replace(/^data:application\/octet-stream;/, "data:" + detectedMime + ";"));
+      };
+      reader.onerror = () => reject(new Error("Не удалось прочитать файл из галереи."));
+      reader.readAsDataURL(file);
+    });
   }
   return await new Promise((resolve, reject) => {
     const image = new Image();
@@ -238,10 +254,13 @@ const chatImageName = $("chat-image-name");
 let selectedImageFile = null;
 let selectedAttachmentFiles = [];
 let selectedImagePreviewUrl = null;
+let selectedObjectScanMode = false;
 function selectImage(file) {
   if (!file) return;
-  if (!file.type.startsWith("image/")) {
-    $("camera-state").textContent = "Формат фото не поддерживается. Выберите JPG, PNG или WEBP.";
+  const ext = (file.name.split(".").pop() || "").toLowerCase();
+  const supportedExt = ["jpg","jpeg","png","webp","gif","heic","heif","avif","tif","tiff","bmp"];
+  if (!file.type.startsWith("image/") && !supportedExt.includes(ext)) {
+    $("camera-state").textContent = "Это не поддерживаемое изображение. Выберите JPG, PNG, WEBP, GIF, HEIC/HEIF, AVIF, TIFF или BMP.";
     return;
   }
   selectedImageFile = file;
@@ -256,6 +275,8 @@ function selectImage(file) {
     chatImageName?.after(preview);
   }
   preview.src = selectedImagePreviewUrl;
+  preview.onerror = () => { preview.hidden = true; $("camera-state").textContent = "Файл выбран. Предпросмотр этого формата не поддерживается браузером; сервер попробует его декодировать."; };
+  preview.onload = () => { preview.hidden = false; };
   if (chatImageName) chatImageName.textContent = "Фото готово: " + file.name;
   $("camera-state").textContent = "Фото готово к анализу. Можно добавить документы или отправить.";
   document.querySelector(".media-menu")?.removeAttribute("open");
@@ -291,6 +312,13 @@ async function extractAttachment(file) {
   return "[Прикреплённый файл: " + data.filename + "]\n" + data.text +
     (data.truncated ? "\n[Текст файла сокращён до безопасного лимита.]" : "");
 }
+$("object-scan-button")?.addEventListener("click", () => {
+  selectedObjectScanMode = true;
+  $("prompt").value = "Выполни полный экспертный скан предмета по фотографии: идентификация, каталоги, история, редкость, состояние, характеристики и найденные аукционные аналоги с источниками. Отдели подтверждённое от гипотез.";
+  $("camera-state").textContent = "Режим сканера предметов включён. Выберите фото и нажмите отправку.";
+  document.querySelector(".media-menu")?.removeAttribute("open");
+  if (!selectedImageFile && chatImageInput) chatImageInput.click();
+});
 chatImageInput?.addEventListener("change", () => selectImage(chatImageInput.files?.[0]));
 chatFilesInput?.addEventListener("change", () => selectAttachments(chatFilesInput.files));
 chatForm?.addEventListener("submit", async event => {
@@ -327,7 +355,8 @@ chatForm?.addEventListener("submit", async event => {
   selectedImageFile = null;
   selectedAttachmentFiles = [];
   if (chatImageName) chatImageName.textContent = "Фото и файлы не выбраны";
-  await sendChat(fullPrompt, imageFile, names);
+  await sendChat(fullPrompt, imageFile, names, selectedObjectScanMode);
+  selectedObjectScanMode = false;
 });
 
 // Live camera preview and still-frame analysis. Video is sampled only after the user enables it.
@@ -860,7 +889,7 @@ if (teamForm) teamForm.addEventListener("submit", async event => {
     (data.stages || []).forEach(stage => {
       const section = document.createElement("section");
       const heading = document.createElement("h4");
-      heading.textContent = ({coordinator:"Координатор",researcher:"Исследователь",analyst:"Аналитик"})[stage.agent] || stage.agent;
+      heading.textContent = ({coordinator:"Координатор",researcher:"Исследователь",archaeology_historian:"Археолог-историк",antiquarian:"Антиквар",financier:"Финансист",analyst:"Аналитик"})[stage.agent] || stage.agent;
       const body = document.createElement("p");
       body.textContent = stage.reply || "Нет ответа";
       section.append(heading, body);
