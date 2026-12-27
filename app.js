@@ -1757,16 +1757,40 @@ if(kernelForm)kernelForm.addEventListener("submit",async event=>{
       method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+token()},
       body:JSON.stringify({task,memory:store.read("omnia.memory",[]).slice(0,30).map(item=>item.text)})
     });
-    const data=await response.json().catch(()=>({}));
-    if(!response.ok)throw new Error(data.detail||"Внутреннее ядро не завершило задачу.");
+    const accepted=await response.json().catch(()=>({}));
+    if(!response.ok)throw new Error(accepted.detail||"Внутреннее ядро не приняло задачу.");
+    const runId=accepted.run_id;
+    if(!runId)throw new Error("Сервер не вернул идентификатор запуска ядра.");
+    target.textContent="Задача принята сервером. Ядро выполняет её независимо от соединения с телефоном…";
+    const base=config().url.replace(/\/$/,"");
+    let completedRun=null;
+    const deadline=Date.now()+10*60*1000;
+    while(Date.now()<deadline){
+      await new Promise(resolve=>setTimeout(resolve,1800));
+      const historyResponse=await fetch(base+"/v1/kernel/runs",{
+        headers:{"Authorization":"Bearer "+token()}
+      });
+      if(!historyResponse.ok)throw new Error("Не удалось получить состояние выполнения ядра.");
+      const history=await historyResponse.json();
+      completedRun=(history.items||[]).find(item=>item.id===runId)||null;
+      if(completedRun){
+        const trace=Array.isArray(completedRun.trace)?completedRun.trace:[];
+        const current=trace.filter(step=>step.status==="running").map(step=>step.step);
+        target.textContent=current.length?"Ядро выполняет: "+current.join(", ")+"…":"Ядро выполняет задачу…";
+        if(["completed","failed"].includes(completedRun.status))break;
+      }
+    }
+    if(!completedRun||!["completed","failed"].includes(completedRun.status))
+      throw new Error("Задача продолжает выполняться на сервере. Открой историю ядра, чтобы проверить результат позже.");
+    const trace=Array.isArray(completedRun.trace)?completedRun.trace:[];
     const wrap=document.createElement("div");
-    const status=document.createElement("p");status.className="hint";status.textContent="Статус: "+data.status+" · ID: "+data.run_id;
+    const status=document.createElement("p");status.className="hint";status.textContent="Статус: "+completedRun.status+" · ID: "+runId;
     const steps=document.createElement("ol");
-    for(const step of data.steps||[]){const li=document.createElement("li");li.textContent=step.step+" — "+step.status+(step.agents?" · "+step.agents.join(", "):"");steps.append(li);}
+    for(const step of trace){const li=document.createElement("li");li.textContent=step.step+" — "+step.status+(step.agents?" · "+step.agents.join(", "):"");steps.append(li);}
     const auditTitle=document.createElement("h4");auditTitle.textContent="Независимый аудит";
-    const audit=document.createElement("p");audit.textContent=data.audit||"Аудит не вернул текст.";
+    const audit=document.createElement("p");audit.style.whiteSpace="pre-wrap";audit.textContent=trace.find(step=>step.step==="independent_audit")?.summary||"Аудит не завершён или не вернул текст.";
     const finalTitle=document.createElement("h4");finalTitle.textContent="Итог ядра";
-    const final=document.createElement("p");final.style.whiteSpace="pre-wrap";final.textContent=data.final||"Нет итогового ответа.";
+    const final=document.createElement("p");final.style.whiteSpace="pre-wrap";final.textContent=completedRun.result||"Итог не сформирован.";
     wrap.append(status,steps,auditTitle,audit,finalTitle,final);target.replaceChildren(wrap);
   }catch(error){target.textContent=error.message||"Ошибка выполнения ядра.";}
   finally{button.disabled=false;refreshKernelHistory();}
