@@ -72,10 +72,21 @@ self.addEventListener("push", event => {
 
 self.addEventListener("notificationclick", event => {
   event.notification.close();
-  const target = new URL(event.notification.data?.url || "./", self.registration.scope).href;
-  event.waitUntil(clients.matchAll({type:"window", includeUncontrolled:true}).then(windows => {
+  const requested = new URL(event.notification.data?.url || "./", self.registration.scope);
+  // Notifications may only navigate inside this installed OMNIA app.
+  const target = requested.origin === self.location.origin &&
+    requested.href.startsWith(self.registration.scope)
+      ? requested.href
+      : self.registration.scope;
+  event.waitUntil(clients.matchAll({type:"window", includeUncontrolled:true}).then(async windows => {
     for (const client of windows) {
       if (client.url.startsWith(self.registration.scope) && "focus" in client) {
+        // Reuse the existing app window, but do not leave it on a stale screen.
+        try {
+          if (client.url !== target && "navigate" in client) await client.navigate(target);
+        } catch {
+          // Focusing the app is still useful if the browser refuses navigation.
+        }
         return client.focus();
       }
     }
