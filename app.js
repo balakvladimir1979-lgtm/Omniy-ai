@@ -1702,7 +1702,10 @@ async function refreshKernelHistory() {
       const steps=document.createElement("ol");
       for(const step of Array.isArray(item.trace)?item.trace:[]){
         const li=document.createElement("li");
-        li.textContent=String(step.step||"этап")+" — "+String(step.status||"неизвестно");
+        const agentSummary=Array.isArray(step.completed_agents)?(" · успешно: "+step.completed_agents.join(", ")):"";
+        const failedSummary=Array.isArray(step.failed_agents)&&step.failed_agents.length
+          ?(" · ошибки: "+step.failed_agents.map(agent=>agent.agent).join(", ")):"";
+        li.textContent=String(step.step||"этап")+" — "+String(step.status||"неизвестно")+agentSummary+failedSummary;
         steps.append(li);
       }
       const result=document.createElement("p");
