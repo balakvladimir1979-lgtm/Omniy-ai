@@ -2121,15 +2121,29 @@ async def run_closed_kernel(run_id: str, task: str, memory: list[str], worker_id
         trace[-1]["agents"] = [item["agent"] for item in team["stages"]]
         evidence = "\n\n".join(
             "АГЕНТ " + item["agent"] + " (" + item["model"] + "):\n" + item["reply"][:4500]
-            for item in team["stages"]
+            for item in team["stages"] if item.get("status") == "completed" and item.get("reply")
         )
+        failed_agents = team.get("failed_agents") or [
+            {"agent": item.get("agent", "unknown"), "error": item.get("error", "unknown")}
+            for item in team["stages"] if item.get("status") != "completed"
+        ]
+        team_diagnostics = (
+            "Статус команды: " + ("ЧАСТИЧНЫЙ РЕЗУЛЬТАТ" if team.get("partial") or failed_agents else "все этапы команды завершены") +
+            "\nЗавершившие агенты: " + ", ".join(team.get("completed_agents") or []) +
+            "\nАгенты с ошибками: " + (
+                "; ".join(str(item.get("agent", "unknown")) + " — " + str(item.get("error", "ошибка"))[:240]
+                          for item in failed_agents) if failed_agents else "нет"
+            )
+        )
+        trace[-1]["partial"] = bool(team.get("partial") or failed_agents)
+        trace[-1]["failed_agents"] = [str(item.get("agent", "unknown")) for item in failed_agents]
         persist_kernel_run(run_id, "running", trace, worker_id=worker_id)
         trace.append({"step":"independent_audit","status":"running",
                       "detail":"Отдельный проверяющий ищет противоречия, неподтверждённые выводы и незакрытые требования."})
         persist_kernel_run(run_id, "running", trace, worker_id=worker_id)
         audit_prompt = (
             "Проведи независимый аудит результата внутренней команды OMNIA. Исходная задача:\n" + task +
-            "\n\nРезультаты агентов:\n" + evidence +
+            "\n\nРезультаты агентов:\n" + evidence + "\n\nДИАГНОСТИКА КОМАНДЫ:\n" + team_diagnostics +
             "\n\nНайди пропущенные критерии, логические противоречия, утверждения без доказательств, "
             "непроверенные ссылки и опасные допущения. Не повторяй выводы без проверки. "
             "В начале укажи СТАТУС: ПРОВЕРЕНО или СТАТУС: ЕСТЬ ПРОБЕЛЫ. Затем перечисли конкретные замечания "
@@ -2189,6 +2203,7 @@ async def run_closed_kernel(run_id: str, task: str, memory: list[str], worker_id
             "Если корректирующий проход не завершён, прямо обозначь открытые замечания. "
             "Разделяй подтверждённое, выводы и гипотезы. Не заявляй, что действие выполнено, если его не было.\n\n"
             "ЗАДАЧА:\n" + task + "\n\nРЕЗУЛЬТАТЫ КОМАНДЫ:\n" + evidence +
+            "\n\nДИАГНОСТИКА КОМАНДЫ (обязательно отрази частичные сбои):\n" + team_diagnostics +
             "\n\nНЕЗАВИСИМЫЙ АУДИТ:\n" + audit +
             ("\n\nРЕЗУЛЬТАТ КОРРЕКТИРОВКИ:\n" + correction_text if correction_text else "")
         )
