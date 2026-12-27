@@ -1760,6 +1760,57 @@ def build_tools_status() -> dict[str, object]:
 async def tools_status(_: None = Depends(require_session)) -> dict[str, object]:
     return build_tools_status()
 
+@app.get("/v1/diagnostics")
+def system_diagnostics(_: None = Depends(require_session)) -> dict[str, object]:
+    now = time.monotonic()
+    provider_status = []
+    for item in available_providers():
+        provider_id = item["id"]
+        group = "openrouter" if provider_id.startswith("openrouter_") else provider_id
+        remaining = max(0, int(_provider_cooldowns.get(group, 0.0) - now))
+        provider_status.append({
+            "id": provider_id,
+            "model": item["model"],
+            "account_group": group,
+            "image_capable": is_image_capable_provider(item),
+            "state": "cooldown" if remaining else "configured_not_live_probed",
+            "cooldown_remaining_seconds": remaining,
+        })
+    memory_status = {"configured": bool(DATABASE_URL), "ready": False, "saved_note_count": None}
+    if DATABASE_URL:
+        try:
+            with memory_connection() as conn:
+                row = conn.execute("SELECT COUNT(*) AS count FROM omnia_memory").fetchone()
+                memory_status["ready"] = True
+                memory_status["saved_note_count"] = row["count"]
+        except Exception:
+            memory_status["ready"] = False
+    telegram_missing = [
+        name for name, present in (
+            ("TELEGRAM_BOT_TOKEN", bool(TELEGRAM_BOT_TOKEN)),
+            ("TELEGRAM_WEBHOOK_SECRET", len(TELEGRAM_WEBHOOK_SECRET) >= 16),
+            ("TELEGRAM_ALLOWED_USER_IDS", bool(TELEGRAM_ALLOWED_USER_IDS)),
+        ) if not present
+    ]
+    return {
+        "service": "ok",
+        "providers": provider_status,
+        "vision_provider_ids": [item["id"] for item in available_providers() if is_image_capable_provider(item)],
+        "router_note": "Configured is not the same as live-probed; provider APIs are not called by this diagnostic.",
+        "web_search": {"enabled": bool(WEB_SEARCH_ENABLED), "independent_fallbacks": ["auto", "bing", "brave"]},
+        "memory": memory_status,
+        "agents": {"execution_mode": "coordinator_then_parallel_specialists_then_analyst", "max_parallel_specialists": 2},
+        "telegram": {"ready": not telegram_missing, "missing_variable_names": telegram_missing},
+        "local_model": {"ready": False, "reason": "No on-device inference runtime is configured."},
+        "scanner": {
+            "macro_control": (STATIC_DIR / "index.html").is_file(),
+            "frontend_script": (STATIC_DIR / "app.js").is_file(),
+            "service_worker": (STATIC_DIR / "sw.js").is_file(),
+            "allowed_model_hosts": ["cdn.jsdelivr.net", "unpkg.com", "storage.googleapis.com"],
+        },
+    }
+
+
 @app.get("/{asset_path:path}", include_in_schema=False)
 async def mobile_assets(asset_path: str):
     allowed = {"app.js", "styles.css", "manifest.webmanifest", "sw.js"}
