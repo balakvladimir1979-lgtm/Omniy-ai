@@ -700,7 +700,7 @@ def test_closed_kernel_persists_all_stages_and_final_result(monkeypatch):
     steps = [item["step"] for item in persisted[-1][1]]
     assert steps == ["accepted", "memory_retrieval", "planning_and_specialists", "independent_audit",
                      "targeted_correction", "final_synthesis"]
-    assert persisted[-1][1][3]["status"] == "skipped"
+    assert persisted[-1][1][4]["status"] == "skipped"
 
 
 def test_closed_kernel_runs_correction_when_audit_is_not_explicitly_clear(monkeypatch):
