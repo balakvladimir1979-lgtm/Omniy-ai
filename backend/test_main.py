@@ -1176,3 +1176,35 @@ def test_kernel_forces_correction_when_any_specialist_failed_even_if_audit_says_
     assert any("корректирующий агент" in instructions.lower() for _, instructions in prompts)
     assert any(step["step"] == "targeted_correction" and step["status"] == "completed"
                for step in persisted[-1][2])
+
+
+def test_kernel_run_diagnostics_reports_partial_agents_and_degraded_memory():
+    result = main.kernel_run_diagnostics([
+        {"step": "planning_and_specialists", "status": "completed",
+         "partial": True, "failed_agents": ["engineer", "security"]},
+        {"step": "memory_retrieval", "status": "degraded"},
+        {"step": "independent_audit", "status": "completed"},
+    ])
+    assert result["partial"] is True
+    assert any("engineer, security" in warning for warning in result["warnings"])
+    assert any("Долговременная память" in warning for warning in result["warnings"])
+
+
+def test_kernel_run_diagnostics_reports_failed_correction_and_audit():
+    result = main.kernel_run_diagnostics([
+        {"step": "independent_audit", "status": "failed"},
+        {"step": "targeted_correction", "status": "failed"},
+    ])
+    assert result["partial"] is True
+    assert len(result["warnings"]) == 2
+
+
+def test_kernel_run_diagnostics_clean_run_has_no_warnings():
+    result = main.kernel_run_diagnostics([
+        {"step": "planning_and_specialists", "status": "completed", "partial": False},
+        {"step": "memory_retrieval", "status": "completed"},
+        {"step": "independent_audit", "status": "completed"},
+        {"step": "targeted_correction", "status": "skipped"},
+        {"step": "final_synthesis", "status": "completed"},
+    ])
+    assert result == {"partial": False, "warnings": []}

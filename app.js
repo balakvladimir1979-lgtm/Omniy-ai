@@ -1748,10 +1748,22 @@ async function refreshKernelHistory() {
       const meta=document.createElement("p");
       meta.className="hint";
       const date=item.created_at?new Date(item.created_at).toLocaleString():"Дата неизвестна";
-      meta.textContent="Статус: "+String(item.status||"неизвестен")+" · "+date;
+      const warnings=Array.isArray(item.warnings)?item.warnings:[];
+      meta.textContent="Статус: "+String(item.status||"неизвестен")+
+        (item.partial?" · ЧАСТИЧНО, есть незавершённые этапы":"")+" · "+date;
       const details=document.createElement("details");
       const summary=document.createElement("summary");
       summary.textContent="Показать этапы и результат";
+      if(warnings.length){
+        const warningList=document.createElement("ul");
+        warningList.className="hint";
+        for(const warning of warnings){
+          const li=document.createElement("li");
+          li.textContent=String(warning);
+          warningList.append(li);
+        }
+        details.append(warningList);
+      }
       const steps=document.createElement("ol");
       for(const step of Array.isArray(item.trace)?item.trace:[]){
         const li=document.createElement("li");
