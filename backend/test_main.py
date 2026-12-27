@@ -634,6 +634,18 @@ def test_memory_retrieval_uses_postgres_fulltext_and_keyword_ranking(monkeypatch
     assert items[0]["relevance"] > items[1]["relevance"]
 
 
+def test_kernel_queue_poll_delay_uses_bounded_backoff():
+    delay = 2.0
+    observed = []
+    for _ in range(8):
+        observed.append(delay)
+        delay = main.next_kernel_poll_delay(delay)
+    assert observed[:4] == [2.0, 3.0, 4.5, 6.75]
+    assert observed[-1] == 10.0
+    assert main.next_kernel_poll_delay(0) == 2.0
+    assert main.next_kernel_poll_delay(20) == 10.0
+
+
 def test_kernel_lease_refresh_only_updates_running_jobs(monkeypatch):
     captured = {}
     class FakeConnection:
