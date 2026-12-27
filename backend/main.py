@@ -491,7 +491,7 @@ async def route_with_web_research(
                 preferred_provider=preferred_provider,
             )
             return (
-                reply + "\\n\\nНЕЗАВИСИМЫЙ ПОИСК НЕДОСТУПЕН: выполнена попытка резервного поиска средствами модели.",
+                reply + "\n\nНЕЗАВИСИМЫЙ ПОИСК НЕДОСТУПЕН: выполнена попытка резервного поиска средствами модели.",
                 model + "+native-search-fallback",
             )
         except HTTPException:
@@ -504,7 +504,7 @@ async def route_with_web_research(
                 preferred_provider=preferred_provider,
             )
             return (
-                reply + "\\n\\nИНТЕРНЕТ-ПРОВЕРКА НЕ ВЫПОЛНЕНА: все независимые и резервные поисковые средства недоступны.",
+                reply + "\n\nИНТЕРНЕТ-ПРОВЕРКА НЕ ВЫПОЛНЕНА: все независимые и резервные поисковые средства недоступны.",
                 model + "+search-unavailable",
             )
     if results:
