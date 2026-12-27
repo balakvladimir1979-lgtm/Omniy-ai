@@ -1979,6 +1979,9 @@ async def execute_closed_kernel(request: KernelTaskRequest, http_request: Reques
         team = await run_team(TeamRequest(task=task,memory=memory[:30]),http_request,None)
         trace[-1]["status"]="completed"
         trace[-1]["agents"]=[item["agent"] for item in team["stages"]]
+        trace[-1]["completed_agents"]=team.get("completed_agents",[])
+        trace[-1]["failed_agents"]=team.get("failed_agents",[])
+        trace[-1]["partial"]=bool(team.get("partial",False))
         persist_kernel_progress(run_id,"auditing",trace)
         evidence = "\n\n".join(
             "АГЕНТ "+item["agent"]+" ("+item["model"]+"):\n"+item["reply"][:4500]
