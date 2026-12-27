@@ -1099,7 +1099,8 @@ async function updateObjectContour(detection){
     }else if(scannerSegmentationErrors>=3&&interactiveSegmenterCpuOnly){
       scannerSegmentationFailed=true;
       $("scanner-phase").textContent="Не удалось выделить пиксельный контур";
-      $("camera-state").textContent="Проверены GPU и CPU-сегментация, но маска предмета не получена. Автоснимок отключён; можно изменить фон или освещение либо сделать ручной снимок.";
+      const detail=String(error?.message||error?.name||"неизвестная ошибка").replace(/[\\r\\n]+/g," ").slice(0,150);
+      $("camera-state").textContent="Проверены GPU и CPU-сегментация, но маска предмета не получена. Причина: "+detail+". Автоснимок отключён; можно изменить фон или освещение либо сделать ручной снимок.";
     }
   }
   finally{try{mask?.close?.();}catch{}}
