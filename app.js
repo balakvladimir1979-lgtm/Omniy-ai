@@ -431,7 +431,7 @@ const detectionCanvas = $("scanner-detection-overlay");
 const scannerOverlay = $("scanner-fullscreen");
 let scannerZoom=1,targetScannerZoom=1,scannerOpticalZoom=1,lastOpticalZoomAt=0,lightCompensation=1,lastLightSample=0,scannerDetectorFrame=0,scannerSessionId=0,scannerRetryAfter=0,scannerMacroEnabled=true,scannerNoDetectionSince=0,scannerFallbackCaptured=false,scannerFallbackAttempts=0;
 const scannerCropCanvas=document.createElement("canvas");
-let interactiveSegmenter=null,segmenterLoading=false,lastSegmentationAt=0,latestContour=null,latestMaskCanvas=null,previousMaskCanvas=null,maskTransitionStartedAt=0,latestMaskBounds=null,latestMaskAt=0,scannerViewportSync=null,scannerSegmentationFailed=false,centerScanCandidate=null;
+let interactiveSegmenter=null,segmenterLoading=false,lastSegmentationAt=0,latestContour=null,latestMaskCanvas=null,previousMaskCanvas=null,maskTransitionStartedAt=0,latestMaskBounds=null,latestMaskAt=0,scannerViewportSync=null,scannerSegmentationFailed=false,scannerSegmentationErrors=0,centerScanCandidate=null;
 function cameraErrorText(error) {
   const name = error?.name || "";
   if (!window.isSecureContext) return "Камера доступна только по защищённому HTTPS-адресу.";
@@ -629,7 +629,14 @@ async function updateObjectContour(detection){
   try{
     const b=detection.boundingBox,vw=liveVideo.videoWidth,vh=liveVideo.videoHeight;
     const nx=Math.max(0,Math.min(1,(b.originX+b.width/2)/vw)),ny=Math.max(0,Math.min(1,(b.originY+b.height/2)/vh)),bw=b.width/vw,bh=b.height/vh;
-    interactiveSegmenter.setImage(liveVideo);
+    // InteractiveSegmenter is an image task, not a streaming-video task.
+    // Pin an immutable camera frame before each segmentation pass.
+    const segmentationFrame=document.createElement("canvas");
+    segmentationFrame.width=vw;segmentationFrame.height=vh;
+    const segmentationContext=segmentationFrame.getContext("2d",{willReadFrequently:true});
+    if(!segmentationContext)throw new Error("Не удалось подготовить кадр для сегментации.");
+    segmentationContext.drawImage(liveVideo,0,0,vw,vh);
+    interactiveSegmenter.setImage(segmentationFrame);
     const positive=[{x:nx,y:ny},{x:nx-bw*.18,y:ny},{x:nx+bw*.18,y:ny},{x:nx,y:ny-bh*.18},{x:nx,y:ny+bh*.18}].map(p=>({x:Math.max(.002,Math.min(.998,p.x)),y:Math.max(.002,Math.min(.998,p.y))}));
     const negative=[{x:nx-bw*.62,y:ny},{x:nx+bw*.62,y:ny},{x:nx,y:ny-bh*.62},{x:nx,y:ny+bh*.62}].filter(p=>p.x>.005&&p.x<.995&&p.y>.005&&p.y<.995);
     const strokes=[{brushMode:1,point:positive,isCompleted:true}];if(negative.length)strokes.push({brushMode:2,point:negative,isCompleted:true});
@@ -645,8 +652,8 @@ async function updateObjectContour(detection){
     for(let y=minY;y<=maxY;y++)for(let x=minX;x<=maxX;x++){const at=y*mw+x;if(!binary[at])continue;const edge=x===0||y===0||x===mw-1||y===mh-1||!binary[at-1]||!binary[at+1]||!binary[at-mw]||!binary[at+mw];const p=at*4;px[p]=94;px[p+1]=255;px[p+2]=177;px[p+3]=edge?255:20;}
     rawCtx.putImageData(out,0,0);const smooth=document.createElement("canvas");smooth.width=vw;smooth.height=vh;const smoothCtx=smooth.getContext("2d");smoothCtx.imageSmoothingEnabled=true;smoothCtx.imageSmoothingQuality="high";smoothCtx.drawImage(raw,0,0,vw,vh);
     previousMaskCanvas=latestMaskCanvas;maskTransitionStartedAt=Date.now();
-    latestMaskCanvas=smooth;latestMaskBounds={x:minX/mw*vw,y:minY/mh*vh,width:(maxX-minX+1)/mw*vw,height:(maxY-minY+1)/mh*vh};latestMaskAt=Date.now();
-  }catch(error){latestMaskCanvas=null;previousMaskCanvas=null;latestMaskBounds=null;console.warn("Pixel silhouette segmentation failed; no fake circular frame will be drawn:",error);}
+    latestMaskCanvas=smooth;latestMaskBounds={x:minX/mw*vw,y:minY/mh*vh,width:(maxX-minX+1)/mw*vw,height:(maxY-minY+1)/mh*vh};latestMaskAt=Date.now();scannerSegmentationErrors=0;scannerSegmentationFailed=false;
+  }catch(error){latestMaskCanvas=null;previousMaskCanvas=null;latestMaskBounds=null;scannerSegmentationErrors=(scannerSegmentationErrors||0)+1;if(scannerSegmentationErrors>=3)scannerSegmentationFailed=true;console.warn("Pixel silhouette segmentation failed; no fake circular frame will be drawn:",error);}
   finally{try{mask?.close?.();}catch{}}
 }
 function detectionIsStable(candidate) {
