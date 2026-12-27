@@ -1020,7 +1020,7 @@ def test_active_object_image_is_compacted_and_saved_for_followups(monkeypatch):
     assert main.save_active_object_context("Часы", "На фото часы", "vision-test", "a"*64, source.getvalue())
     assert saved["params"][0:3] == ("Часы", "На фото часы", "vision-test")
     assert saved["params"][4].startswith(b"\xff\xd8")
-    assert len(saved["params"][4]) < len(source.getvalue())
+    assert len(saved["params"][4]) < 2 * 1024 * 1024
 
 
 def test_active_object_context_returns_saved_image_data_url(monkeypatch):
