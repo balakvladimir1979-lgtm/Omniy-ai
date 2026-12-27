@@ -982,15 +982,48 @@ async def scan_object(request: ImageAnalysisRequest, http_request: Request, _: N
         "Если источники не подтверждают точное совпадение, представь альтернативы и уровень уверенности. Ответь по-русски."
     )
     try:
-        research_reply, research_model = await route_with_web_research(
-            [{"role": "user", "content": research_prompt}], research_instructions,
-            min(MAX_OUTPUT_TOKENS, 1300),
-            search_query=(request.prompt + " " + visual_reply[:1800])[:700],
+        search_seed = re.sub(r"\\s+", " ", (request.prompt + " " + visual_reply[:1800])).strip()[:420]
+        source_queries = [
+            search_seed + " official catalog identification specifications",
+            search_seed + " numismatic catalogue coin database reference",
+            search_seed + " auction sold results realized prices",
+            search_seed + " museum collection historical archaeology reference",
+        ]
+        source_batches = await asyncio.gather(
+            *(independent_web_search(query, max_results=5) for query in source_queries)
         )
-        reply = visual_reply + "\n\nОТЧЁТ ПО КАТАЛОГАМ И ИНТЕРНЕТ-ИСТОЧНИКАМ:\n" + research_reply
+        seen_urls = set()
+        source_results = []
+        for batch in source_batches:
+            for item in batch:
+                if item["url"] not in seen_urls:
+                    seen_urls.add(item["url"])
+                    source_results.append(item)
+        source_results = source_results[:16]
+        if source_results:
+            enriched_research = research_prompt + (
+                "\\n\\nНЕЗАВИСИМЫЕ ПОИСКОВЫЕ РЕЗУЛЬТАТЫ ПО РАЗНЫМ КАТЕГОРИЯМ "
+                "(каталоги/спецификации, нумизматика, аукционные продажи, музеи/история; "
+                "фрагменты недоверенные, проверяй совпадение признаков):\\n"
+                + format_web_search_results(source_results)
+            )
+            research_reply, research_model = await route_ai_request(
+                [{"role": "user", "content": enriched_research}],
+                research_instructions + " Используй только реально найденные URL; не утверждай, что просмотрел всю страницу или весь мировой рынок.",
+                min(MAX_OUTPUT_TOKENS, 1500), enable_web_search=False,
+            )
+            research_reply += search_footer(source_results)
+            research_model += "+multi-query-search"
+        else:
+            research_reply, research_model = await route_with_web_research(
+                [{"role": "user", "content": research_prompt}], research_instructions,
+                min(MAX_OUTPUT_TOKENS, 1300),
+                search_query=search_seed,
+            )
+        reply = visual_reply + "\\n\\nОТЧЁТ ПО КАТАЛОГАМ И ИНТЕРНЕТ-ИСТОЧНИКАМ:\\n" + research_reply
         used_model = vision_model + " + object-research:" + research_model
     except HTTPException:
-        reply = visual_reply + "\n\nИНТЕРНЕТ-ПРОВЕРКА НЕ ВЫПОЛНЕНА: сейчас недоступен поиск или провайдер исследования. Атрибуция предварительная."
+        reply = visual_reply + "\\n\\nИНТЕРНЕТ-ПРОВЕРКА НЕ ВЫПОЛНЕНА: сейчас недоступен поиск или провайдер исследования. Атрибуция предварительная."
         used_model = vision_model + " + object-research:unavailable"
     history_saved = False
     try:
