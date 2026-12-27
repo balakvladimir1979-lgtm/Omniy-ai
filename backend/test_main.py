@@ -977,8 +977,7 @@ def test_service_worker_cache_version_refreshes_scanner_shell():
     assert '"./styles.css"' in service_worker
 
 
-@pytest.mark.asyncio
-async def test_kernel_heartbeat_retries_after_transient_database_failure(monkeypatch):
+def test_kernel_heartbeat_retries_after_transient_database_failure(monkeypatch):
     import asyncio
     refresh_calls = []
     sleep_calls = []
@@ -996,7 +995,7 @@ async def test_kernel_heartbeat_retries_after_transient_database_failure(monkeyp
     monkeypatch.setattr(main, "refresh_kernel_lease", flaky_refresh)
     monkeypatch.setattr(main.asyncio, "sleep", stop_after_retry)
     with pytest.raises(asyncio.CancelledError):
-        await main.kernel_run_heartbeat("run-123")
+        asyncio.run(main.kernel_run_heartbeat("run-123"))
 
     assert refresh_calls == ["run-123", "run-123"]
     assert sleep_calls == [30, 30, 30]
