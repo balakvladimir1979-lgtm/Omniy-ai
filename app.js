@@ -1325,6 +1325,7 @@ $("memory-form").addEventListener("submit", async event => {
   items.unshift(item); store.write("omnia.memory", items);
   $("memory-text").value = ""; renderMemory();
 });
+let kernelHistoryPollingTimer = null;
 document.querySelectorAll(".tab").forEach(button => button.addEventListener("click", () => {
   document.querySelectorAll(".tab").forEach(tab => {
     const active = tab === button;
@@ -1335,7 +1336,17 @@ document.querySelectorAll(".tab").forEach(button => button.addEventListener("cli
   document.querySelectorAll(".view").forEach(view => {
     view.hidden = view.id !== "view-" + button.dataset.view;
   });
-  if (button.dataset.view === "kernel") refreshKernelHistory();
+  if (button.dataset.view === "kernel") {
+    refreshKernelHistory();
+    if (kernelHistoryPollingTimer === null) {
+      kernelHistoryPollingTimer = window.setInterval(() => {
+        if (!document.hidden && !$("view-kernel")?.hidden) refreshKernelHistory();
+      }, 5000);
+    }
+  } else if (kernelHistoryPollingTimer !== null) {
+    window.clearInterval(kernelHistoryPollingTimer);
+    kernelHistoryPollingTimer = null;
+  }
   window.scrollTo({top:0, behavior:window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth"});
 }));
 $("server-form").addEventListener("submit", async event => {
