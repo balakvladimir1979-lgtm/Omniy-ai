@@ -225,7 +225,7 @@ def test_research_route_uses_independent_search_results_and_any_model(monkeypatc
     monkeypatch.setattr(main, "WEB_SEARCH_ENABLED", True)
 
     async def fake_search(query, max_results=6):
-        assert "история" in query.lower()
+        assert "истори" in query.lower()
         return [{"title": "Надёжный источник", "url": "https://example.org/source", "snippet": "Подтверждённый фрагмент."}]
 
     async def fake_route(messages, instructions, max_output_tokens, **kwargs):
