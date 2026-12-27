@@ -1194,3 +1194,8 @@ def test_kernel_history_ui_shows_trace_details_and_partial_agents():
     assert "step.detail" in app_js
     assert "step.summary" in app_js
     assert "step.failed_agents" in app_js
+
+
+def test_kernel_history_details_summary_remains_first_child():
+    app_js = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    assert app_js.index('details.append(summary);') < app_js.index('if(partialWarning) details.append(partialWarning);')
