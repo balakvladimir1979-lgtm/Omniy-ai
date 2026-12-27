@@ -1289,8 +1289,7 @@ def delete_memory(memory_id: int, _: None = Depends(require_session)) -> dict[st
     return {"deleted": True}
 
 
-@app.get("/health")
-async def kernel_queue_snapshot() -> dict[str, int]:
+def kernel_queue_snapshot() -> dict[str, int]:
     """Return bounded queue counters for health diagnostics without exposing task contents."""
     with kernel_connection() as conn:
         rows = conn.execute(
