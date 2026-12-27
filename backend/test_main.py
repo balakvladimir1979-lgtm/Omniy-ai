@@ -125,6 +125,7 @@ def test_mobile_javascript_element_ids_exist_in_html():
     javascript = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
     html_ids = set(re.findall(r'id="([^"]+)"', html))
     javascript_ids = set(re.findall(r'\$\("([^"]+)"\)', javascript))
+    javascript_ids.discard("chat-image-preview")  # Created dynamically when a photo is selected.
     assert javascript_ids <= html_ids, f"Missing HTML ids: {sorted(javascript_ids - html_ids)}"
 
 
