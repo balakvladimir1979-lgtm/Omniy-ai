@@ -480,8 +480,8 @@ async function loadObjectDetector() {
   try {
     let vision=null, importError=null;
     const moduleUrls=[
-      "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22/+esm",
-      "https://unpkg.com/@mediapipe/tasks-vision@0.10.22/vision_bundle.mjs"
+      "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0/vision_bundle.mjs",
+      "https://unpkg.com/@mediapipe/tasks-vision@1.4.0/vision_bundle.mjs"
     ];
     for(const moduleUrl of moduleUrls) {
       try { vision=await import(moduleUrl); break; }
@@ -490,8 +490,8 @@ async function loadObjectDetector() {
     if(!vision) throw importError || new Error("Не удалось загрузить движок компьютерного зрения.");
     let fileset=null,wasmError=null;
     const wasmUrls=[
-      "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22/wasm",
-      "https://unpkg.com/@mediapipe/tasks-vision@0.10.22/wasm"
+      "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0/wasm",
+      "https://unpkg.com/@mediapipe/tasks-vision@1.4.0/wasm"
     ];
     for(const wasmUrl of wasmUrls) {
       try { fileset=await vision.FilesetResolver.forVisionTasks(wasmUrl); break; }
