@@ -2123,10 +2123,10 @@ async def run_closed_kernel(run_id: str, task: str, memory: list[str], worker_id
             "АГЕНТ " + item["agent"] + " (" + item["model"] + "):\n" + item["reply"][:4500]
             for item in team["stages"]
         )
-        persist_kernel_run(run_id, "running", trace)
+        persist_kernel_run(run_id, "running", trace, worker_id=worker_id)
         trace.append({"step":"independent_audit","status":"running",
                       "detail":"Отдельный проверяющий ищет противоречия, неподтверждённые выводы и незакрытые требования."})
-        persist_kernel_run(run_id, "running", trace)
+        persist_kernel_run(run_id, "running", trace, worker_id=worker_id)
         audit_prompt = (
             "Проведи независимый аудит результата внутренней команды OMNIA. Исходная задача:\n" + task +
             "\n\nРезультаты агентов:\n" + evidence +
@@ -2144,12 +2144,12 @@ async def run_closed_kernel(run_id: str, task: str, memory: list[str], worker_id
         trace[-1]["status"] = "completed"
         trace[-1]["model"] = audit_model
         trace[-1]["summary"] = str(audit or "")[:6000]
-        persist_kernel_run(run_id, "running", trace)
+        persist_kernel_run(run_id, "running", trace, worker_id=worker_id)
         correction_text = ""
         if kernel_audit_requires_correction(audit):
             trace.append({"step":"targeted_correction","status":"running",
                           "detail":"Аудитор не подтвердил полноту результата или указал пробелы; выполняю один ограниченный проход исправления."})
-            persist_kernel_run(run_id, "running", trace)
+            persist_kernel_run(run_id, "running", trace, worker_id=worker_id)
             correction_prompt = (
                 "Исправь результат команды OMNIA строго по замечаниям независимого аудитора. "
                 "Не добавляй неподтверждённые сведения и не скрывай ограничения. "
@@ -2179,10 +2179,10 @@ async def run_closed_kernel(run_id: str, task: str, memory: list[str], worker_id
         else:
             trace.append({"step":"targeted_correction","status":"skipped",
                           "detail":"Аудитор явно подтвердил результат; дополнительное исправление не требуется."})
-        persist_kernel_run(run_id, "running", trace)
+        persist_kernel_run(run_id, "running", trace, worker_id=worker_id)
         trace.append({"step":"final_synthesis","status":"running",
                       "detail":"Финальный синтез учитывает аудит и результат корректирующего прохода."})
-        persist_kernel_run(run_id, "running", trace)
+        persist_kernel_run(run_id, "running", trace, worker_id=worker_id)
         final_prompt = (
             "Подготовь окончательный ответ по исходной задаче. Используй результаты команды и аудит. "
             "Исправь найденные ошибки, не скрывай неустранённые пробелы. "
