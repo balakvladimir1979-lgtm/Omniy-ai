@@ -389,6 +389,18 @@ def test_object_scan_image_variants_keep_one_object_and_three_evidence_views():
     assert all(item.startswith("data:image/jpeg;base64,") for item in variants)
 
 
+def test_automatic_object_capture_requires_a_fresh_pixel_mask():
+    app_source = (__import__("pathlib").Path(__file__).resolve().parents[1] / "app.js").read_text(encoding="utf-8")
+
+    capture_start = app_source.index("async function captureLiveFrame(")
+    capture_end = app_source.index('$("live-camera-start")', capture_start)
+    capture_source = app_source[capture_start:capture_end]
+
+    assert "sendAutomatically&&objectScan&&!maskFresh" in capture_source
+    assert "Автоматический снимок отменён" in capture_source
+    assert "if(objectScan && (maskFresh||detection?.boundingBox))" in capture_source
+
+
 def test_mobile_scanner_does_not_claim_fallback_contour_when_segmentation_fails():
     app_source = (__import__("pathlib").Path(__file__).resolve().parents[1] / "app.js").read_text(encoding="utf-8")
 
