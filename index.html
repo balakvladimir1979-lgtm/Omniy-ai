@@ -153,6 +153,19 @@
         <div id="modules-status" class="hint">Состояние модулей появится после проверки.</div>
       </div>
       <div class="agent-card">
+        <strong>Контролируемое саморазвитие OMNIA</strong>
+        <p class="hint">ИИ может фиксировать уроки и предлагать улучшения. Изменение ядра или кода не активируется без твоего решения и отдельного проверенного релиза.</p>
+        <form id="learning-form" class="stack">
+          <label for="learning-title">Название улучшения</label><input id="learning-title" maxlength="160" required placeholder="Например: точнее распознавать клейма">
+          <label for="learning-issue">Что обнаружено / чему научились</label><textarea id="learning-issue" rows="2" maxlength="3000" required></textarea>
+          <label for="learning-change">Предлагаемое изменение</label><textarea id="learning-change" rows="2" maxlength="4000" required></textarea>
+          <label for="learning-test">Как проверить улучшение</label><textarea id="learning-test" rows="2" maxlength="2000" required></textarea>
+          <button class="primary" type="submit">Сохранить предложение</button>
+        </form>
+        <button id="learning-refresh" class="secondary" type="button">Обновить предложения</button>
+        <div id="learning-list" class="memory-list" aria-live="polite">Предложения саморазвития появятся здесь.</div>
+      </div>
+      <div class="agent-card">
         <strong>Локальная модель на телефоне</strong>
         <p id="local-model-state" class="hint">Локальная модель пока не загружена. Проверка ниже ничего не скачивает.</p>
         <button id="local-model-check" class="secondary" type="button">Проверить совместимость телефона</button>
