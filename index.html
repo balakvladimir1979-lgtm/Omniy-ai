@@ -68,7 +68,7 @@
           <summary aria-label="Открыть меню вложений" title="Фото, камера и файлы">＋ <span>Добавить</span></summary>
           <div class="media-menu-items">
             <button id="live-camera-start" class="media-choice media-icon-choice" type="button" aria-label="Камера: открыть компактный видоискатель" title="Камера — открыть видоискатель в общем окне"><span aria-hidden="true">📷</span><small>Камера</small></button>
-            <button id="object-scan-button" class="media-choice media-icon-choice" type="button" aria-label="Сканер: найти предмет рамкой и автоматически зафиксировать" title="Сканер — автоматически найти предмет, обвести рамкой и сделать снимок"><span aria-hidden="true">🔎</span><small>Сканер</small></button>
+            <button id="object-scan-button" class="media-choice media-icon-choice" type="button" aria-label="Сканер: найти предмет, выделить контур и автоматически зафиксировать" title="Сканер — автоматически найти предмет, обвести его реальный силуэт и сделать снимок"><span aria-hidden="true">🔎</span><small>Сканер</small></button>
             <label class="media-choice media-icon-choice" for="chat-image" aria-label="Фото: выбрать готовое изображение" title="Фото — выбрать готовое изображение из памяти телефона"><span aria-hidden="true">🖼️</span><small>Фото</small><input id="chat-image" class="camera-file-input" type="file" accept="image/*,.heic,.heif,.avif,.tif,.tiff,.bmp"></label>
             <label class="media-choice media-icon-choice" for="chat-files" aria-label="Файлы: прикрепить документ" title="Файлы — прикрепить документ"><span aria-hidden="true">📎</span><small>Файлы</small><input id="chat-files" class="camera-file-input" type="file" multiple accept="image/*,.jpg,.jpeg,.png,.webp,.gif,.heic,.heif,.avif,.tif,.tiff,.bmp,.pdf,.docx,.xlsx,.pptx,.txt,.md,.csv,.json,.rtf"></label>
           </div>
@@ -238,9 +238,6 @@
     <div id="scanner-viewfinder" class="scanner-viewfinder">
       <video id="live-camera-preview" class="live-camera-preview" autoplay muted playsinline></video>
       <canvas id="scanner-detection-overlay" class="scanner-detection-overlay" aria-hidden="true"></canvas>
-      <div class="scanner-target" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
-      <div class="scanner-sweep" aria-hidden="true"></div>
-      <div class="scanner-center-reticle" aria-hidden="true">＋</div>
     </div>
     <div class="scanner-bottom-panel">
       <p id="camera-state" class="scanner-status" aria-live="polite">Инициализация…</p>
