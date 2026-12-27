@@ -1,6 +1,11 @@
 import asyncio
 import base64
+import ipaddress
+import socket
+import uuid
 from io import BytesIO
+from html.parser import HTMLParser
+from urllib.parse import urljoin, urlsplit
 import json
 import re
 from datetime import datetime, timezone
@@ -187,24 +192,136 @@ def search_web_sync(query: str, max_results: int = 6, timeout_seconds: int = 12,
 async def independent_web_search(query: str, max_results: int = 6, timeout_seconds: int = 20) -> list[dict[str, str]]:
     import logging
     logger = logging.getLogger("omnia.search")
-    # DDGS "auto" can fail when one upstream engine is throttled. Retry through
-    # independent engines instead of treating one DDGSException as no internet.
     per_engine_timeout = max(3, min(6, timeout_seconds // 3))
-    for backend in ("auto", "bing", "brave"):
+    async def run_engine(backend: str):
         try:
-            results = await asyncio.wait_for(
-                asyncio.to_thread(
-                    search_web_sync, query[:700], max_results,
-                    per_engine_timeout, backend,
-                ),
+            return await asyncio.wait_for(
+                asyncio.to_thread(search_web_sync, query[:700], max_results, per_engine_timeout, backend),
                 timeout=per_engine_timeout + 2,
             )
-            if results:
-                logger.info("Independent web search returned %s results via %s", len(results), backend)
-                return results
         except Exception as exc:
             logger.warning("Web search backend %s failed: %s", backend, type(exc).__name__)
-    return []
+            return []
+    batches = await asyncio.gather(*(run_engine(engine) for engine in ("auto", "bing", "brave")))
+    combined, seen = [], set()
+    for backend, batch in zip(("auto", "bing", "brave"), batches):
+        for item in batch:
+            url = item.get("url", "").strip()
+            if url and url not in seen:
+                seen.add(url)
+                combined.append({**item, "search_backend": backend})
+    logger.info("Independent search query returned %s unique links across %s engines", len(combined), sum(bool(x) for x in batches))
+    return combined[:max_results]
+
+
+class _SearchPageParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.title_parts, self.text_parts = [], []
+        self.in_title = False
+        self.skip_depth = 0
+        self.description = ""
+    def handle_starttag(self, tag, attrs):
+        values = dict(attrs)
+        if tag.lower() == "title": self.in_title = True
+        if tag.lower() in {"script","style","noscript","svg","nav","footer","header"}: self.skip_depth += 1
+        if tag.lower() == "meta" and values.get("name","").lower() in {"description","og:description"}:
+            self.description = values.get("content","")[:800]
+    def handle_endtag(self, tag):
+        if tag.lower() == "title": self.in_title = False
+        if tag.lower() in {"script","style","noscript","svg","nav","footer","header"} and self.skip_depth:
+            self.skip_depth -= 1
+    def handle_data(self, data):
+        value = re.sub(r"\s+"," ",data).strip()
+        if not value: return
+        if self.in_title: self.title_parts.append(value)
+        elif not self.skip_depth: self.text_parts.append(value)
+
+
+async def _public_http_target(url: str) -> bool:
+    try:
+        parsed = urlsplit(url)
+        if parsed.scheme not in {"http","https"} or not parsed.hostname or parsed.username or parsed.password:
+            return False
+        if parsed.port not in (None,80,443): return False
+        host = parsed.hostname
+        try:
+            addresses = [ipaddress.ip_address(host)]
+        except ValueError:
+            records = await asyncio.to_thread(socket.getaddrinfo, host, parsed.port or (443 if parsed.scheme=="https" else 80), type=socket.SOCK_STREAM)
+            addresses = [ipaddress.ip_address(record[4][0]) for record in records]
+        return bool(addresses) and all(address.is_global for address in addresses)
+    except Exception:
+        return False
+
+
+async def fetch_search_page(item: dict[str,str], query: str, max_bytes: int = 650_000) -> dict[str,object]:
+    current_url = item.get("url","")
+    headers = {"User-Agent":"OMNIA-AI-Research/1.0","Accept":"text/html,text/plain;q=0.9"}
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(8.0,connect=4.0),follow_redirects=False,trust_env=False,headers=headers) as client:
+            response = None
+            for _ in range(4):
+                if not await _public_http_target(current_url):
+                    raise ValueError("unsafe_or_private_target")
+                response = await client.get(current_url)
+                if response.status_code in {301,302,303,307,308}:
+                    location = response.headers.get("location")
+                    if not location: break
+                    current_url = urljoin(current_url,location)
+                    continue
+                break
+            if response is None: raise ValueError("empty_response")
+            content_type = response.headers.get("content-type","").lower()
+            if response.status_code != 200:
+                return {**item,"page_status":"http_error","http_status":response.status_code,"page_text":""}
+            if not any(kind in content_type for kind in ("text/html","text/plain","application/xhtml")):
+                return {**item,"page_status":"unsupported_content_type","http_status":200,"page_text":""}
+            raw = response.content[:max_bytes]
+            source_text = raw.decode(response.encoding or "utf-8",errors="replace")
+            parser = _SearchPageParser()
+            if "html" in content_type or "xhtml" in content_type:
+                parser.feed(source_text)
+                title = " ".join(parser.title_parts)[:240] or item.get("title","")
+                description = parser.description
+                body = " ".join(parser.text_parts)
+            else:
+                title, description, body = item.get("title",""), "", source_text
+            body = re.sub(r"\s+"," ",body).strip()[:9000]
+            terms = [term for term in re.findall(r"[a-zа-яё0-9]{4,}",query.casefold())]
+            matched = sorted({term for term in terms if term in (title+" "+description+" "+body).casefold()})
+            return {**item,"url":current_url,"page_title":title,"page_description":description,
+                    "page_status":"page_readable" if body else "empty_page","http_status":200,
+                    "page_text":body,"matched_query_terms":matched,"content_chars":len(body)}
+    except Exception as exc:
+        return {**item,"page_status":"fetch_failed","fetch_error":type(exc).__name__,"page_text":""}
+
+
+async def fetch_search_sources(results: list[dict[str,str]], query: str, max_pages: int = 6) -> list[dict[str,object]]:
+    selected, seen_domains = [], set()
+    for item in results:
+        host = (urlsplit(item.get("url","")).hostname or "").lower()
+        if not host or host in seen_domains: continue
+        seen_domains.add(host)
+        selected.append(item)
+        if len(selected) >= max_pages: break
+    return await asyncio.gather(*(fetch_search_page(item,query) for item in selected))
+
+
+def format_verified_search_sources(results: list[dict[str,object]]) -> str:
+    blocks=[]
+    for index,item in enumerate(results,1):
+        if item.get("page_status")=="page_readable":
+            blocks.append(
+                f"{index}. {item.get('page_title') or item.get('title')}\nURL: {item['url']}\n"
+                f"СТРАНИЦА ПРОЧИТАНА, HTTP {item.get('http_status')}; совпавшие слова запроса: "
+                f"{', '.join(item.get('matched_query_terms',[])) or 'не найдены'}.\n"
+                f"Описание: {item.get('page_description','')}\nТекст страницы: {item.get('page_text','')[:6500]}"
+            )
+        else:
+            blocks.append(f"{index}. {item.get('title')}\nURL: {item.get('url')}\n"
+                          f"Страница не прочитана ({item.get('page_status')}); сниппет, не доказательство: {item.get('snippet','')}")
+    return "\n\n".join(blocks)
 
 
 def format_web_search_results(results: list[dict[str, str]]) -> str:
