@@ -375,7 +375,7 @@ let stableDetection = null, stableDetectionFrames = 0, lostDetectionFrames = 0, 
 const liveVideo = $("live-camera-preview"), cameraDeviceSelect = $("live-camera-device");
 const detectionCanvas = $("scanner-detection-overlay");
 const scannerOverlay = $("scanner-fullscreen");
-let scannerZoom=1,targetScannerZoom=1,lightCompensation=1,lastLightSample=0,scannerDetectorFrame=0,scannerSessionId=0,scannerRetryAfter=0,scannerMacroEnabled=true;
+let scannerZoom=1,targetScannerZoom=1,lightCompensation=1,lastLightSample=0,scannerDetectorFrame=0,scannerSessionId=0,scannerRetryAfter=0,scannerMacroEnabled=true,scannerNoDetectionSince=0,scannerFallbackCaptured=false;
 const scannerCropCanvas=document.createElement("canvas");
 function cameraErrorText(error) {
   const name = error?.name || "";
@@ -592,6 +592,7 @@ async function runObjectDetection() {
     }).sort((a,b)=>(b.categories?.[0]?.score || 0)-(a.categories?.[0]?.score || 0));
     const candidate=candidates[0] || null;
     if(candidate) {
+      scannerNoDetectionSince=0;
       const b=candidate.boundingBox;
       const relative=Math.max(b.width/liveVideo.videoWidth,b.height/liveVideo.videoHeight);
       targetScannerZoom=Math.max(1,Math.min(2.4,0.58/Math.max(0.12,relative)));
@@ -610,7 +611,10 @@ async function runObjectDetection() {
         liveVideo.style.filter="brightness("+lightCompensation.toFixed(2)+") contrast(1.12) saturate(1.04)";
         detectionCanvas.style.filter=liveVideo.style.filter;
       }
-    } else targetScannerZoom=1;
+    } else {
+      targetScannerZoom=1;
+      if(!scannerNoDetectionSince) scannerNoDetectionSince=Date.now();
+    }
     scannerZoom+=(targetScannerZoom-scannerZoom)*0.18;
     const focusBox=candidate?.boundingBox;
     const focusX=focusBox?(focusBox.originX+focusBox.width/2)/liveVideo.videoWidth:0.5;
@@ -645,7 +649,24 @@ async function runObjectDetection() {
     } else if (candidate) {
       $("camera-state").textContent="Обнаружен: "+(candidate.categories?.[0]?.categoryName || "предмет")+". Удерживайте его неподвижно — рамка зафиксирует объект автоматически.";
     } else {
-      $("camera-state").textContent="Ищу предмет в кадре… Наведите камеру на один объект целиком.";
+      $("camera-state").textContent="Ищу предмет в кадре… Для редких предметов держите его по центру рамки: включится резервный макроснимок для анализа ИИ.";
+      // EfficientDet uses a fixed class list and misses many coins, stamps and antiques.
+      // After a short wait, send one centered close-up for vision analysis even without a COCO label.
+      if(!scannerFallbackCaptured && !liveFrameBusy && scannerNoDetectionSince &&
+         Date.now()-scannerNoDetectionSince>=9000 && Date.now()>=scannerRetryAfter) {
+        scannerFallbackCaptured=true;
+        capturedCurrentObject=true;
+        $("scanner-phase").textContent="Резервный макроснимок · анализ ИИ";
+        $("camera-state").textContent="Локальный детектор не распознал класс предмета. Делаю центральный макроснимок и передаю его визуальной модели…";
+        const fallbackOk=await captureLiveFrame(true,true,null);
+        if(fallbackOk) {
+          $("camera-state").textContent="Центральный снимок передан ИИ. Для следующего предмета перезапустите поиск или используйте ручной снимок.";
+        } else {
+          scannerFallbackCaptured=false;
+          scannerRetryAfter=Date.now()+10000;
+          $("camera-state").textContent="Не удалось передать резервный снимок. Повторю попытку позже.";
+        }
+      }
     }
   } catch (error) {
     detectorActive=false;
@@ -659,7 +680,7 @@ async function startObjectDetection() {
   $("camera-state").textContent="Загружаю локальный детектор предметов…";
   try {
     await loadObjectDetector();
-    stableDetection=null; stableDetectionFrames=0; lostDetectionFrames=0; capturedCurrentObject=false;
+    stableDetection=null; stableDetectionFrames=0; lostDetectionFrames=0; capturedCurrentObject=false; scannerNoDetectionSince=0; scannerFallbackCaptured=false;
     detectorActive=true;
     $("live-camera-auto").textContent="Ⅱ Пауза";
     $("scanner-phase").textContent="Поиск предмета · автофокус · адаптация света";
@@ -748,7 +769,7 @@ function stopLiveCamera() {
   if(document.fullscreenElement && document.exitFullscreen){try{document.exitFullscreen();}catch{}}
   if(liveVideo){liveVideo.style.transform="";liveVideo.style.filter="";}
   if(detectionCanvas){detectionCanvas.style.transform="";detectionCanvas.style.filter="";}
-  scannerZoom=1;targetScannerZoom=1;lightCompensation=1;
+  scannerZoom=1;targetScannerZoom=1;lightCompensation=1;scannerNoDetectionSince=0;scannerFallbackCaptured=false;
   $("camera-state").textContent="Сканер закрыт.";
 }
 function sharpenCapturedImage(canvas) {
@@ -788,6 +809,13 @@ async function captureLiveFrame(sendAutomatically=false,objectScan=liveCameraSca
       const sw=Math.min(source.width-sx,Math.ceil((b.width+padX*2)*scale));
       const sh=Math.min(source.height-sy,Math.ceil((b.height+padY*2)*scale));
       output.width=Math.max(1,sw); output.height=Math.max(1,sh);
+      output.getContext("2d").drawImage(source,sx,sy,sw,sh,0,0,sw,sh);
+    } else if(objectScan) {
+      // Fallback for items outside the detector's fixed label set: preserve the
+      // center target at higher pixel density instead of sending the whole scene.
+      const cropScale=1.55, sw=Math.max(1,Math.round(source.width/cropScale)), sh=Math.max(1,Math.round(source.height/cropScale));
+      const sx=Math.max(0,Math.floor((source.width-sw)/2)), sy=Math.max(0,Math.floor((source.height-sh)/2));
+      output.width=sw; output.height=sh;
       output.getContext("2d").drawImage(source,sx,sy,sw,sh,0,0,sw,sh);
     } else {output.width=source.width;output.height=source.height;output.getContext("2d").drawImage(source,0,0);}
     sharpenCapturedImage(output);
