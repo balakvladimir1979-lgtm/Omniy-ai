@@ -393,3 +393,33 @@ input,textarea,select{background:#212121;border-color:#555;color:#eee}
   border-radius:20px;
   padding:7px 13px;
 }
+
+
+/* Compact scanner: stays inside the normal chat composer area, never full-screen. */
+#view-chat .compact-media{position:relative;display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin:8px 0;padding:5px 2px;background:transparent;border:0;box-shadow:none}
+.media-menu-items{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;min-width:224px;padding:8px;background:#292929;border:1px solid #555;border-radius:14px}
+.media-icon-choice{width:100%;min-height:58px;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:3px;padding:7px 5px;background:#383838;border:1px solid #555;border-radius:10px;color:#f2f2f2}
+.media-icon-choice>span{font-size:21px;line-height:1.15}
+.media-icon-choice small{font-size:10px;color:#ddd}
+.scanner-icon-button{min-width:38px;min-height:36px;padding:5px 9px;border:1px solid #555;border-radius:18px;background:#333;color:#f3f3f3;font-size:12px;font-weight:650}
+.scanner-close-button{background:#442b2b;border-color:#765050;color:#ffdada}
+.scanner-viewfinder{position:relative;flex:1 1 100%;width:min(100%,440px);max-width:440px;aspect-ratio:16/9;min-height:160px;max-height:34dvh;margin:5px auto 2px;overflow:hidden;border:1px solid #666;border-radius:13px;background:#050505}
+.scanner-viewfinder[hidden]{display:none!important}
+.scanner-viewfinder .live-camera-preview{position:absolute;inset:0;display:block;width:100%;height:100%;max-height:none;margin:0;object-fit:contain;background:#050505}
+.scanner-detection-overlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.scanner-target{position:absolute;inset:12% 14%;border:1px dashed #ffffff42;border-radius:9px;box-shadow:none;pointer-events:none}
+.scanner-target span{width:17px;height:17px;border-color:#ffffffa8}
+.scanner-target span:nth-child(1){border-width:2px 0 0 2px}
+.scanner-target span:nth-child(2){border-width:2px 2px 0 0}
+.scanner-target span:nth-child(3){border-width:0 0 2px 2px}
+.scanner-target span:nth-child(4){border-width:0 2px 2px 0}
+.scanner-hint{left:5px;right:5px;bottom:5px;padding:4px 7px;font-size:9px;border-radius:7px}
+#camera-state{flex:1 1 100%;margin:2px 0;font-size:10px;line-height:1.35}
+#chat-image-name{flex:1 1 100%;font-size:10px;margin:0}
+@media(max-width:520px){
+  .scanner-viewfinder{width:100%;max-height:30dvh;min-height:145px}
+  .scanner-icon-button{min-width:34px;min-height:34px;padding:4px 7px;font-size:11px}
+  .media-menu-items{min-width:210px}
+}
+
+.scanner-viewfinder .live-camera-preview[hidden]{display:none!important}
