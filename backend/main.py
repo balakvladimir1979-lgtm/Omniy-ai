@@ -11,8 +11,10 @@ import time
 from collections import defaultdict, deque
 from pathlib import Path
 from typing import Literal
+from zipfile import ZipFile, BadZipFile
+from xml.etree import ElementTree as ET
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -84,6 +86,32 @@ def available_providers() -> list[dict[str, str]]:
     return available
 
 
+def is_search_capable_provider(provider_id: str) -> bool:
+    return provider_id in {"openai", "gemini", "openrouter"} or provider_id.startswith("openrouter_")
+
+
+def select_request_providers(providers, *, enable_web_search=False, web_search_enabled=True, preferred_provider=None):
+    """Only route research requests to providers with a real web-search tool."""
+    selected = list(providers)
+    if enable_web_search and web_search_enabled:
+        selected = [item for item in selected if is_search_capable_provider(item["id"])]
+        if not selected:
+            raise HTTPException(
+                status_code=503,
+                detail="Поиск в интернете недоступен: подключите OpenAI, Gemini или OpenRouter с активным ключом."
+            )
+        priority = {"openai": 0, "gemini": 1, "openrouter": 2}
+        selected.sort(key=lambda item: priority.get(
+            "openrouter" if item["id"].startswith("openrouter_") else item["id"], 99
+        ))
+        if preferred_provider and is_search_capable_provider(preferred_provider):
+            selected.sort(key=lambda item: item["id"] != preferred_provider)
+        return selected
+    if preferred_provider:
+        selected.sort(key=lambda item: item["id"] != preferred_provider)
+    return selected
+
+
 async def route_ai_request(messages, instructions, max_output_tokens, image_data_url=None, image_data_urls=None, enable_web_search=False, preferred_provider=None):
     image_urls = image_data_urls or ([image_data_url] if image_data_url else [])
     import logging
@@ -91,18 +119,13 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
     providers = available_providers()
     if not providers:
         raise HTTPException(status_code=503, detail="Не подключён ни один провайдер ИИ. Добавьте API-ключ в переменные сервера.")
-    # Research must only use providers with an actual web-search integration.
-    # Text-only fallbacks must never fabricate a research result.
-    if enable_web_search and WEB_SEARCH_ENABLED and preferred_provider in ("gemini", "openai", "openrouter"):
-        providers = [item for item in providers if item["id"] in ("gemini", "openai", "openrouter")]
-        if not providers:
-            raise HTTPException(status_code=503, detail="Поиск в интернете недоступен: подключите Gemini, OpenAI или OpenRouter с активным ключом.")
-        search_priority = {"gemini": 0, "openai": 1, "openrouter": 2}
-        providers.sort(key=lambda item: search_priority.get(item["id"], 99))
-    # Keep configured provider order for ordinary chat; only reorder to a provider
-    # that supports the requested capability.
-    if preferred_provider and (not enable_web_search or preferred_provider in ("gemini", "openai", "openrouter")):
-        providers.sort(key=lambda item: item["id"] != preferred_provider)
+    # A research request must never silently fall through to a text-only provider.
+    providers = select_request_providers(
+        providers,
+        enable_web_search=enable_web_search,
+        web_search_enabled=WEB_SEARCH_ENABLED,
+        preferred_provider=preferred_provider,
+    )
     failures = []
     provider_issues = []
     rate_limited = False
@@ -342,7 +365,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-        response.headers["Permissions-Policy"] = "camera=(self), microphone=(), geolocation=()"
+        response.headers["Permissions-Policy"] = "camera=(self), microphone=(self), geolocation=()"
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; img-src 'self' data:; style-src 'self'; "
             "script-src 'self'; connect-src 'self'; object-src 'none'; "
@@ -1178,6 +1201,77 @@ async def diagnose_vision(http_request: Request, _: None = Depends(require_sessi
     )
     return {"status": "ok", "model": used_model, "reply": reply}
 
+
+
+MAX_ATTACHMENT_BYTES = 12 * 1024 * 1024
+MAX_ATTACHMENT_TEXT = 50000
+
+
+def extract_attachment_text(filename: str, raw: bytes) -> str:
+    """Extract bounded plain text from common office and document formats."""
+    suffix = Path(filename or "").suffix.lower()
+    if suffix in {".txt", ".md", ".csv", ".json", ".xml", ".html", ".htm", ".rtf"}:
+        value = raw.decode("utf-8-sig", errors="replace")
+        if suffix in {".html", ".htm"}:
+            value = re.sub(r"<[^>]+>", " ", value)
+        return re.sub(r"[ \\t]+", " ", value).strip()[:MAX_ATTACHMENT_TEXT]
+    try:
+        if suffix == ".pdf":
+            from pypdf import PdfReader
+            reader = PdfReader(BytesIO(raw))
+            parts = [(page.extract_text() or "") for page in reader.pages[:100]]
+            return "\\n".join(parts).strip()[:MAX_ATTACHMENT_TEXT]
+        if suffix == ".docx":
+            with ZipFile(BytesIO(raw)) as archive:
+                root = ET.fromstring(archive.read("word/document.xml"))
+            ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+            return "\\n".join("".join(node.itertext()) for node in root.findall(".//w:p", ns)).strip()[:MAX_ATTACHMENT_TEXT]
+        if suffix == ".pptx":
+            with ZipFile(BytesIO(raw)) as archive:
+                names = sorted((n for n in archive.namelist() if re.fullmatch(r"ppt/slides/slide[0-9]+\\.xml", n)),
+                               key=lambda n: int(re.search(r"slide([0-9]+)", n).group(1)))
+                parts = []
+                for name in names[:100]:
+                    root = ET.fromstring(archive.read(name))
+                    parts.append(" ".join(node.text or "" for node in root.iter() if node.tag.endswith("}t")))
+            return "\\n".join(parts).strip()[:MAX_ATTACHMENT_TEXT]
+        if suffix == ".xlsx":
+            from openpyxl import load_workbook
+            workbook = load_workbook(BytesIO(raw), read_only=True, data_only=True)
+            parts = []
+            for sheet in workbook.worksheets[:20]:
+                parts.append("Лист: " + sheet.title)
+                for row in sheet.iter_rows(max_row=500, values_only=True):
+                    values = [str(value)[:500] for value in row if value is not None]
+                    if values:
+                        parts.append(" | ".join(values))
+                    if sum(map(len, parts)) >= MAX_ATTACHMENT_TEXT:
+                        break
+            workbook.close()
+            return "\\n".join(parts).strip()[:MAX_ATTACHMENT_TEXT]
+    except (BadZipFile, KeyError, ValueError, OSError) as exc:
+        raise HTTPException(status_code=400, detail="Не удалось прочитать файл. Проверьте, что документ не повреждён.") from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Формат документа не удалось обработать.") from exc
+    raise HTTPException(status_code=415, detail="Поддерживаются PDF, DOCX, XLSX, PPTX, TXT, MD, CSV, JSON и RTF.")
+
+
+@app.post("/v1/files/extract")
+async def extract_uploaded_file(
+    file: UploadFile = File(...),
+    _: None = Depends(require_session),
+) -> dict[str, object]:
+    filename = Path(file.filename or "attachment").name[:180]
+    raw = await file.read(MAX_ATTACHMENT_BYTES + 1)
+    await file.close()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Файл пуст.")
+    if len(raw) > MAX_ATTACHMENT_BYTES:
+        raise HTTPException(status_code=413, detail="Размер файла не должен превышать 12 МБ.")
+    extracted = extract_attachment_text(filename, raw)
+    if not extracted:
+        raise HTTPException(status_code=422, detail="В файле не найден извлекаемый текст. Для сканированного PDF используйте изображение/фото.")
+    return {"filename": filename, "text": extracted, "truncated": len(extracted) >= MAX_ATTACHMENT_TEXT}
 
 def build_tools_status() -> dict[str, object]:
     worker = getattr(app.state, "reminder_worker_task", None)
