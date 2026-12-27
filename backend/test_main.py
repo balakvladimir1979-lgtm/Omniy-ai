@@ -1208,3 +1208,17 @@ def test_kernel_run_diagnostics_clean_run_has_no_warnings():
         {"step": "final_synthesis", "status": "completed"},
     ])
     assert result == {"partial": False, "warnings": []}
+
+
+def test_specialist_registry_is_consistent_across_status_endpoints(monkeypatch):
+    expected = list(main.AGENT_INSTRUCTIONS.keys())
+    monkeypatch.setattr(main, "available_providers", lambda: [{"id": "test", "model": "test-model"}])
+    tools_status = main.build_tools_status()
+    assert tools_status["specialist_agents"] == expected
+    diagnostic = main.system_diagnostics(None)
+    assert diagnostic["agents"]["available_specialists"] == expected
+    assert set(expected) == {
+        "coordinator", "researcher", "analyst", "lawyer", "financier",
+        "psychologist", "medical", "antiquarian", "archaeology_historian",
+        "engineer", "security",
+    }
