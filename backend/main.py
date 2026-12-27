@@ -2266,9 +2266,10 @@ def system_diagnostics(_: None = Depends(require_session)) -> dict[str, object]:
         "providers": provider_status,
         "vision_provider_ids": [item["id"] for item in available_providers() if is_image_capable_provider(item)],
         "router_note": "Configured is not the same as live-probed; provider APIs are not called by this diagnostic.",
-        "web_search": {"enabled": bool(WEB_SEARCH_ENABLED), "independent_fallbacks": ["auto", "bing", "brave"]},
+        "web_search": {"enabled": bool(WEB_SEARCH_ENABLED), "independent_fallbacks": ["auto", "bing", "brave"], "page_fetch_verification": True, "max_pages_per_query": 6},
         "memory": memory_status,
         "agents": {"execution_mode": "coordinator_then_parallel_specialists_then_analyst", "max_parallel_specialists": 2},
+        "closed_kernel": {"configured": bool(available_providers() and DATABASE_URL), "mode": "plan_execute_audit_correct", "external_side_effects": "disabled_until_creator_confirmation"},
         "controlled_learning": {"storage_ready": bool(DATABASE_URL), "approval_required": True, "self_activation": False},
         "telegram": {"ready": not telegram_missing, "missing_variable_names": telegram_missing},
         "local_model": {"ready": False, "reason": "No on-device inference runtime is configured."},
@@ -2280,6 +2281,7 @@ def system_diagnostics(_: None = Depends(require_session)) -> dict[str, object]:
             "full_viewport_overlay": True,
             "pixel_silhouette_contour": True,
             "capture_crop_source": "segmentation_mask_bounds",
+            "catalog_research": "multi_engine_search_then_safe_page_fetch_then_evidence_audit",
         },
     }
 
