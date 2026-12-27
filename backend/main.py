@@ -261,24 +261,33 @@ async def fetch_search_page(item: dict[str,str], query: str, max_bytes: int = 65
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(8.0,connect=4.0),follow_redirects=False,trust_env=False,headers=headers) as client:
             response = None
+            raw = bytearray()
+            content_type = ""
+            encoding = "utf-8"
+            status_code = 0
             for _ in range(4):
                 if not await _public_http_target(current_url):
                     raise ValueError("unsafe_or_private_target")
-                response = await client.get(current_url)
-                if response.status_code in {301,302,303,307,308}:
-                    location = response.headers.get("location")
-                    if not location: break
-                    current_url = urljoin(current_url,location)
-                    continue
-                break
-            if response is None: raise ValueError("empty_response")
-            content_type = response.headers.get("content-type","").lower()
-            if response.status_code != 200:
-                return {**item,"page_status":"http_error","http_status":response.status_code,"page_text":""}
+                async with client.stream("GET",current_url) as response:
+                    status_code = response.status_code
+                    if status_code in {301,302,303,307,308}:
+                        location = response.headers.get("location")
+                        if not location: break
+                        current_url = urljoin(current_url,location)
+                        continue
+                    content_type = response.headers.get("content-type","").lower()
+                    encoding = response.encoding or "utf-8"
+                    if status_code == 200 and any(kind in content_type for kind in ("text/html","text/plain","application/xhtml")):
+                        async for chunk in response.aiter_bytes():
+                            remaining = max_bytes-len(raw)
+                            if remaining <= 0: break
+                            raw.extend(chunk[:remaining])
+                    break
+            if status_code != 200:
+                return {**item,"page_status":"http_error","http_status":status_code,"page_text":""}
             if not any(kind in content_type for kind in ("text/html","text/plain","application/xhtml")):
                 return {**item,"page_status":"unsupported_content_type","http_status":200,"page_text":""}
-            raw = response.content[:max_bytes]
-            source_text = raw.decode(response.encoding or "utf-8",errors="replace")
+            source_text = bytes(raw).decode(encoding,errors="replace")
             parser = _SearchPageParser()
             if "html" in content_type or "xhtml" in content_type:
                 parser.feed(source_text)
