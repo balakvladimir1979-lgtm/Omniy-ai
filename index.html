@@ -42,6 +42,7 @@
         <button class="tab sidebar-link active" data-view="chat" type="button">◉ <span>Диалог</span></button>
         <button class="tab sidebar-link" data-view="memory" type="button">▤ <span>Память</span></button>
         <button class="tab sidebar-link" data-view="agents" type="button">✧ <span>Агенты</span></button>
+        <button class="tab sidebar-link" data-view="kernel" type="button">⌘ <span>Ядро OMNIA</span></button>
         <button class="tab sidebar-link" data-view="tasks" type="button">◷ <span>Задачи и напоминания</span></button>
         <button class="tab sidebar-link" data-view="settings" type="button">⚙ <span>Настройки</span></button>
       </nav>
@@ -118,9 +119,13 @@
         </form>
         <div id="team-result" aria-live="polite">Итог совместной работы появится здесь.</div>
       </div>
+    </section>
+
+    <section id="view-kernel" class="view panel" hidden>
+      <p class="eyebrow">УПРАВЛЕНИЕ И МЫШЛЕНИЕ</p><h2>Ядро OMNIA</h2>
+      <p class="muted">Внутренний цикл: память → планировщик → профильные агенты → независимый аудит → исправление → итог. Внешние необратимые действия отключены без подтверждения создателя.</p>
       <div class="agent-card">
         <h3>Замкнутое ядро OMNIA</h3>
-        <p class="muted">Внутренний цикл: память → планировщик → профильные агенты → независимый аудит → исправление → итог. Внешние необратимые действия отключены без подтверждения создателя.</p>
         <form id="kernel-form" class="stack">
           <label for="kernel-task">Задание автономному ядру</label>
           <textarea id="kernel-task" rows="4" maxlength="8000" placeholder="Опиши задачу. Ядро само распределит этапы между внутренними агентами." required></textarea>
@@ -129,6 +134,7 @@
         <div id="kernel-result" aria-live="polite">Журнал внутренних циклов появится здесь.</div>
       </div>
       <p class="hint">Это замкнутая агентная система на подключённых моделях, а не отдельная самостоятельно обученная нейросеть с собственными весами. Она умеет планировать, делегировать, искать, проверять и исправлять ответ в пределах разрешённых инструментов.</p>
+
     </section>
 
     <section id="view-tasks" class="view panel" hidden>
