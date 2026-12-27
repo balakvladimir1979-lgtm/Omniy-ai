@@ -67,6 +67,16 @@ def provider_cooldown_key(provider_id: str, error_text: str = "") -> str:
     return "openrouter"
 
 
+def provider_cooldown_until(provider_id: str) -> float:
+    """Honor both a model-specific upstream pause and a shared account pause."""
+    group = "openrouter" if provider_id.startswith("openrouter_") else provider_id
+    key = provider_cooldown_key(provider_id)
+    return max(
+        _provider_cooldowns.get(key, 0.0),
+        _provider_cooldowns.get(group, 0.0) if group == "openrouter" else 0.0,
+    )
+
+
 OPENROUTER_MODELS = [
     item.strip() for item in os.getenv(
         "OPENROUTER_MODELS",
@@ -481,8 +491,7 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
             break
         name = item["id"]
         provider_group = "openrouter" if name.startswith("openrouter_") else name
-        cooldown_key = provider_cooldown_key(name)
-        cooldown_until = _provider_cooldowns.get(cooldown_key, 0.0)
+        cooldown_until = provider_cooldown_until(name)
         if time.monotonic() < cooldown_until:
             logger.info("Skipping provider %s during shared quota cooldown", name)
             failures.append(f"{name}:cooldown")
@@ -2285,13 +2294,7 @@ async def diagnose_all_providers(http_request: Request, _: None = Depends(requir
     results = []
     for item in configured:
         provider_id = item["id"]
-        group = "openrouter" if provider_id.startswith("openrouter_") else provider_id
-        cooldown_key = provider_cooldown_key(provider_id)
-        remaining_until = max(
-            _provider_cooldowns.get(cooldown_key, 0.0),
-            _provider_cooldowns.get(group, 0.0) if group == "openrouter" else 0.0,
-        )
-        remaining = max(0, int(remaining_until - time.monotonic()))
+        remaining = max(0, int(provider_cooldown_until(provider_id) - time.monotonic()))
         if remaining:
             results.append({
                 "id": provider_id, "model": item["model"], "status": "cooldown",
