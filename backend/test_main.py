@@ -649,3 +649,9 @@ def test_kernel_requires_correction_when_audit_verdict_is_missing_or_ambiguous()
     assert main.kernel_audit_requires_correction("Есть замечания, но статус не указан.")
     assert main.kernel_audit_requires_correction("")
 
+
+def test_kernel_does_not_accept_clearance_phrase_embedded_in_negative_or_qualified_text():
+    assert main.kernel_audit_requires_correction("НЕ СТАТУС: ПРОВЕРЕНО\\nЕсть критические ошибки.")
+    assert main.kernel_audit_requires_correction("Статус: ПРОВЕРЕНО, но остались неподтверждённые выводы.")
+    assert main.kernel_audit_requires_correction("Комментарий: статус: проверено")
+
