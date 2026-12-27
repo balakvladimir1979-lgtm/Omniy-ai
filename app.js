@@ -893,6 +893,12 @@ async function switchMaskTrackerToFallback(reason){
   maskTracker=null;
   maskTrackerRegistered=false;
   maskTrackerLostFrames=0;
+  // Do not leave a stale tracker contour visible while the fallback initializes.
+  latestMaskCanvas=null;
+  previousMaskCanvas=null;
+  latestMaskBounds=null;
+  latestMaskDetection=null;
+  latestMaskAt=0;
   if(failedTracker){try{failedTracker.close();}catch{}}
   try{
     await loadInteractiveSegmenter();
