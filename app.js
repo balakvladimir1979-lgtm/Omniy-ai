@@ -549,7 +549,7 @@ const scannerOverlay = $("scanner-fullscreen");
 let scannerZoom=1,targetScannerZoom=1,scannerOpticalZoom=1,lastOpticalZoomAt=0,lightCompensation=1,lastLightSample=0,scannerDetectorFrame=0,scannerSessionId=0,scannerRetryAfter=0,scannerMacroEnabled=true,scannerNoDetectionSince=0,scannerFallbackCaptured=false,scannerFallbackAttempts=0;
 let scannerTargetCenterX=.5,scannerTargetCenterY=.5,scannerDesiredCenterX=.5,scannerDesiredCenterY=.5,scannerZoomAnimationFrame=0,scannerZoomLastFrame=0;
 const scannerCropCanvas=document.createElement("canvas");
-let interactiveSegmenter=null,segmenterLoading=false,lastSegmentationAt=0,latestContour=null,latestMaskCanvas=null,previousMaskCanvas=null,maskTransitionStartedAt=0,latestMaskBounds=null,latestMaskAt=0,latestMaskDetection=null,scannerViewportSync=null,scannerSegmentationFailed=false,scannerSegmentationErrors=0,centerScanCandidate=null;
+let interactiveSegmenter=null,segmenterLoading=false,maskTracker=null,maskTrackerLoading=false,maskTrackerHasObject=false,maskTrackerLastTimestamp=0,maskTrackerNeedsReselect=false,lastSegmentationAt=0,latestContour=null,latestMaskCanvas=null,previousMaskCanvas=null,maskTransitionStartedAt=0,latestMaskBounds=null,latestMaskAt=0,latestMaskDetection=null,scannerViewportSync=null,scannerSegmentationFailed=false,scannerSegmentationErrors=0,centerScanCandidate=null;
 function cameraErrorText(error) {
   const name = error?.name || "";
   if (!window.isSecureContext) return "Камера доступна только по защищённому HTTPS-адресу.";
@@ -686,8 +686,8 @@ async function loadObjectDetector() {
   try {
     let vision=null, importError=null;
     const moduleUrls=[
-      "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/vision_bundle.mjs",
-      "https://unpkg.com/@mediapipe/tasks-vision@0.10.35/vision_bundle.mjs"
+      "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/vision_bundle.mjs",
+      "https://unpkg.com/@mediapipe/tasks-vision@1.5.0/vision_bundle.mjs"
     ];
     for(const moduleUrl of moduleUrls) {
       try { vision=await import(moduleUrl); break; }
@@ -696,8 +696,8 @@ async function loadObjectDetector() {
     if(!vision) throw importError || new Error("Не удалось загрузить движок компьютерного зрения.");
     let fileset=null,wasmError=null;
     const wasmUrls=[
-      "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/wasm",
-      "https://unpkg.com/@mediapipe/tasks-vision@0.10.35/wasm"
+      "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/wasm",
+      "https://unpkg.com/@mediapipe/tasks-vision@1.5.0/wasm"
     ];
     for(const wasmUrl of wasmUrls) {
       try { fileset=await vision.FilesetResolver.forVisionTasks(wasmUrl); break; }
@@ -769,10 +769,10 @@ async function loadInteractiveSegmenter(){
   segmenterLoading=true;
   try{
     let vision=null,lastError=null;
-    for(const url of ["https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/vision_bundle.mjs","https://unpkg.com/@mediapipe/tasks-vision@0.10.35/vision_bundle.mjs"]){try{vision=await import(url);break;}catch(error){lastError=error;}}
+    for(const url of ["https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/vision_bundle.mjs","https://unpkg.com/@mediapipe/tasks-vision@1.5.0/vision_bundle.mjs"]){try{vision=await import(url);break;}catch(error){lastError=error;}}
     if(!vision)throw lastError||new Error("Модуль сегментации недоступен.");
     let fileset=null;
-    for(const url of ["https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/wasm","https://unpkg.com/@mediapipe/tasks-vision@0.10.35/wasm"]){try{fileset=await vision.FilesetResolver.forVisionTasks(url);break;}catch(error){lastError=error;}}
+    for(const url of ["https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/wasm","https://unpkg.com/@mediapipe/tasks-vision@1.5.0/wasm"]){try{fileset=await vision.FilesetResolver.forVisionTasks(url);break;}catch(error){lastError=error;}}
     if(!fileset)throw lastError||new Error("WASM сегментации недоступен.");
     const model="https://huggingface.co/litert-community/MediaPipe-InteractiveSegmenter-MagicTouch/resolve/main/interactive_segmentation.task";
     try{interactiveSegmenter=await vision.InteractiveSegmenter.createFromOptions(fileset,{baseOptions:{modelAssetPath:model,delegate:"GPU"}});}
@@ -780,8 +780,87 @@ async function loadInteractiveSegmenter(){
     return interactiveSegmenter;
   }finally{segmenterLoading=false;}
 }
+async function loadMaskTracker(){
+  if(maskTracker)return maskTracker;
+  if(maskTrackerLoading){while(maskTrackerLoading)await new Promise(resolve=>setTimeout(resolve,100));if(maskTracker)return maskTracker;throw new Error("Загрузка Mask Tracker завершилась ошибкой.");}
+  maskTrackerLoading=true;
+  try{
+    let vision=null,lastError=null;
+    for(const url of ["https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/vision_bundle.mjs","https://unpkg.com/@mediapipe/tasks-vision@1.5.0/vision_bundle.mjs"]){try{vision=await import(url);break;}catch(error){lastError=error;}}
+    if(!vision)throw lastError||new Error("Модуль Mask Tracker недоступен.");
+    let fileset=null;
+    for(const url of ["https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/wasm","https://unpkg.com/@mediapipe/tasks-vision@1.5.0/wasm"]){try{fileset=await vision.FilesetResolver.forMaskTracker(url);break;}catch(error){lastError=error;}}
+    if(!fileset)throw lastError||new Error("WASM Mask Tracker недоступен.");
+    const model="https://huggingface.co/litert-community/MediaPipe-MaskTracker-EdgeTAM/resolve/main/edgetam_S512_m2_fp16.task";
+    try{maskTracker=await vision.MaskTracker.createFromOptions(fileset,{baseOptions:{modelAssetPath:model,delegate:"GPU"},maskType:"OBJECT_MASKS",enableRoiTracking:true});}
+    catch(gpuError){
+      console.warn("Mask Tracker GPU unavailable; trying CPU:",gpuError);
+      maskTracker=await vision.MaskTracker.createFromOptions(fileset,{baseOptions:{modelAssetPath:model,delegate:"CPU"},maskType:"OBJECT_MASKS",enableRoiTracking:true});
+    }
+    maskTrackerHasObject=false;maskTrackerLastTimestamp=0;maskTrackerNeedsReselect=false;
+    return maskTracker;
+  }finally{maskTrackerLoading=false;}
+}
+async function updateMaskTrackerContour(detection){
+  const b=detection.boundingBox,vw=liveVideo.videoWidth,vh=liveVideo.videoHeight;
+  const nx=Math.max(0,Math.min(1,(b.originX+b.width/2)/vw)),ny=Math.max(0,Math.min(1,(b.originY+b.height/2)/vh));
+  const selection={box:{left:Math.max(0,b.originX/vw),top:Math.max(0,b.originY/vh),right:Math.min(1,(b.originX+b.width)/vw),bottom:Math.min(1,(b.originY+b.height)/vh)},positivePoints:[{x:nx,y:ny}]};
+  const frame=document.createElement("canvas");
+  const scale=Math.min(1,960/Math.max(vw,vh));
+  frame.width=Math.max(1,Math.round(vw*scale));frame.height=Math.max(1,Math.round(vh*scale));
+  const frameCtx=frame.getContext("2d",{willReadFrequently:true});
+  if(!frameCtx)throw new Error("Не удалось подготовить видеокадр для Mask Tracker.");
+  frameCtx.drawImage(liveVideo,0,0,frame.width,frame.height);
+  if(!maskTrackerHasObject){maskTracker.addObject(1,selection);maskTrackerHasObject=true;}
+  if(maskTrackerNeedsReselect){maskTracker.updateObject(1,selection);maskTrackerNeedsReselect=false;}
+  const timestamp=Math.max(Math.floor(performance.now()),maskTrackerLastTimestamp+1);
+  maskTrackerLastTimestamp=timestamp;
+  const result=await maskTracker.trackForVideo(frame,timestamp);
+  const tracked=result.objects?.find(item=>item.id===1);
+  if(!tracked||tracked.score<0||!tracked.mask){
+    maskTrackerNeedsReselect=true;
+    throw new Error("Mask Tracker пока не подтвердил устойчивую маску объекта.");
+  }
+  const mask=tracked.mask,mw=mask.width,mh=mask.height,data=mask.data;
+  if(!mw||!mh||!data||data.length<mw*mh*4)throw new Error("Mask Tracker вернул пустую маску.");
+  const binary=new Uint8Array(mw*mh);
+  let minX=mw,minY=mh,maxX=-1,maxY=-1,area=0;
+  for(let y=0;y<mh;y++)for(let x=0;x<mw;x++){
+    const at=y*mw+x;if(data[at*4]<128)continue;
+    binary[at]=1;area++;
+    if(x<minX)minX=x;if(x>maxX)maxX=x;if(y<minY)minY=y;if(y>maxY)maxY=y;
+  }
+  const boxArea=maxX>=minX&&maxY>=minY?(maxX-minX+1)*(maxY-minY+1):0;
+  if(!area||!boxArea||area/(mw*mh)<.0015||boxArea/(mw*mh)>.96)throw new Error("Маска EdgeTAM не прошла проверку площади.");
+  const raw=document.createElement("canvas");raw.width=mw;raw.height=mh;
+  const rawCtx=raw.getContext("2d"),out=rawCtx.createImageData(mw,mh),px=out.data;
+  for(let y=minY;y<=maxY;y++)for(let x=minX;x<=maxX;x++){
+    const at=y*mw+x;if(!binary[at])continue;
+    const edge=x===0||y===0||x===mw-1||y===mh-1||!binary[at-1]||!binary[at+1]||!binary[at-mw]||!binary[at+mw];
+    if(!edge)continue;
+    for(let oy=-2;oy<=2;oy++)for(let ox=-2;ox<=2;ox++){
+      const xx=x+ox,yy=y+oy;if(xx<0||yy<0||xx>=mw||yy>=mh)continue;
+      const p=(yy*mw+xx)*4;px[p]=44;px[p+1]=255;px[p+2]=207;px[p+3]=255;
+    }
+  }
+  rawCtx.putImageData(out,0,0);
+  const smooth=document.createElement("canvas");smooth.width=vw;smooth.height=vh;
+  const smoothCtx=smooth.getContext("2d");smoothCtx.imageSmoothingEnabled=true;smoothCtx.imageSmoothingQuality="high";smoothCtx.drawImage(raw,0,0,vw,vh);
+  previousMaskCanvas=latestMaskCanvas;maskTransitionStartedAt=Date.now();latestMaskCanvas=smooth;
+  const trackedBox=tracked.boundingBox||{left:selection.box.left,top:selection.box.top,right:selection.box.right,bottom:selection.box.bottom};
+  latestMaskBounds={x:minX/mw*vw,y:minY/mh*vh,width:(maxX-minX+1)/mw*vw,height:(maxY-minY+1)/mh*vh};
+  latestMaskAt=Date.now();
+  latestMaskDetection={originX:trackedBox.left*vw,originY:trackedBox.top*vh,width:(trackedBox.right-trackedBox.left)*vw,height:(trackedBox.bottom-trackedBox.top)*vh};
+  scannerSegmentationErrors=0;scannerSegmentationFailed=false;
+}
 async function updateObjectContour(detection){
-  if(!detection||!interactiveSegmenter||!liveVideo?.videoWidth){latestMaskCanvas=null;latestMaskBounds=null;return;}
+  if(!detection||(!maskTracker&&!interactiveSegmenter)||!liveVideo?.videoWidth){latestMaskCanvas=null;latestMaskBounds=null;return;}
+  if(maskTracker){try{await updateMaskTrackerContour(detection);return;}catch(error){
+    scannerSegmentationErrors=(scannerSegmentationErrors||0)+1;
+    if(scannerSegmentationErrors>=3)scannerSegmentationFailed=true;
+    console.warn("EdgeTAM tracking failed; retaining last real mask and trying the image segmenter:",error);
+    if(!interactiveSegmenter)throw error;
+  }}
   let mask=null;
   try{
     const b=detection.boundingBox,vw=liveVideo.videoWidth,vh=liveVideo.videoHeight;
@@ -888,15 +967,15 @@ async function runObjectDetection() {
        latestMaskBounds && scanNow-latestMaskAt<1800) {
       candidate=centerScanCandidate;
     }
-    if(scanNow-lastSegmentationAt>520){
+    if(scanNow-lastSegmentationAt>220){
       lastSegmentationAt=scanNow;
-      if(candidate&&interactiveSegmenter) {
+      if(candidate&&(maskTracker||interactiveSegmenter)) {
         await updateObjectContour(candidate);
         if(centerScanCandidate && (!latestMaskBounds || Date.now()-latestMaskAt>=1800)) {
           centerScanCandidate=null;
           candidate=null;
         }
-      } else if(!candidate && liveCameraScanMode && interactiveSegmenter &&
+      } else if(!candidate && liveCameraScanMode && (maskTracker||interactiveSegmenter) &&
                 scanNow-scannerNoDetectionSince>=1200) {
         // COCO detectors miss coins, stamps, hallmarks and small antiques.
         // Prompt segmentation at the screen centre rather than waiting for a class label.
@@ -1012,19 +1091,27 @@ async function startObjectDetection() {
   try {
     await loadObjectDetector();
     scannerSegmentationFailed=false;
-    let segmenterTimeout;
-    Promise.race([
-      loadInteractiveSegmenter(),
-      new Promise((_,reject)=>{segmenterTimeout=setTimeout(()=>reject(new Error("Сегментация не загрузилась за 20 секунд.")),20000);})
-    ]).then(()=>{
-      scannerSegmentationFailed=false;
-      if(liveCameraScanMode)$("scanner-phase").textContent="Поиск предмета · пиксельный силуэт · макро";
-    }).catch(error=>{
-      scannerSegmentationFailed=true;
-      $("scanner-phase").textContent="Пиксельная сегментация недоступна";
-      $("camera-state").textContent="Модуль выделения реального силуэта не загрузился. Автоматическая съёмка останется остановленной до получения настоящего контура; ручной снимок доступен.";
-      console.warn("Pixel segmentation unavailable; automatic object capture is safely withheld:",error);
-    }).finally(()=>clearTimeout(segmenterTimeout));
+    $("camera-state").textContent="Загружаю локальную модель сопровождения силуэта EdgeTAM (около 37 МБ)…";
+    try{
+      let trackerTimeout;
+      await Promise.race([
+        loadMaskTracker(),
+        new Promise((_,reject)=>{trackerTimeout=setTimeout(()=>reject(new Error("EdgeTAM не загрузилась за 45 секунд.")),45000);})
+      ]);
+      clearTimeout(trackerTimeout);
+      if(liveCameraScanMode)$("scanner-phase").textContent="EdgeTAM · сопровождение пиксельного контура";
+    }catch(trackerError){
+      console.warn("EdgeTAM unavailable; falling back to still-frame segmentation:",trackerError);
+      try{
+        await loadInteractiveSegmenter();
+        $("camera-state").textContent="EdgeTAM недоступна на этом устройстве. Используется резервная сегментация кадров.";
+      }catch(segmenterError){
+        scannerSegmentationFailed=true;
+        $("scanner-phase").textContent="Пиксельная сегментация недоступна";
+        $("camera-state").textContent="Не удалось загрузить ни EdgeTAM, ни резервный сегментатор. Автоматическая съёмка остановлена; ручной снимок доступен.";
+        console.warn("No pixel segmentation engine available:",segmenterError);
+      }
+    }
     stableDetection=null; stableDetectionFrames=0; lostDetectionFrames=0; capturedCurrentObject=false; scannerNoDetectionSince=0; scannerFallbackCaptured=false; scannerFallbackAttempts=0; centerScanCandidate=null;
     detectorActive=true;
     $("live-camera-auto").textContent="Ⅱ Пауза";
@@ -1056,6 +1143,8 @@ function resetScannerTrackingState(){
   centerScanCandidate=null;
   scannerSegmentationErrors=0;
   scannerSegmentationFailed=false;
+  maskTrackerHasObject=false;maskTrackerNeedsReselect=false;maskTrackerLastTimestamp=0;
+  try{maskTracker?.reset?.();}catch(error){console.warn("Mask Tracker reset failed:",error);}
 }
 async function startLiveCamera(deviceId = "", scanMode = false) {
   if (cameraStarting) return;
