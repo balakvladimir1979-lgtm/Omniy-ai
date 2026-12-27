@@ -1522,8 +1522,8 @@ async def scan_object(request: ImageAnalysisRequest, http_request: Request, _: N
     # Search both the literal mark transcription and the visual description. The model's
     # object-name guesses are search hypotheses only; the page-reading verifier decides
     # whether any candidate is actually supported.
-    visual_terms = re.sub(r"\\s+", " ", visual_reply[:700]).strip()
-    search_seed = re.sub(r"\\s+", " ", " ".join(
+    visual_terms = re.sub(r"\s+", " ", visual_reply[:700]).strip()
+    search_seed = re.sub(r"\s+", " ", " ".join(
         part for part in (visible_marks, user_terms, visual_terms) if part
     )).strip()[:520]
     research_prompt = (
