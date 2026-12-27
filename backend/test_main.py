@@ -652,6 +652,62 @@ def test_kernel_lease_refresh_only_updates_running_jobs(monkeypatch):
     assert captured["params"] == ("run-123",)
 
 
+def test_closed_kernel_persists_all_stages_and_final_result(monkeypatch):
+    persisted = []
+    monkeypatch.setattr(main, "retrieve_relevant_memories", lambda task, limit=6: [])
+    monkeypatch.setattr(main, "retrieve_relevant_learning_lessons", lambda task, limit=6: [])
+    async def fake_team(request, http_request, dependency):
+        return {"stages": [{"agent": "coordinator", "model": "test-model", "reply": "План"}]}
+    async def fake_route(messages, instructions, max_tokens, **kwargs):
+        prompt = messages[0]["content"]
+        if "Проведи независимый аудит" in prompt:
+            return "СТАТУС: ПРОВЕРЕНО\\nКритических пробелов нет.", "audit-model"
+        if "Подготовь окончательный ответ" in prompt:
+            return "Итоговый проверенный ответ.", "final-model"
+        raise AssertionError("Unexpected kernel model call")
+    monkeypatch.setattr(main, "run_team", fake_team)
+    monkeypatch.setattr(main, "route_ai_request", fake_route)
+    monkeypatch.setattr(main, "persist_kernel_run",
+                        lambda run_id, status, trace, result="": persisted.append((status, trace, result)))
+    main.asyncio.run(main.run_closed_kernel("run-1", "Проверь задачу", []))
+    assert persisted[-1][0] == "completed"
+    assert persisted[-1][2] == "Итоговый проверенный ответ."
+    steps = [item["step"] for item in persisted[-1][1]]
+    assert steps == ["accepted", "planning_and_specialists", "independent_audit",
+                     "targeted_correction", "final_synthesis"]
+    assert persisted[-1][1][3]["status"] == "skipped"
+
+
+def test_closed_kernel_runs_correction_when_audit_is_not_explicitly_clear(monkeypatch):
+    prompts = []
+    persisted = []
+    monkeypatch.setattr(main, "retrieve_relevant_memories", lambda task, limit=6: [])
+    monkeypatch.setattr(main, "retrieve_relevant_learning_lessons", lambda task, limit=6: [])
+    async def fake_team(request, http_request, dependency):
+        return {"stages": [{"agent": "researcher", "model": "test-model", "reply": "Черновой результат"}]}
+    async def fake_route(messages, instructions, max_tokens, **kwargs):
+        prompt = messages[0]["content"]
+        prompts.append(prompt)
+        if "Проведи независимый аудит" in prompt:
+            return "Аудит не дал однозначного статуса.", "audit-model"
+        if "Исправь результат команды" in prompt:
+            return "Исправлено; один пункт требует данных пользователя.", "correction-model"
+        if "Подготовь окончательный ответ" in prompt:
+            assert "РЕЗУЛЬТАТ КОРРЕКТИРОВКИ" in prompt
+            return "Итог с открытым пунктом.", "final-model"
+        raise AssertionError("Unexpected kernel model call")
+    monkeypatch.setattr(main, "run_team", fake_team)
+    monkeypatch.setattr(main, "route_ai_request", fake_route)
+    monkeypatch.setattr(main, "persist_kernel_run",
+                        lambda run_id, status, trace, result="": persisted.append((status, trace, result)))
+    main.asyncio.run(main.run_closed_kernel("run-2", "Уточни задачу", []))
+    assert any("Исправь результат команды" in prompt for prompt in prompts)
+    assert persisted[-1][0] == "completed"
+    assert persisted[-1][2] == "Итог с открытым пунктом."
+    correction = next(item for item in persisted[-1][1] if item["step"] == "targeted_correction")
+    assert correction["status"] == "completed"
+
+
 def test_kernel_execution_is_persisted_for_database_worker(monkeypatch):
     monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct-password")
     monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
