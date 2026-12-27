@@ -1929,6 +1929,17 @@ def kernel_connection():
         raise HTTPException(status_code=503, detail="Kernel run history is unavailable") from exc
 
 
+def persist_kernel_progress(run_id: str, status: str, trace: list[dict[str,object]],
+                           result: str | None = None, completed: bool = False) -> None:
+    """Persist each kernel stage so the mobile history reflects live progress."""
+    with kernel_connection() as conn:
+        conn.execute(
+            "UPDATE omnia_kernel_runs SET status=%s,trace=%s::jsonb,"
+            "result=COALESCE(%s,result),completed_at=CASE WHEN %s THEN NOW() ELSE completed_at END WHERE id=%s",
+            (status,json.dumps(trace,ensure_ascii=False),result,completed,run_id),
+        )
+
+
 def kernel_audit_requires_correction(audit: str) -> bool:
     """Require a correction pass unless the auditor explicitly clears the result."""
     normalized = re.sub(r"\s+", " ", str(audit or "")).strip().casefold()
@@ -1964,15 +1975,18 @@ async def execute_closed_kernel(request: KernelTaskRequest, http_request: Reques
     try:
         trace.append({"step":"planning_and_specialists","status":"running",
                       "detail":"Координатор назначает специалистов; исследователь и профильные агенты используют внутренние инструменты OMNIA."})
+        persist_kernel_progress(run_id,"planning",trace)
         team = await run_team(TeamRequest(task=task,memory=memory[:30]),http_request,None)
         trace[-1]["status"]="completed"
         trace[-1]["agents"]=[item["agent"] for item in team["stages"]]
+        persist_kernel_progress(run_id,"auditing",trace)
         evidence = "\n\n".join(
             "АГЕНТ "+item["agent"]+" ("+item["model"]+"):\n"+item["reply"][:4500]
             for item in team["stages"]
         )
         trace.append({"step":"independent_audit","status":"running",
                       "detail":"Отдельный проверяющий ищет противоречия, неподтверждённые выводы и незакрытые требования."})
+        persist_kernel_progress(run_id,"auditing",trace)
         audit_prompt = (
             "Проведи независимый аудит результата внутренней команды OMNIA. Исходная задача:\n"+task+
             "\n\nРезультаты агентов:\n"+evidence+
@@ -1988,11 +2002,13 @@ async def execute_closed_kernel(request: KernelTaskRequest, http_request: Reques
             min(MAX_OUTPUT_TOKENS,650),preferred_provider="gemini",request_timeout=20.0)
         trace[-1]["status"]="completed"
         trace[-1]["model"]=audit_model
+        persist_kernel_progress(run_id,"correcting",trace)
         correction_text = ""
         correction_model = ""
         if kernel_audit_requires_correction(audit):
             trace.append({"step":"targeted_correction","status":"running",
                           "detail":"Аудитор не подтвердил полноту результата или указал пробелы; выполняю один ограниченный проход исправления."})
+            persist_kernel_progress(run_id,"correcting",trace)
             correction_prompt = (
                 "Исправь результат команды OMNIA строго по замечаниям независимого аудитора. "
                 "Не добавляй неподтверждённые сведения и не скрывай ограничения. "
@@ -2013,15 +2029,18 @@ async def execute_closed_kernel(request: KernelTaskRequest, http_request: Reques
                     raise RuntimeError("Корректирующая модель вернула пустой ответ")
                 trace[-1]["status"]="completed"
                 trace[-1]["model"]=correction_model
+                persist_kernel_progress(run_id,"finalizing",trace)
             except Exception as correction_error:
                 trace[-1]["status"]="failed"
                 trace[-1]["error"]=type(correction_error).__name__
+                persist_kernel_progress(run_id,"finalizing",trace)
                 correction_text = "Корректирующий проход не завершён; замечания аудитора остаются открытыми."
         else:
             trace.append({"step":"targeted_correction","status":"skipped",
                           "detail":"Аудитор явно подтвердил результат; дополнительное исправление не требуется."})
         trace.append({"step":"final_synthesis","status":"running",
                       "detail":"Финальный синтез учитывает аудит и результат корректирующего прохода."})
+        persist_kernel_progress(run_id,"finalizing",trace)
         final_prompt = (
             "Подготовь окончательный ответ по исходной задаче. Используй результаты команды и аудит. "
             "Исправь найденные ошибки, не скрывай неустранённые пробелы. "
@@ -2038,9 +2057,7 @@ async def execute_closed_kernel(request: KernelTaskRequest, http_request: Reques
             MAX_OUTPUT_TOKENS,preferred_provider="gemini",request_timeout=22.0)
         trace[-1]["status"]="completed"
         trace[-1]["model"]=final_model
-        with kernel_connection() as conn:
-            conn.execute("UPDATE omnia_kernel_runs SET status='completed',trace=%s::jsonb,result=%s,completed_at=NOW() WHERE id=%s",
-                         (json.dumps(trace,ensure_ascii=False),final,run_id))
+        persist_kernel_progress(run_id,"completed",trace,result=final,completed=True)
         return {"run_id":run_id,"status":"completed","execution_mode":"closed_agent_kernel_plan_execute_audit_correct",
                 "steps":trace,"team_stages":team["stages"],"audit":audit,"final":final,
                 "models":{"audit":audit_model,"final":final_model},
@@ -2048,9 +2065,7 @@ async def execute_closed_kernel(request: KernelTaskRequest, http_request: Reques
                 "external_side_effects":"disabled_creator_confirmation_required"}
     except Exception as exc:
         trace.append({"step":"execution","status":"failed","error":type(exc).__name__})
-        with kernel_connection() as conn:
-            conn.execute("UPDATE omnia_kernel_runs SET status='failed',trace=%s::jsonb,completed_at=NOW() WHERE id=%s",
-                         (json.dumps(trace,ensure_ascii=False),run_id))
+        persist_kernel_progress(run_id,"failed",trace,completed=True)
         raise
 
 
