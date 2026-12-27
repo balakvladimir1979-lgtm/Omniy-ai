@@ -29,6 +29,7 @@ import android.app.AlertDialog
 import java.io.File
 
 class MainActivity : ComponentActivity() {
+    private val trustedHost = "omnia-ai-mobile-production.up.railway.app"
     private lateinit var webView: WebView
     private var fileCallback: android.webkit.ValueCallback<Array<Uri>>? = null
     private var cameraUri: Uri? = null
@@ -82,7 +83,11 @@ class MainActivity : ComponentActivity() {
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                    return request.url.scheme != "https"
+                    if (request.url.scheme == "https" && request.url.host == trustedHost) return false
+                    if (request.url.scheme == "https") {
+                        startActivity(Intent(Intent.ACTION_VIEW, request.url))
+                    }
+                    return true
                 }
             }
             webChromeClient = object : WebChromeClient() {
