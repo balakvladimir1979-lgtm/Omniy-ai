@@ -412,7 +412,7 @@ class LoginRequest(BaseModel):
 
 class ChatMessage(BaseModel):
     role: Literal["user", "assistant"]
-    content: str = Field(min_length=1, max_length=8000)
+    content: str = Field(min_length=1, max_length=48000)
 
 
 class ChatRequest(BaseModel):
@@ -421,8 +421,8 @@ class ChatRequest(BaseModel):
 
     @model_validator(mode="after")
     def limit_total_input(self):
-        if sum(len(message.content) for message in self.messages) > 32000:
-            raise ValueError("Combined message content exceeds 32,000 characters")
+        if sum(len(message.content) for message in self.messages) > 64000:
+            raise ValueError("Combined message content exceeds 64,000 characters")
         return self
 
 
@@ -1209,7 +1209,7 @@ async def diagnose_vision(http_request: Request, _: None = Depends(require_sessi
 
 
 MAX_ATTACHMENT_BYTES = 12 * 1024 * 1024
-MAX_ATTACHMENT_TEXT = 50000
+MAX_ATTACHMENT_TEXT = 8000
 
 
 def extract_attachment_text(filename: str, raw: bytes) -> str:
