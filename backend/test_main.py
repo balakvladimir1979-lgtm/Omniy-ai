@@ -595,7 +595,7 @@ def test_creator_corrections_are_detected_for_supervised_learning():
     assert not main.is_creator_correction("Доброе утро, как дела?")
 
 
-def test_kernel_execution_is_queued_and_worker_is_scheduled(monkeypatch):
+def test_kernel_execution_is_persisted_for_database_worker(monkeypatch):
     monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct-password")
     monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
     monkeypatch.setattr(main, "available_providers", lambda: [{"id": "groq"}])
@@ -624,7 +624,6 @@ def test_kernel_execution_is_queued_and_worker_is_scheduled(monkeypatch):
     assert response.status_code == 200
     body = response.json()
     assert body["status"] == "queued"
-    assert body["execution_mode"] == "background_closed_agent_kernel"
     assert body["run_id"]
     assert body["execution_mode"] == "durable_database_worker"
     assert inserted[0][1] == "Проверь работу внутреннего ядра"
