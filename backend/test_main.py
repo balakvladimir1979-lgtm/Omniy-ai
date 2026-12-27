@@ -1017,9 +1017,19 @@ def test_magic_touch_uses_multi_point_positive_and_negative_strokes_on_mobile():
     assert "mask=interactiveSegmenter.segment(strokes)" in scanner
 
 
+def test_scanner_has_opencv_grabcut_pixel_mask_fallback():
+    scanner = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    assert "async function loadGrabCutEngine()" in scanner
+    assert "async function updateGrabCutContour(detection)" in scanner
+    assert "cv.grabCut(rgb,mask,new cv.Rect(x,y,width,height),bgModel,fgModel,2,cv.GC_INIT_WITH_RECT)" in scanner
+    assert "rawMask[i]===1||rawMask[i]===3" in scanner
+    assert "await updateGrabCutContour(detection)" in scanner
+    assert "Резервный контур · GrabCut" in scanner
+
+
 def test_service_worker_cache_version_refreshes_scanner_shell():
     service_worker = (main.STATIC_DIR / "sw.js").read_text(encoding="utf-8")
-    assert 'omnia-mobile-shell-v102' in service_worker
+    assert 'omnia-mobile-shell-v103' in service_worker
     assert '"./styles.css"' in service_worker
 
 
