@@ -977,12 +977,17 @@ async function switchMaskTrackerToFallback(reason){
     $("scanner-phase").textContent="Резервный режим · контур по отдельным кадрам";
     $("camera-state").textContent="Видеотрекер не выдал пригодную маску ("+(reason||"нет пиксельного контура")+"). Переключилась на независимую сегментацию кадра.";
     return true;
-  }catch(error){
-    scannerSegmentationFailed=true;
-    $("scanner-phase").textContent="Пиксельная сегментация недоступна";
-    $("camera-state").textContent="Не удалось получить контур ни видеотрекером, ни резервным сегментатором. Автоматическая съёмка остановлена; ручной снимок доступен.";
-    console.warn("Interactive segmentation fallback failed:",error);
-    return false;
+  }catch(segmenterError){
+    try{
+      await loadGrabCutEngine();if(!liveCameraStream||!liveCameraScanMode)return false;
+      scannerSegmentationErrors=0;scannerSegmentationFailed=false;
+      $("scanner-phase").textContent="Резервный контур · GrabCut";
+      $("camera-state").textContent="MediaPipe недоступен. Включён резервный пиксельный алгоритм GrabCut.";return true;
+    }catch(error){
+      scannerSegmentationFailed=true;$("scanner-phase").textContent="Пиксельная сегментация недоступна";
+      $("camera-state").textContent="Не удалось запустить MaskTracker, MediaPipe и GrabCut. Автосъёмка остановлена; доступен ручной снимок.";
+      console.warn("All silhouette segmentation fallbacks failed:",segmenterError,error);return false;
+    }
   }
 }
 async function trackMaskFrame(candidate){
@@ -1032,6 +1037,88 @@ async function trackMaskFrame(candidate){
     return null;
   }finally{maskTrackerBusy=false;}
 }
+
+let grabCutCv=null,grabCutLoading=null,grabCutLastAt=0;
+async function loadGrabCutEngine(){
+  if(grabCutCv?.grabCut)return grabCutCv;
+  if(grabCutLoading)return grabCutLoading;
+  grabCutLoading=(async()=>{
+    let lastError=null;
+    for(const url of ["https://docs.opencv.org/4.10.0/opencv.js","https://docs.opencv.org/4.x/opencv.js"]){
+      try{
+        const api=await new Promise((resolve,reject)=>{
+          const script=document.createElement("script");script.async=true;script.src=url;
+          const timer=setTimeout(()=>reject(new Error("OpenCV.js не инициализировался за 25 секунд.")),25000);
+          script.onload=async()=>{try{const loaded=await Promise.resolve(window.cv);if(!loaded||typeof loaded.grabCut!=="function"||typeof loaded.Mat!=="function")throw new Error("В OpenCV.js отсутствует функция GrabCut.");clearTimeout(timer);resolve(loaded);}catch(e){clearTimeout(timer);reject(e);}};
+          script.onerror=()=>{clearTimeout(timer);reject(new Error("Не удалось загрузить OpenCV.js."));};document.head.append(script);
+        });
+        grabCutCv=api;return api;
+      }catch(error){lastError=error;}
+    }
+    throw lastError||new Error("Резервный алгоритм GrabCut недоступен.");
+  })();
+  try{return await grabCutLoading;}finally{grabCutLoading=null;}
+}
+async function updateGrabCutContour(detection){
+  if(!detection?.boundingBox||!liveVideo?.videoWidth||!liveVideo?.videoHeight)return false;
+  if(Date.now()-grabCutLastAt<850)return Boolean(latestMaskCanvas&&Date.now()-latestMaskAt<1800);
+  grabCutLastAt=Date.now();
+  let src=null,rgb=null,mask=null,bgModel=null,fgModel=null;
+  try{
+    const cv=await loadGrabCutEngine(),vw=liveVideo.videoWidth,vh=liveVideo.videoHeight;
+    const scale=Math.min(1,360/Math.max(vw,vh)),fw=Math.max(32,Math.round(vw*scale)),fh=Math.max(32,Math.round(vh*scale));
+    const frame=document.createElement("canvas");frame.width=fw;frame.height=fh;
+    const frameCtx=frame.getContext("2d",{willReadFrequently:true});if(!frameCtx)throw new Error("Не удалось подготовить кадр для GrabCut.");
+    frameCtx.drawImage(liveVideo,0,0,fw,fh);src=cv.imread(frame);rgb=new cv.Mat();cv.cvtColor(src,rgb,cv.COLOR_RGBA2RGB);
+    mask=new cv.Mat();bgModel=new cv.Mat();fgModel=new cv.Mat();
+    const b=detection.boundingBox,padX=Math.max(5,b.width*.09),padY=Math.max(5,b.height*.09);
+    const x=Math.max(1,Math.floor((b.originX-padX)*scale)),y=Math.max(1,Math.floor((b.originY-padY)*scale));
+    const right=Math.min(fw-1,Math.ceil((b.originX+b.width+padX)*scale)),bottom=Math.min(fh-1,Math.ceil((b.originY+b.height+padY)*scale));
+    const width=right-x,height=bottom-y;if(width<12||height<12)throw new Error("Область объекта слишком мала.");
+    cv.grabCut(rgb,mask,new cv.Rect(x,y,width,height),bgModel,fgModel,2,cv.GC_INIT_WITH_RECT);
+    const rawMask=mask.data,total=fw*fh,binary=new Uint8Array(total),queue=new Int32Array(total);
+    for(let i=0;i<total;i++)if(rawMask[i]===1||rawMask[i]===3)binary[i]=1;
+    const sx=Math.max(x,Math.min(right-1,Math.round((b.originX+b.width*.5)*scale))),sy=Math.max(y,Math.min(bottom-1,Math.round((b.originY+b.height*.5)*scale)));
+    let seed=sy*fw+sx;
+    if(!binary[seed]){
+      let found=-1;const maxRadius=Math.max(6,Math.round(Math.min(width,height)*.16));
+      for(let radius=1;radius<=maxRadius&&found<0;radius++)for(let dy=-radius;dy<=radius&&found<0;dy++)for(let dx=-radius;dx<=radius;dx++){
+        if(Math.max(Math.abs(dx),Math.abs(dy))!==radius)continue;const xx=sx+dx,yy=sy+dy;if(xx<x||xx>=right||yy<y||yy>=bottom)continue;
+        const at=yy*fw+xx;if(binary[at]){found=at;break;}
+      }
+      if(found<0)throw new Error("GrabCut не выделил область в центре предмета.");seed=found;
+    }
+    const component=new Uint8Array(total);let head=0,tail=0;component[seed]=1;queue[tail++]=seed;
+    while(head<tail){const at=queue[head++],px=at%fw,py=(at/fw)|0;for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
+      if(!dx&&!dy)continue;const xx=px+dx,yy=py+dy;if(xx<x||xx>=right||yy<y||yy>=bottom)continue;
+      const next=yy*fw+xx;if(binary[next]&&!component[next]){component[next]=1;queue[tail++]=next;}
+    }}
+    if(tail<Math.max(24,total*.001)||tail>width*height*.94)throw new Error("GrabCut вернул неоднозначную маску.");
+    let minX=fw,minY=fh,maxX=-1,maxY=-1;
+    for(let py=y;py<bottom;py++)for(let px=x;px<right;px++)if(component[py*fw+px]){if(px<minX)minX=px;if(px>maxX)maxX=px;if(py<minY)minY=py;if(py>maxY)maxY=py;}
+    const edgeCanvas=document.createElement("canvas");edgeCanvas.width=fw;edgeCanvas.height=fh;
+    const edgeCtx=edgeCanvas.getContext("2d");if(!edgeCtx)throw new Error("Не удалось создать слой контура.");
+    const out=edgeCtx.createImageData(fw,fh),pixels=out.data;
+    for(let py=minY;py<=maxY;py++)for(let px=minX;px<=maxX;px++){const at=py*fw+px;if(!component[at])continue;
+      if(component[at-1]&&component[at+1]&&component[at-fw]&&component[at+fw])continue;
+      const p=at*4;pixels[p]=44;pixels[p+1]=255;pixels[p+2]=207;pixels[p+3]=255;
+    }
+    edgeCtx.putImageData(out,0,0);const smooth=document.createElement("canvas");smooth.width=vw;smooth.height=vh;
+    const smoothCtx=smooth.getContext("2d");if(!smoothCtx)throw new Error("Не удалось масштабировать контур.");
+    smoothCtx.imageSmoothingEnabled=true;smoothCtx.imageSmoothingQuality="high";smoothCtx.drawImage(edgeCanvas,0,0,vw,vh);
+    previousMaskCanvas=latestMaskCanvas;maskTransitionStartedAt=Date.now();latestMaskCanvas=smooth;
+    latestMaskBounds={x:minX/fw*vw,y:minY/fh*vh,width:(maxX-minX+1)/fw*vw,height:(maxY-minY+1)/fh*vh};
+    latestMaskDetection={originX:b.originX,originY:b.originY,width:b.width,height:b.height};latestMaskAt=Date.now();
+    scannerSegmentationErrors=0;scannerSegmentationFailed=false;$("scanner-phase").textContent="Резервный контур · GrabCut";
+    $("camera-state").textContent="Силуэт выделен пиксельным алгоритмом GrabCut. Удерживайте предмет неподвижно.";return true;
+  }catch(error){
+    scannerSegmentationErrors=(scannerSegmentationErrors||0)+1;
+    if(scannerSegmentationErrors>=3){scannerSegmentationFailed=true;$("scanner-phase").textContent="Не удалось выделить контур";
+      $("camera-state").textContent="GrabCut не смог надёжно отделить предмет: "+String(error?.message||error).slice(0,140)+". Автосъёмка отключена; доступен ручной снимок.";}
+    console.warn("GrabCut silhouette fallback failed:",error);return false;
+  }finally{for(const mat of [src,rgb,mask,bgModel,fgModel])try{mat?.delete?.();}catch{}}
+}
+
 async function updateObjectContour(detection){
   if(!detection||!interactiveSegmenter||!liveVideo?.videoWidth){latestMaskCanvas=null;latestMaskBounds=null;return;}
   let mask=null;
@@ -1100,7 +1187,8 @@ async function updateObjectContour(detection){
       scannerSegmentationFailed=true;
       $("scanner-phase").textContent="Не удалось выделить пиксельный контур";
       const detail=String(error?.message||error?.name||"неизвестная ошибка").replace(/[\\r\\n]+/g," ").slice(0,150);
-      $("camera-state").textContent="Проверены GPU и CPU-сегментация, но маска предмета не получена. Причина: "+detail+". Автоснимок отключён; можно изменить фон или освещение либо сделать ручной снимок.";
+      $("camera-state").textContent="MediaPipe не получил маску после GPU и CPU. Переключаюсь на GrabCut. Причина: "+detail;
+      await updateGrabCutContour(detection);
     }
   }
   finally{try{mask?.close?.();}catch{}}
@@ -1179,11 +1267,14 @@ async function runObjectDetection() {
       lastSegmentationAt=scanNow;
       if(!maskTracker&&candidate&&interactiveSegmenter) {
         await updateObjectContour(candidate);
+        if(scannerSegmentationFailed&&!latestMaskCanvas)await updateGrabCutContour(candidate);
         if(centerScanCandidate && (!latestMaskBounds || Date.now()-latestMaskAt>=1800)) {
           centerScanCandidate=null;
           candidate=null;
         }
-      } else if(!maskTracker && !candidate && liveCameraScanMode && interactiveSegmenter &&
+      } else if(!maskTracker&&candidate&&grabCutCv) {
+        await updateGrabCutContour(candidate);
+      } else if(!maskTracker && !candidate && liveCameraScanMode && (interactiveSegmenter||grabCutCv) &&
                 scanNow-scannerNoDetectionSince>=1200) {
         // COCO detectors miss coins, stamps, hallmarks and small antiques.
         // Prompt segmentation at the screen centre rather than waiting for a class label.
@@ -1192,7 +1283,8 @@ async function runObjectDetection() {
           categories:[{categoryName:"Центральный объект",score:0.5}],
           boundingBox:{originX:vw*0.30,originY:vh*0.22,width:vw*0.40,height:vh*0.56}
         };
-        await updateObjectContour(centerCandidate);
+        if(interactiveSegmenter)await updateObjectContour(centerCandidate);
+        else await updateGrabCutContour(centerCandidate);
         if(latestMaskBounds && Date.now()-latestMaskAt<1800) {
           centerScanCandidate=centerCandidate;
           candidate=centerCandidate;
@@ -1317,10 +1409,15 @@ async function startObjectDetection() {
         scannerSegmentationFailed=false;
         $("scanner-phase").textContent="Резервный режим · контур по отдельным кадрам";
       }catch(segmenterError){
-        scannerSegmentationFailed=true;
-        $("scanner-phase").textContent="Пиксельная сегментация недоступна";
-        $("camera-state").textContent="Не загрузился ни трекер видео, ни резервный сегментатор. Автоматическая съёмка остановлена; ручной снимок доступен.";
-        console.warn("Both live tracking and fallback segmentation unavailable:",segmenterError);
+        try{
+          await loadGrabCutEngine();if(sessionAtStart!==scannerSessionId||!liveCameraStream)return;
+          scannerSegmentationFailed=false;$("scanner-phase").textContent="Резервный контур · GrabCut";
+          $("camera-state").textContent="MediaPipe недоступен. Запущен резервный пиксельный алгоритм GrabCut.";
+        }catch(grabCutError){
+          scannerSegmentationFailed=true;$("scanner-phase").textContent="Пиксельная сегментация недоступна";
+          $("camera-state").textContent="Не загрузились MaskTracker, MediaPipe и GrabCut. Автосъёмка остановлена; доступен ручной снимок.";
+          console.warn("All segmentation engines unavailable:",segmenterError,grabCutError);
+        }
       }
     }
     stableDetection=null; stableDetectionFrames=0; lostDetectionFrames=0; capturedCurrentObject=false; scannerNoDetectionSince=0; scannerFallbackCaptured=false; scannerFallbackAttempts=0; centerScanCandidate=null;maskTrackerRegistered=false;maskTrackerTimestamp=0;maskTrackerLostFrames=0;try{maskTracker?.reset();}catch{}

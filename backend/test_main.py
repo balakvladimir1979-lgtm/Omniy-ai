@@ -463,7 +463,8 @@ def test_mobile_scanner_does_not_claim_fallback_contour_when_segmentation_fails(
 
     assert "Пиксельная сегментация недоступна" in app_source
     assert "Автоматическую съёмку не выполняю" in app_source
-    assert "Причина: "+'"+detail+"' in app_source
+    assert "MediaPipe не получил маску после GPU и CPU" in app_source
+    assert "await updateGrabCutContour(detection)" in app_source
     assert "Резервный контур · макросканирование" not in app_source
     assert "using non-rectangular tracking fallback" not in app_source
 
@@ -995,7 +996,8 @@ def test_scanner_retries_gpu_segmentation_failures_on_cpu():
     assert "async function fallbackInteractiveSegmenterToCpu(reason)" in scanner
     assert "delegate:\"CPU\"" in scanner
     assert "if(scannerSegmentationErrors>=3&&!interactiveSegmenterCpuOnly)" in scanner
-    assert "Проверены GPU и CPU-сегментация" in scanner
+    assert "MediaPipe не получил маску после GPU и CPU" in scanner
+    assert "await updateGrabCutContour(detection)" in scanner
 
 
 def test_scanner_switches_to_frame_segmentation_when_tracker_has_no_mask():
@@ -1017,9 +1019,19 @@ def test_magic_touch_uses_multi_point_positive_and_negative_strokes_on_mobile():
     assert "mask=interactiveSegmenter.segment(strokes)" in scanner
 
 
+def test_scanner_has_opencv_grabcut_pixel_mask_fallback():
+    scanner = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    assert "async function loadGrabCutEngine()" in scanner
+    assert "async function updateGrabCutContour(detection)" in scanner
+    assert "cv.grabCut(rgb,mask,new cv.Rect(x,y,width,height),bgModel,fgModel,2,cv.GC_INIT_WITH_RECT)" in scanner
+    assert "rawMask[i]===1||rawMask[i]===3" in scanner
+    assert "await updateGrabCutContour(detection)" in scanner
+    assert "Резервный контур · GrabCut" in scanner
+
+
 def test_service_worker_cache_version_refreshes_scanner_shell():
     service_worker = (main.STATIC_DIR / "sw.js").read_text(encoding="utf-8")
-    assert 'omnia-mobile-shell-v102' in service_worker
+    assert 'omnia-mobile-shell-v103' in service_worker
     assert '"./styles.css"' in service_worker
 
 
