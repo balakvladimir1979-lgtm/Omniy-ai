@@ -1591,10 +1591,13 @@ async def scan_object(request: ImageAnalysisRequest, http_request: Request, _: N
     if visible_marks.lower() in {"не читается", "не читаются", "не установлено", "[не читается]", "отсутствуют"}:
         visible_marks = ""
     user_terms = re.sub(r"\s+", " ", request.prompt).strip()[:180]
-    # Search both the literal mark transcription and the visual description. The model's
-    # object-name guesses are search hypotheses only; the page-reading verifier decides
-    # whether any candidate is actually supported.
-    visual_terms = re.sub(r"\s+", " ", visual_reply[:700]).strip()
+    # Search only literal markings and a separately labelled list of observable traits.
+    # Never feed model-generated brand/year guesses back into the search query.
+    traits_match = re.search(
+        r"(?:НАБЛЮДАЕМЫЕ ПРИЗНАКИ|ВИДИМЫЕ ПРИЗНАКИ|ОБЪЕКТИВНЫЕ ПРИЗНАКИ)\s*[:—]\s*([^\n]{1,700})",
+        visual_reply, re.IGNORECASE,
+    )
+    visual_terms = re.sub(r"\s+", " ", traits_match.group(1)).strip() if traits_match else ""
     search_seed = re.sub(r"\s+", " ", " ".join(
         part for part in (visible_marks, user_terms, visual_terms) if part
     )).strip()[:520]
