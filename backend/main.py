@@ -985,11 +985,24 @@ def history_connection():
         raise HTTPException(status_code=503, detail="Persistent history database is unavailable") from exc
 
 
-def save_active_object_context(prompt: str, analysis: str, model: str, image_sha256: str = "") -> bool:
-    """Persist the latest analyzed object so follow-up chat turns retain its identity."""
+def compact_active_object_image(raw: bytes) -> bytes:
+    """Keep a compact visual reference for follow-up questions without storing full uploads."""
+    image = Image.open(BytesIO(raw))
+    image.load()
+    image = ImageOps.exif_transpose(image).convert("RGB")
+    image.thumbnail((1280, 1280), Image.Resampling.LANCZOS)
+    output = BytesIO()
+    image.save(output, format="JPEG", quality=78, optimize=True)
+    return output.getvalue()
+
+
+def save_active_object_context(prompt: str, analysis: str, model: str, image_sha256: str = "",
+                               image_data: bytes = b"") -> bool:
+    """Persist the analyzed object, including a compact image, for later visual follow-ups."""
     if not DATABASE_URL:
         return False
     try:
+        compact_image = compact_active_object_image(image_data) if image_data else b""
         with history_connection() as conn:
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS omnia_object_context (
@@ -998,12 +1011,17 @@ def save_active_object_context(prompt: str, analysis: str, model: str, image_sha
                     analysis TEXT NOT NULL,
                     model TEXT NOT NULL DEFAULT '',
                     image_sha256 TEXT NOT NULL DEFAULT '',
+                    image_data BYTEA,
                     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
                 )
             """)
+            conn.execute("ALTER TABLE omnia_object_context ADD COLUMN IF NOT EXISTS image_data BYTEA")
+            # Only the current active object retains image bytes; older object cards
+            # remain text-searchable in the bounded history without bloating storage.
+            conn.execute("UPDATE omnia_object_context SET image_data=NULL WHERE image_data IS NOT NULL")
             conn.execute(
-                "INSERT INTO omnia_object_context(prompt,analysis,model,image_sha256) VALUES(%s,%s,%s,%s)",
-                (prompt[:2000], analysis[:16000], model[:300], image_sha256[:64])
+                "INSERT INTO omnia_object_context(prompt,analysis,model,image_sha256,image_data) VALUES(%s,%s,%s,%s,%s)",
+                (prompt[:2000], analysis[:16000], model[:300], image_sha256[:64], compact_image or None)
             )
             conn.execute("DELETE FROM omnia_object_context WHERE id < (SELECT id FROM omnia_object_context ORDER BY id DESC OFFSET 9 LIMIT 1)")
         return True
@@ -1023,16 +1041,21 @@ def get_active_object_context() -> dict[str, str] | None:
                     analysis TEXT NOT NULL,
                     model TEXT NOT NULL DEFAULT '',
                     image_sha256 TEXT NOT NULL DEFAULT '',
+                    image_data BYTEA,
                     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
                 )
             """)
+            conn.execute("ALTER TABLE omnia_object_context ADD COLUMN IF NOT EXISTS image_data BYTEA")
             row = conn.execute(
-                "SELECT prompt,analysis,model,created_at FROM omnia_object_context ORDER BY id DESC LIMIT 1"
+                "SELECT prompt,analysis,model,created_at,encode(image_data,'base64') AS image_data_base64 "
+                "FROM omnia_object_context ORDER BY id DESC LIMIT 1"
             ).fetchone()
         if not row:
             return None
+        encoded = row.get("image_data_base64") or ""
         return {"prompt": row["prompt"], "analysis": row["analysis"], "model": row["model"],
-                "created_at": row["created_at"].isoformat()}
+                "created_at": row["created_at"].isoformat(),
+                "image_data_url": ("data:image/jpeg;base64," + encoded) if encoded else ""}
     except Exception:
         return None
 
@@ -1517,9 +1540,40 @@ async def chat(request: ChatRequest, http_request: Request, _: None = Depends(re
         )
     # Prefer the creator's configured Gemini Pro model for chat and research;
     # provider fallback remains enabled if its API quota or service is unavailable.
-    reply, used_model = await route_with_web_research(
-        bounded_messages,
-        instructions, MAX_OUTPUT_TOKENS, preferred_provider="gemini")
+    if active_object and active_object.get("image_data_url"):
+        # Keep the original object visually available on every follow-up turn.
+        # If live research is needed, first inspect the stored image, then search
+        # using the visual findings rather than asking the creator to upload again.
+        try:
+            visual_reply, visual_model = await route_ai_request(
+                bounded_messages, instructions, MAX_OUTPUT_TOKENS,
+                image_data_urls=[active_object["image_data_url"]],
+                enable_web_search=False, preferred_provider="gemini")
+            if should_search_query(last_user_text):
+                research_messages = [{
+                    "role": "user",
+                    "content": (
+                        last_user_text + "\n\nВИЗУАЛЬНЫЙ КОНТЕКСТ СОХРАНЁННОГО ПРЕДМЕТА:\n"
+                        + str(visual_reply)[:9000]
+                        + "\n\nПроверь актуальные сведения и источники, не запрашивая повторную загрузку изображения."
+                    )
+                }]
+                reply, research_model = await route_with_web_research(
+                    research_messages, instructions, MAX_OUTPUT_TOKENS, preferred_provider="gemini")
+                used_model = visual_model + " + " + research_model
+            else:
+                reply, used_model = visual_reply, visual_model
+        except Exception as image_context_error:
+            import logging
+            logging.getLogger("omnia.object_context").warning(
+                "Saved image follow-up unavailable; using stored text analysis: %s",
+                type(image_context_error).__name__)
+            reply, used_model = await route_with_web_research(
+                bounded_messages, instructions, MAX_OUTPUT_TOKENS, preferred_provider="gemini")
+    else:
+        reply, used_model = await route_with_web_research(
+            bounded_messages,
+            instructions, MAX_OUTPUT_TOKENS, preferred_provider="gemini")
     try:
         if is_creator_correction(last_user_text):
             record_creator_correction(last_user_text)
@@ -1690,7 +1744,7 @@ async def analyze_image(request: ImageAnalysisRequest, http_request: Request, _:
     except Exception:
         history_saved = False
 
-    context_saved = save_active_object_context(request.prompt, reply, used_model, __import__("hashlib").sha256(raw).hexdigest())
+    context_saved = save_active_object_context(request.prompt, reply, used_model, __import__("hashlib").sha256(raw).hexdigest(), raw)
     return {"reply": reply, "model": used_model, "history_saved": history_saved, "object_context_saved": context_saved}
 
 
