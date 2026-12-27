@@ -585,3 +585,13 @@ def test_openrouter_upstream_rate_limit_does_not_cool_down_other_models():
     assert main.provider_cooldown_key("openrouter_2", "provider_name Anthropic provider_error_code 429") == "openrouter_2"
     assert main.provider_cooldown_key("openrouter_3", "HTTP 429 rate limit exceeded") == "openrouter"
     assert main.provider_cooldown_key("openai", "HTTP 429 rate limit exceeded") == "openai"
+
+
+def test_openrouter_shared_cooldown_still_applies_to_all_models(monkeypatch):
+    import time
+    main._provider_cooldowns.clear()
+    shared_pause = time.monotonic() + 45
+    monkeypatch.setitem(main._provider_cooldowns, "openrouter", shared_pause)
+    assert main.provider_cooldown_until("openrouter_1") == shared_pause
+    assert main.provider_cooldown_until("openrouter_4") == shared_pause
+    main._provider_cooldowns.clear()
