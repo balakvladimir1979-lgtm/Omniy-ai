@@ -1755,11 +1755,11 @@ async function refreshKernelHistory() {
       const steps=document.createElement("ol");
       const trace = Array.isArray(item.trace) ? item.trace : [];
       const partialStep = trace.find(step => step.partial || (Array.isArray(step.failed_agents) && step.failed_agents.length));
+      let partialWarning = null;
       if(partialStep) {
-        const warning = document.createElement("p");
-        warning.className = "hint";
-        warning.textContent = "ЧАСТИЧНЫЙ ЗАПУСК: сбои агентов — " + (partialStep.failed_agents || []).join(", ");
-        details.append(warning);
+        partialWarning = document.createElement("p");
+        partialWarning.className = "hint";
+        partialWarning.textContent = "ЧАСТИЧНЫЙ ЗАПУСК: сбои агентов — " + (partialStep.failed_agents || []).join(", ");
       }
       for(const step of trace){
         const li=document.createElement("li");
@@ -1770,7 +1770,9 @@ async function refreshKernelHistory() {
       const result=document.createElement("p");
       result.style.whiteSpace="pre-wrap";
       result.textContent=String(item.result||"Итог пока не сохранён.");
-      details.append(summary,steps,result);
+      details.append(summary);
+      if(partialWarning) details.append(partialWarning);
+      details.append(steps,result);
       card.append(heading,meta,details);
       fragment.append(card);
     }
