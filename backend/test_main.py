@@ -463,6 +463,7 @@ def test_mobile_scanner_does_not_claim_fallback_contour_when_segmentation_fails(
 
     assert "Пиксельная сегментация недоступна" in app_source
     assert "Автоматическую съёмку не выполняю" in app_source
+    assert "Причина: "+'"+detail+"' in app_source
     assert "Резервный контур · макросканирование" not in app_source
     assert "using non-rectangular tracking fallback" not in app_source
 
