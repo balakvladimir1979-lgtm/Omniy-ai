@@ -1112,7 +1112,7 @@ def test_kernel_queue_snapshot_reports_counts_without_task_content(monkeypatch):
         def __exit__(self, *args):
             return False
         def execute(self, query, params=None):
-            if "GROUP BY status" in query or "lease_expires_at IS NOT NULL" in query:
+            if "GROUP BY status" in query or "lease_expires_at IS NULL OR lease_expires_at < NOW()" in query:
                 return self
             raise AssertionError("Unexpected queue health query")
         def fetchall(self):
