@@ -986,6 +986,7 @@ def test_service_worker_cache_version_refreshes_scanner_shell():
     assert '"./styles.css"' in service_worker
 
 
+# Regression coverage: a reclaimed run must not keep executing on its old worker.
 def test_kernel_supervisor_cancels_model_work_when_lease_is_lost(monkeypatch):
     import asyncio
     started = asyncio.Event()
