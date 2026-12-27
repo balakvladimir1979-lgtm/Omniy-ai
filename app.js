@@ -845,8 +845,8 @@ function updateContourFromTrackedMask(tracked){
   }
   const normalized=(data instanceof Float32Array||data instanceof Float64Array||sampleMax<=1.5);
   const alphaRange=alphaMax-alphaMin;
-  const useAlpha=channels===4&&alphaRange>(normalized?.08:24);
-  const threshold=normalized?.44:112;
+  const useAlpha=channels===4&&alphaRange>(normalized ? 0.08 : 24);
+  const threshold=normalized ? 0.44 : 112;
   const binary=new Uint8Array(total);
   let minX=mw,minY=mh,maxX=-1,maxY=-1,area=0;
   for(let y=0;y<mh;y++)for(let x=0;x<mw;x++){
