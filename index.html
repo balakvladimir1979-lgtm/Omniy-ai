@@ -74,10 +74,14 @@
         </details>
         <select id="live-camera-device" class="camera-device" aria-label="Выбор камеры" hidden><option value="">Автовыбор камеры</option></select>
         <button id="live-camera-switch" class="secondary" type="button" hidden>Переключить</button>
-        <button id="live-camera-capture" class="secondary" type="button" hidden>Снимок</button>
-        <button id="live-camera-auto" class="secondary" type="button" hidden>Автокадры</button>
-        <button id="live-camera-stop" class="secondary" type="button" hidden>Выключить камеру</button>
-        <video id="live-camera-preview" class="live-camera-preview" autoplay muted playsinline hidden></video>
+        <button id="live-camera-capture" class="secondary" type="button" hidden>Сканировать объект</button>
+        <button id="live-camera-auto" class="secondary" type="button" hidden>Автопоиск в объективе</button>
+        <button id="live-camera-stop" class="secondary" type="button" hidden>Закрыть сканер</button>
+        <div id="scanner-viewfinder" class="scanner-viewfinder" hidden>
+          <video id="live-camera-preview" class="live-camera-preview" autoplay muted playsinline hidden></video>
+          <div class="scanner-target" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+          <div class="scanner-hint">Поместите один предмет в рамку · держите камеру неподвижно</div>
+        </div>
         <p id="camera-state" class="hint" aria-live="polite">Прикрепите фото или сделайте снимок. Затем нажмите «Отправить».</p>
         <span id="chat-image-name" class="hint">Фото не выбрано</span>
       </div>
