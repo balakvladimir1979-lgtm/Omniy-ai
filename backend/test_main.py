@@ -1186,3 +1186,11 @@ def test_service_worker_cache_version_bumped_for_specialist_ui():
 def test_chat_system_prompt_matches_eleven_specialist_roles():
     source = (main.STATIC_DIR.parent / "main.py").read_text(encoding="utf-8")
     assert "одиннадцать специализированных ролей" in source
+
+
+def test_kernel_history_ui_shows_trace_details_and_partial_agents():
+    app_js = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    assert "ЧАСТИЧНЫЙ ЗАПУСК: сбои агентов" in app_js
+    assert "step.detail" in app_js
+    assert "step.summary" in app_js
+    assert "step.failed_agents" in app_js
