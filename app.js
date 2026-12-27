@@ -537,8 +537,8 @@ async function runObjectDetection() {
       const scanSucceeded = await captureLiveFrame(true,true,stableDetection?.detection);
       if (liveCameraStream && scanSucceeded) {
         $("scanner-phase").textContent="Анализ отправлен · поиск продолжается";
-        stableDetectionFrames=0;stableDetection=null;capturedCurrentObject=false;
-        $("camera-state").textContent="Снимок передан на анализ. Продолжаю искать следующий предмет.";
+        stableDetectionFrames=0;stableDetection=null;
+        $("camera-state").textContent="Снимок передан на анализ. Уберите предмет из кадра — затем автоматически найду следующий.";
       }
     } else if (candidate) {
       $("camera-state").textContent="Обнаружен: "+(candidate.categories?.[0]?.categoryName || "предмет")+". Удерживайте его неподвижно — рамка зафиксирует объект автоматически.";
@@ -618,9 +618,10 @@ async function startLiveCamera(deviceId = "", scanMode = false) {
     else $("camera-state").textContent="Камера открыта. Нажмите снимок или включите автоматический поиск.";
     $("scanner-phase").textContent=scanMode?"Автопоиск активен":"Камера готова";
   } catch(error) {
-    if(liveCameraStream) liveCameraStream.getTracks().forEach(track=>track.stop());
-    liveCameraStream=null; liveVideo.srcObject=null; liveVideo.hidden=true;
-    $("camera-state").textContent=cameraErrorText(error);
+    const message=cameraErrorText(error);
+    stopLiveCamera();
+    if(liveVideo){liveVideo.srcObject=null;liveVideo.hidden=true;}
+    $("camera-state").textContent=message;
     if(scanMode) chatImageInput?.click();
   } finally {cameraStarting=false;$("live-camera-start").disabled=false;}
 }
@@ -642,6 +643,25 @@ function stopLiveCamera() {
   scannerZoom=1;targetScannerZoom=1;lightCompensation=1;
   $("camera-state").textContent="Сканер закрыт.";
 }
+function sharpenCapturedImage(canvas) {
+  try {
+    const ctx=canvas.getContext("2d",{willReadFrequently:true});
+    const image=ctx.getImageData(0,0,canvas.width,canvas.height);
+    const src=image.data, out=new Uint8ClampedArray(src);
+    const w=canvas.width,h=canvas.height;
+    for(let y=1;y<h-1;y++) {
+      for(let x=1;x<w-1;x++) {
+        const p=(y*w+x)*4;
+        for(let c=0;c<3;c++) {
+          const value=5*src[p+c]-src[p-4+c]-src[p+4+c]-src[p-w*4+c]-src[p+w*4+c];
+          out[p+c]=Math.max(0,Math.min(255,value));
+        }
+      }
+    }
+    image.data.set(out);
+    ctx.putImageData(image,0,0);
+  } catch(error) { console.warn("Image sharpening skipped:",error); }
+}
 async function captureLiveFrame(sendAutomatically=false,objectScan=liveCameraScanMode,detection=null) {
   if(!liveVideo?.videoWidth || liveFrameBusy) return false;
   liveFrameBusy=true;
@@ -662,7 +682,8 @@ async function captureLiveFrame(sendAutomatically=false,objectScan=liveCameraSca
       output.width=Math.max(1,sw); output.height=Math.max(1,sh);
       output.getContext("2d").drawImage(source,sx,sy,sw,sh,0,0,sw,sh);
     } else {output.width=source.width;output.height=source.height;output.getContext("2d").drawImage(source,0,0);}
-    const blob=await new Promise(resolve=>output.toBlob(resolve,"image/jpeg",0.94));
+    sharpenCapturedImage(output);
+    const blob=await new Promise(resolve=>output.toBlob(resolve,"image/jpeg",0.96));
     if(!blob) throw new Error("Не удалось сохранить кадр.");
     if(!config().url || !token()) throw new Error("Сначала войдите в OMNIA.");
     const prompt=$("prompt").value.trim() || (objectScan
