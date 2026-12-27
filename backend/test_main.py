@@ -67,6 +67,8 @@ def test_health_does_not_expose_secrets():
     assert body["status"] == "ok"
     assert "OPENAI_API_KEY" not in body
     assert "OMNIA_SESSION_SECRET" not in body
+    assert "kernel_queue_storage_ready" in body
+    assert "kernel_worker_running" in body
 
 
 def test_learning_proposals_require_creator_session():
@@ -834,6 +836,26 @@ def test_live_provider_diagnostics_probes_each_provider_without_fallback(monkeyp
     assert calls == [{"openai"}, {"gemini"}]
     assert "test-session-secret" not in response.text
     assert "correct-password" not in response.text
+
+
+def test_provider_retry_delay_parses_long_rate_limit_message():
+    delay = main.provider_retry_delay_seconds(
+        None, "Please try again in 39h54m41.312s.", 30.0
+    )
+    assert abs(delay - (39 * 3600 + 54 * 60 + 41.312)) < 0.01
+
+
+def test_provider_retry_delay_prefers_retry_after_header():
+    class FakeResponse:
+        headers = {"retry-after": "125"}
+    class FakeError(Exception):
+        response = FakeResponse()
+    assert main.provider_retry_delay_seconds(FakeError(), "retry later", 30.0) == 125.0
+
+
+def test_provider_retry_delay_caps_unreasonable_values_and_uses_default():
+    assert main.provider_retry_delay_seconds(None, "No retry hint", 60.0) == 60.0
+    assert main.provider_retry_delay_seconds(None, "try again in 999 days", 30.0) == 7 * 24 * 3600.0
 
 
 def test_openrouter_upstream_rate_limit_does_not_cool_down_other_models():
