@@ -990,7 +990,7 @@ def test_scanner_switches_to_frame_segmentation_when_tracker_has_no_mask():
 
 def test_service_worker_cache_version_refreshes_scanner_shell():
     service_worker = (main.STATIC_DIR / "sw.js").read_text(encoding="utf-8")
-    assert 'omnia-mobile-shell-v98' in service_worker
+    assert 'omnia-mobile-shell-v99' in service_worker
     assert '"./styles.css"' in service_worker
 
 
