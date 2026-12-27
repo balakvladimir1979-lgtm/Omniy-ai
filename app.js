@@ -719,7 +719,6 @@ function drawDetectedObject(detection) {
     if(transition>=1)previousMaskCanvas=null;
   }else{
     // Never draw a rectangle as a substitute for a missing pixel-accurate silhouette.
-    ctx.restore();
     return;
   }
   const category=detection.categories?.[0],label=(category?.categoryName||"Предмет")+" · "+Math.round((category?.score||0)*100)+"%";
