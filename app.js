@@ -119,9 +119,20 @@ async function sendChat(text, imageFile = null, attachmentNames = [], objectScan
   messages.push(userMessage);
   store.write("omnia.messages", messages);
   renderMessages();
-  if (!config().url || !token()) { setStatus("Нет подключения"); return false; }
+  if (!config().url || !token()) {
+    messages.pop();
+    store.write("omnia.messages",messages);
+    renderMessages();
+    setStatus("Нет подключения");
+    const notice=document.createElement("p");
+    notice.className="hint";
+    notice.textContent="Нет подключения к серверу OMNIA. Проверьте адрес сервера и вход в систему.";
+    $("messages").append(notice);
+    return false;
+  }
   $("send-button").disabled = true;
   setStatus(imageFile ? (objectScan ? "Сканирую предмет и проверяю маркировки…" : "Анализирую изображение…") : "ИИ отвечает…");
+  let responseSucceeded=false;
   try {
     let response;
     if (imageFile) {
@@ -182,8 +193,14 @@ async function sendChat(text, imageFile = null, attachmentNames = [], objectScan
     renderMessages();
     loadLearningProposals();
     loadLearningDashboard();
+    responseSucceeded=true;
     return true;
   } catch (error) {
+    const latest=store.read("omnia.messages",[]);
+    const failedIndex=latest.lastIndexOf(userMessage);
+    if(failedIndex>=0) latest.splice(failedIndex,1);
+    store.write("omnia.messages",latest);
+    renderMessages();
     setStatus("Ошибка обработки");
     const notice = document.createElement("p");
     notice.className = "hint";
@@ -193,7 +210,7 @@ async function sendChat(text, imageFile = null, attachmentNames = [], objectScan
     return false;
   } finally {
     $("send-button").disabled = false;
-    if (imageFile) {
+    if (imageFile && responseSucceeded) {
       $("chat-image-preview")?.remove();
       if (selectedImagePreviewUrl) URL.revokeObjectURL(selectedImagePreviewUrl);
       selectedImagePreviewUrl = null;
@@ -390,14 +407,19 @@ chatForm?.addEventListener("submit", async event => {
   const fullPrompt = [prompt || fallbackPrompt, attachmentText].filter(Boolean).join("\n\n").slice(0,47000);
   const names = files.map(file => file.name);
   if (imageFile) names.unshift(imageFile.name);
-  $("prompt").value = "";
-  if (chatImageInput) chatImageInput.value = "";
-  if (chatFilesInput) chatFilesInput.value = "";
-  selectedImageFile = null;
-  selectedAttachmentFiles = [];
-  if (chatImageName) chatImageName.textContent = "Фото и файлы не выбраны";
-  await sendChat(fullPrompt, imageFile, names, selectedObjectScanMode);
-  selectedObjectScanMode = false;
+  const sent=await sendChat(fullPrompt, imageFile, names, selectedObjectScanMode);
+  if(sent) {
+    $("prompt").value = "";
+    if (chatImageInput) chatImageInput.value = "";
+    if (chatFilesInput) chatFilesInput.value = "";
+    selectedImageFile = null;
+    selectedAttachmentFiles = [];
+    if (chatImageName) chatImageName.textContent = "Фото и файлы не выбраны";
+    selectedObjectScanMode = false;
+  } else {
+    $("prompt").value = prompt;
+    setStatus("Сообщение не отправлено. Исправьте ошибку и повторите отправку.");
+  }
 });
 
 // Compact live camera + on-device object detection. No cloud request is sent while searching.
