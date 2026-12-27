@@ -57,6 +57,37 @@ PROVIDER_CONFIG = {
 _provider_cooldowns: dict[str, float] = {}
 
 
+def provider_retry_delay_seconds(error: Exception | None, error_text: str, default_seconds: float) -> float:
+    """Honor provider Retry-After headers and explicit retry durations in rate-limit messages."""
+    response = getattr(error, "response", None) if error is not None else None
+    headers = getattr(response, "headers", {}) or {}
+    retry_after = headers.get("retry-after") or headers.get("Retry-After")
+    if retry_after:
+        try:
+            seconds = float(retry_after)
+            if seconds > 0:
+                return min(7 * 24 * 3600.0, max(1.0, seconds))
+        except (TypeError, ValueError):
+            pass
+    duration_pattern = r"((?:\d+(?:\.\d+)?\s*(?:days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\s*)+)"
+    match = re.search(r"try again in\s+" + duration_pattern, str(error_text or ""), re.IGNORECASE)
+    if match:
+        units = re.findall(
+            r"(\d+(?:\.\d+)?)\s*(days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)",
+            match.group(1),
+            re.IGNORECASE,
+        )
+        multipliers = {"d": 86400.0, "h": 3600.0, "m": 60.0, "s": 1.0}
+        seconds = 0.0
+        for amount, unit in units:
+            normalized = unit.lower()
+            key = normalized[0]
+            seconds += float(amount) * multipliers[key]
+        if seconds > 0:
+            return min(7 * 24 * 3600.0, max(1.0, seconds))
+    return max(1.0, float(default_seconds))
+
+
 def provider_cooldown_key(provider_id: str, error_text: str = "") -> str:
     """Keep upstream model throttles and account-level limits in the right scope."""
     if not provider_id.startswith("openrouter_"):
@@ -730,7 +761,8 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
                 # An upstream provider throttle applies only to that model route;
                 # other OpenRouter models may use a different upstream provider.
                 cooldown_key = provider_cooldown_key(name, error_text)
-                cooldown_seconds = 30.0 if cooldown_key == name else 60.0
+                default_cooldown = 30.0 if cooldown_key == name else 60.0
+                cooldown_seconds = provider_retry_delay_seconds(exc, error_text, default_cooldown)
                 _provider_cooldowns[cooldown_key] = time.monotonic() + cooldown_seconds
             if is_credit_limited:
                 reason = "недостаточно кредитов (402)"
@@ -1314,6 +1346,16 @@ async def health() -> dict[str, object]:
             push_storage_ready = False
     worker = getattr(app.state, "reminder_worker_task", None)
     worker_running = bool(worker and not worker.done())
+    kernel_worker = getattr(app.state, "kernel_worker_task", None)
+    kernel_worker_running = bool(kernel_worker and not kernel_worker.done())
+    kernel_queue_ready = False
+    if DATABASE_URL:
+        try:
+            with kernel_connection() as conn:
+                conn.execute("SELECT COUNT(*) FROM omnia_kernel_runs").fetchone()
+            kernel_queue_ready = True
+        except Exception:
+            kernel_queue_ready = False
     return {"status": "ok", "service": APP_NAME, "model_configured": bool(available_providers()),
             "configured_model_providers": [item["id"] for item in available_providers()],
             "login_configured": bool(len(LOGIN_PASSWORD) >= 12 and len(SESSION_SECRET.encode("utf-8")) >= 32),
@@ -1324,7 +1366,9 @@ async def health() -> dict[str, object]:
             "push_configured": push_configured(),
             "push_storage_ready": push_storage_ready,
             "scheduled_automation_configured": bool(DATABASE_URL and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY and VAPID_SUBJECT),
-            "scheduled_automation_running": worker_running}
+            "scheduled_automation_running": worker_running,
+            "kernel_queue_storage_ready": kernel_queue_ready,
+            "kernel_worker_running": kernel_worker_running}
 
 
 @app.post("/v1/session")
