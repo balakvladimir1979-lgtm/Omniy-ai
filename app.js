@@ -1457,6 +1457,34 @@ if (teamForm) teamForm.addEventListener("submit", async event => {
   } finally { $("team-run").disabled = false; }
 });
 
+const kernelForm=$("kernel-form");
+if(kernelForm)kernelForm.addEventListener("submit",async event=>{
+  event.preventDefault();
+  const task=$("kernel-task").value.trim();
+  if(!task||!config().url||!token())return;
+  const button=$("kernel-run"),target=$("kernel-result");
+  button.disabled=true;
+  target.textContent="Ядро запущено: планирование → агенты → независимый аудит → исправление. Подожди завершения.";
+  try{
+    const response=await fetch(config().url.replace(/\/$/,"")+"/v1/kernel/execute",{
+      method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+token()},
+      body:JSON.stringify({task,memory:store.read("omnia.memory",[]).slice(0,30).map(item=>item.text)})
+    });
+    const data=await response.json().catch(()=>({}));
+    if(!response.ok)throw new Error(data.detail||"Внутреннее ядро не завершило задачу.");
+    const wrap=document.createElement("div");
+    const status=document.createElement("p");status.className="hint";status.textContent="Статус: "+data.status+" · ID: "+data.run_id;
+    const steps=document.createElement("ol");
+    for(const step of data.steps||[]){const li=document.createElement("li");li.textContent=step.step+" — "+step.status+(step.agents?" · "+step.agents.join(", "):"");steps.append(li);}
+    const auditTitle=document.createElement("h4");auditTitle.textContent="Независимый аудит";
+    const audit=document.createElement("p");audit.textContent=data.audit||"Аудит не вернул текст.";
+    const finalTitle=document.createElement("h4");finalTitle.textContent="Итог ядра";
+    const final=document.createElement("p");final.style.whiteSpace="pre-wrap";final.textContent=data.final||"Нет итогового ответа.";
+    wrap.append(status,steps,auditTitle,audit,finalTitle,final);target.replaceChildren(wrap);
+  }catch(error){target.textContent=error.message||"Ошибка выполнения ядра.";}
+  finally{button.disabled=false;}
+});
+
 const reminderTimers = new Map();
 function reminderItems() { return store.read("omnia.reminders", []); }
 async function syncServerReminders() {
