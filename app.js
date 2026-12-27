@@ -69,6 +69,8 @@ async function performLogin(event) {
     syncServerReminders();
     refreshTelegramStatus();
     refreshModulesStatus();
+    loadLearningProposals();
+    loadLearningDashboard();
     refreshPushStatus();
     cachePushPublicKey();
   } catch (error) {
@@ -380,7 +382,7 @@ let stableDetection = null, stableDetectionFrames = 0, lostDetectionFrames = 0, 
 const liveVideo = $("live-camera-preview"), cameraDeviceSelect = $("live-camera-device");
 const detectionCanvas = $("scanner-detection-overlay");
 const scannerOverlay = $("scanner-fullscreen");
-let scannerZoom=1,targetScannerZoom=1,lightCompensation=1,lastLightSample=0,scannerDetectorFrame=0,scannerSessionId=0,scannerRetryAfter=0,scannerMacroEnabled=true,scannerNoDetectionSince=0,scannerFallbackCaptured=false,scannerFallbackAttempts=0;
+let scannerZoom=1,targetScannerZoom=1,scannerOpticalZoom=1,lastOpticalZoomAt=0,lightCompensation=1,lastLightSample=0,scannerDetectorFrame=0,scannerSessionId=0,scannerRetryAfter=0,scannerMacroEnabled=true,scannerNoDetectionSince=0,scannerFallbackCaptured=false,scannerFallbackAttempts=0;
 const scannerCropCanvas=document.createElement("canvas");
 let interactiveSegmenter=null,segmenterLoading=false,lastSegmentationAt=0,latestContour=null,latestMaskCanvas=null,latestMaskBounds=null,latestMaskAt=0,scannerViewportSync=null,scannerSegmentationFailed=false;
 function cameraErrorText(error) {
@@ -427,6 +429,18 @@ async function populateCameraDevices() {
     const activeId = liveCameraStream?.getVideoTracks?.()[0]?.getSettings?.().deviceId;
     if (activeId) cameraDeviceSelect.value = activeId;
   } catch {}
+}
+async function applyScannerOpticalZoom(track,requested){
+  const range=track?.getCapabilities?.()?.zoom;
+  if(!range||!Number.isFinite(Number(range.max)))return false;
+  const min=Number(range.min??1),max=Number(range.max),value=Math.max(min,Math.min(max,requested));
+  if(Math.abs(value-scannerOpticalZoom)<.16)return true;
+  try{
+    await track.applyConstraints({advanced:[{zoom:value}]});
+    scannerOpticalZoom=value;
+    $("scanner-zoom-label").textContent="Оптический зум "+value.toFixed(1)+"×";
+    return true;
+  }catch(error){console.info("Hardware zoom unavailable; using sensor crop:",error);return false;}
 }
 async function applyScannerFocus(track) {
   const caps=track?.getCapabilities?.() || {};
@@ -638,6 +652,10 @@ async function runObjectDetection() {
       const b=candidate.boundingBox;
       const relative=Math.max(b.width/liveVideo.videoWidth,b.height/liveVideo.videoHeight);
       targetScannerZoom=Math.max(1,Math.min(2.4,0.58/Math.max(0.12,relative)));
+      if(Date.now()-lastOpticalZoomAt>1300){
+        lastOpticalZoomAt=Date.now();
+        applyScannerOpticalZoom(liveCameraStream.getVideoTracks()[0],targetScannerZoom).catch(()=>{});
+      }
       const now=performance.now();
       if(now-lastLightSample>900) {
         lastLightSample=now;
@@ -665,7 +683,8 @@ async function runObjectDetection() {
     const viewHeight=scannerOverlay.clientHeight || liveVideo.clientHeight || 1;
     const shiftX=(0.5-focusX)*viewWidth*(scannerZoom-1);
     const shiftY=(0.5-focusY)*viewHeight*(scannerZoom-1);
-    const zoomTransform="translate3d("+shiftX.toFixed(1)+"px,"+shiftY.toFixed(1)+"px,0) scale("+scannerZoom.toFixed(3)+")";
+    const residualZoom=Math.max(1,scannerZoom/Math.max(1,scannerOpticalZoom));
+    const zoomTransform="translate3d("+shiftX.toFixed(1)+"px,"+shiftY.toFixed(1)+"px,0) scale("+residualZoom.toFixed(3)+")";
     liveVideo.style.transform=zoomTransform;
     detectionCanvas.style.transform=zoomTransform;
     $("scanner-zoom-label").textContent="Зум "+scannerZoom.toFixed(1)+"×";
@@ -941,7 +960,7 @@ async function captureLiveFrame(sendAutomatically=false,objectScan=liveCameraSca
   if(!liveVideo?.videoWidth || liveFrameBusy) return false;
   liveFrameBusy=true;
   try {
-    const source=document.createElement("canvas"), scale=Math.min(1,1800/liveVideo.videoWidth);
+    const source=document.createElement("canvas"), scale=Math.min(1,2400/liveVideo.videoWidth);
     source.width=Math.round(liveVideo.videoWidth*scale); source.height=Math.round(liveVideo.videoHeight*scale);
     const sourceCtx=source.getContext("2d");
     const bracketUsed=await captureMacroFocusBracket(source,sourceCtx);
