@@ -2091,6 +2091,7 @@ def kernel_connection():
         conn.execute("ALTER TABLE omnia_kernel_runs ADD COLUMN IF NOT EXISTS lease_expires_at TIMESTAMPTZ")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_omnia_kernel_runs_created ON omnia_kernel_runs(created_at DESC)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_omnia_kernel_runs_queue ON omnia_kernel_runs(status, created_at)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_omnia_kernel_runs_lease ON omnia_kernel_runs(status, lease_expires_at)")
         return conn
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Kernel run history is unavailable") from exc
