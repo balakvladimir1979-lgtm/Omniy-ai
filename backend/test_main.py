@@ -463,7 +463,8 @@ def test_mobile_scanner_does_not_claim_fallback_contour_when_segmentation_fails(
 
     assert "Пиксельная сегментация недоступна" in app_source
     assert "Автоматическую съёмку не выполняю" in app_source
-    assert "Причина: "+'"+detail+"' in app_source
+    assert "MediaPipe не получил маску после GPU и CPU" in app_source
+    assert "await updateGrabCutContour(detection)" in app_source
     assert "Резервный контур · макросканирование" not in app_source
     assert "using non-rectangular tracking fallback" not in app_source
 
@@ -995,7 +996,8 @@ def test_scanner_retries_gpu_segmentation_failures_on_cpu():
     assert "async function fallbackInteractiveSegmenterToCpu(reason)" in scanner
     assert "delegate:\"CPU\"" in scanner
     assert "if(scannerSegmentationErrors>=3&&!interactiveSegmenterCpuOnly)" in scanner
-    assert "Проверены GPU и CPU-сегментация" in scanner
+    assert "MediaPipe не получил маску после GPU и CPU" in scanner
+    assert "await updateGrabCutContour(detection)" in scanner
 
 
 def test_scanner_switches_to_frame_segmentation_when_tracker_has_no_mask():
