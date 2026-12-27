@@ -443,7 +443,7 @@ async def route_with_web_research(
         return reply + "\n\nИНТЕРНЕТ-ПОИСК НЕ ВЕРНУЛ ПРОВЕРЯЕМЫХ РЕЗУЛЬТАТОВ; фактические сведения требуют внешней проверки.", model + "+search-unavailable"
 
 
-async def route_ai_request(messages, instructions, max_output_tokens, image_data_url=None, image_data_urls=None, enable_web_search=False, preferred_provider=None, request_timeout=25.0, max_provider_attempts=None):
+async def route_ai_request(messages, instructions, max_output_tokens, image_data_url=None, image_data_urls=None, enable_web_search=False, preferred_provider=None, request_timeout=25.0, max_provider_attempts=None, allowed_provider_ids=None):
     image_urls = image_data_urls or ([image_data_url] if image_data_url else [])
     import logging
     logger = logging.getLogger("omnia.router")
@@ -458,6 +458,11 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
         preferred_provider=preferred_provider,
         image_request=bool(image_urls),
     )
+    if allowed_provider_ids is not None:
+        allowed = set(allowed_provider_ids)
+        providers = [item for item in providers if item["id"] in allowed]
+        if not providers:
+            raise HTTPException(status_code=503, detail="Запрошенный провайдер не настроен или не поддерживает этот тип запроса.")
     failures = []
     provider_issues = []
     rate_limited = False
@@ -2254,6 +2259,55 @@ async def push_test(_: None = Depends(require_session)) -> dict[str, int]:
     if sent == 0:
         raise HTTPException(status_code=502, detail="Push provider did not accept the test notification")
     return {"sent": sent, "removed_stale": len(stale)}
+
+
+@app.post("/v1/diagnostics/providers")
+async def diagnose_all_providers(http_request: Request, _: None = Depends(require_session)) -> dict[str, object]:
+    """Live-probe each configured provider independently; never expose credentials."""
+    enforce_rate_limit(client_key(http_request, "providers-live-diagnostic"), 1, 300)
+    configured = available_providers()
+    if not configured:
+        return {"checked": 0, "providers": [], "summary": {"working": 0, "failed": 0, "cooldown": 0}}
+    results = []
+    for item in configured:
+        provider_id = item["id"]
+        group = "openrouter" if provider_id.startswith("openrouter_") else provider_id
+        remaining = max(0, int(_provider_cooldowns.get(group, 0.0) - time.monotonic()))
+        if remaining:
+            results.append({
+                "id": provider_id, "model": item["model"], "status": "cooldown",
+                "cooldown_remaining_seconds": remaining,
+            })
+            continue
+        started = time.monotonic()
+        try:
+            reply, used_model = await route_ai_request(
+                [{"role": "user", "content": "Проверка доступности. Ответь одним словом: ГОТОВО"}],
+                "Это техническая проверка подключения. Ответь ровно одним словом: ГОТОВО.",
+                24, preferred_provider=provider_id, request_timeout=12.0,
+                max_provider_attempts=1, allowed_provider_ids={provider_id},
+            )
+            results.append({
+                "id": provider_id, "model": item["model"], "status": "working",
+                "used_model": used_model, "latency_ms": round((time.monotonic() - started) * 1000),
+                "reply_received": bool(reply.strip()),
+            })
+        except Exception as exc:
+            detail = getattr(exc, "detail", None)
+            results.append({
+                "id": provider_id, "model": item["model"], "status": "failed",
+                "error_type": type(exc).__name__,
+                "reason": str(detail or "Провайдер не ответил; подробности без секретов доступны в серверном журнале.")[:280],
+                "latency_ms": round((time.monotonic() - started) * 1000),
+            })
+    working = sum(item["status"] == "working" for item in results)
+    failed = sum(item["status"] == "failed" for item in results)
+    cooldown = sum(item["status"] == "cooldown" for item in results)
+    return {
+        "checked": len(results), "providers": results,
+        "summary": {"working": working, "failed": failed, "cooldown": cooldown},
+        "note": "Проверка отправляет короткий платный/квотируемый запрос каждому провайдеру отдельно. Модели OpenRouter используют общий ключ и баланс.",
+    }
 
 
 @app.post("/v1/diagnostics/model")
