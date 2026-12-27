@@ -257,7 +257,7 @@ def test_research_route_uses_independent_search_results_and_any_model(monkeypatc
         "Инструкции", 300,
     ))
     assert "https://example.org/source" in reply
-    assert model == "groq/test-model+ddgs-search"
+    assert model == "groq/test-model+ddgs-verified-fetch"
 
 
 def test_should_search_query_skips_greetings_and_accepts_research():
@@ -344,7 +344,7 @@ def test_object_scanner_keeps_visual_result_when_web_search_crashes(monkeypatch)
 
     monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct-password")
     monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
-    monkeypatch.setattr(main, "available_providers", lambda: ["test-provider"])
+    monkeypatch.setattr(main, "available_providers", lambda: [{"id": "openai", "name": "OpenAI", "model": "test-vision"}])
 
     async def fake_route_ai_request(*args, **kwargs):
         return "На фото видна керамическая ваза с клеймом.", "test-vision"

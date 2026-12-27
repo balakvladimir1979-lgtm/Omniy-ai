@@ -119,9 +119,20 @@ async function sendChat(text, imageFile = null, attachmentNames = [], objectScan
   messages.push(userMessage);
   store.write("omnia.messages", messages);
   renderMessages();
-  if (!config().url || !token()) { setStatus("Нет подключения"); return false; }
+  if (!config().url || !token()) {
+    messages.pop();
+    store.write("omnia.messages",messages);
+    renderMessages();
+    setStatus("Нет подключения");
+    const notice=document.createElement("p");
+    notice.className="hint";
+    notice.textContent="Нет подключения к серверу OMNIA. Проверьте адрес сервера и вход в систему.";
+    $("messages").append(notice);
+    return false;
+  }
   $("send-button").disabled = true;
   setStatus(imageFile ? (objectScan ? "Сканирую предмет и проверяю маркировки…" : "Анализирую изображение…") : "ИИ отвечает…");
+  let responseSucceeded=false;
   try {
     let response;
     if (imageFile) {
@@ -182,8 +193,14 @@ async function sendChat(text, imageFile = null, attachmentNames = [], objectScan
     renderMessages();
     loadLearningProposals();
     loadLearningDashboard();
+    responseSucceeded=true;
     return true;
   } catch (error) {
+    const latest=store.read("omnia.messages",[]);
+    const lastMessage=latest[latest.length-1];
+    if(lastMessage?.role==="user" && lastMessage.at===userMessage.at) latest.pop();
+    store.write("omnia.messages",latest);
+    renderMessages();
     setStatus("Ошибка обработки");
     const notice = document.createElement("p");
     notice.className = "hint";
@@ -193,7 +210,7 @@ async function sendChat(text, imageFile = null, attachmentNames = [], objectScan
     return false;
   } finally {
     $("send-button").disabled = false;
-    if (imageFile) {
+    if (imageFile && responseSucceeded) {
       $("chat-image-preview")?.remove();
       if (selectedImagePreviewUrl) URL.revokeObjectURL(selectedImagePreviewUrl);
       selectedImagePreviewUrl = null;
@@ -209,24 +226,39 @@ async function imageToDataUrl(file) {
   const mimeByExtension = {jpg:"image/jpeg",jpeg:"image/jpeg",png:"image/png",webp:"image/webp",gif:"image/gif",heic:"image/heic",heif:"image/heif",avif:"image/avif",tif:"image/tiff",tiff:"image/tiff",bmp:"image/bmp"};
   const detectedMime = file.type || mimeByExtension[extension] || "";
   if (!detectedMime.startsWith("image/") && !mimeByExtension[extension]) throw new Error("Неизвестный формат изображения. Поддерживаются JPG, PNG, WEBP, GIF, HEIC/HEIF, AVIF, TIFF и BMP.");
-  if (file.size > 8 * 1024 * 1024) throw new Error("Файл больше 8 МБ. Уменьшите размер или сохраните фото в JPG.");
+  if (file.size > 32 * 1024 * 1024) throw new Error("Файл больше 32 МБ. Выберите фото меньшего размера.");
   if (window.createImageBitmap) {
+    let bitmap=null;
     try {
-      const bitmap = await createImageBitmap(file);
-      const scale = Math.min(1, 2560 / Math.max(bitmap.width, bitmap.height));
+      bitmap = await createImageBitmap(file);
+      let scale = Math.min(1, 2400 / Math.max(bitmap.width, bitmap.height));
       const canvas = document.createElement("canvas");
-      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
       const context = canvas.getContext("2d");
       if (!context) throw new Error("Не удалось подготовить снимок.");
-      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      bitmap.close?.();
-      return canvas.toDataURL("image/jpeg", 0.90);
+      // Compress large phone/gallery images before base64 upload. The API accepts
+      // at most 8 MiB of decoded image bytes; keep a safety margin for JSON transport.
+      for (let attempt=0; attempt<7; attempt++) {
+        canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+        canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+        context.clearRect(0,0,canvas.width,canvas.height);
+        context.drawImage(bitmap,0,0,canvas.width,canvas.height);
+        const quality=[0.88,0.82,0.76,0.70,0.64,0.58,0.52][attempt];
+        const dataUrl=canvas.toDataURL("image/jpeg",quality);
+        const encoded=dataUrl.slice(dataUrl.indexOf(",")+1);
+        const decodedBytes=Math.floor(encoded.length*3/4);
+        if(decodedBytes<=7*1024*1024) return dataUrl;
+        scale*=0.82;
+      }
+      throw new Error("Не удалось уменьшить снимок до безопасного размера для отправки.");
     } catch (error) {
-      if (error instanceof Error && error.message.includes("подготовить")) throw error;
+      if (error instanceof Error && (error.message.includes("подготовить") || error.message.includes("уменьшить"))) throw error;
+    } finally {
+      bitmap?.close?.();
     }
   }
-  // Browser cannot decode some gallery formats (notably HEIC); pass original bytes to the server decoder.
+  // If this browser cannot decode the format (for example HEIC), only pass the
+  // original through when it is already within the server's 8 MiB limit.
+  if (file.size > 8 * 1024 * 1024) throw new Error("Браузер не смог сжать это фото, а исходный файл больше 8 МБ. Сохраните его в JPG.");
   if (mimeByExtension[extension]) {
     return await new Promise((resolve, reject) => {
       const reader = new FileReader();
@@ -375,14 +407,19 @@ chatForm?.addEventListener("submit", async event => {
   const fullPrompt = [prompt || fallbackPrompt, attachmentText].filter(Boolean).join("\n\n").slice(0,47000);
   const names = files.map(file => file.name);
   if (imageFile) names.unshift(imageFile.name);
-  $("prompt").value = "";
-  if (chatImageInput) chatImageInput.value = "";
-  if (chatFilesInput) chatFilesInput.value = "";
-  selectedImageFile = null;
-  selectedAttachmentFiles = [];
-  if (chatImageName) chatImageName.textContent = "Фото и файлы не выбраны";
-  await sendChat(fullPrompt, imageFile, names, selectedObjectScanMode);
-  selectedObjectScanMode = false;
+  const sent=await sendChat(fullPrompt, imageFile, names, selectedObjectScanMode);
+  if(sent) {
+    $("prompt").value = "";
+    if (chatImageInput) chatImageInput.value = "";
+    if (chatFilesInput) chatFilesInput.value = "";
+    selectedImageFile = null;
+    selectedAttachmentFiles = [];
+    if (chatImageName) chatImageName.textContent = "Фото и файлы не выбраны";
+    selectedObjectScanMode = false;
+  } else {
+    $("prompt").value = prompt;
+    setStatus("Сообщение не отправлено. Исправьте ошибку и повторите отправку.");
+  }
 });
 
 // Compact live camera + on-device object detection. No cloud request is sent while searching.
@@ -394,7 +431,7 @@ const detectionCanvas = $("scanner-detection-overlay");
 const scannerOverlay = $("scanner-fullscreen");
 let scannerZoom=1,targetScannerZoom=1,scannerOpticalZoom=1,lastOpticalZoomAt=0,lightCompensation=1,lastLightSample=0,scannerDetectorFrame=0,scannerSessionId=0,scannerRetryAfter=0,scannerMacroEnabled=true,scannerNoDetectionSince=0,scannerFallbackCaptured=false,scannerFallbackAttempts=0;
 const scannerCropCanvas=document.createElement("canvas");
-let interactiveSegmenter=null,segmenterLoading=false,lastSegmentationAt=0,latestContour=null,latestMaskCanvas=null,previousMaskCanvas=null,maskTransitionStartedAt=0,latestMaskBounds=null,latestMaskAt=0,scannerViewportSync=null,scannerSegmentationFailed=false;
+let interactiveSegmenter=null,segmenterLoading=false,lastSegmentationAt=0,latestContour=null,latestMaskCanvas=null,previousMaskCanvas=null,maskTransitionStartedAt=0,latestMaskBounds=null,latestMaskAt=0,scannerViewportSync=null,scannerSegmentationFailed=false,centerScanCandidate=null;
 function cameraErrorText(error) {
   const name = error?.name || "";
   if (!window.isSecureContext) return "Камера доступна только по защищённому HTTPS-адресу.";
@@ -663,14 +700,51 @@ async function runObjectDetection() {
       const area=(box.width*box.height)/(liveVideo.videoWidth*liveVideo.videoHeight);
       return score>=0.22 && area>=0.002 && area<=0.985;
     }).sort((a,b)=>(b.categories?.[0]?.score || 0)-(a.categories?.[0]?.score || 0));
-    const candidate=candidates[0] || null;
-    if(Date.now()-lastSegmentationAt>760){
-      lastSegmentationAt=Date.now();
-      if(candidate&&interactiveSegmenter)await updateObjectContour(candidate);
-      else if(!candidate){latestContour=null;latestMaskCanvas=null;previousMaskCanvas=null;latestMaskBounds=null;}
-    }
+    let candidate=candidates[0] || null;
+    const scanNow=Date.now();
     if(candidate) {
       scannerNoDetectionSince=0;
+      centerScanCandidate=null;
+    } else if(!scannerNoDetectionSince) {
+      scannerNoDetectionSince=scanNow;
+    }
+    // Keep the centre-segmented candidate between inference ticks so the
+    // stability counter sees consecutive frames rather than a single 760 ms pulse.
+    if(!candidate && liveCameraScanMode && centerScanCandidate &&
+       latestMaskBounds && scanNow-latestMaskAt<1800) {
+      candidate=centerScanCandidate;
+    }
+    if(scanNow-lastSegmentationAt>760){
+      lastSegmentationAt=scanNow;
+      if(candidate&&interactiveSegmenter) {
+        await updateObjectContour(candidate);
+        if(centerScanCandidate && (!latestMaskBounds || Date.now()-latestMaskAt>=1800)) {
+          centerScanCandidate=null;
+          candidate=null;
+        }
+      } else if(!candidate && liveCameraScanMode && interactiveSegmenter &&
+                scanNow-scannerNoDetectionSince>=1200) {
+        // COCO detectors miss coins, stamps, hallmarks and small antiques.
+        // Prompt segmentation at the screen centre rather than waiting for a class label.
+        const vw=liveVideo.videoWidth, vh=liveVideo.videoHeight;
+        const centerCandidate={
+          categories:[{categoryName:"Центральный объект",score:0.5}],
+          boundingBox:{originX:vw*0.30,originY:vh*0.22,width:vw*0.40,height:vh*0.56}
+        };
+        await updateObjectContour(centerCandidate);
+        if(latestMaskBounds && Date.now()-latestMaskAt<1800) {
+          centerScanCandidate=centerCandidate;
+          candidate=centerCandidate;
+        } else {
+          centerScanCandidate=null;
+          latestContour=null;latestMaskCanvas=null;previousMaskCanvas=null;latestMaskBounds=null;
+        }
+      } else if(!candidate) {
+        centerScanCandidate=null;
+        latestContour=null;latestMaskCanvas=null;previousMaskCanvas=null;latestMaskBounds=null;
+      }
+    }
+    if(candidate) {
       const b=candidate.boundingBox;
       const relative=Math.max(b.width/liveVideo.videoWidth,b.height/liveVideo.videoHeight);
       targetScannerZoom=Math.max(1,Math.min(2.4,0.58/Math.max(0.12,relative)));
@@ -819,13 +893,14 @@ async function startObjectDetection() {
       loadInteractiveSegmenter(),
       new Promise((_,reject)=>{segmenterTimeout=setTimeout(()=>reject(new Error("Сегментация не загрузилась за 20 секунд.")),20000);})
     ]).then(()=>{
+      scannerSegmentationFailed=false;
       if(liveCameraScanMode)$("scanner-phase").textContent="Поиск предмета · пиксельный силуэт · макро";
     }).catch(error=>{
       scannerSegmentationFailed=true;
       $("scanner-phase").textContent="Резервный контур · макросканирование";
       console.warn("Pixel segmentation unavailable; using non-rectangular tracking fallback:",error);
     }).finally(()=>clearTimeout(segmenterTimeout));
-    stableDetection=null; stableDetectionFrames=0; lostDetectionFrames=0; capturedCurrentObject=false; scannerNoDetectionSince=0; scannerFallbackCaptured=false; scannerFallbackAttempts=0;
+    stableDetection=null; stableDetectionFrames=0; lostDetectionFrames=0; capturedCurrentObject=false; scannerNoDetectionSince=0; scannerFallbackCaptured=false; scannerFallbackAttempts=0; centerScanCandidate=null;
     detectorActive=true;
     $("live-camera-auto").textContent="Ⅱ Пауза";
     $("scanner-phase").textContent="Поиск предмета · автофокус · адаптация света";
@@ -916,7 +991,7 @@ function stopLiveCamera() {
   liveCameraStream=null; liveCameraScanMode=false; selectedObjectScanMode=false;
   if(objectDetector){try{objectDetector.close();}catch{} objectDetector=null;}
   if(interactiveSegmenter){try{interactiveSegmenter.close();}catch{} interactiveSegmenter=null;}
-  latestContour=null;latestMaskCanvas=null;latestMaskBounds=null;latestMaskAt=0;lastSegmentationAt=0;scannerSegmentationFailed=false;
+  latestContour=null;latestMaskCanvas=null;latestMaskBounds=null;latestMaskAt=0;lastSegmentationAt=0;scannerSegmentationFailed=false;centerScanCandidate=null;
   drawDetectedObject(null);
   if(liveVideo){liveVideo.pause();liveVideo.srcObject=null;liveVideo.hidden=true;}
   scannerOverlay?.classList.remove("is-open");
