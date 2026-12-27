@@ -508,3 +508,5 @@ body.scanner-open{position:fixed!important;inset:0!important;width:100%!importan
 
 /* The camera image occupies the whole viewport; only controls float above it. */
 .scanner-sweep{display:none!important}
+
+.scanner-fullscreen .scanner-target span{display:none!important}
