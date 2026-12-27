@@ -917,7 +917,7 @@ async function runObjectDetection() {
     if(stable&&!contourReady&&!scannerSegmentationFailed){
       $("scanner-phase").textContent="Уточняю силуэт предмета";
       $("camera-state").textContent="Объект найден. Сейчас обвожу его реальные границы по пикселям — снимок будет после уточнения контура.";
-    } else if (stable && (contourReady||scannerSegmentationFailed) && !capturedCurrentObject && !liveFrameBusy && Date.now()>=scannerRetryAfter) {
+    } else if (stable && contourReady && !capturedCurrentObject && !liveFrameBusy && Date.now()>=scannerRetryAfter) {
       capturedCurrentObject=true;
       $("live-camera-auto").textContent="Ⅱ Пауза";
       $("scanner-phase").textContent="Предмет зафиксирован · снимок";
@@ -937,33 +937,7 @@ async function runObjectDetection() {
     } else if (candidate) {
       $("camera-state").textContent=contourReady?"Силуэт предмета обведён по его границе. Удерживайте предмет неподвижно.":"Предмет найден. Выделяю его реальную форму; искусственную круглую рамку не показываю.";
     } else {
-      $("camera-state").textContent="Ищу предмет в кадре… Для редких предметов держите его по центру рамки: включится резервный макроснимок для анализа ИИ.";
-      // EfficientDet uses a fixed class list and misses many coins, stamps and antiques.
-      // After a short wait, send one centered close-up for vision analysis even without a COCO label.
-      if(!scannerFallbackCaptured && !liveFrameBusy && scannerNoDetectionSince &&
-         Date.now()-scannerNoDetectionSince>=4500 && Date.now()>=scannerRetryAfter) {
-        scannerFallbackCaptured=true;
-        capturedCurrentObject=true;
-        $("scanner-phase").textContent="Резервный макроснимок · анализ ИИ";
-        $("camera-state").textContent="Локальный детектор не распознал класс предмета. Делаю центральный макроснимок и передаю его визуальной модели…";
-        const fallbackOk=await captureLiveFrame(true,true,null);
-        if(fallbackOk) {
-          scannerFallbackAttempts=0;
-        $("camera-state").textContent="Центральный снимок передан ИИ. Для следующего предмета перезапустите поиск или используйте ручной снимок.";
-        } else {
-          scannerFallbackCaptured=false;
-          scannerFallbackAttempts++;
-          if(scannerFallbackAttempts>=3) {
-            detectorActive=false;
-            $("live-camera-auto").textContent="↻ Повторить поиск";
-            $("scanner-phase").textContent="Нужна проверка соединения";
-            $("camera-state").textContent="Три попытки передачи не удались. Автопоиск остановлен, чтобы не расходовать лимит API. Проверьте соединение и повторите поиск.";
-          } else {
-            scannerRetryAfter=Date.now()+12000;
-            $("camera-state").textContent="Не удалось передать резервный снимок. Повторю попытку "+(scannerFallbackAttempts+1)+"/3 позже.";
-          }
-        }
-      }
+      $("camera-state").textContent="Ищу предмет и его настоящий силуэт. Автосъёмка начнётся только после выделения пиксельного контура; прямоугольник вместо контура не показываю.";
     }
   } catch (error) {
     await runScannerFallback(error.message || error.name || "ошибка детектора");
@@ -973,37 +947,14 @@ async function runObjectDetection() {
 }
 async function runScannerFallback(reason) {
   if(!liveCameraStream || !liveCameraScanMode) return;
-  detectorActive=true;
+  detectorActive=false;
   if(detectorTimer) clearTimeout(detectorTimer);
   detectorTimer=null;
-  $("live-camera-auto").textContent="Ⅱ Пауза";
-  $("scanner-phase").textContent="Резервное макросканирование";
-  $("camera-state").textContent="Локальный детектор недоступен ("+(reason || "ошибка загрузки")+"). Камера остаётся активной: делаю крупный центральный кадр и отправляю его визуальному ИИ.";
-  if(!scannerFallbackCaptured && !liveFrameBusy && Date.now()>=scannerRetryAfter) {
-    scannerFallbackCaptured=true;
-    const ok=await captureLiveFrame(true,true,null);
-    if(ok) {
-      scannerFallbackAttempts=0;
-      detectorActive=false;
-      $("live-camera-auto").textContent="↻ Новый поиск";
-      $("scanner-phase").textContent="Снимок отправлен на анализ";
-      $("camera-state").textContent="Снимок отправлен визуальной модели. Нажмите «Новый поиск», чтобы сканировать следующий предмет.";
-      return;
-    }
-    scannerFallbackCaptured=false;
-    scannerFallbackAttempts++;
-    if(scannerFallbackAttempts>=3) {
-      detectorActive=false;
-      $("live-camera-auto").textContent="↻ Повторить поиск";
-      $("scanner-phase").textContent="Нужна проверка соединения";
-      $("camera-state").textContent="Три попытки передачи не удались. Автоповторы остановлены, чтобы не расходовать лимит API. Проверьте соединение и нажмите «Повторить поиск».";
-      return;
-    }
-    scannerRetryAfter=Date.now()+12000;
-    $("camera-state").textContent="Не удалось передать снимок. Повторю попытку "+(scannerFallbackAttempts+1)+"/3 через 12 секунд.";
-  }
-  if(detectorActive) detectorTimer=setTimeout(()=>runScannerFallback(reason),12000);
+  $("live-camera-auto").textContent="↻ Повторить поиск";
+  $("scanner-phase").textContent="Сегментация недоступна";
+  $("camera-state").textContent="Локальный детектор или модуль контура недоступен ("+(reason || "ошибка загрузки")+"). OMNIA не будет выдавать случайный центральный кадр за найденный предмет. Повторите поиск или сделайте ручной снимок.";
 }
+
 async function startObjectDetection() {
   if (!liveCameraStream) return;
   $("scanner-phase").textContent="Автоматический поиск";
