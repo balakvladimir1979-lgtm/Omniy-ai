@@ -2012,6 +2012,31 @@ class KernelTaskRequest(BaseModel):
     memory: list[str] = Field(default_factory=list, max_length=30)
 
 
+def bound_kernel_memory(items: list[str], max_items: int = 30, max_item_chars: int = 1500,
+                       max_total_chars: int = 12000) -> list[str]:
+    """Keep creator-supplied and retrieved context bounded before it enters model prompts."""
+    bounded: list[str] = []
+    seen: set[str] = set()
+    remaining = max_total_chars
+    for item in items:
+        text = str(item or "").strip()
+        if not text:
+            continue
+        text = text[:max_item_chars]
+        if text in seen:
+            continue
+        if len(text) > remaining:
+            text = text[:remaining].rstrip()
+        if not text:
+            break
+        bounded.append(text)
+        seen.add(text)
+        remaining -= len(text)
+        if len(bounded) >= max_items or remaining <= 0:
+            break
+    return bounded
+
+
 def kernel_connection():
     if not DATABASE_URL:
         raise HTTPException(status_code=503, detail="Kernel run history requires persistent database storage")
@@ -2069,6 +2094,7 @@ async def run_closed_kernel(run_id: str, task: str, memory: list[str]) -> None:
             learned = retrieve_relevant_learning_lessons(task, limit=6)
             memory.extend(item["text"] for item in remembered)
             memory.extend("[Проверенный урок] " + item["lesson"] for item in learned)
+            memory = bound_kernel_memory(memory)
         except Exception:
             pass
         trace.append({"step":"planning_and_specialists","status":"running",
@@ -2180,7 +2206,7 @@ async def execute_closed_kernel(request: KernelTaskRequest, http_request: Reques
         raise HTTPException(status_code=503, detail="AI provider key is not configured")
     run_id = str(uuid.uuid4())
     task = request.task.strip()
-    memory = list(request.memory)
+    memory = bound_kernel_memory(request.memory)
     with kernel_connection() as conn:
         conn.execute(
             "INSERT INTO omnia_kernel_runs(id,task,status,trace,memory) VALUES(%s,%s,%s,%s::jsonb,%s::jsonb)",
