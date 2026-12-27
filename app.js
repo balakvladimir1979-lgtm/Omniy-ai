@@ -172,6 +172,8 @@ async function sendChat(text, imageFile = null, attachmentNames = [], objectScan
     store.write("omnia.messages",messages);
     setStatus("ИИ подключён · " + String(data.model || "модель не указана"));
     renderMessages();
+    loadLearningProposals();
+    loadLearningDashboard();
     return true;
   } catch (error) {
     setStatus("Ошибка обработки");
