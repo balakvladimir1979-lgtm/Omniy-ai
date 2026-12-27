@@ -1083,7 +1083,7 @@ async def run_team(request: TeamRequest, http_request: Request, _: None = Depend
             + json.dumps(build_tools_status(), ensure_ascii=False) + ". " + AGENT_INSTRUCTIONS[agent_name])
         preferred = provider_pool[stage_index % len(provider_pool)]["id"] if provider_pool else None
         if agent_name in {"researcher", "archaeology_historian", "antiquarian", "financier"}:
-            previous, last_model = await route_with_web_research,
+            previous, last_model = await route_with_web_research(
                 [{"role": "user", "content": prompt}], instructions, MAX_OUTPUT_TOKENS,
                 preferred_provider=preferred)
         else:
