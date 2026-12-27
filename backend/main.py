@@ -2052,11 +2052,15 @@ def kernel_connection():
                 memory JSONB NOT NULL DEFAULT '[]'::jsonb,
                 created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
                 updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                completed_at TIMESTAMPTZ
+                completed_at TIMESTAMPTZ,
+                lease_owner TEXT,
+                lease_expires_at TIMESTAMPTZ
             )
         """)
         conn.execute("ALTER TABLE omnia_kernel_runs ADD COLUMN IF NOT EXISTS memory JSONB NOT NULL DEFAULT '[]'::jsonb")
         conn.execute("ALTER TABLE omnia_kernel_runs ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()")
+        conn.execute("ALTER TABLE omnia_kernel_runs ADD COLUMN IF NOT EXISTS lease_owner TEXT")
+        conn.execute("ALTER TABLE omnia_kernel_runs ADD COLUMN IF NOT EXISTS lease_expires_at TIMESTAMPTZ")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_omnia_kernel_runs_created ON omnia_kernel_runs(created_at DESC)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_omnia_kernel_runs_queue ON omnia_kernel_runs(status, created_at)")
         return conn
@@ -2073,17 +2077,30 @@ def kernel_audit_requires_correction(audit: str) -> bool:
     return True
 
 
-def persist_kernel_run(run_id: str, status: str, trace: list[dict[str, object]], result: str = "") -> None:
-    """Persist progress after every stage so the mobile client can safely poll."""
+def persist_kernel_run(run_id: str, status: str, trace: list[dict[str, object]], result: str = "",
+                       worker_id: str | None = None) -> None:
+    """Persist progress only while this worker still owns the run lease."""
     with kernel_connection() as conn:
-        conn.execute(
+        query = (
             "UPDATE omnia_kernel_runs SET status=%s,trace=%s::jsonb,result=%s,updated_at=NOW(),"
-            "completed_at=CASE WHEN %s IN ('completed','failed') THEN NOW() ELSE NULL END WHERE id=%s",
-            (status, json.dumps(trace, ensure_ascii=False), result, status, run_id),
+            "completed_at=CASE WHEN %s IN ('completed','failed') THEN NOW() ELSE NULL END,"
+            "lease_owner=CASE WHEN %s IN ('completed','failed') THEN NULL ELSE lease_owner END,"
+            "lease_expires_at=CASE WHEN %s IN ('completed','failed') THEN NULL ELSE lease_expires_at END "
+            "WHERE id=%s"
         )
+        params: tuple[object, ...] = (
+            status, json.dumps(trace, ensure_ascii=False), result, status, status, status, run_id
+        )
+        if worker_id:
+            query += " AND lease_owner=%s"
+            params += (worker_id,)
+        with conn.cursor() if hasattr(conn, "cursor") else _NullContext(conn) as cursor:
+            updated = cursor.execute(query, params)
+            if worker_id and updated is not None and getattr(updated, "rowcount", None) == 0:
+                raise RuntimeError("Kernel worker lease lost; refusing to overwrite another worker's result")
 
 
-async def run_closed_kernel(run_id: str, task: str, memory: list[str]) -> None:
+async def run_closed_kernel(run_id: str, task: str, memory: list[str], worker_id: str | None = None) -> None:
     """Execute the closed-loop kernel outside the HTTP request lifecycle."""
     trace: list[dict[str, object]] = [
         {"step":"accepted","status":"completed","detail":"Задача принята внутренним диспетчером OMNIA."}
@@ -2099,7 +2116,7 @@ async def run_closed_kernel(run_id: str, task: str, memory: list[str]) -> None:
             pass
         trace.append({"step":"planning_and_specialists","status":"running",
                       "detail":"Координатор назначает специалистов; команда работает в отдельной задаче сервера."})
-        persist_kernel_run(run_id, "running", trace)
+        persist_kernel_run(run_id, "running", trace, worker_id=worker_id)
         team = await run_team(TeamRequest(task=task, memory=memory[:30]), None, None)
         trace[-1]["status"] = "completed"
         trace[-1]["agents"] = [item["agent"] for item in team["stages"]]
@@ -2184,12 +2201,12 @@ async def run_closed_kernel(run_id: str, task: str, memory: list[str]) -> None:
         )
         trace[-1]["status"] = "completed"
         trace[-1]["model"] = final_model
-        persist_kernel_run(run_id, "completed", trace, str(final or ""))
+        persist_kernel_run(run_id, "completed", trace, str(final or ""), worker_id=worker_id)
     except Exception as exc:
         trace.append({"step":"execution","status":"failed","error":type(exc).__name__,
                       "detail":"Внутренний этап завершился ошибкой; подробности сохранены в серверном журнале без ключей."})
         try:
-            persist_kernel_run(run_id, "failed", trace, "Задача ядра завершилась ошибкой: " + type(exc).__name__)
+            persist_kernel_run(run_id, "failed", trace, "Задача ядра завершилась ошибкой: " + type(exc).__name__, worker_id=worker_id)
         except Exception:
             import logging
             logging.getLogger("omnia.kernel").exception("Could not persist failed kernel run %s", run_id)
@@ -2219,23 +2236,29 @@ async def execute_closed_kernel(request: KernelTaskRequest, http_request: Reques
             "audit":"","final":"","poll_url":"/v1/kernel/runs"}
 
 
-def refresh_kernel_lease(run_id: str) -> None:
-    """Refresh only an actively running job; never resurrect completed or failed runs."""
+def refresh_kernel_lease(run_id: str, worker_id: str | None = None) -> None:
+    """Extend a running job lease only for its current owner."""
     with kernel_connection() as conn:
-        conn.execute(
-            "UPDATE omnia_kernel_runs SET updated_at=NOW() WHERE id=%s AND status='running'",
-            (run_id,),
+        query = (
+            "UPDATE omnia_kernel_runs SET updated_at=NOW(),"
+            "lease_expires_at=NOW() + INTERVAL '90 seconds' "
+            "WHERE id=%s AND status='running'"
         )
+        params: tuple[object, ...] = (run_id,)
+        if worker_id:
+            query += " AND lease_owner=%s"
+            params += (worker_id,)
+        conn.execute(query, params)
 
 
-async def kernel_run_heartbeat(run_id: str) -> None:
+async def kernel_run_heartbeat(run_id: str, worker_id: str | None = None) -> None:
     """Keep a live long-running kernel job leased, retrying transient database failures."""
     import logging
     logger = logging.getLogger("omnia.kernel.heartbeat")
     while True:
         await asyncio.sleep(30)
         try:
-            refresh_kernel_lease(run_id)
+            refresh_kernel_lease(run_id, worker_id)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -2254,14 +2277,16 @@ async def kernel_worker() -> None:
     import logging
     logger = logging.getLogger("omnia.kernel.worker")
     idle_delay = 2.0
+    worker_id = str(uuid.uuid4())
     while True:
         try:
             with kernel_connection() as conn:
                 # Recover only jobs with no persisted progress for ten minutes.
                 # Model calls have bounded timeouts; every completed stage refreshes updated_at.
                 conn.execute(
-                    "UPDATE omnia_kernel_runs SET status='queued',updated_at=NOW() "
-                    "WHERE status='running' AND updated_at < NOW() - INTERVAL '10 minutes'"
+                    "UPDATE omnia_kernel_runs SET status='queued',updated_at=NOW(),"
+                    "lease_owner=NULL,lease_expires_at=NULL "
+                    "WHERE status='running' AND (lease_expires_at IS NULL OR lease_expires_at < NOW())"
                 )
                 row = conn.execute(
                     "WITH candidate AS ("
@@ -2269,16 +2294,17 @@ async def kernel_worker() -> None:
                     " ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED"
                     ") "
                     "UPDATE omnia_kernel_runs AS jobs "
-                    "SET status='running',updated_at=NOW() "
+                    "SET status='running',updated_at=NOW(),lease_owner=%s,"
+                    "lease_expires_at=NOW() + INTERVAL '90 seconds' "
                     "FROM candidate WHERE jobs.id=candidate.id "
                     "RETURNING jobs.id,jobs.task,jobs.memory"
-                ).fetchone()
+                , (worker_id,)).fetchone()
             if row:
                 idle_delay = 2.0
                 run_id = str(row["id"])
-                heartbeat = asyncio.create_task(kernel_run_heartbeat(run_id))
+                heartbeat = asyncio.create_task(kernel_run_heartbeat(run_id, worker_id))
                 try:
-                    await run_closed_kernel(run_id, row["task"], list(row.get("memory") or []))
+                    await run_closed_kernel(run_id, row["task"], list(row.get("memory") or []), worker_id)
                 finally:
                     heartbeat.cancel()
                     try:
