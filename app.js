@@ -851,38 +851,62 @@ async function loadMaskTracker(){
 }
 function updateContourFromTrackedMask(tracked){
   const mask=tracked?.mask;
-  if(!mask?.data||!mask.width||!mask.height||!liveVideo?.videoWidth)return null;
-  const mw=mask.width,mh=mask.height,data=mask.data,total=mw*mh;
-  // MediaPipe builds expose masks in either one-channel probability form,
-  // RGBA byte form, or RGBA float form. Decode all three explicitly.
-  const channels=data.length>=total*4?4:(data.length>=total?1:0);
+  if(!mask||!liveVideo?.videoWidth)return null;
+  const mw=Number(mask.width),mh=Number(mask.height),total=mw*mh;
+  if(!Number.isInteger(mw)||!Number.isInteger(mh)||mw<2||mh<2||!Number.isSafeInteger(total)||total>16000000)return null;
+
+  // MediaPipe MPImage/MPMask versions do not all expose a public .data field.
+  // Newer builds expose typed-array accessors; copy/read those before closing
+  // the result so both API generations produce the same pixel mask.
+  let data=null,lastReadError=null;
+  if(ArrayBuffer.isView(mask.data))data=mask.data;
+  if(!data&&typeof mask.getAsFloat32Array==="function"){
+    try{const value=mask.getAsFloat32Array();if(ArrayBuffer.isView(value))data=value;}
+    catch(error){lastReadError=error;}
+  }
+  if(!data&&typeof mask.getAsUint8Array==="function"){
+    try{const value=mask.getAsUint8Array();if(ArrayBuffer.isView(value))data=value;}
+    catch(error){lastReadError=error;}
+  }
+  if(!data&&typeof mask.getAsUint8ClampedArray==="function"){
+    try{const value=mask.getAsUint8ClampedArray();if(ArrayBuffer.isView(value))data=value;}
+    catch(error){lastReadError=error;}
+  }
+  if(!data){
+    console.warn("MediaPipe mask has no readable pixel buffer:",lastReadError||"unsupported mask API");
+    return null;
+  }
+
+  // A mask can be one-channel or RGBA. Reject unexpected lengths instead of
+  // silently interpreting a truncated buffer as a valid silhouette.
+  const channels=data.length===total*4?4:(data.length===total?1:0);
   if(!channels)return null;
   let sampleMax=0,alphaMin=Infinity,alphaMax=-Infinity;
   const stride=Math.max(1,Math.floor(total/256));
   for(let i=0;i<total;i+=stride){
-    const base=i*channels;
-    const value=Number(data[base]);
+    const base=i*channels,value=Number(data[base]);
     if(Number.isFinite(value))sampleMax=Math.max(sampleMax,value);
     if(channels===4){
       const alpha=Number(data[base+3]);
       if(Number.isFinite(alpha)){alphaMin=Math.min(alphaMin,alpha);alphaMax=Math.max(alphaMax,alpha);}
     }
   }
-  const normalized=(data instanceof Float32Array||data instanceof Float64Array||sampleMax<=1.5);
-  const alphaRange=alphaMax-alphaMin;
-  const useAlpha=channels===4&&alphaRange>(normalized ? 0.08 : 24);
-  const threshold=normalized ? 0.44 : 112;
+  const normalized=data instanceof Float32Array||data instanceof Float64Array||sampleMax<=1.5;
+  const useAlpha=channels===4&&(alphaMax-alphaMin)>(normalized?.08:24);
+  const threshold=normalized?.44:112;
   const binary=new Uint8Array(total);
   let minX=mw,minY=mh,maxX=-1,maxY=-1,area=0;
   for(let y=0;y<mh;y++)for(let x=0;x<mw;x++){
-    const base=(y*mw+x)*channels;
-    const value=Number(data[base+(useAlpha?3:0)]);
+    const base=(y*mw+x)*channels,value=Number(data[base+(useAlpha?3:0)]);
     if(!Number.isFinite(value)||value<threshold)continue;
-    binary[y*mw+x]=1;area++;if(x<minX)minX=x;if(x>maxX)maxX=x;if(y<minY)minY=y;if(y>maxY)maxY=y;
+    binary[y*mw+x]=1;area++;
+    if(x<minX)minX=x;if(x>maxX)maxX=x;if(y<minY)minY=y;if(y>maxY)maxY=y;
   }
   if(!area||maxX<minX||maxY<minY||area/total<.001||area/total>.97)return null;
+
   const raw=document.createElement("canvas");raw.width=mw;raw.height=mh;
-  const rawCtx=raw.getContext("2d"),out=rawCtx.createImageData(mw,mh),px=out.data;
+  const rawCtx=raw.getContext("2d");if(!rawCtx)return null;
+  const out=rawCtx.createImageData(mw,mh),px=out.data;
   for(let y=minY;y<=maxY;y++)for(let x=minX;x<=maxX;x++){
     const at=y*mw+x;if(!binary[at])continue;
     const edge=x===0||y===0||x===mw-1||y===mh-1||!binary[at-1]||!binary[at+1]||!binary[at-mw]||!binary[at+mw];
@@ -895,7 +919,8 @@ function updateContourFromTrackedMask(tracked){
   rawCtx.putImageData(out,0,0);
   const vw=liveVideo.videoWidth,vh=liveVideo.videoHeight;
   const smooth=document.createElement("canvas");smooth.width=vw;smooth.height=vh;
-  const smoothCtx=smooth.getContext("2d");smoothCtx.imageSmoothingEnabled=true;smoothCtx.imageSmoothingQuality="high";
+  const smoothCtx=smooth.getContext("2d");if(!smoothCtx)return null;
+  smoothCtx.imageSmoothingEnabled=true;smoothCtx.imageSmoothingQuality="high";
   smoothCtx.drawImage(raw,0,0,vw,vh);
   const previous=latestMaskCanvas,b=tracked.boundingBox||{};
   const left=Number(b.left)||0,top=Number(b.top)||0,right=Number(b.right)||0,bottom=Number(b.bottom)||0;
