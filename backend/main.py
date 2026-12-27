@@ -1025,6 +1025,11 @@ async def scan_object(request: ImageAnalysisRequest, http_request: Request, _: N
     except HTTPException:
         reply = visual_reply + "\\n\\nИНТЕРНЕТ-ПРОВЕРКА НЕ ВЫПОЛНЕНА: сейчас недоступен поиск или провайдер исследования. Атрибуция предварительная."
         used_model = vision_model + " + object-research:unavailable"
+    except Exception:
+        # A metasearch timeout or unexpected provider error must not discard the
+        # successful visual identification. Return it with an explicit warning.
+        reply = visual_reply + "\\n\\nИНТЕРНЕТ-ПРОВЕРКА НЕ ВЫПОЛНЕНА: поисковый сервис вернул ошибку. Атрибуция предварительная; повторите проверку позже."
+        used_model = vision_model + " + object-research:error"
     history_saved = False
     try:
         with history_connection() as conn:

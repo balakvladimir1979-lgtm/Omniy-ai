@@ -318,3 +318,43 @@ def test_archaeology_historian_agent_is_registered():
 def test_object_scanner_route_is_registered():
     paths = {route.path for route in main.app.routes}
     assert "/v1/scan-object" in paths
+
+
+
+def test_object_scanner_keeps_visual_result_when_web_search_crashes(monkeypatch):
+    from base64 import b64encode
+    from io import BytesIO
+    from PIL import Image
+
+    monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct-password")
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    monkeypatch.setattr(main, "available_providers", lambda: ["test-provider"])
+
+    async def fake_route_ai_request(*args, **kwargs):
+        return "На фото видна керамическая ваза с клеймом.", "test-vision"
+
+    async def broken_search(*args, **kwargs):
+        raise RuntimeError("metasearch temporarily unavailable")
+
+    monkeypatch.setattr(main, "route_ai_request", fake_route_ai_request)
+    monkeypatch.setattr(main, "independent_web_search", broken_search)
+
+    image = Image.new("RGB", (64, 64), "white")
+    buffer = BytesIO()
+    image.save(buffer, format="JPEG")
+    image_data = b64encode(buffer.getvalue()).decode("ascii")
+
+    login = client.post("/v1/session", json={"password": "correct-password"})
+    token = login.json()["access_token"]
+    response = client.post(
+        "/v1/scan-object",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"image_data": image_data, "mime_type": "image/jpeg", "prompt": "Определи предмет"},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert "видна керамическая ваза" in body["reply"]
+    assert "ИНТЕРНЕТ-ПРОВЕРКА НЕ ВЫПОЛНЕНА" in body["reply"]
+    assert body["scan_type"] == "object"
+    assert body["model"].endswith("object-research:error")
