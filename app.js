@@ -902,8 +902,19 @@ async function trackMaskFrame(candidate){
     return detection;
   }catch(error){
     scannerSegmentationErrors++;
-    if(scannerSegmentationErrors>=3)scannerSegmentationFailed=true;
     console.warn("Live mask tracking failed:",error);
+    if(scannerSegmentationErrors>=3&&maskTracker){
+      const failedTracker=maskTracker;maskTracker=null;maskTrackerRegistered=false;
+      try{failedTracker.close();}catch{}
+      try{
+        await loadInteractiveSegmenter();
+        scannerSegmentationErrors=0;scannerSegmentationFailed=false;
+        $("scanner-phase").textContent="Резервный режим · контур по отдельным кадрам";
+      }catch(fallbackError){
+        scannerSegmentationFailed=true;
+        console.warn("Fallback pixel segmentation also failed:",fallbackError);
+      }
+    }
     return null;
   }finally{maskTrackerBusy=false;}
 }
