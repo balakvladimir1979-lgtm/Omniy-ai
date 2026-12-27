@@ -211,6 +211,44 @@ def test_research_provider_selection_fails_without_search_capability():
         assert "Поиск в интернете недоступен" in exc.detail
 
 
+
+def test_provider_order_includes_configured_groq_fallback(monkeypatch):
+    monkeypatch.setattr(main, "PROVIDER_ORDER", ["openai"])
+    monkeypatch.setattr(main, "API_KEY", "openai-test-key")
+    monkeypatch.setitem(main.PROVIDER_CONFIG["groq"], "key", "groq-test-key")
+    provider_ids = [item["id"] for item in main.available_providers()]
+    assert "openai" in provider_ids
+    assert "groq" in provider_ids
+
+
+def test_research_route_uses_independent_search_results_and_any_model(monkeypatch):
+    monkeypatch.setattr(main, "WEB_SEARCH_ENABLED", True)
+
+    async def fake_search(query, max_results=6):
+        assert "истори" in query.lower()
+        return [{"title": "Надёжный источник", "url": "https://example.org/source", "snippet": "Подтверждённый фрагмент."}]
+
+    async def fake_route(messages, instructions, max_output_tokens, **kwargs):
+        assert kwargs.get("enable_web_search") is False
+        assert "https://example.org/source" in messages[-1]["content"]
+        assert "недоверенные данные" in messages[-1]["content"]
+        return "Краткий проверенный ответ", "groq/test-model"
+
+    monkeypatch.setattr(main, "independent_web_search", fake_search)
+    monkeypatch.setattr(main, "route_ai_request", fake_route)
+    reply, model = main.asyncio.run(main.route_with_web_research(
+        [{"role": "user", "content": "Найди сведения об истории OMNIA AI"}],
+        "Инструкции", 300,
+    ))
+    assert "https://example.org/source" in reply
+    assert model == "groq/test-model+ddgs-search"
+
+
+def test_should_search_query_skips_greetings_and_accepts_research():
+    assert main.should_search_query("Привет") is False
+    assert main.should_search_query("Найди историю развития искусственного интеллекта") is True
+
+
 def test_authenticated_document_text_extraction(monkeypatch):
     monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct-password")
     monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
@@ -239,7 +277,7 @@ def test_tools_status_reports_web_search(monkeypatch):
     monkeypatch.setattr(main, "WEB_SEARCH_ENABLED", True)
     status = main.build_tools_status()
     assert status["web_search"] is True
-    assert "OpenAI Responses API" in status["web_search_provider"]
+    assert "DDGS metasearch" in status["web_search_provider"]
 
 
 def test_prepare_image_variants_preserves_full_image_and_adds_detail_crops():
