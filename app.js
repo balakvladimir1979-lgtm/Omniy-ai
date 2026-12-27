@@ -1334,8 +1334,8 @@ document.querySelectorAll(".tab").forEach(button => button.addEventListener("cli
   });
   document.querySelectorAll(".view").forEach(view => {
     view.hidden = view.id !== "view-" + button.dataset.view;
-    if (button.dataset.view === "kernel") refreshKernelHistory();
   });
+  if (button.dataset.view === "kernel") refreshKernelHistory();
   window.scrollTo({top:0, behavior:window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth"});
 }));
 $("server-form").addEventListener("submit", async event => {
