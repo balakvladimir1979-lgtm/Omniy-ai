@@ -461,6 +461,9 @@ async function startLiveCamera(deviceId = "", scanMode = false) {
       if (caps.exposureMode?.includes("continuous")) advanced.exposureMode = "continuous";
       if (caps.whiteBalanceMode?.includes("continuous")) advanced.whiteBalanceMode = "continuous";
       if (Object.keys(advanced).length) await track.applyConstraints({advanced:[advanced]});
+      if (scanMode && caps.torch) {
+        try { await track.applyConstraints({advanced:[{torch:true}]}); } catch { /* Torch is optional on this device. */ }
+      }
     } catch { /* Some Android camera drivers do not expose manual controls. */ }
     track.addEventListener("ended",() => {
       if (liveCameraStream === stream) { stopLiveCamera(); $("camera-state").textContent = "Камера отключилась. Включите её снова."; }
@@ -492,6 +495,7 @@ function stopLiveCamera() {
   if (liveCameraStream) liveCameraStream.getTracks().forEach(track => track.stop());
   liveCameraStream = null;
   liveCameraScanMode = false;
+  selectedObjectScanMode = false;
   if ($("scanner-viewfinder")) $("scanner-viewfinder").hidden = true;
   if (liveVideo) { liveVideo.pause(); liveVideo.srcObject = null; liveVideo.hidden = true; }
   ["live-camera-capture","live-camera-auto","live-camera-stop","live-camera-switch","live-camera-device"].forEach(id => { if ($(id)) $(id).hidden = true; });
@@ -529,7 +533,7 @@ $("live-camera-switch")?.addEventListener("click",() => { const id = cameraDevic
 $("live-camera-capture")?.addEventListener("click",() => captureLiveFrame(false,liveCameraScanMode));
 async function runAutomaticObjectSearch() {
   if (!liveFrameTimer) return;
-  await captureLiveFrame(true,true);
+  await captureLiveFrame(true,liveCameraScanMode);
   if (liveFrameTimer) liveFrameTimer = setTimeout(runAutomaticObjectSearch,7000);
 }
 $("live-camera-auto")?.addEventListener("click",() => {
