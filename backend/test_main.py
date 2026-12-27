@@ -514,6 +514,15 @@ def test_independent_web_search_uses_distinct_fallback_chain(monkeypatch):
     assert results[0]["search_backend"] == "startpage,wikipedia"
 
 
+def test_independent_web_search_reports_total_backend_outage(monkeypatch):
+    def broken_search(query, max_results, timeout_seconds, backend):
+        raise RuntimeError("search backend unavailable")
+
+    monkeypatch.setattr(main, "search_web_sync", broken_search)
+    with pytest.raises(RuntimeError, match="all_independent_search_backends_failed"):
+        main.asyncio.run(main.independent_web_search("catalog object", max_results=3, timeout_seconds=12))
+
+
 def test_image_research_query_uses_real_line_break_between_prompt_and_visual_evidence():
     query = main.build_image_research_query("Определи предмет", "Наблюдаемые признаки: латунный корпус")
 
