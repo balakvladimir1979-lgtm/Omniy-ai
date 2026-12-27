@@ -458,7 +458,7 @@ function drawDetectedObject(detection) {
   ctx.clearRect(0,0,width,height);
   if (!detection) return;
   const box = detection.boundingBox;
-  const scale = Math.min(width/liveVideo.videoWidth,height/liveVideo.videoHeight);
+  const scale = Math.max(width/liveVideo.videoWidth,height/liveVideo.videoHeight);
   const offsetX = (width-liveVideo.videoWidth*scale)/2;
   const offsetY = (height-liveVideo.videoHeight*scale)/2;
   const x=offsetX+box.originX*scale, y=offsetY+box.originY*scale;
