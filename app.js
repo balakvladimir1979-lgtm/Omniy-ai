@@ -172,7 +172,25 @@ function clearComposerAfterSuccess() {
   renderAttachmentPreview();
   if (chatImageName) chatImageName.textContent = "Фото и файлы не выбраны";
 }
+function composerMatchesSnapshot(snapshot) {
+  const currentFiles = Array.from(chatFilesInput?.files || []);
+  return $("prompt").value === snapshot.prompt &&
+    (selectedImageFile || null) === snapshot.image &&
+    selectedAttachmentFiles.length === snapshot.attachments.length &&
+    selectedAttachmentFiles.every((file, index) => file === snapshot.attachments[index]) &&
+    (chatImageInput?.files?.[0] || null) === snapshot.imageInput &&
+    currentFiles.length === snapshot.fileInputs.length &&
+    currentFiles.every((file, index) => file === snapshot.fileInputs[index]);
+}
 async function sendChat(text, imageFile = null, attachmentNames = [], objectScan = false) {
+  // Do not erase text or files the user may add while this request is running.
+  const composerSnapshot = {
+    prompt: $("prompt").value,
+    image: selectedImageFile || null,
+    attachments: selectedAttachmentFiles.slice(),
+    imageInput: chatImageInput?.files?.[0] || null,
+    fileInputs: Array.from(chatFilesInput?.files || [])
+  };
   const messages = store.read("omnia.messages", []);
   const userMessage = {role:"user", text, at:Date.now(), hasImage:Boolean(imageFile), hasAttachment:attachmentNames.length > 0, attachmentNames, deliveryState:(imageFile||attachmentNames.length)?"sending":"sent"};
   userMessage.imagePreview = await makeImageThumbnail(imageFile);
@@ -257,7 +275,7 @@ async function sendChat(text, imageFile = null, attachmentNames = [], objectScan
     loadLearningProposals();
     loadLearningDashboard();
     responseSucceeded=true;
-    clearComposerAfterSuccess();
+    if (composerMatchesSnapshot(composerSnapshot)) clearComposerAfterSuccess();
     return true;
   } catch (error) {
     const latest=store.read("omnia.messages",[]);
@@ -474,47 +492,50 @@ chatImageInput?.addEventListener("change", () => {
   }
 });
 chatFilesInput?.addEventListener("change", () => selectAttachments(chatFilesInput.files));
+let chatSubmissionInProgress = false;
 chatForm?.addEventListener("submit", async event => {
   event.preventDefault();
-  const prompt = $("prompt").value.trim();
-  const imageFile = selectedImageFile || chatImageInput?.files?.[0] || null;
-  const files = selectedAttachmentFiles.slice();
-  if (!prompt && !imageFile && !files.length) {
-    $("prompt").focus();
-    setStatus("Напишите сообщение или прикрепите фото/файл");
-    return;
-  }
-  $("send-button").disabled = true;
-  let attachmentText = "";
+  // Android keyboards and rapid taps can dispatch overlapping submit events.
+  // Keep one request per composer state so a late response cannot clear a newer draft.
+  if (chatSubmissionInProgress) return;
+  chatSubmissionInProgress = true;
   try {
-    for (const file of files) {
-      $("camera-state").textContent = "Читаю документ: " + file.name;
-      attachmentText += "\n\n" + await extractAttachment(file);
+    const prompt = $("prompt").value.trim();
+    const imageFile = selectedImageFile || chatImageInput?.files?.[0] || null;
+    const files = selectedAttachmentFiles.slice();
+    if (!prompt && !imageFile && !files.length) {
+      $("prompt").focus();
+      setStatus("Напишите сообщение или прикрепите фото/файл");
+      return;
+    }
+    $("send-button").disabled = true;
+    let attachmentText = "";
+    try {
+      for (const file of files) {
+        $("camera-state").textContent = "Читаю документ: " + file.name;
+        attachmentText += "\n\n" + await extractAttachment(file);
+      }
+    } catch (error) {
+      $("camera-state").textContent = "Ошибка чтения файла: " + (error.message || "неизвестная ошибка");
+      return;
+    }
+    const fallbackPrompt = imageFile
+      ? "Проанализируй фото: подробно опиши видимые объекты, надписи и детали. Отдели факты от предположений."
+      : "Проанализируй прикреплённые материалы. Составь содержательный ответ и укажи, если данных недостаточно.";
+    const fullPrompt = [prompt || fallbackPrompt, attachmentText].filter(Boolean).join("\n\n").slice(0,47000);
+    const names = files.map(file => file.name);
+    if (imageFile) names.unshift(imageFile.name);
+    const sent = await sendChat(fullPrompt, imageFile, names, selectedObjectScanMode);
+    if (!sent) {
+      $("prompt").value = prompt;
+      setStatus("Сообщение не отправлено. Исправьте ошибку и повторите отправку.");
     }
   } catch (error) {
+    setStatus("Ошибка отправки");
+    $("camera-state").textContent = error.message || "Не удалось отправить сообщение. Черновик сохранён.";
+  } finally {
+    chatSubmissionInProgress = false;
     $("send-button").disabled = false;
-    $("camera-state").textContent = "Ошибка чтения файла: " + (error.message || "неизвестная ошибка");
-    return;
-  }
-  const fallbackPrompt = imageFile
-    ? "Проанализируй фото: подробно опиши видимые объекты, надписи и детали. Отдели факты от предположений."
-    : "Проанализируй прикреплённые материалы. Составь содержательный ответ и укажи, если данных недостаточно.";
-  const fullPrompt = [prompt || fallbackPrompt, attachmentText].filter(Boolean).join("\n\n").slice(0,47000);
-  const names = files.map(file => file.name);
-  if (imageFile) names.unshift(imageFile.name);
-  const sent=await sendChat(fullPrompt, imageFile, names, selectedObjectScanMode);
-  if(sent) {
-    $("prompt").value = "";
-    if (chatImageInput) chatImageInput.value = "";
-    if (chatFilesInput) chatFilesInput.value = "";
-    selectedImageFile = null;
-    selectedAttachmentFiles = [];
-    renderAttachmentPreview();
-    if (chatImageName) chatImageName.textContent = "Фото и файлы не выбраны";
-    selectedObjectScanMode = false;
-  } else {
-    $("prompt").value = prompt;
-    setStatus("Сообщение не отправлено. Исправьте ошибку и повторите отправку.");
   }
 });
 
