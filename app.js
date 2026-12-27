@@ -382,7 +382,7 @@ const detectionCanvas = $("scanner-detection-overlay");
 const scannerOverlay = $("scanner-fullscreen");
 let scannerZoom=1,targetScannerZoom=1,lightCompensation=1,lastLightSample=0,scannerDetectorFrame=0,scannerSessionId=0,scannerRetryAfter=0,scannerMacroEnabled=true,scannerNoDetectionSince=0,scannerFallbackCaptured=false,scannerFallbackAttempts=0;
 const scannerCropCanvas=document.createElement("canvas");
-let interactiveSegmenter=null,segmenterLoading=false,lastSegmentationAt=0,latestContour=null,latestMaskCanvas=null,latestMaskBounds=null,latestMaskAt=0;
+let interactiveSegmenter=null,segmenterLoading=false,lastSegmentationAt=0,latestContour=null,latestMaskCanvas=null,latestMaskBounds=null,latestMaskAt=0,scannerViewportSync=null;
 function cameraErrorText(error) {
   const name = error?.name || "";
   if (!window.isSecureContext) return "Камера доступна только по защищённому HTTPS-адресу.";
@@ -825,19 +825,19 @@ async function startLiveCamera(deviceId = "", scanMode = false) {
   const sessionId=++scannerSessionId;
   $("live-camera-start").disabled=true;
   $("camera-state").textContent="Открываю полноэкранный сканер…";
-  const syncScannerViewport=()=>{
+  scannerViewportSync=()=>{
     const height=Math.round(window.visualViewport?.height||window.innerHeight||document.documentElement.clientHeight);
     scannerOverlay.style.setProperty("--scanner-viewport-height",height+"px");
     scannerOverlay.style.setProperty("--scanner-viewport-top",Math.round(window.visualViewport?.offsetTop||0)+"px");
   };
-  syncScannerViewport();
+  scannerViewportSync();
   scannerOverlay.hidden=false;
   scannerOverlay.style.setProperty("display","block","important");
   scannerOverlay.classList.add("is-open");
   document.body.classList.add("scanner-open");
-  window.visualViewport?.addEventListener("resize",syncScannerViewport);
-  window.visualViewport?.addEventListener("scroll",syncScannerViewport);
-  window.addEventListener("resize",syncScannerViewport);
+  window.visualViewport?.addEventListener("resize",scannerViewportSync);
+  window.visualViewport?.addEventListener("scroll",scannerViewportSync);
+  window.addEventListener("resize",scannerViewportSync);
   try { if(scannerOverlay.requestFullscreen && !document.fullscreenElement) { const fullscreenRequest=scannerOverlay.requestFullscreen({navigationUI:"hide"}); if(fullscreenRequest?.catch)fullscreenRequest.catch(()=>{}); } } catch {}
   try {
     if (liveCameraStream) { liveCameraStream.getTracks().forEach(track=>track.stop()); liveCameraStream=null; }
@@ -874,7 +874,7 @@ async function startLiveCamera(deviceId = "", scanMode = false) {
     $("live-camera-auto").hidden=false;
     $("live-camera-stop").hidden=false;
     await populateCameraDevices();
-    syncScannerViewport();
+    scannerViewportSync();
     if (scanMode) await startObjectDetection();
     else $("camera-state").textContent="Камера открыта. Нажмите снимок или включите автоматический поиск.";
     $("scanner-phase").textContent=scanMode?"Автопоиск активен":"Камера готова";
@@ -899,7 +899,8 @@ function stopLiveCamera() {
   drawDetectedObject(null);
   if(liveVideo){liveVideo.pause();liveVideo.srcObject=null;liveVideo.hidden=true;}
   scannerOverlay?.classList.remove("is-open");
-  if(scannerOverlay){scannerOverlay.hidden=true;scannerOverlay.style.removeProperty("display");}
+  if(scannerViewportSync){window.visualViewport?.removeEventListener("resize",scannerViewportSync);window.visualViewport?.removeEventListener("scroll",scannerViewportSync);window.removeEventListener("resize",scannerViewportSync);scannerViewportSync=null;}
+  if(scannerOverlay){scannerOverlay.hidden=true;scannerOverlay.style.removeProperty("display");scannerOverlay.style.removeProperty("--scanner-viewport-height");scannerOverlay.style.removeProperty("--scanner-viewport-top");}
   document.body.classList.remove("scanner-open");
   if(document.fullscreenElement && document.exitFullscreen){try{document.exitFullscreen();}catch{}}
   if(liveVideo){liveVideo.style.transform="";liveVideo.style.filter="";}
