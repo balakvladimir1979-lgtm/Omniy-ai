@@ -927,7 +927,7 @@ function updateContourFromTrackedMask(tracked){
   const out=rawCtx.createImageData(mw,mh),px=out.data;
   for(let y=cMinY;y<=cMaxY;y++)for(let x=cMinX;x<=cMaxX;x++){
     const at=y*mw+x;if(!cleaned[at])continue;
-    const edge=!cleaned[at-1]||!cleaned[at+1]||!cleaned[at-mw]||!cleaned[at+mw];
+    const edge=x===0||y===0||x===mw-1||y===mh-1||!cleaned[at-1]||!cleaned[at+1]||!cleaned[at-mw]||!cleaned[at+mw];
     if(!edge)continue;
     for(let oy=-2;oy<=2;oy++)for(let ox=-2;ox<=2;ox++){
       const xx=x+ox,yy=y+oy;if(xx<0||yy<0||xx>=mw||yy>=mh)continue;
