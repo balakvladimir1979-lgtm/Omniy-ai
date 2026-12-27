@@ -1652,6 +1652,124 @@ async def run_team(request: TeamRequest, http_request: Request, _: None = Depend
     }
 
 
+class KernelTaskRequest(BaseModel):
+    task: str = Field(min_length=3, max_length=8000)
+    memory: list[str] = Field(default_factory=list, max_length=30)
+
+
+def kernel_connection():
+    if not DATABASE_URL:
+        raise HTTPException(status_code=503, detail="Kernel run history requires persistent database storage")
+    try:
+        conn = psycopg.connect(DATABASE_URL, connect_timeout=5, row_factory=dict_row)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS omnia_kernel_runs(
+                id UUID PRIMARY KEY,
+                task TEXT NOT NULL,
+                status TEXT NOT NULL,
+                trace JSONB NOT NULL DEFAULT '[]'::jsonb,
+                result TEXT NOT NULL DEFAULT '',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                completed_at TIMESTAMPTZ
+            )
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_omnia_kernel_runs_created ON omnia_kernel_runs(created_at DESC)")
+        return conn
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Kernel run history is unavailable") from exc
+
+
+@app.post("/v1/kernel/execute")
+async def execute_closed_kernel(request: KernelTaskRequest, http_request: Request,
+                                _: None = Depends(require_session)) -> dict[str,object]:
+    """Bounded closed-loop agent runtime: plan/team execution, independent audit, correction."""
+    enforce_rate_limit(client_key(http_request, "kernel"), 2, 600)
+    if not available_providers():
+        raise HTTPException(status_code=503, detail="AI provider key is not configured")
+    run_id = str(uuid.uuid4())
+    task = request.task.strip()
+    memory = list(request.memory)
+    try:
+        remembered = retrieve_relevant_memories(task, limit=6)
+        learned = retrieve_relevant_learning_lessons(task, limit=6)
+        memory.extend(item["text"] for item in remembered)
+        memory.extend("[Проверенный урок] " + item["lesson"] for item in learned)
+    except Exception:
+        pass
+    trace = [{"step":"accepted","status":"completed","detail":"Задача принята внутренним диспетчером OMNIA."}]
+    with kernel_connection() as conn:
+        conn.execute("INSERT INTO omnia_kernel_runs(id,task,status,trace) VALUES(%s,%s,%s,%s::jsonb)",
+                     (run_id,task,"planning",json.dumps(trace,ensure_ascii=False)))
+    try:
+        trace.append({"step":"planning_and_specialists","status":"running",
+                      "detail":"Координатор назначает специалистов; исследователь и профильные агенты используют внутренние инструменты OMNIA."})
+        team = await run_team(TeamRequest(task=task,memory=memory[:30]),http_request,None)
+        trace[-1]["status"]="completed"
+        trace[-1]["agents"]=[item["agent"] for item in team["stages"]]
+        evidence = "\n\n".join(
+            "АГЕНТ "+item["agent"]+" ("+item["model"]+"):\n"+item["reply"][:4500]
+            for item in team["stages"]
+        )
+        trace.append({"step":"independent_audit","status":"running",
+                      "detail":"Отдельный проверяющий ищет противоречия, неподтверждённые выводы и незакрытые требования."})
+        audit_prompt = (
+            "Проведи независимый аудит результата внутренней команды OMNIA. Исходная задача:\n"+task+
+            "\n\nРезультаты агентов:\n"+evidence+
+            "\n\nНайди пропущенные критерии, логические противоречия, утверждения без доказательств, "
+            "непроверенные ссылки и опасные допущения. Не повторяй выводы без проверки. "
+            "В начале укажи СТАТУС: ПРОВЕРЕНО или СТАТУС: ЕСТЬ ПРОБЕЛЫ. Затем перечисли конкретные замечания "
+            "и обязательные исправления. Если доказательств недостаточно, так и напиши."
+        )
+        audit, audit_model = await route_ai_request(
+            [{"role":"user","content":audit_prompt}],
+            "Ты независимый аудитор ядра OMNIA. Будь строгим: проверяй полноту, точность, ссылки, арифметику и ограничения. "
+            "Не выдумывай фактические проверки. Кратко и по-русски.",
+            min(MAX_OUTPUT_TOKENS,650),preferred_provider="gemini",request_timeout=20.0)
+        trace[-1]["status"]="completed"
+        trace[-1]["model"]=audit_model
+        trace.append({"step":"correction_and_finalization","status":"running",
+                      "detail":"Финальный синтез учитывает замечания независимого аудитора."})
+        final_prompt = (
+            "Подготовь окончательный ответ по исходной задаче. Используй результаты команды и аудит. "
+            "Исправь найденные ошибки, не скрывай неустранённые пробелы. "
+            "Разделяй подтверждённое, выводы и гипотезы. Не заявляй, что действие выполнено, если его не было.\n\n"
+            "ЗАДАЧА:\n"+task+"\n\nРЕЗУЛЬТАТЫ КОМАНДЫ:\n"+evidence+
+            "\n\nНЕЗАВИСИМЫЙ АУДИТ:\n"+audit
+        )
+        final, final_model = await route_ai_request(
+            [{"role":"user","content":final_prompt}],
+            "Ты финальный синтезатор ядра OMNIA. Выдай практический результат, отметь ограничения и источники. "
+            "Не принимай выводы агентов за факты без доказательств.",
+            MAX_OUTPUT_TOKENS,preferred_provider="gemini",request_timeout=22.0)
+        trace[-1]["status"]="completed"
+        trace[-1]["model"]=final_model
+        with kernel_connection() as conn:
+            conn.execute("UPDATE omnia_kernel_runs SET status='completed',trace=%s::jsonb,result=%s,completed_at=NOW() WHERE id=%s",
+                         (json.dumps(trace,ensure_ascii=False),final,run_id))
+        return {"run_id":run_id,"status":"completed","execution_mode":"closed_agent_kernel_plan_execute_audit_correct",
+                "steps":trace,"team_stages":team["stages"],"audit":audit,"final":final,
+                "models":{"audit":audit_model,"final":final_model},
+                "tool_boundary":["relevant_memory","verified_web_research","specialist_agents","independent_audit"],
+                "external_side_effects":"disabled_creator_confirmation_required"}
+    except Exception as exc:
+        trace.append({"step":"execution","status":"failed","error":type(exc).__name__})
+        with kernel_connection() as conn:
+            conn.execute("UPDATE omnia_kernel_runs SET status='failed',trace=%s::jsonb,completed_at=NOW() WHERE id=%s",
+                         (json.dumps(trace,ensure_ascii=False),run_id))
+        raise
+
+
+@app.get("/v1/kernel/runs")
+def list_kernel_runs(_: None = Depends(require_session)) -> dict[str,object]:
+    with kernel_connection() as conn:
+        rows=conn.execute("SELECT id,task,status,trace,result,created_at,completed_at FROM omnia_kernel_runs ORDER BY created_at DESC LIMIT 30").fetchall()
+    return {"items":[{**row,"id":str(row["id"]),"trace":row["trace"],
+                      "created_at":row["created_at"].isoformat(),
+                      "completed_at":row["completed_at"].isoformat() if row["completed_at"] else None}
+                     for row in rows],
+            "policy":"bounded_internal_agent_execution_no_unapproved_external_side_effects"}
+
+
 @app.get("/v1/telegram/status")
 async def telegram_status(_: None = Depends(require_session)) -> dict[str, object]:
     configured = bool(TELEGRAM_BOT_TOKEN and len(TELEGRAM_WEBHOOK_SECRET) >= 16 and TELEGRAM_ALLOWED_USER_IDS)
@@ -2076,6 +2194,10 @@ def build_tools_status() -> dict[str, object]:
         "device_memory_context": True,
         "specialist_agents": ["coordinator", "researcher", "analyst", "lawyer", "financier", "psychologist", "medical", "antiquarian", "archaeology_historian"] if available_providers() else [],
         "team_orchestration": bool(available_providers()),
+        "closed_agent_kernel": bool(available_providers() and DATABASE_URL),
+        "closed_agent_kernel_mode": "plan → specialist team → independent audit → correction → final" if available_providers() and DATABASE_URL else "unavailable",
+        "kernel_tools": ["relevant_memory","verified_web_research","specialist_agents","independent_audit"],
+        "kernel_external_side_effects": "disabled_creator_confirmation_required",
         "agent_execution_mode": "coordinator → parallel specialists (2 concurrent) → analyst" if available_providers() else "unavailable",
         "image_analysis": bool(available_providers()),
         "object_scanner": bool(available_providers()),
