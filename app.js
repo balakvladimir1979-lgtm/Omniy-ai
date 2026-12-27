@@ -1738,3 +1738,49 @@ $("voice-button")?.addEventListener("click", () => {
   try { voiceRecognition.start(); }
   catch (error) { voiceRecognition = null; window.omniaVoiceError(error.message || "проверьте разрешение микрофона"); }
 });
+
+
+// Creator-controlled self-improvement: lessons are proposals, never silent self-modification.
+async function loadLearningProposals(){
+  const target=$("learning-list");if(!target)return;
+  if(!token()){target.textContent="Сначала подключи сервер OMNIA.";return;}
+  target.textContent="Загружаю предложения…";
+  try{
+    const response=await fetch(config().url.replace(/\/$/,"")+"/v1/learning/proposals",{headers:{"Authorization":"Bearer "+token()}});
+    const data=await response.json().catch(()=>({}));
+    if(!response.ok)throw new Error(data.detail||"Не удалось загрузить предложения.");
+    target.replaceChildren();
+    if(!data.items?.length){target.textContent="Пока нет предложений. OMNIA может формировать их по выявленным ошибкам и твоим исправлениям.";return;}
+    for(const item of data.items){
+      const card=document.createElement("article");card.className="agent-card";
+      const title=document.createElement("strong");title.textContent=item.title;
+      const status=document.createElement("p");status.className="hint";status.textContent="Статус: "+({pending:"ожидает решения создателя",approved:"одобрено создателем",rejected:"отклонено создателем"}[item.status]||item.status);
+      const issue=document.createElement("p");issue.textContent="Наблюдение: "+item.observed_issue;
+      const change=document.createElement("p");change.textContent="Изменение: "+item.proposed_change;
+      const test=document.createElement("p");test.textContent="Проверка: "+item.validation_plan;
+      card.append(title,status,issue,change,test);
+      if(item.status==="pending"){
+        for(const decision of ["approved","rejected"]){
+          const button=document.createElement("button");button.type="button";button.className=decision==="approved"?"primary":"secondary";button.textContent=decision==="approved"?"Одобрить предложение":"Отклонить";
+          button.addEventListener("click",async()=>{
+            button.disabled=true;
+            try{const res=await fetch(config().url.replace(/\/$/,"")+"/v1/learning/proposals/"+item.id+"/decision",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+token()},body:JSON.stringify({decision})});const result=await res.json().catch(()=>({}));if(!res.ok)throw new Error(result.detail||"Решение не сохранено.");await loadLearningProposals();}
+            catch(error){button.disabled=false;target.prepend(document.createTextNode(error.message));}
+          });card.append(button);
+        }
+      }
+      target.append(card);
+    }
+  }catch(error){target.textContent=error.message||"Ошибка загрузки предложений.";}
+}
+$("learning-form")?.addEventListener("submit",async event=>{
+  event.preventDefault();const button=$("learning-form").querySelector('button[type="submit"]');button.disabled=true;
+  try{
+    const body={title:$("learning-title").value,observed_issue:$("learning-issue").value,proposed_change:$("learning-change").value,validation_plan:$("learning-test").value};
+    const response=await fetch(config().url.replace(/\/$/,"")+"/v1/learning/proposals",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+token()},body:JSON.stringify(body)});
+    const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.detail||"Предложение не сохранено.");
+    $("learning-form").reset();await loadLearningProposals();$("server-state").textContent="Предложение сохранено и ждёт решения создателя.";
+  }catch(error){$("server-state").textContent=error.message||"Не удалось сохранить предложение.";}
+  finally{button.disabled=false;}
+});
+$("learning-refresh")?.addEventListener("click",loadLearningProposals);
