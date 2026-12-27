@@ -1181,3 +1181,8 @@ def test_kernel_forces_correction_when_any_specialist_failed_even_if_audit_says_
 def test_service_worker_cache_version_bumped_for_specialist_ui():
     service_worker = (main.STATIC_DIR / "sw.js").read_text(encoding="utf-8")
     assert 'const CACHE = "omnia-mobile-shell-v97"' in service_worker
+
+
+def test_chat_system_prompt_matches_eleven_specialist_roles():
+    source = (main.STATIC_DIR.parent / "main.py").read_text(encoding="utf-8")
+    assert "одиннадцать специализированных ролей" in source
