@@ -1046,14 +1046,44 @@ async function loadGrabCutEngine(){
     let lastError=null;
     for(const url of ["https://docs.opencv.org/4.10.0/opencv.js","https://docs.opencv.org/4.x/opencv.js"]){
       try{
+        // OpenCV.js fires script.onload before its Emscripten/WASM runtime is
+        // necessarily ready. Install the Module callback BEFORE appending the
+        // script, then wait for the actual cv API instead of treating onload
+        // as proof that grabCut exists.
         const api=await new Promise((resolve,reject)=>{
+          const existing=Array.from(document.scripts).find(item=>item.src===url);
+          const timeoutMs=60000;
+          let settled=false,timer=0,poll=0;
+          const finish=(error,value)=>{
+            if(settled)return;settled=true;clearTimeout(timer);clearInterval(poll);
+            if(error)reject(error);else resolve(value);
+          };
+          const ready=async()=>{
+            try{
+              let candidate=window.cv;
+              if(candidate&&typeof candidate.then==="function")candidate=await candidate;
+              if(candidate&&typeof candidate.grabCut==="function"&&typeof candidate.Mat==="function"){
+                window.cv=candidate;finish(null,candidate);return true;
+              }
+            }catch(error){lastError=error;}
+            return false;
+          };
+          const previousModule=window.Module||{};
+          const previousRuntime=previousModule.onRuntimeInitialized;
+          window.Module={...previousModule,onRuntimeInitialized:function(){
+            try{if(typeof previousRuntime==="function")previousRuntime.apply(this,arguments);}catch(error){console.warn("OpenCV previous runtime callback failed:",error);}
+            ready();
+          }};
+          timer=setTimeout(()=>finish(new Error("OpenCV.js загрузился, но WebAssembly-ядро не стало готовым за 60 секунд.")),timeoutMs);
+          poll=setInterval(()=>{ready();},150);
+          if(existing){ready();return;}
           const script=document.createElement("script");script.async=true;script.src=url;
-          const timer=setTimeout(()=>reject(new Error("OpenCV.js не инициализировался за 25 секунд.")),25000);
-          script.onload=async()=>{try{const loaded=await Promise.resolve(window.cv);if(!loaded||typeof loaded.grabCut!=="function"||typeof loaded.Mat!=="function")throw new Error("В OpenCV.js отсутствует функция GrabCut.");clearTimeout(timer);resolve(loaded);}catch(e){clearTimeout(timer);reject(e);}};
-          script.onerror=()=>{clearTimeout(timer);reject(new Error("Не удалось загрузить OpenCV.js."));};document.head.append(script);
+          script.onload=()=>{ready();};
+          script.onerror=()=>finish(new Error("Не удалось загрузить OpenCV.js с "+url));
+          document.head.append(script);
         });
         grabCutCv=api;return api;
-      }catch(error){lastError=error;}
+      }catch(error){lastError=error;console.warn("OpenCV loader attempt failed:",url,error);}
     }
     throw lastError||new Error("Резервный алгоритм GrabCut недоступен.");
   })();
