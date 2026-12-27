@@ -1146,20 +1146,15 @@ async function startObjectDetection() {
     scannerSegmentationFailed=false;
     $("camera-state").textContent="Загружаю модель непрерывного сопровождения силуэта предмета…";
     const sessionAtStart=scannerSessionId;
-    let trackerTimeout;
     try{
-      await Promise.race([
-        loadMaskTracker(),
-        new Promise((_,reject)=>{trackerTimeout=setTimeout(()=>reject(new Error("MaskTracker не загрузился за 45 секунд.")),45000);})
-      ]);
-      clearTimeout(trackerTimeout);
+      await loadMaskTracker();
       if(sessionAtStart!==scannerSessionId||!liveCameraStream){
         try{maskTracker?.close();}catch{}maskTracker=null;return;
       }
       scannerSegmentationFailed=false;
       $("scanner-phase").textContent="Поиск · непрерывное сопровождение силуэта";
     }catch(trackerError){
-      clearTimeout(trackerTimeout);
+      if(sessionAtStart!==scannerSessionId||!liveCameraStream)return;
       console.warn("Live MaskTracker unavailable; falling back to still-image segmentation:",trackerError);
       try{
         await loadInteractiveSegmenter();
