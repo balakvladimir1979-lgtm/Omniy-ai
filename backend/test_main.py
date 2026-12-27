@@ -250,7 +250,17 @@ def test_research_route_uses_independent_search_results_and_any_model(monkeypatc
         assert "недоверенные данные" in messages[-1]["content"]
         return "Краткий проверенный ответ", "groq/test-model"
 
+    async def fake_fetch(results, query, max_pages=6):
+        return [{
+            "title": "Надёжный источник",
+            "url": "https://example.org/source",
+            "page_status": "page_readable",
+            "page_title": "Надёжный источник",
+            "text": "Подтверждённый текст страницы.",
+        }]
+
     monkeypatch.setattr(main, "independent_web_search", fake_search)
+    monkeypatch.setattr(main, "fetch_search_sources", fake_fetch)
     monkeypatch.setattr(main, "route_ai_request", fake_route)
     reply, model = main.asyncio.run(main.route_with_web_research(
         [{"role": "user", "content": "Найди сведения об истории OMNIA AI"}],

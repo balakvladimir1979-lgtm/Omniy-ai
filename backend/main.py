@@ -442,6 +442,36 @@ async def route_with_web_research(
     results = await independent_web_search(query, max_results=9)
     if results:
         fetched_sources = await fetch_search_sources(results, query, max_pages=6)
+        readable_sources = [item for item in fetched_sources if item.get("page_status") == "page_readable"]
+        if not readable_sources:
+            # Search snippets and inaccessible pages are leads, not evidence.
+            # Try a provider-native live search before returning an unverified answer.
+            try:
+                reply, model = await route_ai_request(
+                    messages,
+                    instructions + " Независимый поиск нашёл ссылки, но ни одна исходная страница не прочитана. "
+                    "Не используй сниппеты как доказательства. Попробуй собственный живой веб-поиск; "
+                    "если он не вернёт доступные источники, прямо сообщи, что внешняя проверка не выполнена.",
+                    max_output_tokens,
+                    enable_web_search=True,
+                    preferred_provider=preferred_provider,
+                )
+                return reply + search_footer(fetched_sources), model + "+native-search-fallback"
+            except HTTPException:
+                reply, model = await route_ai_request(
+                    messages,
+                    instructions + " Внешний поиск не удалось подтвердить: найденные ссылки не удалось прочитать, "
+                    "а резервный веб-поиск недоступен. Не выдавай непроверенные сведения за факты.",
+                    max_output_tokens,
+                    enable_web_search=False,
+                    preferred_provider=preferred_provider,
+                )
+                return (
+                    reply + "\n\nВНЕШНЯЯ ПРОВЕРКА НЕ ВЫПОЛНЕНА: поисковые ссылки найдены, "
+                    "но страницы не удалось прочитать; резервный поиск недоступен. "
+                    "Сведения требуют независимого подтверждения.",
+                    model + "+search-unverified",
+                )
         enriched = [dict(item) for item in messages]
         target_index = next(
             (index for index in range(len(enriched) - 1, -1, -1) if enriched[index].get("role") == "user"),
