@@ -278,8 +278,8 @@ async function extractAttachment(file) {
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.detail || ("Не удалось прочитать " + file.name));
-  return "[Прикреплённый файл: " + data.filename + "]\\n" + data.text +
-    (data.truncated ? "\\n[Текст файла сокращён до безопасного лимита.]" : "");
+  return "[Прикреплённый файл: " + data.filename + "]\n" + data.text +
+    (data.truncated ? "\n[Текст файла сокращён до безопасного лимита.]" : "");
 }
 chatImageInput?.addEventListener("change", () => selectImage(chatImageInput.files?.[0]));
 chatFilesInput?.addEventListener("change", () => selectAttachments(chatFilesInput.files));
@@ -298,7 +298,7 @@ chatForm?.addEventListener("submit", async event => {
   try {
     for (const file of files) {
       $("camera-state").textContent = "Читаю документ: " + file.name;
-      attachmentText += "\\n\\n" + await extractAttachment(file);
+      attachmentText += "\n\n" + await extractAttachment(file);
     }
   } catch (error) {
     $("send-button").disabled = false;
@@ -308,7 +308,7 @@ chatForm?.addEventListener("submit", async event => {
   const fallbackPrompt = imageFile
     ? "Проанализируй фото: подробно опиши видимые объекты, надписи и детали. Отдели факты от предположений."
     : "Проанализируй прикреплённые материалы. Составь содержательный ответ и укажи, если данных недостаточно.";
-  const fullPrompt = [prompt || fallbackPrompt, attachmentText].filter(Boolean).join("\\n\\n");
+  const fullPrompt = [prompt || fallbackPrompt, attachmentText].filter(Boolean).join("\n\n");
   const names = files.map(file => file.name);
   if (imageFile) names.unshift(imageFile.name);
   $("prompt").value = "";
