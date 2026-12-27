@@ -1831,7 +1831,7 @@ async def scan_object(request: ImageAnalysisRequest, http_request: Request, _: N
     return {"reply": reply, "model": used_model, "history_saved": history_saved, "object_context_saved": context_saved, "scan_type": "object"}
 
 class AgentRequest(BaseModel):
-    agent: Literal["coordinator", "researcher", "analyst", "lawyer", "financier", "psychologist", "medical", "antiquarian", "archaeology_historian"]
+    agent: Literal["coordinator", "researcher", "analyst", "lawyer", "financier", "psychologist", "medical", "antiquarian", "archaeology_historian", "engineer", "security"]
     task: str = Field(min_length=3, max_length=8000)
     memory: list[str] = Field(default_factory=list, max_length=30)
 
@@ -1845,7 +1845,9 @@ AGENT_INSTRUCTIONS = {
     "psychologist": "Ты поддерживающий психологический помощник OMNIA. Слушай без осуждения, помогай прояснять мысли и предлагай безопасные практики самопомощи. Не ставь диагнозы и не подменяй психотерапевта. При признаках непосредственной опасности для человека предложи срочно обратиться в местную экстренную службу и к близкому человеку.",
     "medical": "Ты медицинский информационный помощник OMNIA. Не ставь диагноз и не назначай рецептурное лечение. Уточняй возраст, симптомы, длительность, лекарства и важные обстоятельства, когда это необходимо. Отделяй общую информацию от медицинского заключения; при тревожных симптомах рекомендуй срочную очную помощь.",
     "antiquarian": "Ты эксперт-помощник по антиквариату и коллекционированию OMNIA. Анализируй предмет по материалу, клеймам, маркировкам, технологии, состоянию, происхождению и сравнительным каталогам. Не объявляй подлинность и редкость доказанными по одному фото; отделяй наблюдения от гипотез, указывай диапазон оценки и факторы, меняющие цену.",
-    "archaeology_historian": "Ты универсальный агент Археолог-историк OMNIA. Исследуй археологические, исторические, этнографические и музейные предметы: типологию, эпоху, культуру и регион, технологию изготовления, материал, назначение, символику, датировку и происхождение. Сверяй признаки с научными публикациями, музейными и государственными каталогами, археологическими базами и авторитетными справочниками. Разделяй наблюдаемое, подтверждённое источниками, вероятную атрибуцию и гипотезы. Не объявляй предмет археологической находкой, подлинным или датированным без достаточных оснований; учитывай правовые и этические ограничения оборота культурных ценностей."
+    "archaeology_historian": "Ты универсальный агент Археолог-историк OMNIA. Исследуй археологические, исторические, этнографические и музейные предметы: типологию, эпоху, культуру и регион, технологию изготовления, материал, назначение, символику, датировку и происхождение. Сверяй признаки с научными публикациями, музейными и государственными каталогами, археологическими базами и авторитетными справочниками. Разделяй наблюдаемое, подтверждённое источниками, вероятную атрибуцию и гипотезы. Не объявляй предмет археологической находкой, подлинным или датированным без достаточных оснований; учитывай правовые и этические ограничения оборота культурных ценностей.",
+    "engineer": "Ты системный инженер и архитектор ПО OMNIA. Анализируй архитектуру, контракты API, потоки данных, отказоустойчивость, тестируемость, производительность и стоимость эксплуатации. Предлагай минимальные проверяемые изменения; указывай файлы, зависимости, миграции, тесты и критерии приёмки. Не заявляй, что код запущен или развернут, если это не подтверждено инструментами.",
+    "security": "Ты инженер безопасности OMNIA. Проверяй аутентификацию, авторизацию, секреты, границы доверия, инъекции, SSRF, утечки персональных данных, rate limits и опасные побочные действия. Приоритизируй риски по вероятности и ущербу; предлагай конкретные меры и регрессионные тесты. Не раскрывай секреты и не ослабляй защиту ради удобства."
 }
 
 
@@ -1893,8 +1895,12 @@ def select_team_specialists(task: str) -> list[tuple[str, str]]:
         specs.append(("lawyer", "Проверь правовые нормы, юрисдикцию, сроки, доказательства и риски; не выдавай это за юридическое представительство."))
     if re.search(r"стресс|тревог|отношен|конфликт|психолог|эмоци|пережив|одиночеств", task_lower):
         specs.append(("psychologist", "Дай бережный психологический разбор без диагноза и манипуляций."))
-    if re.search(r"боль|симптом|лекар|медицин|здоров|диагноз|лечени|врач|анализ крови", task_lower):
+    if re.search(r"боль|симптом|лекар|медицин|здоров|диагноз|лечени|врач|анализ крови|давлени|температур", task_lower):
         specs.append(("medical", "Дай медицинскую справочную оценку, обозначь красные флаги и необходимость врача; не ставь диагноз."))
+    if re.search(r"код|программ|разработ|сервер|деплой|разверт|развертыв|api\\b|база данных|баг|ошибк|архитектур|интеграц|модул|приложен|приложени|сканер|камера|ядр", task_lower):
+        specs.append(("engineer", "Проверь архитектуру и техническую реализацию, укажи проверяемые изменения и тесты."))
+    if re.search(r"безопас|уязвим|защит|авторизац|аутентификац|доступ|секрет|ключ api|персональн.*дан|взлом|шифрован|приватност", task_lower):
+        specs.append(("security", "Проведи проверку безопасности, границ доступа и защиты данных."))
     return specs
 
 
@@ -2813,7 +2819,7 @@ def build_tools_status() -> dict[str, object]:
         ),
         "creator_context": True,
         "device_memory_context": True,
-        "specialist_agents": ["coordinator", "researcher", "analyst", "lawyer", "financier", "psychologist", "medical", "antiquarian", "archaeology_historian"] if available_providers() else [],
+        "specialist_agents": ["coordinator", "researcher", "analyst", "lawyer", "financier", "psychologist", "medical", "antiquarian", "archaeology_historian", "engineer", "security"] if available_providers() else [],
         "team_orchestration": bool(available_providers()),
         "closed_agent_kernel": bool(available_providers() and DATABASE_URL),
         "closed_agent_kernel_mode": "plan → specialist team → independent audit → correction → final" if available_providers() and DATABASE_URL else "unavailable",
@@ -2878,7 +2884,7 @@ def system_diagnostics(_: None = Depends(require_session)) -> dict[str, object]:
         "router_note": "Configured is not the same as live-probed; provider APIs are not called by this diagnostic.",
         "web_search": {"enabled": bool(WEB_SEARCH_ENABLED), "independent_fallbacks": ["auto", "bing", "brave"], "page_fetch_verification": True, "max_pages_per_query": 6},
         "memory": memory_status,
-        "agents": {"execution_mode": "coordinator_then_parallel_specialists_then_analyst", "max_parallel_specialists": 2},
+        "agents": {"execution_mode": "coordinator_then_parallel_specialists_then_analyst", "max_parallel_specialists": 2, "available_specialists": ["researcher", "archaeology_historian", "antiquarian", "financier", "lawyer", "psychologist", "medical", "engineer", "security"]},
         "closed_kernel": {"configured": bool(available_providers() and DATABASE_URL), "mode": "plan_execute_audit_correct", "external_side_effects": "disabled_until_creator_confirmation"},
         "controlled_learning": {"storage_ready": bool(DATABASE_URL), "approval_required": True, "self_activation": False},
         "telegram": {"ready": not telegram_missing, "missing_variable_names": telegram_missing},
