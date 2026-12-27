@@ -1567,7 +1567,7 @@ def test_object_scan_keeps_successful_search_batch_when_another_batch_fails(monk
 
 
 def test_kernel_persists_each_agent_checkpoint_without_changing_http_team_contract():
-    source = Path(main.__file__).read_text(encoding="utf-8")
+    source = main.Path(main.__file__).read_text(encoding="utf-8")
     assert 'async def run_team(request: TeamRequest, http_request: Request, _: None = Depends(require_session))' in source
     assert 'async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = None, progress_callback=None)' in source
     assert 'await progress_callback(dict(result))' in source
