@@ -663,7 +663,7 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
                                     text_parts.append(str(part["text"]))
                                 elif isinstance(part, str):
                                     text_parts.append(part)
-                            content = "\\n".join(text_parts)
+                            content = "\n".join(text_parts)
                         compact_history.append({"role": item.get("role", "user"), "content": str(content)[-1200:]})
                     compatible_messages = [{"role": "system", "content": compact_system}, *compact_history]
                 elif image_urls:
@@ -702,7 +702,7 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
                     if url and url not in [item[1] for item in source_links]:
                         source_links.append((title or "Источник", url))
                 if source_links:
-                    reply += "\\n\\nИсточники, использованные при проверке:\\n" + "\\n".join(
+                    reply += "\n\nИсточники, использованные при проверке:\n" + "\n".join(
                         f"- [{title}]({url})" for title, url in source_links
                     )
             if reply:
@@ -1531,7 +1531,7 @@ async def analyze_image(request: ImageAnalysisRequest, http_request: Request, _:
     try:
         learned_image_lessons = retrieve_relevant_learning_lessons(request.prompt, limit=5)
         if learned_image_lessons:
-            vision_instructions += "\\n\\nПРОВЕРЕННЫЕ УРОКИ СОЗДАТЕЛЯ:\\n" + "\\n".join(
+            vision_instructions += "\n\nПРОВЕРЕННЫЕ УРОКИ СОЗДАТЕЛЯ:\n" + "\n".join(
                 "- " + item["lesson"] + " | Основание: " + item["evidence"] for item in learned_image_lessons
             )
     except Exception:
@@ -1564,7 +1564,7 @@ async def analyze_image(request: ImageAnalysisRequest, http_request: Request, _:
             [{"role": "user", "content": research_prompt}],
             research_instructions, min(MAX_OUTPUT_TOKENS, 700),
             preferred_provider="gemini" if PROVIDER_CONFIG.get("gemini", {}).get("key") else ("openai" if API_KEY else "openrouter"),
-            search_query=request.prompt + "\\n" + reply[:1200])
+            search_query=build_image_research_query(request.prompt, reply))
         if research_reply and ("ИСТОЧНИКИ GOOGLE SEARCH:" in research_reply or "Источники, использованные при проверке:" in research_reply or "http://" in research_reply or "https://" in research_reply):
             reply += "\n\nПРОВЕРКА ПО ИНТЕРНЕТУ И ИСТОЧНИКИ:\n" + research_reply
             used_model = vision_model + " + web-research:" + research_model
@@ -1612,6 +1612,11 @@ OBJECT_SCANNER_INSTRUCTIONS = (
     "Отвечай по-русски. Факты, выводы и гипотезы маркируй раздельно."
 )
 OBJECT_SCANNER_INSTRUCTIONS += "\n\nШКАЛА ФУНКЦИОНАЛЬНОЙ ЗРЕЛОСТИ (УСЛОВНАЯ ВОЗРАСТНАЯ МЕТАФОРА, НЕ IQ И НЕ ЧЕЛОВЕЧЕСКИЙ ВОЗРАСТ): оценивай только проверяемые способности системы по результатам тестов и реальных задач. Уровни: 0–2 года — простое распознавание и реакция; 3–4 — короткие последовательности и базовые категории; 5–6 — выполнение нескольких связанных шагов с подсказками; 7–9 — самостоятельный план, использование памяти и проверка результата; 10–12 — абстрактные сравнения, перенос правил и работа с несколькими источниками; 13–15 — сложное междисциплинарное планирование, контрпроверка гипотез и исправление ошибок; 16–18 — устойчивое долгосрочное планирование, оценка рисков, адаптация стратегии и воспроизводимое контролируемое улучшение. Оценивай отдельно наблюдение, память, язык, планирование, проверку фактов, работу с инструментами, перенос навыков и самокоррекцию. Не присваивай возраст по красноречию или одному удачному ответу; указывай доказательства, провалы, размер выборки и неопределённость. Если нет серии стандартизированных тестов, честно сообщай «уровень не измерен», не выдумывай цифру. Эта шкала описывает зрелость функций программной системы, а не развитие ребёнка, IQ, сознание или субъективный опыт." + "\n\nКОНТРОЛИРУЕМОЕ САМООБУЧЕНИЕ И САМОРАЗВИТИЕ OMNIA:\nНепрерывно выявляй собственные ошибки и пробелы; учись на явных исправлениях создателя, наблюдаемых результатах задач и проверяемой обратной связи. Для каждого урока фиксируй исходное ожидание, наблюдаемый результат, расхождение, подтверждённую причину, новое правило, область применимости и тест проверки. Не обобщай единичный случай. Разделяй знания, навыки, гипотезы и предпочтения создателя. Формируй предложения улучшений ядра, инструментов, агентов и алгоритмов; оценивай пользу, риски, стоимость, обратимость и побочные эффекты. Любое изменение системных инструкций, кода, прав доступа, политик, моделей или интеграций создавай только как версионируемое предложение; тестируй изолированно и сравнивай с прежней версией. Запрашивай явное подтверждение создателя до активации. Создатель может разрешить, отклонить или откатить изменение; без подтверждения самоизменение запрещено. Никогда не переписывай ограничения, не повышай собственные права и не скрывай изменения. Используй проверенные уроки для улучшения будущих ответов в рамках действующих разрешений. Не заявляй, что обучение произошло, пока результат не записан и не проверен."
+
+def build_image_research_query(prompt: str, visual_reply: str) -> str:
+    """Keep user instructions and visual evidence on separate real lines for targeted search."""
+    return str(prompt or "").strip() + "\n" + str(visual_reply or "")[:1200]
+
 
 def build_object_scan_queries(visible_marks: str, user_terms: str, visual_terms: str) -> list[str]:
     """Build targeted catalog queries only from literal marks, observed traits and user context."""
@@ -1896,7 +1901,7 @@ async def run_team(request: TeamRequest, http_request: Request, _: None = Depend
                         reply = (
                             "ПРЕДУПРЕЖДЕНИЕ: поисковые провайдеры сейчас недоступны; "
                             "этот ответ подготовлен без живой проверки источников. "
-                            "Не считай атрибуции и актуальные сведения подтверждёнными.\\n\\n"
+                            "Не считай атрибуции и актуальные сведения подтверждёнными.\n\n"
                             + str(reply)
                         )
                 else:
