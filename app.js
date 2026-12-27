@@ -681,9 +681,9 @@ async function runObjectDetection() {
     const focusY=focusBox?(focusBox.originY+focusBox.height/2)/liveVideo.videoHeight:0.5;
     const viewWidth=scannerOverlay.clientWidth || liveVideo.clientWidth || 1;
     const viewHeight=scannerOverlay.clientHeight || liveVideo.clientHeight || 1;
-    const shiftX=(0.5-focusX)*viewWidth*(scannerZoom-1);
-    const shiftY=(0.5-focusY)*viewHeight*(scannerZoom-1);
     const residualZoom=Math.max(1,scannerZoom/Math.max(1,scannerOpticalZoom));
+    const shiftX=(0.5-focusX)*viewWidth*(residualZoom-1);
+    const shiftY=(0.5-focusY)*viewHeight*(residualZoom-1);
     const zoomTransform="translate3d("+shiftX.toFixed(1)+"px,"+shiftY.toFixed(1)+"px,0) scale("+residualZoom.toFixed(3)+")";
     liveVideo.style.transform=zoomTransform;
     detectionCanvas.style.transform=zoomTransform;
