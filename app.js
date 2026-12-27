@@ -431,7 +431,7 @@ const detectionCanvas = $("scanner-detection-overlay");
 const scannerOverlay = $("scanner-fullscreen");
 let scannerZoom=1,targetScannerZoom=1,scannerOpticalZoom=1,lastOpticalZoomAt=0,lightCompensation=1,lastLightSample=0,scannerDetectorFrame=0,scannerSessionId=0,scannerRetryAfter=0,scannerMacroEnabled=true,scannerNoDetectionSince=0,scannerFallbackCaptured=false,scannerFallbackAttempts=0;
 const scannerCropCanvas=document.createElement("canvas");
-let interactiveSegmenter=null,segmenterLoading=false,lastSegmentationAt=0,latestContour=null,latestMaskCanvas=null,previousMaskCanvas=null,maskTransitionStartedAt=0,latestMaskBounds=null,latestMaskAt=0,scannerViewportSync=null,scannerSegmentationFailed=false;
+let interactiveSegmenter=null,segmenterLoading=false,lastSegmentationAt=0,latestContour=null,latestMaskCanvas=null,previousMaskCanvas=null,maskTransitionStartedAt=0,latestMaskBounds=null,latestMaskAt=0,scannerViewportSync=null,scannerSegmentationFailed=false,centerScanCandidate=null;
 function cameraErrorText(error) {
   const name = error?.name || "";
   if (!window.isSecureContext) return "Камера доступна только по защищённому HTTPS-адресу.";
@@ -702,12 +702,26 @@ async function runObjectDetection() {
     }).sort((a,b)=>(b.categories?.[0]?.score || 0)-(a.categories?.[0]?.score || 0));
     let candidate=candidates[0] || null;
     const scanNow=Date.now();
-    if(candidate) scannerNoDetectionSince=0;
-    else if(!scannerNoDetectionSince) scannerNoDetectionSince=scanNow;
+    if(candidate) {
+      scannerNoDetectionSince=0;
+      centerScanCandidate=null;
+    } else if(!scannerNoDetectionSince) {
+      scannerNoDetectionSince=scanNow;
+    }
+    // Keep the centre-segmented candidate between inference ticks so the
+    // stability counter sees consecutive frames rather than a single 760 ms pulse.
+    if(!candidate && liveCameraScanMode && centerScanCandidate &&
+       latestMaskBounds && scanNow-latestMaskAt<1800) {
+      candidate=centerScanCandidate;
+    }
     if(scanNow-lastSegmentationAt>760){
       lastSegmentationAt=scanNow;
       if(candidate&&interactiveSegmenter) {
         await updateObjectContour(candidate);
+        if(centerScanCandidate && (!latestMaskBounds || Date.now()-latestMaskAt>=1800)) {
+          centerScanCandidate=null;
+          candidate=null;
+        }
       } else if(!candidate && liveCameraScanMode && interactiveSegmenter &&
                 scanNow-scannerNoDetectionSince>=1200) {
         // COCO detectors miss coins, stamps, hallmarks and small antiques.
@@ -719,11 +733,14 @@ async function runObjectDetection() {
         };
         await updateObjectContour(centerCandidate);
         if(latestMaskBounds && Date.now()-latestMaskAt<1800) {
+          centerScanCandidate=centerCandidate;
           candidate=centerCandidate;
         } else {
+          centerScanCandidate=null;
           latestContour=null;latestMaskCanvas=null;previousMaskCanvas=null;latestMaskBounds=null;
         }
       } else if(!candidate) {
+        centerScanCandidate=null;
         latestContour=null;latestMaskCanvas=null;previousMaskCanvas=null;latestMaskBounds=null;
       }
     }
@@ -883,7 +900,7 @@ async function startObjectDetection() {
       $("scanner-phase").textContent="Резервный контур · макросканирование";
       console.warn("Pixel segmentation unavailable; using non-rectangular tracking fallback:",error);
     }).finally(()=>clearTimeout(segmenterTimeout));
-    stableDetection=null; stableDetectionFrames=0; lostDetectionFrames=0; capturedCurrentObject=false; scannerNoDetectionSince=0; scannerFallbackCaptured=false; scannerFallbackAttempts=0;
+    stableDetection=null; stableDetectionFrames=0; lostDetectionFrames=0; capturedCurrentObject=false; scannerNoDetectionSince=0; scannerFallbackCaptured=false; scannerFallbackAttempts=0; centerScanCandidate=null;
     detectorActive=true;
     $("live-camera-auto").textContent="Ⅱ Пауза";
     $("scanner-phase").textContent="Поиск предмета · автофокус · адаптация света";
@@ -974,7 +991,7 @@ function stopLiveCamera() {
   liveCameraStream=null; liveCameraScanMode=false; selectedObjectScanMode=false;
   if(objectDetector){try{objectDetector.close();}catch{} objectDetector=null;}
   if(interactiveSegmenter){try{interactiveSegmenter.close();}catch{} interactiveSegmenter=null;}
-  latestContour=null;latestMaskCanvas=null;latestMaskBounds=null;latestMaskAt=0;lastSegmentationAt=0;scannerSegmentationFailed=false;
+  latestContour=null;latestMaskCanvas=null;latestMaskBounds=null;latestMaskAt=0;lastSegmentationAt=0;scannerSegmentationFailed=false;centerScanCandidate=null;
   drawDetectedObject(null);
   if(liveVideo){liveVideo.pause();liveVideo.srcObject=null;liveVideo.hidden=true;}
   scannerOverlay?.classList.remove("is-open");
