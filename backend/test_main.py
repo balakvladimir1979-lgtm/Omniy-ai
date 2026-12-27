@@ -594,6 +594,42 @@ def test_creator_corrections_are_detected_for_supervised_learning():
     assert not main.is_creator_correction("Доброе утро, как дела?")
 
 
+def test_kernel_execution_is_queued_and_worker_is_scheduled(monkeypatch):
+    monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct-password")
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    monkeypatch.setattr(main, "available_providers", lambda: [{"id": "groq"}])
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            assert "INSERT INTO omnia_kernel_runs" in query
+            assert params[2] == "queued"
+            return self
+
+    scheduled = []
+    async def fake_worker(run_id, task, memory):
+        scheduled.append((run_id, task, memory))
+
+    monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
+    monkeypatch.setattr(main, "run_closed_kernel", fake_worker)
+    login = client.post("/v1/session", json={"password": "correct-password"})
+    token = login.json()["access_token"]
+    response = client.post(
+        "/v1/kernel/execute",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"task": "Проверь работу внутреннего ядра", "memory": ["контекст"]},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "queued"
+    assert body["execution_mode"] == "background_closed_agent_kernel"
+    assert body["run_id"]
+    assert scheduled == [(body["run_id"], "Проверь работу внутреннего ядра", ["контекст"])]
+
+
 def test_kernel_endpoint_requires_authenticated_session():
     assert client.post("/v1/kernel/execute", json={"task":"Проверь работу поиска"}).status_code == 401
     assert client.get("/v1/kernel/runs").status_code == 401
