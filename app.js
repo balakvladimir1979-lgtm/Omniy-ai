@@ -197,8 +197,8 @@ async function sendChat(text, imageFile = null, attachmentNames = [], objectScan
     return true;
   } catch (error) {
     const latest=store.read("omnia.messages",[]);
-    const failedIndex=latest.lastIndexOf(userMessage);
-    if(failedIndex>=0) latest.splice(failedIndex,1);
+    const lastMessage=latest[latest.length-1];
+    if(lastMessage?.role==="user" && lastMessage.at===userMessage.at) latest.pop();
     store.write("omnia.messages",latest);
     renderMessages();
     setStatus("Ошибка обработки");
