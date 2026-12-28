@@ -2364,6 +2364,31 @@ def test_model_capability_contract_does_not_treat_provider_name_as_audio_or_embe
 
 
 
+def test_memory_conflicts_are_flagged_conservatively_and_never_discarded():
+    items = [
+        {"id": 10, "text": "Объект найден камерой"},
+        {"id": 11, "text": "Объект не найден камерой"},
+        {"id": 12, "text": "Камера подключена к сети"},
+    ]
+    result = main.annotate_memory_conflicts(items)
+    assert len(result) == 3
+    assert result[0]["conflict_status"] == "possible_conflict"
+    assert result[0]["conflicts_with"] == [11]
+    assert result[1]["conflict_status"] == "possible_conflict"
+    assert result[1]["conflicts_with"] == [10]
+    assert result[2]["conflict_status"] == "none"
+    assert items[0].get("conflict_status") is None
+
+
+def test_memory_prompt_discloses_possible_conflict():
+    rendered = main.format_memory_for_prompt({
+        "text": "Объект не найден камерой",
+        "provenance": {"memory_kind": "note", "source": "user_input"},
+        "conflict_status": "possible_conflict",
+    })
+    assert "ВОЗМОЖНОЕ ПРОТИВОРЕЧИЕ" in rendered
+
+
 def test_memory_prompt_format_preserves_provenance_without_claiming_verification():
     rendered = main.format_memory_for_prompt({
         "text": "Старая запись о предмете",
