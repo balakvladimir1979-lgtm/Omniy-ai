@@ -1745,7 +1745,8 @@ def test_kernel_queue_snapshot_reports_counts_without_task_content(monkeypatch):
             raise AssertionError("Unexpected queue health query")
         def fetchall(self):
             if "GROUP BY 1,2" in self.query:
-                return [{"step": "execution", "error": "RuntimeError", "count": 3}]
+                assert "failure_code" in self.query
+                return [{"step": "execution", "error": "dependency_unavailable", "count": 3}]
             return [
                 {"status": "queued", "count": 2},
                 {"status": "running", "count": 1},
@@ -1757,7 +1758,7 @@ def test_kernel_queue_snapshot_reports_counts_without_task_content(monkeypatch):
     monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
     assert main.kernel_queue_snapshot() == {
         "queued": 2, "running": 1, "completed": 8, "failed": 3, "expired_leases": 1,
-        "failure_summary": [{"step": "execution", "error": "RuntimeError", "count": 3}]
+        "failure_summary": [{"step": "execution", "error": "dependency_unavailable", "count": 3}]
     }
 
 
