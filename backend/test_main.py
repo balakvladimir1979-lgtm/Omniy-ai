@@ -205,6 +205,51 @@ def test_login_rate_limit(monkeypatch):
     assert client.post("/v1/session", json=payload).status_code == 429
 
 
+
+def test_postgres_rate_limit_uses_atomic_shared_counter(monkeypatch):
+    import hashlib
+    import time
+
+    captured = {}
+    class FakeCursor:
+        def fetchone(self):
+            return {"request_count": 2}
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, exc_type, exc, tb):
+            return False
+        def execute(self, query, params=None):
+            captured["query"] = query
+            captured["params"] = params
+            return FakeCursor()
+
+    monkeypatch.setattr(main, "DATABASE_URL", "postgresql://test")
+    monkeypatch.setattr(main, "_rate_limit_schema_ready", True)
+    monkeypatch.setattr(main, "_last_rate_limit_cleanup", time.monotonic())
+    monkeypatch.setattr(main.psycopg, "connect", lambda *args, **kwargs: FakeConnection())
+    with pytest.raises(main.HTTPException) as exc:
+        main.enforce_rate_limit("login:192.0.2.10", 1, 600)
+    assert exc.value.status_code == 429
+    assert "ON CONFLICT (bucket_key) DO UPDATE" in captured["query"]
+    assert captured["params"] == (
+        hashlib.sha256(b"login:192.0.2.10").hexdigest(), 600, 600
+    )
+    assert "login:192.0.2.10" not in captured["query"]
+
+
+def test_postgres_rate_limit_fails_closed_when_database_is_unavailable(monkeypatch):
+    monkeypatch.setattr(main, "DATABASE_URL", "postgresql://unavailable")
+    monkeypatch.setattr(main, "_rate_limit_schema_ready", True)
+    def fail_connect(*args, **kwargs):
+        raise OSError("database credentials must not leak")
+    monkeypatch.setattr(main.psycopg, "connect", fail_connect)
+    with pytest.raises(main.HTTPException) as exc:
+        main.enforce_rate_limit("login:192.0.2.10", 5, 600)
+    assert exc.value.status_code == 503
+    assert "credentials" not in str(exc.value.detail)
+
+
 def test_chat_rate_limit(monkeypatch):
     from collections import defaultdict, deque
     monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct-password")

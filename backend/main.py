@@ -11,6 +11,7 @@ import re
 from datetime import datetime, timezone
 import binascii
 import hmac
+import hashlib
 import os
 import time
 from collections import defaultdict, deque
@@ -882,14 +883,88 @@ if ALLOWED_ORIGINS:
                        allow_methods=["GET", "POST"], allow_headers=["Authorization", "Content-Type"])
 
 
+_rate_limit_schema_ready = False
+_rate_limit_schema_lock = Lock()
+_rate_limit_cleanup_lock = Lock()
+_last_rate_limit_cleanup = 0.0
+
+
 def enforce_rate_limit(key: str, limit: int, window_seconds: int) -> None:
-    now = time.monotonic()
-    bucket = RATE_LIMIT_BUCKETS[key]
-    while bucket and now - bucket[0] >= window_seconds:
-        bucket.popleft()
-    if len(bucket) >= limit:
+    """Enforce a shared fixed-window limit when PostgreSQL is configured.
+
+    The in-memory path is deliberately retained for local development/tests only.
+    Production with a configured database fails closed if the shared limiter is unavailable.
+    """
+    global _rate_limit_schema_ready, _last_rate_limit_cleanup
+    if limit < 1 or window_seconds < 1:
+        raise HTTPException(status_code=503, detail="Rate limit configuration is invalid")
+
+    if not DATABASE_URL:
+        now = time.monotonic()
+        bucket = RATE_LIMIT_BUCKETS[key]
+        while bucket and now - bucket[0] >= window_seconds:
+            bucket.popleft()
+        if len(bucket) >= limit:
+            raise HTTPException(status_code=429, detail="Too many requests; try again later")
+        bucket.append(now)
+        return
+
+    bucket_key = hashlib.sha256(key.encode("utf-8", errors="replace")).hexdigest()
+    try:
+        with psycopg.connect(
+            DATABASE_URL,
+            connect_timeout=5,
+            options="-c statement_timeout=5000 -c lock_timeout=3000",
+        ) as conn:
+            if not _rate_limit_schema_ready:
+                with _rate_limit_schema_lock:
+                    if not _rate_limit_schema_ready:
+                        conn.execute("""
+                            CREATE TABLE IF NOT EXISTS omnia_rate_limits (
+                                bucket_key TEXT PRIMARY KEY,
+                                window_started_at TIMESTAMPTZ NOT NULL,
+                                request_count BIGINT NOT NULL CHECK (request_count >= 0)
+                            )
+                        """)
+                        conn.commit()
+                        _rate_limit_schema_ready = True
+            row = conn.execute("""
+                INSERT INTO omnia_rate_limits (bucket_key, window_started_at, request_count)
+                VALUES (%s, statement_timestamp(), 1)
+                ON CONFLICT (bucket_key) DO UPDATE SET
+                    window_started_at = CASE
+                        WHEN omnia_rate_limits.window_started_at <=
+                             statement_timestamp() - (%s * INTERVAL '1 second')
+                        THEN statement_timestamp()
+                        ELSE omnia_rate_limits.window_started_at
+                    END,
+                    request_count = CASE
+                        WHEN omnia_rate_limits.window_started_at <=
+                             statement_timestamp() - (%s * INTERVAL '1 second')
+                        THEN 1
+                        ELSE omnia_rate_limits.request_count + 1
+                    END
+                RETURNING request_count
+            """, (bucket_key, window_seconds, window_seconds)).fetchone()
+            count = int(row["request_count"] if isinstance(row, dict) else row[0])
+            now = time.monotonic()
+            if now - _last_rate_limit_cleanup >= 300:
+                with _rate_limit_cleanup_lock:
+                    if now - _last_rate_limit_cleanup >= 300:
+                        conn.execute(
+                            "DELETE FROM omnia_rate_limits WHERE window_started_at < statement_timestamp() - INTERVAL '1 day'"
+                        )
+                        _last_rate_limit_cleanup = now
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Shared request protection is temporarily unavailable"
+        ) from exc
+
+    if count > limit:
         raise HTTPException(status_code=429, detail="Too many requests; try again later")
-    bucket.append(now)
 
 
 def client_key(request: Request, action: str) -> str:
