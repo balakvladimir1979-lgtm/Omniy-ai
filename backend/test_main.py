@@ -1869,3 +1869,5 @@ def test_scanner_timeout_does_not_fake_contour_or_capture():
     source = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
     assert "Поиск и увеличение продолжаются, но автоснимок не выполняется без настоящей маски." in source
     assert "if(latestMaskBounds&&Date.now()-latestMaskAt<1800)scannerSegmentationFailed=false;" in source
+    assert "Это ещё не подтверждённый предмет" in source
+    assert "Предмет пока не считаю найденным" in source
