@@ -3216,3 +3216,48 @@ def test_kernel_history_live_refresh_preserves_expanded_run_details():
     assert 'target.querySelectorAll("article[data-run-id]")' in app_js
     assert 'card.dataset.runId=String(item.id??item.run_id??item.created_at??item.task??"")' in app_js
     assert 'details.open=expandedRunIds.has(card.dataset.runId)' in app_js
+
+
+def test_history_reminder_and_push_schema_ddl_runs_once_per_process(monkeypatch):
+    class FakeConnection:
+        def __init__(self):
+            self.statements = []
+            self.commits = 0
+            self.closed = False
+
+        def execute(self, statement, params=None):
+            self.statements.append(" ".join(str(statement).split()))
+            return object()
+
+        def commit(self):
+            self.commits += 1
+
+        def close(self):
+            self.closed = True
+
+    connections = []
+
+    def fake_connect(*args, **kwargs):
+        connection = FakeConnection()
+        connections.append(connection)
+        return connection
+
+    monkeypatch.setattr(main.psycopg, "connect", fake_connect)
+    monkeypatch.setattr(main, "DATABASE_URL", "postgresql://test/db")
+    for flag in ("_history_schema_ready", "_reminder_schema_ready", "_push_schema_ready"):
+        monkeypatch.setattr(main, flag, False)
+
+    cases = [
+        (main.history_connection, "CREATE TABLE IF NOT EXISTS omnia_chat_messages", 1),
+        (main.reminder_connection, "CREATE TABLE IF NOT EXISTS omnia_reminders", 2),
+        (main.push_connection, "CREATE TABLE IF NOT EXISTS omnia_push_subscriptions", 1),
+    ]
+    for connect, expected_ddl, expected_statements in cases:
+        start = len(connections)
+        connect()
+        connect()
+        created = connections[start:]
+        all_statements = [statement for conn in created for statement in conn.statements]
+        assert sum(expected_ddl in statement for statement in all_statements) == 1
+        assert sum(len(conn.statements) for conn in created) == expected_statements
+        assert sum(conn.commits for conn in created) == 1
