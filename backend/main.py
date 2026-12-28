@@ -116,7 +116,7 @@ def provider_cooldown_until(provider_id: str) -> float:
 OPENROUTER_MODELS = [
     item.strip() for item in os.getenv(
         "OPENROUTER_MODELS",
-        os.getenv("OPENROUTER_MODEL", "google/gemma-4-31b-it:free,nvidia/nemotron-3.5-super-vl:free,particle-ai/particle-1:free,anthropic/claude-sonnet-4.6")
+        os.getenv("OPENROUTER_MODEL", "google/gemma-4-31b-it:free,nvidia/nemotron-3.5-super-vl:free,particle-ai/particle-1:free,google/gemma-4-26b-a4b-it:free,z-ai/glm-5.3:free,nvidia/nemotron-3-ultra-550b-a55b:free,nvidia/nemotron-3.5-lightning:free,recursive/flint-v1.1:free,openrouter/free")
     ).split(",") if item.strip()
 ]
 
