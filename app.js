@@ -765,7 +765,7 @@ function drawDetectedObject(detection) {
   // Match object-fit: cover used by the fullscreen camera preview.
   const scale=Math.max(width/liveVideo.videoWidth,height/liveVideo.videoHeight);
   const offsetX=(width-liveVideo.videoWidth*scale)/2,offsetY=(height-liveVideo.videoHeight*scale)/2;
-  const maskFresh=latestMaskCanvas&&latestMaskBounds&&Date.now()-latestMaskAt<2100&&isMaskForDetection(detection);
+  const maskFresh=latestMaskMethod==="mask-tracker"&&latestMaskCanvas&&latestMaskBounds&&Date.now()-latestMaskAt<2100&&isMaskForDetection(detection);
   if(maskFresh){
     ctx.save();ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality="high";
     const transition=Math.max(0,Math.min(1,(Date.now()-maskTransitionStartedAt)/220));
@@ -1692,7 +1692,7 @@ async function runObjectDetection() {
     drawDetectedObject(candidate);
     const stable=detectionIsStable(candidate);
     const contourReady=Boolean(latestMaskBounds&&Date.now()-latestMaskAt<1800&&isMaskForDetection(candidate));
-    const contourTrusted=contourReady&&latestMaskMethod==="grabcut";
+    const contourTrusted=contourReady&&latestMaskMethod==="mask-tracker";
     if(candidate?.categories?.[0]?.categoryName?.includes("Центральная область")&&!contourReady){
       $("scanner-phase").textContent="Увеличиваю центральную область";
       $("camera-state").textContent="Увеличиваю область поиска. Реальный контур ещё не подтверждён; автоматический снимок не выполняется.";
@@ -1723,7 +1723,7 @@ async function runObjectDetection() {
         $("camera-state").textContent="Не удалось передать снимок. Проверяю соединение и повторю автоматически.";
       }
     } else if (candidate) {
-      $("camera-state").textContent=contourTrusted?"Пиксельный силуэт подтверждён алгоритмом GrabCut. Удерживайте предмет неподвижно.":(contourReady?"Показан предварительный цветовой контур. Автоматическая съёмка отключена, чтобы не отправить неверный фрагмент.":scannerSegmentationFailed?"Кандидат не подтверждён силуэтом: пиксельная сегментация недоступна. Автосъёмка запрещена; можно сделать ручной снимок.":"Проверяю область-кандидат и ищу её реальную форму. Предмет пока не считаю найденным; искусственную рамку не показываю.");
+      $("camera-state").textContent=contourTrusted?"Силуэт подтверждён пиксельной маской EdgeTAM. Удерживаю тот же объект.":(contourReady?"Получен резервный контур, но его точность не подтверждена. Автоматическая съёмка запрещена.":scannerSegmentationFailed?"Кандидат не подтверждён настоящим силуэтом: сегментация недоступна. Автосъёмка запрещена; ручной снимок доступен.":"Проверяю область и выделяю настоящий контур. Предмет пока не считаю найденным; приблизительную рамку не выдаю за силуэт.");
     } else {
       $("camera-state").textContent="Ищу предмет и его настоящий силуэт. Автосъёмка начнётся только после выделения пиксельного контура; прямоугольник вместо контура не показываю.";
     }
@@ -1781,20 +1781,33 @@ async function startObjectDetection() {
       console.warn("Optional object detector unavailable:",error);
     });
 
-  void withScannerTimeout(loadGrabCutEngine(),35000,
-    "OpenCV GrabCut не запустился за 35 секунд.")
+  // EdgeTAM is the primary live segmentation engine. This loader and its
+  // tracking pipeline existed in the code but were never initialized; scans
+  // therefore fell back to ellipse-seeded GrabCut.
+  void withScannerTimeout(loadMaskTracker(),45000,
+    "Модель EdgeTAM не загрузилась за 45 секунд.")
     .then(()=>{
       if(sessionAtStart!==scannerSessionId||!liveCameraStream)return;
       grabCutUnavailable=false;scannerSegmentationFailed=false;
-      $("scanner-phase").textContent="GrabCut готов · точный контур";
-      $("camera-state").textContent="Основной алгоритм сегментации готов. Наводите предмет в центр кадра.";
+      $("scanner-phase").textContent="EdgeTAM готов · отслеживание силуэта";
+      $("camera-state").textContent="Модель EdgeTAM загружена. Наведите предмет в центр: контур строится по пиксельной маске модели.";
     })
-    .catch(error=>{
+    .catch(async error=>{
       if(sessionAtStart!==scannerSessionId||!liveCameraStream)return;
-      grabCutUnavailable=true;
-      $("scanner-phase").textContent="Резервная пиксельная сегментация";
-      $("camera-state").textContent="OpenCV недоступен ("+String(error?.message||error).slice(0,100)+"). Камера и увеличение продолжают работать; включён облегчённый контур по пикселям.";
-      console.warn("GrabCut unavailable; using pixel-region fallback:",error);
+      console.warn("EdgeTAM unavailable; trying approximate fallback:",error);
+      try{
+        await withScannerTimeout(loadGrabCutEngine(),35000,"Резервный OpenCV не загрузился за 35 секунд.");
+        if(sessionAtStart!==scannerSessionId||!liveCameraStream)return;
+        grabCutUnavailable=false;scannerSegmentationFailed=false;
+        $("scanner-phase").textContent="Резервный поиск · контур не подтверждён";
+        $("camera-state").textContent="EdgeTAM недоступен. Резервный поиск включён, но его контур не считается точным и не запускает автосъёмку.";
+      }catch(fallbackError){
+        if(sessionAtStart!==scannerSessionId||!liveCameraStream)return;
+        grabCutUnavailable=true;scannerSegmentationFailed=true;
+        $("scanner-phase").textContent="Сегментация недоступна";
+        $("camera-state").textContent="EdgeTAM и OpenCV не запустились. Камера продолжает поиск и увеличение; приблизительный силуэт и автосъёмка отключены.";
+        console.warn("All live segmentation engines unavailable:",fallbackError);
+      }
     });
 }
 function resetScannerTrackingState(){
