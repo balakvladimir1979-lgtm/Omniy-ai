@@ -952,6 +952,10 @@ async def require_creator_session(authorization: str | None = Header(default=Non
 
 class MemoryWrite(BaseModel):
     text: str = Field(min_length=1, max_length=2000)
+    memory_kind: Literal["note", "fact", "hypothesis", "decision", "experience"] = "note"
+    source: str = Field(default="user_input", max_length=512)
+    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    task_id: str | None = Field(default=None, max_length=120)
 
 class LearningProposalWrite(BaseModel):
     title: str = Field(min_length=3,max_length=160)
@@ -1165,6 +1169,21 @@ def memory_connection():
                         "CREATE INDEX IF NOT EXISTS idx_omnia_memory_fulltext "
                         "ON omnia_memory USING GIN (to_tsvector('simple', text))"
                     )
+                    conn.execute("""
+                        CREATE TABLE IF NOT EXISTS omnia_memory_provenance (
+                            memory_id BIGINT PRIMARY KEY REFERENCES omnia_memory(id) ON DELETE CASCADE,
+                            memory_kind TEXT NOT NULL DEFAULT 'note'
+                                CHECK (memory_kind IN ('note','fact','hypothesis','decision','experience')),
+                            source TEXT NOT NULL DEFAULT 'user_input',
+                            confidence DOUBLE PRECISION CHECK (confidence IS NULL OR (confidence >= 0 AND confidence <= 1)),
+                            task_id TEXT,
+                            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                        )
+                    """)
+                    conn.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_omnia_memory_provenance_task "
+                        "ON omnia_memory_provenance(task_id) WHERE task_id IS NOT NULL"
+                    )
                     conn.commit()
                     _memory_schema_ready = True
         return conn
@@ -1353,10 +1372,10 @@ def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, obj
     tsquery = " | ".join(sorted(query_terms))
     with memory_connection() as conn:
         rows = conn.execute(
-            "SELECT id, text, created_at, "
-            "ts_rank_cd(to_tsvector('simple', text), to_tsquery('simple', %s)) AS full_text_score "
-            "FROM omnia_memory "
-            "WHERE to_tsvector('simple', text) @@ to_tsquery('simple', %s) "
+            "SELECT m.id, m.text, m.created_at, p.memory_kind, p.source, p.confidence, p.task_id, "
+            "ts_rank_cd(to_tsvector('simple', m.text), to_tsquery('simple', %s)) AS full_text_score "
+            "FROM omnia_memory m LEFT JOIN omnia_memory_provenance p ON p.memory_id = m.id "
+            "WHERE to_tsvector('simple', m.text) @@ to_tsquery('simple', %s) "
             "ORDER BY full_text_score DESC, id DESC LIMIT 200",
             (tsquery, tsquery),
         ).fetchall()
@@ -1379,7 +1398,17 @@ def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, obj
             ranked.append((score, row))
     ranked.sort(key=lambda item: (item[0], item[1]["id"]), reverse=True)
     return [
-        {"id": row["id"], "text": row["text"], "created_at": row["created_at"].isoformat(), "relevance": round(score, 3)}
+        {
+            "id": row["id"], "text": row["text"],
+            "created_at": row["created_at"].isoformat(),
+            "relevance": round(score, 3),
+            "provenance": {
+                "memory_kind": row.get("memory_kind") or "note",
+                "source": row.get("source") or "legacy_unattributed",
+                "confidence": row.get("confidence"),
+                "task_id": row.get("task_id"),
+            },
+        }
         for score, row in ranked[:max(1, min(limit, 20))]
     ]
 
@@ -1394,16 +1423,43 @@ def search_memory(q: str = "", limit: int = 8, _: None = Depends(require_session
 @app.get("/v1/memory")
 def list_memory(_: None = Depends(require_session)) -> dict[str, object]:
     with memory_connection() as conn:
-        rows = conn.execute("SELECT id, text, created_at FROM omnia_memory ORDER BY id DESC LIMIT 200").fetchall()
-    return {"items": [{"id": row["id"], "text": row["text"], "created_at": row["created_at"].isoformat()} for row in rows]}
+        rows = conn.execute(
+            "SELECT m.id, m.text, m.created_at, p.memory_kind, p.source, p.confidence, p.task_id "
+            "FROM omnia_memory m LEFT JOIN omnia_memory_provenance p ON p.memory_id = m.id "
+            "ORDER BY m.id DESC LIMIT 200"
+        ).fetchall()
+    return {"items": [{
+        "id": row["id"], "text": row["text"], "created_at": row["created_at"].isoformat(),
+        "provenance": {
+            "memory_kind": row.get("memory_kind") or "note",
+            "source": row.get("source") or "legacy_unattributed",
+            "confidence": row.get("confidence"),
+            "task_id": row.get("task_id"),
+        },
+    } for row in rows]}
 
 
 @app.post("/v1/memory")
 def save_memory(request: MemoryWrite, _: None = Depends(require_session)) -> dict[str, object]:
     with memory_connection() as conn:
-        row = conn.execute("INSERT INTO omnia_memory (text) VALUES (%s) RETURNING id, text, created_at", (request.text.strip(),)).fetchone()
+        row = conn.execute(
+            "INSERT INTO omnia_memory (text) VALUES (%s) RETURNING id, text, created_at",
+            (request.text.strip(),),
+        ).fetchone()
+        conn.execute(
+            "INSERT INTO omnia_memory_provenance(memory_id,memory_kind,source,confidence,task_id) "
+            "VALUES(%s,%s,%s,%s,%s)",
+            (row["id"], request.memory_kind, request.source.strip() or "user_input",
+             request.confidence, request.task_id.strip() if request.task_id else None),
+        )
         conn.execute("DELETE FROM omnia_memory WHERE id < (SELECT id FROM omnia_memory ORDER BY id DESC OFFSET 199 LIMIT 1)")
-    return {"item": {"id": row["id"], "text": row["text"], "created_at": row["created_at"].isoformat()}}
+    return {"item": {
+        "id": row["id"], "text": row["text"], "created_at": row["created_at"].isoformat(),
+        "provenance": {
+            "memory_kind": request.memory_kind, "source": request.source.strip() or "user_input",
+            "confidence": request.confidence, "task_id": request.task_id,
+        },
+    }}
 
 
 @app.delete("/v1/memory/{memory_id}")
