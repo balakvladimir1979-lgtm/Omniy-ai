@@ -1558,7 +1558,7 @@ def test_kernel_heartbeat_retries_after_transient_database_failure(monkeypatch):
         asyncio.run(main.kernel_run_heartbeat("run-123", "worker-1"))
 
     assert refresh_calls == [("run-123", "worker-1"), ("run-123", "worker-1")]
-    assert sleep_calls == [30, 30, 30]
+    assert sleep_calls == [30, 5, 30]
 
 
 def test_scanner_contour_is_thickened_and_mobile_segmentation_is_bounded():
