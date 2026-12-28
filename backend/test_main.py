@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 import re
 import struct
 
@@ -1626,3 +1627,23 @@ def test_scanner_mask_tracker_falls_back_from_webgpu_to_cpu():
     assert "MaskTracker GPU unavailable; trying CPU/XNNPACK" in scanner
     assert 'maskTrackerDelegate="CPU"' in scanner
     assert "Пиксельное сопровождение силуэта работает на CPU/XNNPACK" in scanner
+
+
+def test_scanner_without_jspi_skips_mediapipe_and_uses_grabcut_fallback():
+    scanner = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    assert 'if(typeof WebAssembly.promising!=="function"){' in scanner
+    assert 'JSPI отсутствует в этом браузере; переключаюсь на независимый OpenCV GrabCut.' in scanner
+    assert "await loadGrabCutEngine();if(sessionAtStart!==scannerSessionId||!liveCameraStream)return;" in scanner
+
+
+def test_opencv_grabcut_cdn_is_allowed_by_content_security_policy():
+    source = Path(main.__file__).read_text(encoding="utf-8")
+    assert "https://docs.opencv.org" in source
+    assert "script-src 'self' 'wasm-unsafe-eval'" in source
+    assert "connect-src 'self'" in source
+
+
+def test_chat_instructions_require_concise_direct_answers():
+    source = Path(main.__file__).read_text(encoding="utf-8")
+    assert "ФОРМАТ ОТВЕТА OMNIA (обязательный)" in source
+    assert "Убирай приветствия, повтор вопроса" in source
