@@ -1041,7 +1041,7 @@ def test_scanner_has_opencv_grabcut_pixel_mask_fallback():
 
 def test_service_worker_cache_version_refreshes_scanner_shell():
     service_worker = (main.STATIC_DIR / "sw.js").read_text(encoding="utf-8")
-    assert 'omnia-mobile-shell-v114' in service_worker
+    assert 'omnia-mobile-shell-v115' in service_worker
     assert '"./styles.css"' in service_worker
 
 
@@ -1950,3 +1950,8 @@ def test_global_chat_prompt_forbids_invented_facts_and_fake_actions():
     assert "Запрещено выдумывать несуществующие факты" in source
     assert "Не утверждай, что запускал код, видел устройство, измерял объект или выполнил" in source
     assert "ПРОГРАММНОЕ ПРАВИЛО ДОСТОВЕРНОСТИ" in source
+
+
+def test_scanner_cache_version_refreshes_locked_contour_logic():
+    worker = (main.STATIC_DIR / "sw.js").read_text(encoding="utf-8")
+    assert 'omnia-mobile-shell-v115' in worker
