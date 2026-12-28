@@ -925,17 +925,17 @@ def enforce_rate_limit(key: str, limit: int, window_seconds: int) -> None:
                         _rate_limit_schema_ready = True
             row = conn.execute("""
                 INSERT INTO omnia_rate_limits (bucket_key, window_started_at, request_count)
-                VALUES (%s, clock_timestamp(), 1)
+                VALUES (%s, statement_timestamp(), 1)
                 ON CONFLICT (bucket_key) DO UPDATE SET
                     window_started_at = CASE
                         WHEN omnia_rate_limits.window_started_at <=
-                             clock_timestamp() - (%s * INTERVAL '1 second')
-                        THEN clock_timestamp()
+                             statement_timestamp() - (%s * INTERVAL '1 second')
+                        THEN statement_timestamp()
                         ELSE omnia_rate_limits.window_started_at
                     END,
                     request_count = CASE
                         WHEN omnia_rate_limits.window_started_at <=
-                             clock_timestamp() - (%s * INTERVAL '1 second')
+                             statement_timestamp() - (%s * INTERVAL '1 second')
                         THEN 1
                         ELSE omnia_rate_limits.request_count + 1
                     END
@@ -947,7 +947,7 @@ def enforce_rate_limit(key: str, limit: int, window_seconds: int) -> None:
                 with _rate_limit_cleanup_lock:
                     if now - _last_rate_limit_cleanup >= 300:
                         conn.execute(
-                            "DELETE FROM omnia_rate_limits WHERE window_started_at < clock_timestamp() - INTERVAL '1 day'"
+                            "DELETE FROM omnia_rate_limits WHERE window_started_at < statement_timestamp() - INTERVAL '1 day'"
                         )
                         _last_rate_limit_cleanup = now
     except HTTPException:
