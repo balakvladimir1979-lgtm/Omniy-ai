@@ -17,6 +17,17 @@ def isolate_rate_limits_between_tests():
     main.RATE_LIMIT_BUCKETS.clear()
 
 
+def test_openrouter_free_router_is_registered_as_dynamic_vision_fallback(monkeypatch):
+    original = {key: value.copy() for key, value in main.PROVIDER_CONFIG.items()}
+    monkeypatch.setattr(main, "PROVIDER_CONFIG", original)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-openrouter-key")
+    monkeypatch.setenv("OPENROUTER_MODELS", "google/gemma-4-31b-it:free")
+    providers = main.available_providers()
+    dynamic = next(item for item in providers if item["model"] == "openrouter/free")
+    assert dynamic["id"].startswith("openrouter_")
+    assert main.is_image_capable_provider(dynamic)
+
+
 def test_telegram_uses_shared_provider_router_without_openai_key(monkeypatch):
     monkeypatch.setattr(main, "TELEGRAM_BOT_TOKEN", "test-bot-token")
     monkeypatch.setattr(main, "TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret-long-enough")
