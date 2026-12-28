@@ -1508,6 +1508,12 @@ async function startObjectDetection() {
     console.warn("Optional object classifier unavailable; continuing with segmentation:",detectorError);
   });
 
+  // Start the live loop immediately. The centre search and animated zoom run
+  // while model downloads continue; a late segmentation engine joins the loop.
+  detectorActive=true;
+  $("live-camera-auto").textContent="Ⅱ Пауза";
+  runObjectDetection();
+
   try {
     try{
       await withScannerTimeout(
@@ -1562,13 +1568,10 @@ async function startObjectDetection() {
     capturedCurrentObject=false;scannerNoDetectionSince=0;scannerFallbackCaptured=false;
     scannerFallbackAttempts=0;centerScanCandidate=null;maskTrackerRegistered=false;
     maskTrackerTimestamp=0;maskTrackerLostFrames=0;try{maskTracker?.reset();}catch{}
-    detectorActive=true;
-    $("live-camera-auto").textContent="Ⅱ Пауза";
-    if(!scannerSegmentationFailed){
+    if(detectorActive&&!scannerSegmentationFailed){
       $("scanner-phase").textContent="Поиск предмета · реальный пиксельный контур";
       $("camera-state").textContent=scannerSegmentationNotice||"Ищу предмет. Увеличение работает во время наведения; снимок отправлю после получения настоящего силуэта.";
     }
-    runObjectDetection();
   } catch (error) {
     if(sessionAtStart!==scannerSessionId||!liveCameraStream)return;
     await runScannerFallback(error.message || error.name || "ошибка запуска сегментации");
