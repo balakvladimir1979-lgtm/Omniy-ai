@@ -1493,7 +1493,6 @@ async def create_session(request: LoginRequest, http_request: Request) -> dict[s
             "expires_in": SESSION_MAX_AGE}
 
 
-@app.post("/v1/chat", response_model=ChatResponse)
 def sanitize_user_facing_reply(value: str) -> str:
     """Remove source appendices and raw URLs from ordinary user-facing answers."""
     text = str(value or "").strip()
@@ -1524,6 +1523,7 @@ def sanitize_user_facing_reply(value: str) -> str:
     return "\n".join(cleaned).strip()
 
 
+@app.post("/v1/chat", response_model=ChatResponse)
 async def chat(request: ChatRequest, http_request: Request, _: None = Depends(require_session)) -> ChatResponse:
     enforce_rate_limit(client_key(http_request, "chat"), CHAT_RATE_LIMIT, 60)
     if not available_providers():
