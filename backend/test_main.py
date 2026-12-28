@@ -1050,7 +1050,7 @@ def test_scanner_has_opencv_grabcut_pixel_mask_fallback():
 
 def test_service_worker_cache_version_refreshes_scanner_shell():
     service_worker = (main.STATIC_DIR / "sw.js").read_text(encoding="utf-8")
-    assert 'omnia-mobile-shell-v119' in service_worker
+    assert 'omnia-mobile-shell-v120' in service_worker
     assert '"./styles.css"' in service_worker
 
 
@@ -1964,7 +1964,7 @@ def test_global_chat_prompt_forbids_invented_facts_and_fake_actions():
 
 def test_scanner_cache_version_refreshes_locked_contour_logic():
     worker = (main.STATIC_DIR / "sw.js").read_text(encoding="utf-8")
-    assert 'omnia-mobile-shell-v119' in worker
+    assert 'omnia-mobile-shell-v120' in worker
 
 
 def test_scanner_camera_overlay_uses_untransformed_layout_size_to_prevent_drift():
@@ -1988,7 +1988,7 @@ def test_scanner_locks_first_tracked_object_with_template_tracker_and_pauses_aft
 
 def test_scanner_cache_version_refreshes_locked_contour_logic():
     worker = (main.STATIC_DIR / "sw.js").read_text(encoding="utf-8")
-    assert "omnia-mobile-shell-v119" in worker
+    assert "omnia-mobile-shell-v120" in worker
 
 
 def test_research_route_fails_closed_when_search_pages_are_unreadable(monkeypatch):
