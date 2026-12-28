@@ -1041,7 +1041,7 @@ def test_scanner_has_opencv_grabcut_pixel_mask_fallback():
 
 def test_service_worker_cache_version_refreshes_scanner_shell():
     service_worker = (main.STATIC_DIR / "sw.js").read_text(encoding="utf-8")
-    assert 'omnia-mobile-shell-v112' in service_worker
+    assert 'omnia-mobile-shell-v113' in service_worker
     assert '"./styles.css"' in service_worker
 
 
@@ -1640,11 +1640,14 @@ def test_scanner_mask_tracker_falls_back_from_webgpu_to_cpu():
     assert "Пиксельное сопровождение силуэта работает на CPU/XNNPACK" in scanner
 
 
-def test_scanner_without_jspi_skips_mediapipe_and_uses_grabcut_fallback():
+def test_scanner_uses_grabcut_fallback_without_obsolete_interactive_adapter():
     scanner = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
-    assert 'if(typeof WebAssembly.promising!=="function"){' in scanner
-    assert "JSPI отсутствует; использую независимый OpenCV GrabCut." in scanner
-    assert "loadGrabCutEngine(),20000" in scanner
+    start = scanner.index("async function startObjectDetection()")
+    end = scanner.index("function resetScannerTrackingState()", start)
+    live_startup = scanner[start:end]
+    assert "loadGrabCutEngine(),20000" in live_startup
+    assert "loadInteractiveSegmenter(),12000" not in live_startup
+    assert "Avoid the obsolete setImage()/segment(strokes) adapter" in live_startup
 
 
 def test_opencv_grabcut_cdn_is_allowed_by_content_security_policy():
