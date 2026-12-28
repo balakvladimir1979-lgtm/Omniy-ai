@@ -1034,7 +1034,7 @@ def test_scanner_has_opencv_grabcut_pixel_mask_fallback():
 
 def test_service_worker_cache_version_refreshes_scanner_shell():
     service_worker = (main.STATIC_DIR / "sw.js").read_text(encoding="utf-8")
-    assert 'omnia-mobile-shell-v111' in service_worker
+    assert 'omnia-mobile-shell-v112' in service_worker
     assert '"./styles.css"' in service_worker
 
 
@@ -1832,3 +1832,25 @@ def test_team_endpoint_sanitizes_user_facing_reply():
     end = source.index("\n\nasync def _run_team_impl", start)
     endpoint = source[start:end]
     assert "sanitize_user_facing_reply" in endpoint
+
+
+
+def test_scanner_starts_segmentation_without_waiting_for_optional_classifier():
+    source = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    start = source.index("async function startObjectDetection()")
+    end = source.index("function resetScannerTrackingState()", start)
+    scanner = source[start:end]
+    assert "void withScannerTimeout(" in scanner
+    assert "loadObjectDetector(),10000" in scanner
+    assert "await withScannerTimeout(" in scanner
+    assert "loadMaskTracker(),12000" in scanner
+    assert "loadInteractiveSegmenter(),12000" in scanner
+    assert "loadGrabCutEngine(),20000" in scanner
+    assert "await loadObjectDetector()" not in scanner
+    assert "увеличение работает во время наведения" in scanner
+
+
+def test_scanner_timeout_does_not_fake_contour_or_capture():
+    source = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    assert "Поиск и увеличение продолжаются, но автоснимок не выполняется без настоящей маски." in source
+    assert "if(latestMaskBounds&&Date.now()-latestMaskAt<1800)scannerSegmentationFailed=false;" in source
