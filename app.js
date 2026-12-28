@@ -1666,7 +1666,8 @@ async function runObjectDetection() {
     }
     drawDetectedObject(candidate);
     const stable=detectionIsStable(candidate);
-    const contourReady=Boolean(latestMaskBounds&&Date.now()-latestMaskAt<1800&&isMaskForDetection(candidate));\n    const contourTrusted=contourReady&&latestMaskMethod==="grabcut";
+    const contourReady=Boolean(latestMaskBounds&&Date.now()-latestMaskAt<1800&&isMaskForDetection(candidate));
+    const contourTrusted=contourReady&&latestMaskMethod==="grabcut";
     if(candidate?.categories?.[0]?.categoryName?.includes("Центральная область")&&!contourReady){
       $("scanner-phase").textContent="Увеличиваю центральную область";
       $("camera-state").textContent="Увеличиваю область поиска. Реальный контур ещё не подтверждён; автоматический снимок не выполняется.";
