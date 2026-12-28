@@ -1765,3 +1765,50 @@ def test_closed_kernel_preserves_partial_result_when_audit_and_final_providers_f
     assert diagnostics["partial"] is True
     assert any("аудит" in warning.lower() for warning in diagnostics["warnings"])
     assert any("частичный результат" in warning.lower() for warning in diagnostics["warnings"])
+
+
+
+def test_omnia_user_reply_sanitizer_removes_source_appendices_and_urls():
+    cleaned = main.sanitize_user_facing_reply(
+        "Предмет: настольные часы.\nМаркировка: не читается.\n\nИсточники:\n- Каталог музея https://museum.example/item\nhttps://auction.example/lot"
+    )
+    assert "Предмет: настольные часы." in cleaned
+    assert "Маркировка: не читается." in cleaned
+    assert "Источники" not in cleaned
+    assert "https://" not in cleaned
+
+
+def test_scanner_keeps_working_when_optional_coco_classifier_fails():
+    source = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    assert "Optional object classifier unavailable; continuing with segmentation" in source
+    assert "let detections=[];" in source
+    assert "if(objectDetector){" in source
+    assert "objectDetector=null;" in source
+    assert "Классификатор объектов недоступен; выполняю поиск по центральной области" in source
+
+
+def test_object_scan_chat_card_contains_only_image_without_auto_prompt():
+    source = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    assert 'text:objectScan?"":text' in source
+    assert "&& !item.isObjectScan" in source
+    assert "if (String(item.text || \"\").trim())" in source
+    assert "Если доступен интернет-поиск, сравни признаки с независимыми источниками и укажи прямые ссылки." not in source
+    assert "Проведи полную атрибуцию предмета по изображению." not in source
+
+
+def test_general_image_analysis_does_not_append_source_attribution_or_search_warnings():
+    source = main.Path(main.__file__).read_text(encoding="utf-8")
+    analyze_start = source.index('@app.post("/v1/analyze-image")')
+    analyze_end = source.index('@app.post("/v1/', analyze_start + 10)
+    analyze = source[analyze_start:analyze_end]
+    assert "ПРОВЕРКА ПО ИНТЕРНЕТУ И ИСТОЧНИКИ:" not in analyze
+    assert "ИНТЕРНЕТ-ПРОВЕРКА НЕ ПОДТВЕРЖДЕНА" not in analyze
+    assert "sanitize_user_facing_reply(research_reply)" in analyze
+
+
+def test_chat_endpoint_sanitizes_source_appendices_before_saving_reply():
+    source = main.Path(main.__file__).read_text(encoding="utf-8")
+    chat_start = source.index("async def chat(")
+    chat_end = source.index('@app.get("/", include_in_schema=False)', chat_start)
+    chat = source[chat_start:chat_end]
+    assert "reply = sanitize_user_facing_reply(reply)" in chat
