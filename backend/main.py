@@ -862,8 +862,8 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response.headers["Permissions-Policy"] = "camera=(self), microphone=(self), geolocation=()"
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; img-src 'self' data: blob:; style-src 'self'; "
-            "script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net https://unpkg.com; "
-            "connect-src 'self' https://cdn.jsdelivr.net https://unpkg.com https://storage.googleapis.com https://huggingface.co https://cdn-lfs.huggingface.co https://cas-bridge.xethub.hf.co; "
+            "script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net https://unpkg.com https://docs.opencv.org; "
+            "connect-src 'self' https://cdn.jsdelivr.net https://unpkg.com https://docs.opencv.org https://storage.googleapis.com https://huggingface.co https://cdn-lfs.huggingface.co https://cas-bridge.xethub.hf.co; "
             "worker-src 'self' blob:; object-src 'none'; "
             "base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
         )
