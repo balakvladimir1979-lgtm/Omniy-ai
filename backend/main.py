@@ -2867,7 +2867,7 @@ def kernel_connection():
                             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
                             completed_at TIMESTAMPTZ,
                             lease_owner TEXT,
-                            lease_expires_at TIMESTAMPTZ
+                            lease_expires_at TIMESTAMPTZ,
                             run_attempts INTEGER NOT NULL DEFAULT 0
                         )
                     """)
@@ -3273,6 +3273,7 @@ async def kernel_worker() -> None:
                             lease_owner=NULL,lease_expires_at=NULL
                         WHERE status='running' AND (lease_expires_at IS NULL OR lease_expires_at < NOW())
                     """
+                )
                 row = conn.execute(
                     "WITH candidate AS ("
                     " SELECT id FROM omnia_kernel_runs WHERE status='queued' AND run_attempts < 3 "
