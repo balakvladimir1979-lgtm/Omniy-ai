@@ -1589,3 +1589,32 @@ def test_kernel_persists_each_agent_checkpoint_without_changing_http_team_contra
     assert 'progress_callback=save_agent_checkpoint' in source
     assert '"step":"agent_checkpoint"' in source
     assert 'persist_kernel_run(run_id, "running", trace, worker_id=worker_id)' in source
+
+
+
+def test_choose_object_context_keeps_latest_for_generic_follow_up():
+    rows = [
+        {"id": 2, "prompt": "Распознай фарфоровую вазу", "analysis": "Видна ваза с синим орнаментом."},
+        {"id": 1, "prompt": "Определи советскую камеру", "analysis": "Фотоаппарат с объективом и ремнём."},
+    ]
+    assert main.choose_object_context(rows, "А какого она года?")["id"] == 2
+
+
+def test_choose_object_context_can_retrieve_an_older_object_by_subject():
+    rows = [
+        {"id": 2, "prompt": "Распознай фарфоровую вазу", "analysis": "Видна ваза с синим орнаментом."},
+        {"id": 1, "prompt": "Определи советскую камеру", "analysis": "Фотоаппарат с объективом и ремнём."},
+    ]
+    selected = main.choose_object_context(rows, "Вернёмся к фотоаппарату, какая у него модель?")
+    assert selected["id"] == 1
+
+
+def test_choose_object_context_uses_latest_when_no_subject_matches():
+    rows = [
+        {"id": 2, "prompt": "Распознай фарфоровую вазу", "analysis": "Видна ваза с синим орнаментом."},
+        {"id": 1, "prompt": "Определи советскую камеру", "analysis": "Фотоаппарат с объективом и ремнём."},
+    ]
+    assert main.choose_object_context(rows, "Спасибо, продолжим")["id"] == 2
+
+
+def test_object_memory_retention_is_bounded_to_ten_complete_records():
