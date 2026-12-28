@@ -1775,6 +1775,7 @@ def test_omnia_user_reply_sanitizer_removes_source_appendices_and_urls():
     assert "Предмет: настольные часы." in cleaned
     assert "Маркировка: не читается." in cleaned
     assert "Источники" not in cleaned
+    assert "Каталог музея" not in cleaned
     assert "https://" not in cleaned
 
 
