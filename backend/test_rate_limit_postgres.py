@@ -13,7 +13,8 @@ import pytest
 import main
 
 
-DATABASE_URL = os.environ["DATABASE_URL"]
+DATABASE_URL = os.getenv("DATABASE_URL", "")
+pytestmark = pytest.mark.skipif(not DATABASE_URL, reason="requires disposable PostgreSQL DATABASE_URL")
 
 
 @pytest.fixture(autouse=True)
