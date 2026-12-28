@@ -1631,7 +1631,7 @@ def test_scanner_mask_tracker_falls_back_from_webgpu_to_cpu():
 
 def test_scanner_without_jspi_skips_mediapipe_and_uses_grabcut_fallback():
     scanner = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
-    assert 'if(typeof WebAssembly.promising!=="function")throw new Error("Браузер не поддерживает JSPI' in scanner
+    assert 'if(typeof WebAssembly.promising!=="function"){' in scanner
     assert 'JSPI отсутствует в этом браузере; переключаюсь на независимый OpenCV GrabCut.' in scanner
     assert "await loadGrabCutEngine();if(sessionAtStart!==scannerSessionId||!liveCameraStream)return;" in scanner
 
