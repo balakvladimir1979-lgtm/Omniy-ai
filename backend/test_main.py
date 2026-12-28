@@ -1871,7 +1871,7 @@ def test_scanner_starts_grabcut_without_waiting_for_optional_classifier():
     assert "await withScannerTimeout(" not in scanner
     assert "loadGrabCutEngine(),35000" in scanner
     assert "await loadObjectDetector()" not in scanner
-    assert scanner.index("loadObjectDetector(),15000") < scanner.index("loadGrabCutEngine(),30000")
+    assert scanner.index("loadObjectDetector(),15000") < scanner.index("loadGrabCutEngine(),35000")
     assert scanner.index("runObjectDetection();") < scanner.index("loadGrabCutEngine(),35000")
 
 def test_scanner_timeout_does_not_fake_contour_or_capture():
@@ -2064,3 +2064,5 @@ def test_scanner_has_pixel_region_fallback_when_opencv_cdn_is_unavailable():
     assert "colorDistance(q)<58" in source
     assert "updateColorRegionContour(candidate)" in source
     assert "grabCutUnavailable=true" in source
+    assert "const contourTrusted=contourReady&&latestMaskMethod===\"grabcut\"" in source
+    assert "stable && contourTrusted && !capturedCurrentObject" in source
