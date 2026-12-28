@@ -771,7 +771,7 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
             )
             failures.append(f"{name}/{model}:HTTP{status_code or 'unknown'}:{type(exc).__name__}")
     logger.error("All configured AI providers failed: %s", ", ".join(failures))
-    if provider_issues and len(provider_issues) == len(providers):
+    if provider_issues:
         raise HTTPException(
             status_code=503,
             detail="Автоматическое переключение проверило все независимые подключения, но сейчас они недоступны: "
