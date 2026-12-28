@@ -1096,21 +1096,37 @@ class LearningLessonWrite(BaseModel):
     evidence: str = Field(min_length=5,max_length=2000)
 
 
+_history_schema_ready = False
+_history_schema_lock = Lock()
+
+
 def history_connection():
+    global _history_schema_ready
     if not DATABASE_URL:
         raise HTTPException(status_code=503, detail="Persistent history database is not configured")
+    conn = None
     try:
         conn = psycopg.connect(DATABASE_URL, connect_timeout=5, row_factory=dict_row)
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS omnia_chat_messages (
-                id BIGSERIAL PRIMARY KEY,
-                role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
-                content TEXT NOT NULL,
-                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-            )
-        """)
+        if not _history_schema_ready:
+            with _history_schema_lock:
+                if not _history_schema_ready:
+                    conn.execute("""
+                        CREATE TABLE IF NOT EXISTS omnia_chat_messages (
+                            id BIGSERIAL PRIMARY KEY,
+                            role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+                            content TEXT NOT NULL,
+                            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                        )
+                    """)
+                    conn.commit()
+                    _history_schema_ready = True
         return conn
     except Exception as exc:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
         raise HTTPException(status_code=503, detail="Persistent history database is unavailable") from exc
 
 
@@ -3672,23 +3688,39 @@ class ReminderCreate(BaseModel):
         return self
 
 
+_reminder_schema_ready = False
+_reminder_schema_lock = Lock()
+
+
 def reminder_connection():
+    global _reminder_schema_ready
     if not DATABASE_URL:
         raise HTTPException(status_code=503, detail="Reminder storage is not configured")
+    conn = None
     try:
         conn = psycopg.connect(DATABASE_URL, connect_timeout=5, row_factory=dict_row)
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS omnia_reminders (
-                id BIGSERIAL PRIMARY KEY,
-                title TEXT NOT NULL,
-                due_at TIMESTAMPTZ NOT NULL,
-                sent_at TIMESTAMPTZ,
-                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-            )
-        """)
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_omnia_reminders_pending_due ON omnia_reminders (due_at) WHERE sent_at IS NULL")
+        if not _reminder_schema_ready:
+            with _reminder_schema_lock:
+                if not _reminder_schema_ready:
+                    conn.execute("""
+                        CREATE TABLE IF NOT EXISTS omnia_reminders (
+                            id BIGSERIAL PRIMARY KEY,
+                            title TEXT NOT NULL,
+                            due_at TIMESTAMPTZ NOT NULL,
+                            sent_at TIMESTAMPTZ,
+                            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                        )
+                    """)
+                    conn.execute("CREATE INDEX IF NOT EXISTS idx_omnia_reminders_pending_due ON omnia_reminders (due_at) WHERE sent_at IS NULL")
+                    conn.commit()
+                    _reminder_schema_ready = True
         return conn
     except Exception as exc:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
         raise HTTPException(status_code=503, detail="Reminder storage is unavailable") from exc
 
 
@@ -3802,21 +3834,37 @@ class PushEndpointRequest(BaseModel):
     endpoint: str = Field(min_length=20, max_length=2048)
 
 
+_push_schema_ready = False
+_push_schema_lock = Lock()
+
+
 def push_connection():
+    global _push_schema_ready
     if not DATABASE_URL:
         raise HTTPException(status_code=503, detail="Push storage is not configured")
+    conn = None
     try:
         conn = psycopg.connect(DATABASE_URL, connect_timeout=5, row_factory=dict_row)
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS omnia_push_subscriptions (
-                endpoint TEXT PRIMARY KEY,
-                p256dh TEXT NOT NULL,
-                auth TEXT NOT NULL,
-                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-            )
-        """)
+        if not _push_schema_ready:
+            with _push_schema_lock:
+                if not _push_schema_ready:
+                    conn.execute("""
+                        CREATE TABLE IF NOT EXISTS omnia_push_subscriptions (
+                            endpoint TEXT PRIMARY KEY,
+                            p256dh TEXT NOT NULL,
+                            auth TEXT NOT NULL,
+                            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                        )
+                    """)
+                    conn.commit()
+                    _push_schema_ready = True
         return conn
     except Exception as exc:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
         raise HTTPException(status_code=503, detail="Push storage is unavailable") from exc
 
 
