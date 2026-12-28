@@ -2673,7 +2673,6 @@ if(kernelForm)kernelForm.addEventListener("submit",async event=>{
     if(!response.ok)throw new Error(accepted.detail||"Внутреннее ядро не приняло задачу.");
     const runId=accepted.run_id;
     if(!runId)throw new Error("Сервер не вернул идентификатор запуска ядра.");
-    try{const saved=JSON.parse(sessionStorage.getItem(pendingStorageKey)||"null");if(saved?.key===pending.key)sessionStorage.removeItem(pendingStorageKey);}catch(_){}
     target.textContent="Задача принята сервером. Ядро выполняет её независимо от соединения с телефоном…";
     const base=config().url.replace(/\/$/,"");
     let completedRun=null;
@@ -2695,6 +2694,7 @@ if(kernelForm)kernelForm.addEventListener("submit",async event=>{
     }
     if(!completedRun||!["completed","failed"].includes(completedRun.status))
       throw new Error("Задача продолжает выполняться на сервере. Открой историю ядра, чтобы проверить результат позже.");
+    try{const saved=JSON.parse(sessionStorage.getItem(pendingStorageKey)||"null");if(saved?.key===pending.key)sessionStorage.removeItem(pendingStorageKey);}catch(_){}
     const trace=Array.isArray(completedRun.trace)?completedRun.trace:[];
     const wrap=document.createElement("div");
     const status=document.createElement("p");status.className="hint";status.textContent="Статус: "+completedRun.status+" · ID: "+runId;
