@@ -1955,3 +1955,27 @@ def test_global_chat_prompt_forbids_invented_facts_and_fake_actions():
 def test_scanner_cache_version_refreshes_locked_contour_logic():
     worker = (main.STATIC_DIR / "sw.js").read_text(encoding="utf-8")
     assert 'omnia-mobile-shell-v115' in worker
+
+
+def test_scanner_camera_overlay_uses_untransformed_layout_size_to_prevent_drift():
+    source = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    zoom = source[source.index("function animateScannerZoom"):source.index("function startScannerZoomAnimation")]
+    draw = source[source.index("function drawDetectedObject"):source.index("async function loadInteractiveSegmenter")]
+    assert "liveVideo.clientWidth" in zoom
+    assert "liveVideo.getBoundingClientRect()" not in zoom
+    assert "detectionCanvas.clientWidth" in draw
+    assert "detectionCanvas.getBoundingClientRect()" not in draw
+
+
+def test_scanner_locks_first_tracked_object_and_pauses_after_upload():
+    source = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    assert "scannerObjectLocked&&scannerLockedDetection" in source
+    assert "trackMaskFrame(maskTrackerRegistered?null:candidate)" in source
+    assert "background detections cannot steal focus" in source
+    assert 'detectorActive=false;if(detectorTimer)clearTimeout(detectorTimer)' in source
+    assert "lockScannerObject(detection)" in source
+
+
+def test_scanner_cache_version_refreshes_locked_contour_logic():
+    worker = (main.STATIC_DIR / "sw.js").read_text(encoding="utf-8")
+    assert "omnia-mobile-shell-v115" in worker
