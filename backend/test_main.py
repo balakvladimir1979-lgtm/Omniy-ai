@@ -3178,3 +3178,39 @@ def test_memory_verifier_readiness_is_reported_without_exposing_credentials(monk
     assert diagnostics["memory_verification"]["configured"] is True
     assert diagnostics["memory_verification"]["status"] == "ready"
     assert "a-dedicated-secret-not-returned" not in str(diagnostics)
+
+
+
+def test_kernel_history_refreshes_live_only_while_kernel_view_is_visible():
+    app_js = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    assert "kernelHistoryPollingTimer = window.setInterval" in app_js
+    assert "}, 5000);" in app_js
+    assert "if (!document.hidden && !$(\"view-kernel\")?.hidden)" in app_js
+    assert "window.clearInterval(kernelHistoryPollingTimer)" in app_js
+
+
+def test_kernel_history_renders_partial_specialist_failures_and_trace_details():
+    app_js = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    assert "ЧАСТИЧНЫЙ ЗАПУСК: не все специалисты завершили работу" in app_js
+    assert "partialStep.failed_agents" in app_js
+    assert "step?.detail" in app_js
+    assert "step?.summary" in app_js
+    assert 'step?.error?"Ошибка: "+step.error:""' in app_js
+
+
+def test_kernel_history_polling_does_not_overlap_requests_or_clear_existing_content():
+    app_js = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    assert "if(!target)return;" in app_js
+    assert "if(kernelHistoryRefreshInFlight)return;" in app_js
+    assert "kernelHistoryRefreshInFlight = true;" in app_js
+    assert app_js.index("if(!config().url||!token())") < app_js.index("if(kernelHistoryRefreshInFlight)return;")
+    assert "kernelHistoryRefreshInFlight = false;" in app_js
+    assert 'if(!target.childElementCount) target.textContent="Загружаю историю ядра…";' in app_js
+
+
+
+def test_kernel_history_live_refresh_preserves_expanded_run_details():
+    app_js = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    assert 'target.querySelectorAll("article[data-run-id]")' in app_js
+    assert 'card.dataset.runId=String(item.id??item.run_id??item.created_at??item.task??"")' in app_js
+    assert 'details.open=expandedRunIds.has(card.dataset.runId)' in app_js

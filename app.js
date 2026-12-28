@@ -2249,7 +2249,17 @@ document.querySelectorAll(".tab").forEach(button => button.addEventListener("cli
     view.hidden = view.id !== "view-" + selectedView;
   });
   closeSidebar();
-  if (selectedView === "kernel") refreshKernelHistory();
+  if (selectedView === "kernel") {
+    refreshKernelHistory();
+    if (kernelHistoryPollingTimer === null) {
+      kernelHistoryPollingTimer = window.setInterval(() => {
+        if (!document.hidden && !$("view-kernel")?.hidden) refreshKernelHistory();
+      }, 5000);
+    }
+  } else if (kernelHistoryPollingTimer !== null) {
+    window.clearInterval(kernelHistoryPollingTimer);
+    kernelHistoryPollingTimer = null;
+  }
   window.scrollTo({top:0, behavior:window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth"});
 }));
 document.addEventListener("keydown", event => {
@@ -2583,6 +2593,8 @@ if (teamForm) teamForm.addEventListener("submit", async event => {
   } finally { $("team-run").disabled = false; }
 });
 
+let kernelHistoryPollingTimer = null;
+let kernelHistoryRefreshInFlight = false;
 async function refreshKernelHistory() {
   const target=$("kernel-history");
   if(!target)return;
@@ -2590,7 +2602,9 @@ async function refreshKernelHistory() {
     target.textContent="Подключи сервер OMNIA в настройках, чтобы увидеть историю запусков.";
     return;
   }
-  target.textContent="Загружаю историю ядра…";
+  if(kernelHistoryRefreshInFlight)return;
+  kernelHistoryRefreshInFlight = true;
+  if(!target.childElementCount) target.textContent="Загружаю историю ядра…";
   try{
     const response=await fetch(config().url.replace(/\/$/,"")+"/v1/kernel/runs",{
       headers:{"Authorization":"Bearer "+token()}
@@ -2599,10 +2613,12 @@ async function refreshKernelHistory() {
     if(!response.ok)throw new Error(data.detail||"Не удалось загрузить историю ядра.");
     const items=Array.isArray(data.items)?data.items:[];
     if(!items.length){target.textContent="Запусков ядра пока нет.";return;}
+    const expandedRunIds=new Set([...target.querySelectorAll("article[data-run-id]")].filter(card=>card.querySelector("details[open]")).map(card=>card.dataset.runId));
     const fragment=document.createDocumentFragment();
     for(const item of items.slice(0,20)){
       const card=document.createElement("article");
       card.className="agent-card";
+      card.dataset.runId=String(item.id??item.run_id??item.created_at??item.task??"");
       const heading=document.createElement("h4");
       heading.textContent=String(item.task||"Задача без названия").slice(0,180);
       const meta=document.createElement("p");
@@ -2613,8 +2629,19 @@ async function refreshKernelHistory() {
         " · попыток: "+String(Number(item.run_attempts)||0)+
         (item.partial?" · ЧАСТИЧНО, есть незавершённые этапы":"")+" · "+date;
       const details=document.createElement("details");
+      details.open=expandedRunIds.has(card.dataset.runId);
       const summary=document.createElement("summary");
       summary.textContent="Показать этапы и результат";
+      const trace=Array.isArray(item.trace)?item.trace:[];
+      const partialStep=trace.find(step=>step?.partial||(Array.isArray(step?.failed_agents)&&step.failed_agents.length));
+      details.append(summary);
+      if(partialStep){
+        const partialWarning=document.createElement("p");
+        partialWarning.className="hint";
+        const failed=Array.isArray(partialStep.failed_agents)?partialStep.failed_agents.map(agent=>String(agent?.agent||agent)).join(", "):"";
+        partialWarning.textContent="ЧАСТИЧНЫЙ ЗАПУСК: не все специалисты завершили работу"+(failed?"; сбои: "+failed:"");
+        details.append(partialWarning);
+      }
       if(warnings.length){
         const warningList=document.createElement("ul");
         warningList.className="hint";
@@ -2626,21 +2653,24 @@ async function refreshKernelHistory() {
         details.append(warningList);
       }
       const steps=document.createElement("ol");
-      for(const step of Array.isArray(item.trace)?item.trace:[]){
+      for(const step of trace){
         const li=document.createElement("li");
-        li.textContent=String(step.step||"этап")+" — "+String(step.status||"неизвестно");
+        const extra=[step?.detail,step?.summary,step?.error?"Ошибка: "+step.error:""].filter(Boolean).join(" · ");
+        li.textContent=String(step?.step||"этап")+" — "+String(step?.status||"неизвестно")+(extra?" · "+extra:"");
         steps.append(li);
       }
       const result=document.createElement("p");
       result.style.whiteSpace="pre-wrap";
       result.textContent=String(item.result||"Итог пока не сохранён.");
-      details.append(summary,steps,result);
+      details.append(steps,result);
       card.append(heading,meta,details);
       fragment.append(card);
     }
     target.replaceChildren(fragment);
   }catch(error){
     target.textContent=error.message||"Ошибка загрузки истории ядра.";
+  }finally{
+    kernelHistoryRefreshInFlight = false;
   }
 }
 $("kernel-history-refresh")?.addEventListener("click",refreshKernelHistory);
