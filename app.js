@@ -1392,7 +1392,7 @@ async function runObjectDetection() {
         detectionCanvas.style.filter=liveVideo.style.filter;
       }
     } else {
-      targetScannerZoom=1;
+      targetScannerZoom=liveCameraScanMode?1.55:1;
       if(Date.now()-lastOpticalZoomAt>1300){
         lastOpticalZoomAt=Date.now();
         applyScannerOpticalZoom(liveCameraStream.getVideoTracks()[0],1).catch(()=>{});
