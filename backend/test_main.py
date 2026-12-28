@@ -1074,9 +1074,9 @@ def test_active_object_context_returns_saved_image_data_url(monkeypatch):
             return False
         def execute(self, query, params=None):
             class Cursor:
-                def fetchone(self):
-                    return {"prompt":"Ваза", "analysis":"Керамическая ваза", "model":"vision",
-                            "created_at":datetime.now(timezone.utc), "image_data_base64":encoded}
+                def fetchall(self):
+                    return [{"id":1, "prompt":"Ваза", "analysis":"Керамическая ваза", "model":"vision",
+                             "created_at":datetime.now(timezone.utc), "image_data_base64":encoded}]
             return Cursor()
     monkeypatch.setattr(main, "DATABASE_URL", "postgresql://test")
     monkeypatch.setattr(main, "history_connection", lambda: FakeConnection())
@@ -1090,7 +1090,7 @@ def test_chat_uses_saved_object_image_for_followup_without_reupload(monkeypatch)
     captured = {}
     monkeypatch.setattr(main, "enforce_rate_limit", lambda *args, **kwargs: None)
     monkeypatch.setattr(main, "available_providers", lambda: [{"id":"gemini", "model":"vision-test"}])
-    monkeypatch.setattr(main, "get_active_object_context", lambda: {
+    monkeypatch.setattr(main, "get_active_object_context", lambda query="": {
         "prompt":"Определи вазу", "analysis":"Керамическая ваза с синей росписью",
         "model":"vision-test", "image_data_url":"data:image/jpeg;base64,c2F2ZWQ="
     })
@@ -1589,3 +1589,30 @@ def test_kernel_persists_each_agent_checkpoint_without_changing_http_team_contra
     assert 'progress_callback=save_agent_checkpoint' in source
     assert '"step":"agent_checkpoint"' in source
     assert 'persist_kernel_run(run_id, "running", trace, worker_id=worker_id)' in source
+
+
+
+def test_choose_object_context_keeps_latest_for_generic_follow_up():
+    rows = [
+        {"id": 2, "prompt": "Распознай фарфоровую вазу", "analysis": "Видна ваза с синим орнаментом."},
+        {"id": 1, "prompt": "Определи советскую камеру", "analysis": "Фотоаппарат с объективом и ремнём."},
+    ]
+    assert main.choose_object_context(rows, "А какого она года?")["id"] == 2
+
+
+def test_choose_object_context_can_retrieve_an_older_object_by_subject():
+    rows = [
+        {"id": 2, "prompt": "Распознай фарфоровую вазу", "analysis": "Видна ваза с синим орнаментом."},
+        {"id": 1, "prompt": "Определи советскую камеру", "analysis": "Фотоаппарат с объективом и ремнём."},
+    ]
+    selected = main.choose_object_context(rows, "Вернёмся к фотоаппарату, какая у него модель?")
+    assert selected["id"] == 1
+
+
+def test_choose_object_context_uses_latest_when_no_subject_matches():
+    rows = [
+        {"id": 2, "prompt": "Распознай фарфоровую вазу", "analysis": "Видна ваза с синим орнаментом."},
+        {"id": 1, "prompt": "Определи советскую камеру", "analysis": "Фотоаппарат с объективом и ремнём."},
+    ]
+    assert main.choose_object_context(rows, "Спасибо, продолжим")["id"] == 2
+
