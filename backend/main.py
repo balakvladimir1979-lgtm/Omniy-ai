@@ -3466,6 +3466,30 @@ def next_kernel_poll_delay(current: float) -> float:
     return min(10.0, max(2.0, float(current) * 1.5))
 
 
+def recover_expired_kernel_runs(conn) -> int:
+    """Requeue expired worker leases, or fail jobs that exhausted bounded recovery attempts."""
+    result = conn.execute(
+        """
+            UPDATE omnia_kernel_runs
+            SET status=CASE WHEN run_attempts >= 3 THEN 'failed' ELSE 'queued' END,
+                updated_at=NOW(),
+                completed_at=CASE WHEN run_attempts >= 3 THEN NOW() ELSE NULL END,
+                result=CASE WHEN run_attempts >= 3
+                    THEN 'Задача остановлена: исчерпан лимит восстановлений после сбоев.'
+                    ELSE result END,
+                trace=CASE WHEN run_attempts >= 3 THEN trace ||
+                    jsonb_build_array(jsonb_build_object(
+                        'step','recovery','status','failed',
+                        'error','recovery_attempt_limit',
+                        'detail','Достигнут лимит в 3 попытки; задача завершена без бесконечного перезапуска.'
+                    )) ELSE trace END,
+                lease_owner=NULL,lease_expires_at=NULL
+            WHERE status='running' AND (lease_expires_at IS NULL OR lease_expires_at < NOW())
+        """
+    )
+    return max(0, int(getattr(result, "rowcount", 0) or 0))
+
+
 async def kernel_worker() -> None:
     """Claim persisted kernel jobs from PostgreSQL; queued work survives web-process restarts."""
     import logging
@@ -3475,26 +3499,7 @@ async def kernel_worker() -> None:
     while True:
         try:
             with kernel_connection() as conn:
-                # Reclaim only jobs whose renewable owner lease has expired.
-                conn.execute(
-                    """
-                        UPDATE omnia_kernel_runs
-                        SET status=CASE WHEN run_attempts >= 3 THEN 'failed' ELSE 'queued' END,
-                            updated_at=NOW(),
-                            completed_at=CASE WHEN run_attempts >= 3 THEN NOW() ELSE NULL END,
-                            result=CASE WHEN run_attempts >= 3
-                                THEN 'Задача остановлена: исчерпан лимит восстановлений после сбоев.'
-                                ELSE result END,
-                            trace=CASE WHEN run_attempts >= 3 THEN trace ||
-                                jsonb_build_array(jsonb_build_object(
-                                    'step','recovery','status','failed',
-                                    'error','recovery_attempt_limit',
-                                    'detail','Достигнут лимит в 3 попытки; задача завершена без бесконечного перезапуска.'
-                                )) ELSE trace END,
-                            lease_owner=NULL,lease_expires_at=NULL
-                        WHERE status='running' AND (lease_expires_at IS NULL OR lease_expires_at < NOW())
-                    """
-                )
+                recover_expired_kernel_runs(conn)
                 row = conn.execute(
                     "WITH candidate AS ("
                     " SELECT id FROM omnia_kernel_runs WHERE status='queued' AND run_attempts < 3 "

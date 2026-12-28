@@ -348,3 +348,56 @@ def test_postgres_controlled_learning_requires_approval_and_is_idempotent():
         )
     assert duplicate_decision.value.status_code == 404
     assert len(main.list_learning_lessons(None)["items"]) == len(baseline_lessons) + 1
+
+
+
+def test_postgres_expired_kernel_lease_recovery_requeues_or_fails_at_attempt_limit():
+    retry_id = str(uuid.uuid4())
+    exhausted_id = str(uuid.uuid4())
+    missing_lease_id = str(uuid.uuid4())
+
+    with main.kernel_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO omnia_kernel_runs
+                (id, task, status, trace, run_attempts, lease_owner, lease_expires_at)
+            VALUES
+                (%s, %s, 'running', '[]'::jsonb, 1, 'crashed-worker', NOW() - INTERVAL '1 second'),
+                (%s, %s, 'running', '[]'::jsonb, 3, 'exhausted-worker', NOW() - INTERVAL '1 second'),
+                (%s, %s, 'running', '[]'::jsonb, 3, 'missing-expiry-worker', NULL)
+            """,
+            (
+                retry_id,
+                "Retry expired kernel lease",
+                exhausted_id,
+                "Fail kernel run after maximum attempts",
+                missing_lease_id,
+                "Recover kernel run with missing lease expiry",
+            ),
+        )
+        recovered = main.recover_expired_kernel_runs(conn)
+        assert recovered == 3
+
+        rows = conn.execute(
+            "SELECT id, status, result, trace, run_attempts, lease_owner, lease_expires_at, completed_at "
+            "FROM omnia_kernel_runs WHERE id::text = ANY(%s)",
+            ([retry_id, exhausted_id, missing_lease_id],),
+        ).fetchall()
+
+    by_id = {str(row["id"]): row for row in rows}
+    retry = by_id[retry_id]
+    assert retry["status"] == "queued"
+    assert retry["run_attempts"] == 1
+    assert retry["lease_owner"] is None
+    assert retry["lease_expires_at"] is None
+    assert retry["completed_at"] is None
+
+    for run_id in (exhausted_id, missing_lease_id):
+        failed = by_id[run_id]
+        assert failed["status"] == "failed"
+        assert failed["run_attempts"] == 3
+        assert failed["lease_owner"] is None
+        assert failed["lease_expires_at"] is None
+        assert failed["completed_at"] is not None
+        assert failed["trace"][-1]["error"] == "recovery_attempt_limit"
+        assert "лимит восстановлений" in failed["result"]
