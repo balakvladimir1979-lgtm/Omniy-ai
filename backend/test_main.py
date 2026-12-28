@@ -2690,6 +2690,11 @@ def test_submitted_memory_evidence_does_not_promote_verification(monkeypatch):
 
 
 
+def test_memory_verification_audit_history_requires_creator_session():
+    response = client.get("/v1/memory/1/verification-events")
+    assert response.status_code == 401
+
+
 def test_memory_verification_audit_history_is_creator_protected_and_readable(monkeypatch):
     from datetime import datetime, timezone
 
