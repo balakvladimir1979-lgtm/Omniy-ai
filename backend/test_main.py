@@ -2690,6 +2690,32 @@ def test_submitted_memory_evidence_does_not_promote_verification(monkeypatch):
 
 
 
+def test_verified_memory_cannot_be_deleted_and_audit_is_preserved(monkeypatch):
+    class FakeResult:
+        def __init__(self, row=None): self.row = row
+        def fetchone(self): return self.row
+    class FakeConnection:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, query, params=None):
+            if "SELECT id FROM omnia_memory WHERE" in query:
+                return FakeResult({"id": 7})
+            if "SELECT id FROM omnia_memory_verification_events" in query:
+                return FakeResult({"id": 31})
+            raise AssertionError("Verified memory must not be deleted")
+    monkeypatch.setattr(main, "memory_connection", lambda: FakeConnection())
+    with pytest.raises(main.HTTPException) as exc:
+        main.delete_memory(7, None)
+    assert exc.value.status_code == 409
+
+
+def test_verification_audit_foreign_key_uses_restrict_not_cascade():
+    import inspect
+    source = inspect.getsource(main.memory_connection)
+    assert "ON DELETE RESTRICT" in source
+    assert "DROP CONSTRAINT" in source
+
+
 def test_memory_retention_cleanup_preserves_items_with_verification_events():
     import inspect
     source = inspect.getsource(main.save_memory)
