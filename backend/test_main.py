@@ -1010,8 +1010,8 @@ def test_kernel_idempotency_reuses_existing_run_before_rate_or_provider_checks(m
             assert "SELECT id,task,memory,status FROM omnia_kernel_runs" in query
             return FakeCursor(existing)
     monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
-    monkeypatch.setattr(main, "enforce_rate_limit", lambda *args: (_ for _ in ()).throw(AssertionError("retry was rate limited")))
     token = client.post("/v1/session", json={"password": "correct-password"}).json()["access_token"]
+    monkeypatch.setattr(main, "enforce_rate_limit", lambda *args: (_ for _ in ()).throw(AssertionError("retry was rate limited")))
     headers = {"Authorization": f"Bearer {token}", "Idempotency-Key": "22222222-2222-4222-8222-222222222222"}
     response = client.post("/v1/kernel/execute", headers=headers,
                            json={"task": existing["task"], "memory": existing["memory"]})
