@@ -1650,20 +1650,20 @@ def test_scanner_does_not_require_experimental_webgpu_mask_tracker_on_android():
     start = source.index("async function startObjectDetection()")
     end = source.index("function resetScannerTrackingState()", start)
     startup = source[start:end]
-    assert "loadGrabCutEngine(),30000" in startup
+    assert "loadGrabCutEngine(),35000" in startup
     assert "loadMaskTracker(),90000" not in startup
-    assert "37 MB tracker model" not in startup
-    assert "Тяжёлый экспериментальный видеотрекер отключён для совместимости с Android." in startup
+    assert "detectorActive=true;" in startup
+    assert "Камера работает. Наведите предмет в центр" in startup
 
 def test_scanner_uses_grabcut_as_primary_live_pixel_segmenter():
     source = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
     start = source.index("async function startObjectDetection()")
     end = source.index("function resetScannerTrackingState()", start)
     startup = source[start:end]
-    assert "await withScannerTimeout(" in startup
-    assert "loadGrabCutEngine(),30000" in startup
+    assert "void withScannerTimeout(" in startup
+    assert "loadGrabCutEngine(),35000" in startup
     assert "runObjectDetection();" in startup
-    assert startup.index("loadGrabCutEngine(),30000") < startup.index("runObjectDetection();")
+    assert startup.index("runObjectDetection();") < startup.index("loadGrabCutEngine(),35000")
     assert "loadInteractiveSegmenter()" not in startup
 
 def test_opencv_grabcut_cdn_is_allowed_by_content_security_policy():
@@ -1706,7 +1706,7 @@ def test_scanner_zoom_fallback_and_sidebar_swipe_are_present():
     assert "targetScannerZoom=scanMode?2.0:1" in javascript
     assert "targetScannerZoom=1" in javascript
     assert "Центральная область · поиск" in javascript
-    assert "scanNow-scannerNoDetectionSince>=650" in javascript
+    assert "scanNow-scannerNoDetectionSince>=180" in javascript
     assert "Реальный контур ещё не подтверждён" in javascript
     assert 'id="sidebar-close"' not in html
     assert "gesture.startedInside&&dx<0" in javascript
@@ -1812,7 +1812,7 @@ def test_scanner_keeps_working_when_optional_coco_classifier_fails():
     assert "let detections=[];" in source
     assert "if(objectDetector){" in source
     assert "objectDetector=null;" in source
-    assert "Классификатор недоступен; использую локальную сегментацию области наведения." in source
+    assert "Классификатор недоступен; работаю по центральной области." in source
 
 def test_object_scan_chat_card_contains_only_image_without_auto_prompt():
     source = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
@@ -1880,7 +1880,7 @@ def test_scanner_timeout_does_not_fake_contour_or_capture():
     assert "Настоящий контур предмета устарел или не получен." in source
     assert "Реальный контур ещё не подтверждён; автоматический снимок не выполняется." in source
     assert "Предмет пока не считаю найденным" in source
-    assert "Автоматическое обнаружение не будет имитироваться" in source
+    assert "Камера и увеличение продолжают работать" in source
 
 def test_object_scan_does_not_pass_or_store_a_user_prompt():
     source = Path(main.__file__).read_text(encoding="utf-8")
@@ -2050,7 +2050,7 @@ def test_scanner_pins_stable_candidate_before_waiting_for_real_mask():
 def test_scanner_starts_without_waiting_for_cdn_and_prioritizes_center_target():
     source = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
     startup = source[source.index("async function startObjectDetection()"):source.index("function resetScannerTrackingState()")]
-    loop = source[source.index("async function runObjectDetection()"):source.index("async function runScannerFallback()")]
+    loop = source[source.index("async function runObjectDetection()"):source.index("async function runScannerFallback(")]
     assert startup.index("detectorActive=true;") < startup.index("loadGrabCutEngine(),35000")
     assert "scanNow-scannerNoDetectionSince>=180" in loop
     assert 'categoryName:"Центральная область · поиск"' in loop
