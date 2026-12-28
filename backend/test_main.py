@@ -1686,6 +1686,8 @@ def test_scanner_zoom_fallback_and_sidebar_swipe_are_present():
     assert "gesture.startedAtEdge&&dx>0" in javascript
     assert "event.clientX<=28" in javascript
     assert "touch-action:pan-y" in stylesheet
+    assert "body:not(.scanner-open){touch-action:pan-y pinch-zoom}" in stylesheet
+    assert ".sidebar-backdrop:not([hidden]){display:block!important}" in stylesheet
     assert "@media(hover:none) and (pointer:coarse)" in stylesheet
 
 
