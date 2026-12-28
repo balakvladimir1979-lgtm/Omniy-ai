@@ -2434,7 +2434,7 @@ def format_kernel_memory_item(item: dict[str, object]) -> str:
     allowed_kinds = {"note", "fact", "hypothesis", "decision", "experience"}
     if memory_kind not in allowed_kinds:
         memory_kind = "note"
-    source = re.sub(r"[\r\n\x00-\x1f]+", " ", source).strip()[:160]
+    source = " ".join(source.split())[:160]
     confidence_label = (
         f"{float(confidence):.2f}" if isinstance(confidence, (int, float)) else "не указана"
     )
