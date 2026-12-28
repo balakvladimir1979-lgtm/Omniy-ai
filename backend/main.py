@@ -1212,7 +1212,7 @@ def memory_connection():
                     # ADD COLUMN IF NOT EXISTS does not retrofit a CHECK constraint
                     # when an earlier deployment already created the column.
                     conn.execute("""
-                        DO $
+                        DO $$
                         BEGIN
                             IF NOT EXISTS (
                                 SELECT 1
@@ -1224,7 +1224,7 @@ def memory_connection():
                                 ADD CONSTRAINT omnia_memory_provenance_verification_status_check
                                 CHECK (verification_status IN ('unverified','corroborated','verified'));
                             END IF;
-                        END $
+                        END $$
                     """)
                     conn.execute(
                         "CREATE INDEX IF NOT EXISTS idx_omnia_memory_provenance_task "
