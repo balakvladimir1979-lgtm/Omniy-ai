@@ -1184,7 +1184,8 @@ def memory_connection():
                     """)
                     conn.execute(
                         "ALTER TABLE omnia_memory_provenance ADD COLUMN IF NOT EXISTS "
-                        "verification_status TEXT NOT NULL DEFAULT 'unverified'"
+                        "verification_status TEXT NOT NULL DEFAULT 'unverified' "
+                        "CHECK (verification_status IN ('unverified','corroborated','verified'))"
                     )
                     conn.execute(
                         "CREATE INDEX IF NOT EXISTS idx_omnia_memory_provenance_task "
