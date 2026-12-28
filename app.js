@@ -1271,7 +1271,7 @@ async function updateGrabCutContour(detection){
     scannerSegmentationErrors=(scannerSegmentationErrors||0)+1;
     scannerSegmentationNotice="GrabCut не выделил силуэт ("+scannerSegmentationErrors+"/3): "+String(error?.message||error?.name||error||"неизвестная ошибка").replace(/[\\r\\n]+/g," ").slice(0,180);
     $("camera-state").textContent=scannerSegmentationNotice;
-    if(scannerSegmentationErrors>=3){scannerSegmentationFailed=true;$("scanner-phase").textContent="Не удалось выделить контур";
+    if(scannerSegmentationErrors>=3){scannerSegmentationFailed=true;grabCutUnavailable=true;$("scanner-phase").textContent="Не удалось выделить контур";
       $("camera-state").textContent="GrabCut не смог надёжно отделить предмет: "+String(error?.message||error).slice(0,140)+". Автосъёмка отключена; доступен ручной снимок.";}
     console.warn("GrabCut silhouette fallback failed:",error);return false;
   }finally{for(const mat of [src,rgb,mask,bgModel,fgModel])try{mat?.delete?.();}catch{}}
@@ -1666,7 +1666,7 @@ async function runObjectDetection() {
     }
     drawDetectedObject(candidate);
     const stable=detectionIsStable(candidate);
-    const contourReady=Boolean(latestMaskBounds&&Date.now()-latestMaskAt<1800&&isMaskForDetection(candidate));
+    const contourReady=Boolean(latestMaskBounds&&Date.now()-latestMaskAt<1800&&isMaskForDetection(candidate));\n    const contourTrusted=contourReady&&latestMaskMethod==="grabcut";
     if(candidate?.categories?.[0]?.categoryName?.includes("Центральная область")&&!contourReady){
       $("scanner-phase").textContent="Увеличиваю центральную область";
       $("camera-state").textContent="Увеличиваю область поиска. Реальный контур ещё не подтверждён; автоматический снимок не выполняется.";
@@ -1676,7 +1676,7 @@ async function runObjectDetection() {
     } else if(stable&&!contourReady&&scannerSegmentationFailed){
       $("scanner-phase").textContent="Не удалось выделить контур";
       $("camera-state").textContent="Кандидат в кадре есть, но настоящий пиксельный контур не получен. Предмет не считаю найденным и автоматическую съёмку не выполняю. Измените освещение или фон; ручной снимок доступен.";
-    } else if (stable && contourReady && !capturedCurrentObject && !liveFrameBusy && Date.now()>=scannerRetryAfter) {
+    } else if (stable && contourTrusted && !capturedCurrentObject && !liveFrameBusy && Date.now()>=scannerRetryAfter) {
       capturedCurrentObject=true;
       $("live-camera-auto").textContent="Ⅱ Пауза";
       $("scanner-phase").textContent="Предмет зафиксирован · снимок";
@@ -1697,7 +1697,7 @@ async function runObjectDetection() {
         $("camera-state").textContent="Не удалось передать снимок. Проверяю соединение и повторю автоматически.";
       }
     } else if (candidate) {
-      $("camera-state").textContent=contourReady?"Пиксельный силуэт подтверждён и обведён по реальной границе. Удерживайте предмет неподвижно.":scannerSegmentationFailed?"Кандидат не подтверждён силуэтом: пиксельная сегментация недоступна. Автосъёмка запрещена; можно сделать ручной снимок.":"Проверяю область-кандидат и ищу её реальную форму. Предмет пока не считаю найденным; искусственную рамку не показываю.";
+      $("camera-state").textContent=contourReady?"Пиксельный силуэт подтверждён и обведён по реальной границе. Удерживайте предмет неподвижно.":scannerSegmentationFailed?"Кандидат не подтверждён силуэтом: пиксельная сегментация недоступна. Автосъёмка запрещена; можно сделать ручной снимок.":"Проверяю область-кандидат и ищу её реальную форму. Предмет пока не считаю найденным; искусственную рамку не показываю.");
     } else {
       $("camera-state").textContent="Ищу предмет и его настоящий силуэт. Автосъёмка начнётся только после выделения пиксельного контура; прямоугольник вместо контура не показываю.";
     }
