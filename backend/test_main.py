@@ -1478,10 +1478,13 @@ def test_kernel_queue_snapshot_reports_counts_without_task_content(monkeypatch):
         def __exit__(self, *args):
             return False
         def execute(self, query, params=None):
-            if "GROUP BY status" in query or "lease_expires_at IS NOT NULL" in query:
+            self.query = query
+            if "GROUP BY status" in query or "lease_expires_at IS NOT NULL" in query or "GROUP BY 1,2" in query:
                 return self
             raise AssertionError("Unexpected queue health query")
         def fetchall(self):
+            if "GROUP BY 1,2" in self.query:
+                return [{"step": "execution", "error": "RuntimeError", "count": 3}]
             return [
                 {"status": "queued", "count": 2},
                 {"status": "running", "count": 1},
@@ -1492,7 +1495,8 @@ def test_kernel_queue_snapshot_reports_counts_without_task_content(monkeypatch):
             return {"count": 1}
     monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
     assert main.kernel_queue_snapshot() == {
-        "queued": 2, "running": 1, "completed": 8, "failed": 3, "expired_leases": 1
+        "queued": 2, "running": 1, "completed": 8, "failed": 3, "expired_leases": 1,
+        "failure_summary": [{"step": "execution", "error": "RuntimeError", "count": 3}]
     }
 
 
