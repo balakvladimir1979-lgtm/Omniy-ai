@@ -1352,6 +1352,35 @@ def get_learning_maturity(_:None=Depends(require_creator_session))->dict[str,obj
             "rule":"Возрастной эквивалент не присваивается без повторяемых стандартизированных тестов и журналов результатов."}
 
 
+def annotate_memory_conflicts(items: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Flag only near-identical statements with opposite explicit negation; never delete either."""
+    negation_pattern = re.compile(r"\b(?:не|нет|not|no)\b", re.IGNORECASE)
+    token_pattern = re.compile(r"[a-zа-яё0-9]{3,}")
+    annotated = [dict(item) for item in items]
+    normalized = []
+    polarities = []
+    for item in annotated:
+        value = str(item.get("text") or "").casefold()
+        polarities.append(bool(negation_pattern.search(value)))
+        normalized.append(set(token_pattern.findall(negation_pattern.sub(" ", value))))
+        item["conflict_status"] = "none"
+        item["conflicts_with"] = []
+    for left in range(len(annotated)):
+        if len(normalized[left]) < 2:
+            continue
+        for right in range(left + 1, len(annotated)):
+            if polarities[left] == polarities[right] or len(normalized[right]) < 2:
+                continue
+            union = normalized[left] | normalized[right]
+            similarity = len(normalized[left] & normalized[right]) / max(1, len(union))
+            if similarity >= 0.80:
+                annotated[left]["conflict_status"] = "possible_conflict"
+                annotated[right]["conflict_status"] = "possible_conflict"
+                annotated[left]["conflicts_with"].append(annotated[right].get("id"))
+                annotated[right]["conflicts_with"].append(annotated[left].get("id"))
+    return annotated
+
+
 def format_memory_for_prompt(item: dict[str, object]) -> str:
     """Preserve memory provenance in model context without overstating verification."""
     provenance = item.get("provenance") or {}
@@ -1365,8 +1394,9 @@ def format_memory_for_prompt(item: dict[str, object]) -> str:
         f"{float(confidence):.2f}" if isinstance(confidence, (int, float)) else "не указана"
     )
     task_label = f"; задача={task_id}" if task_id else ""
+    conflict_label = "; ВОЗМОЖНОЕ ПРОТИВОРЕЧИЕ — сверить записи" if item.get("conflict_status") == "possible_conflict" else ""
     return (
-        f"[тип={kind}; источник={source}; уверенность={confidence_label}{task_label}] "
+        f"[тип={kind}; источник={source}; уверенность={confidence_label}{task_label}{conflict_label}] "
         f"{str(item.get('text') or '').strip()}"
     )
 
@@ -1416,7 +1446,7 @@ def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, obj
         if score >= 0.12:
             ranked.append((score, row))
     ranked.sort(key=lambda item: (item[0], item[1]["id"]), reverse=True)
-    return [
+    selected = [
         {
             "id": row["id"], "text": row["text"],
             "created_at": row["created_at"].isoformat(),
@@ -1430,6 +1460,7 @@ def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, obj
         }
         for score, row in ranked[:max(1, min(limit, 20))]
     ]
+    return annotate_memory_conflicts(selected)
 
 
 @app.get("/v1/memory/search")
@@ -2371,6 +2402,7 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
         "МЕТКИ ПАМЯТИ: тип fact означает только сохранённую классификацию, а не независимую проверку; "
         "hypothesis всегда остаётся гипотезой; note и legacy_unattributed не являются подтверждёнными фактами. "
         "Учитывай источник и уровень уверенности; при конфликте с актуальными доказательствами отдавай приоритет доказательствам. "
+        "Если память помечена как возможное противоречие, сопоставь обе записи; не выбирай одну только по дате и не удаляй другую. "
         "ФОРМАТ ПОЛЬЗОВАТЕЛЬСКОГО ОТВЕТА: сухие точные факты, кратко и по делу; без ссылок, "
         "списков источников, библиографии, названий поисковых систем, атрибуционных приложений и описания внутренних этапов. "
         "Если подтверждения нет, коротко обозначь неопределённость, не добавляя источники и технические причины сбоя. "
