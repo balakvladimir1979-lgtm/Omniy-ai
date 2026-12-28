@@ -791,7 +791,7 @@ def test_kernel_worker_bounds_crash_recovery_and_records_attempts():
     assert "run_attempts >= 3 THEN 'failed' ELSE 'queued'" in recovery_source
     assert "claim_kernel_run(conn, worker_id)" in worker_source
     assert "run_attempts < 3" in claim_source
-    assert "run_attempts=run_attempts+1" in worker_source
+    assert "run_attempts=run_attempts+1" in claim_source
     assert "исчерпан лимит восстановлений" in recovery_source
     assert "jsonb_build_array(jsonb_build_object(" in recovery_source
     assert "'error','recovery_attempt_limit'" in recovery_source
