@@ -1479,30 +1479,28 @@ async function runObjectDetection() {
         resetTrackedScannerObject();
       }
     }
-    if(!candidate&&scannerPendingTarget){
-      candidate=selectTrackedDetection(candidates,scannerPendingTarget)||scannerPendingTarget;
-    }
-    if(!candidate)candidate=candidates[0]||null;
-    let centerSearchCandidate=null;
-    if(candidate) {
+
+    // The scanner is aimed by the person, not by the COCO class list.
+    // Coins, stamps, hallmarks and antiques are commonly absent from that list.
+    // Therefore, before the first lock, always segment a small centre ROI after
+    // camera warm-up; a random person/chair/background class must never steal aim.
+    if(scannerObjectLocked&&candidate){
       scannerNoDetectionSince=0;
       centerScanCandidate=null;
-    } else if(!scannerNoDetectionSince) {
-      scannerNoDetectionSince=scanNow;
-    }
-    // Magnify the centre search area even when the detector cannot label
-    // a coin, hallmark or small antique. This is framing, not a detection.
-    if(!candidate&&!scannerObjectLocked&&!scannerPendingTarget&&liveCameraScanMode&&scannerNoDetectionSince&&scanNow-scannerNoDetectionSince>=650){
-      const vw=liveVideo.videoWidth,vh=liveVideo.videoHeight;
-      centerSearchCandidate={
-        categories:[{categoryName:"Центральная область · поиск",score:0}],
-        boundingBox:{originX:vw*.36,originY:vh*.30,width:vw*.28,height:vh*.40}
-      };
-      candidate=centerSearchCandidate;
-      centerScanCandidate=centerSearchCandidate;
-    }
-    if(!candidate&&liveCameraScanMode&&centerScanCandidate&&latestMaskBounds&&scanNow-latestMaskAt<1800){
-      candidate=centerScanCandidate;
+    }else if(!scannerObjectLocked&&liveCameraScanMode){
+      if(!scannerNoDetectionSince)scannerNoDetectionSince=scanNow;
+      if(scanNow-scannerNoDetectionSince>=180){
+        const vw=liveVideo.videoWidth,vh=liveVideo.videoHeight;
+        centerSearchCandidate={
+          categories:[{categoryName:"Центральная область · поиск",score:0}],
+          boundingBox:{originX:vw*.35,originY:vh*.30,width:vw*.30,height:vh*.40}
+        };
+        candidate=centerSearchCandidate;
+        centerScanCandidate=centerSearchCandidate;
+        scannerPendingTarget=null;
+      }
+    }else if(!candidate&&scannerPendingTarget){
+      candidate=selectTrackedDetection(candidates,scannerPendingTarget)||scannerPendingTarget;
     }
     if(maskTracker){
       const trackedCandidate=await trackMaskFrame(maskTrackerRegistered?null:candidate);
