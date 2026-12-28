@@ -1461,7 +1461,7 @@ def test_scanner_prefers_temporal_mask_tracker_for_live_object_contours():
     assert "loadInteractiveSegmenter()" in app_js
     assert "failedTracker.close()" in app_js
     assert "scannerSegmentationErrors>=3&&maskTracker" in app_js
-    assert "await loadMaskTracker();" in app_js
+    assert "loadMaskTracker(),12000" in app_js
     assert "trackerTimeout" not in app_js
 
 
@@ -1636,8 +1636,8 @@ def test_scanner_mask_tracker_falls_back_from_webgpu_to_cpu():
 def test_scanner_without_jspi_skips_mediapipe_and_uses_grabcut_fallback():
     scanner = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
     assert 'if(typeof WebAssembly.promising!=="function"){' in scanner
-    assert 'JSPI отсутствует в этом браузере; переключаюсь на независимый OpenCV GrabCut.' in scanner
-    assert "await loadGrabCutEngine();if(sessionAtStart!==scannerSessionId||!liveCameraStream)return;" in scanner
+    assert "JSPI отсутствует; использую независимый OpenCV GrabCut." in scanner
+    assert "loadGrabCutEngine(),20000" in scanner
 
 
 def test_opencv_grabcut_cdn_is_allowed_by_content_security_policy():
@@ -1785,7 +1785,7 @@ def test_scanner_keeps_working_when_optional_coco_classifier_fails():
     assert "let detections=[];" in source
     assert "if(objectDetector){" in source
     assert "objectDetector=null;" in source
-    assert "Классификатор объектов недоступен; выполняю поиск по центральной области" in source
+    assert "Классификатор недоступен; поиск и сегментация продолжаются без него." in source
 
 
 def test_object_scan_chat_card_contains_only_image_without_auto_prompt():
@@ -1847,7 +1847,7 @@ def test_scanner_starts_segmentation_without_waiting_for_optional_classifier():
     assert "loadInteractiveSegmenter(),12000" in scanner
     assert "loadGrabCutEngine(),20000" in scanner
     assert "await loadObjectDetector()" not in scanner
-    assert "увеличение работает во время наведения" in scanner
+    assert "Увеличение работает во время наведения" in scanner
     assert scanner.index("runObjectDetection();") < scanner.index("loadMaskTracker(),12000")
 
 
