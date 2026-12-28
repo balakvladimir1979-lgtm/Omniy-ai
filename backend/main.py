@@ -206,11 +206,51 @@ def is_image_capable_provider(item: dict[str, str]) -> bool:
     return False
 
 
+def model_capability_profile(item: dict[str, str]) -> dict[str, object]:
+    """Describe only capabilities supported by the current adapter and model filter.
+
+    Configured credentials are not a live health check. Unsupported model families
+    are intentionally omitted rather than inferred from the provider's brand.
+    """
+    provider_id = str(item.get("id") or "")
+    model_name = str(item.get("model") or "")
+    capabilities = ["text_generation"]
+    input_modalities = ["text"]
+    if is_image_capable_provider(item):
+        capabilities.append("image_understanding")
+        input_modalities.append("image")
+    if is_search_capable_provider(provider_id):
+        capabilities.append("web_search")
+    return {
+        "provider_id": provider_id,
+        "model": model_name,
+        "family": "multimodal_language" if "image_understanding" in capabilities else "language",
+        "input_modalities": input_modalities,
+        "output_modalities": ["text"],
+        "capabilities": capabilities,
+        "availability": "configured_not_live_verified",
+        "not_claimed": [
+            "audio_understanding", "speech_recognition", "speech_synthesis",
+            "video_understanding", "image_generation", "audio_generation",
+            "embeddings", "graph_reasoning", "forecasting",
+            "reinforcement_learning", "world_model",
+        ],
+    }
+
+
+def configured_model_capability_registry() -> list[dict[str, object]]:
+    """Return capability contracts for configured providers, not a live health report."""
+    return [model_capability_profile(item) for item in available_providers()]
+
+
 def select_request_providers(providers, *, enable_web_search=False, web_search_enabled=True, preferred_provider=None, image_request=False):
     """Only route research requests to providers with a real web-search tool."""
     selected = list(providers)
     if image_request:
-        selected = [item for item in selected if is_image_capable_provider(item)]
+        selected = [
+            item for item in selected
+            if "image_understanding" in model_capability_profile(item)["capabilities"]
+        ]
         if not selected:
             raise HTTPException(
                 status_code=503,

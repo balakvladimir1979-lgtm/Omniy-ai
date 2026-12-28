@@ -2272,3 +2272,39 @@ def test_kernel_execution_failure_persists_safe_failure_code(monkeypatch):
     assert "private upstream payload" not in str(trace)
     assert "private upstream payload" not in result
     assert worker == "worker-1"
+
+
+
+def test_model_capability_registry_reports_only_supported_current_capabilities(monkeypatch):
+    providers = [
+        {"id": "groq", "name": "Groq", "model": "openai/gpt-oss-120b"},
+        {"id": "gemini", "name": "Google Gemini", "model": "gemini-3.8-flash"},
+        {"id": "openrouter_1", "name": "OpenRouter model 1", "model": "openrouter/free"},
+    ]
+    monkeypatch.setattr(main, "available_providers", lambda: providers)
+    registry = main.configured_model_capability_registry()
+    assert len(registry) == 3
+    text_only = registry[0]
+    assert text_only["family"] == "language"
+    assert text_only["capabilities"] == ["text_generation"]
+    assert text_only["availability"] == "configured_not_live_verified"
+    multimodal = registry[1]
+    assert "image_understanding" in multimodal["capabilities"]
+    assert "image" in multimodal["input_modalities"]
+    assert "web_search" in multimodal["capabilities"]
+    free_router = registry[2]
+    assert "image_understanding" in free_router["capabilities"]
+    assert "image_generation" in free_router["not_claimed"]
+    assert "audio_understanding" in free_router["not_claimed"]
+    assert "embeddings" in free_router["not_claimed"]
+
+
+def test_model_capability_contract_does_not_treat_provider_name_as_audio_or_embedding_support():
+    profile = main.model_capability_profile({
+        "id": "gemini", "name": "Google Gemini", "model": "gemini-3.8-flash"
+    })
+    assert "text_generation" in profile["capabilities"]
+    assert "image_understanding" in profile["capabilities"]
+    assert "speech_recognition" not in profile["capabilities"]
+    assert "embeddings" not in profile["capabilities"]
+    assert "graph_reasoning" not in profile["capabilities"]
