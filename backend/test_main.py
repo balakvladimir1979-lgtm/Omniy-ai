@@ -245,8 +245,9 @@ def test_openrouter_model_pool_uses_one_server_key(monkeypatch):
     providers = main.available_providers()
     openrouter_models = [item for item in providers if item["id"].startswith("openrouter_")]
     assert [item["model"] for item in openrouter_models] == [
-        "anthropic/claude-sonnet-5.6", "google/gemini-3.8-flash"
+        "anthropic/claude-sonnet-5.6", "google/gemini-3.8-flash", "openrouter/free"
     ]
+    assert openrouter_models[-1]["model"] == "openrouter/free"
     assert all("key" not in item for item in openrouter_models)
 
 
@@ -705,7 +706,7 @@ def test_kernel_lease_refresh_only_updates_running_jobs(monkeypatch):
 
     monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
     main.refresh_kernel_lease("run-123", "worker-1")
-    assert "WHERE id=%s AND status='running' AND lease_owner=%s" in captured["query"]
+    assert "WHERE id=%s AND status='running' AND lease_expires_at > NOW() AND lease_owner=%s" in captured["query"]
     assert "lease_expires_at=NOW() + INTERVAL '90 seconds'" in captured["query"]
     assert captured["params"] == ("run-123", "worker-1")
 
@@ -764,6 +765,117 @@ def test_closed_kernel_runs_correction_when_audit_is_not_explicitly_clear(monkey
     assert persisted[-1][2] == "Итог с открытым пунктом."
     correction = next(item for item in persisted[-1][1] if item["step"] == "targeted_correction")
     assert correction["status"] == "completed"
+
+
+def test_kernel_agent_checkpoints_do_not_corrupt_planning_stage(monkeypatch):
+    persisted = []
+    monkeypatch.setattr(main, "retrieve_relevant_memories", lambda task, limit=6: [])
+    monkeypatch.setattr(main, "retrieve_relevant_learning_lessons", lambda task, limit=6: [])
+
+    async def fake_team(request, http_request, dependency, progress_callback=None):
+        await progress_callback({"agent": "coordinator", "status": "completed",
+                                 "model": "test-model", "reply": "План"})
+        await progress_callback({"agent": "researcher", "status": "failed",
+                                 "model": "test-model", "error": "timeout"})
+        return {
+            "stages": [
+                {"agent": "coordinator", "status": "completed", "model": "test-model", "reply": "План"},
+                {"agent": "researcher", "status": "failed", "model": "test-model", "error": "timeout"},
+            ],
+            "completed_agents": ["coordinator"],
+            "failed_agents": [{"agent": "researcher", "error": "timeout"}],
+            "partial": True,
+        }
+
+    async def fake_route(messages, instructions, max_tokens, **kwargs):
+        prompt = messages[0]["content"]
+        if "Проведи независимый аудит" in prompt:
+            return "СТАТУС: ПРОВЕРЕНО\\nАудит выполнен.", "audit-model"
+        if "Исправь результат команды" in prompt:
+            return "Частичный результат исправлен.", "correction-model"
+        if "Подготовь окончательный ответ" in prompt:
+            return "Итог с указанием сбоя специалиста.", "final-model"
+        raise AssertionError("Unexpected kernel model call")
+
+    monkeypatch.setattr(main, "_run_team_impl", fake_team)
+    monkeypatch.setattr(main, "route_ai_request", fake_route)
+    monkeypatch.setattr(
+        main, "persist_kernel_run",
+        lambda run_id, status, trace, result="", worker_id=None:
+            persisted.append((status, trace, result, worker_id)),
+    )
+
+    main.asyncio.run(main.run_closed_kernel("run-checkpoints", "Проверь ядро", [], "worker-1"))
+    trace = persisted[-1][1]
+    planning = next(item for item in trace if item["step"] == "planning_and_specialists")
+    checkpoints = [item for item in trace if item["step"] == "agent_checkpoint"]
+
+    assert planning["status"] == "completed"
+    assert planning["partial"] is True
+    assert planning["failed_agents"] == ["researcher"]
+    assert [item["agent"] for item in checkpoints] == ["coordinator", "researcher"]
+    diagnostics = main.kernel_run_diagnostics(trace, "completed")
+    assert diagnostics["partial"] is True
+    assert any("researcher" in warning for warning in diagnostics["warnings"])
+
+
+def test_memory_and_learning_schema_migrations_run_once_per_process(monkeypatch):
+    statements = []
+    commits = []
+
+    class FakeConnection:
+        def execute(self, query, params=None):
+            statements.append(query)
+            return self
+        def commit(self):
+            commits.append(True)
+        def close(self):
+            pass
+
+    monkeypatch.setattr(main, "DATABASE_URL", "postgresql://kernel-test")
+    monkeypatch.setattr(main, "_memory_schema_ready", False)
+    monkeypatch.setattr(main, "_learning_schema_ready", False)
+    monkeypatch.setattr(main.psycopg, "connect",
+                        lambda *args, **kwargs: FakeConnection())
+
+    for _ in range(2):
+        main.memory_connection().close()
+        main.learning_connection().close()
+
+    assert sum("CREATE TABLE IF NOT EXISTS omnia_memory" in q for q in statements) == 1
+    assert sum("CREATE INDEX IF NOT EXISTS idx_omnia_memory_fulltext" in q for q in statements) == 1
+    assert sum("CREATE TABLE IF NOT EXISTS omnia_learning_proposals" in q for q in statements) == 1
+    assert sum("CREATE TABLE IF NOT EXISTS omnia_learning_lessons" in q for q in statements) == 1
+    assert commits == [True, True]
+
+
+def test_kernel_schema_migrations_run_once_per_process(monkeypatch):
+    statements = []
+    commits = []
+
+    class FakeConnection:
+        def execute(self, query, params=None):
+            statements.append(query)
+            return self
+        def commit(self):
+            commits.append(True)
+        def close(self):
+            pass
+
+    monkeypatch.setattr(main, "DATABASE_URL", "postgresql://kernel-test")
+    monkeypatch.setattr(main, "_kernel_schema_ready", False)
+    monkeypatch.setattr(main.psycopg, "connect",
+                        lambda *args, **kwargs: FakeConnection())
+
+    first = main.kernel_connection()
+    second = main.kernel_connection()
+
+    assert first is not second
+    assert sum("CREATE TABLE IF NOT EXISTS omnia_kernel_runs" in q for q in statements) == 1
+    assert sum("CREATE INDEX IF NOT EXISTS" in q for q in statements) == 2
+    assert commits == [True]
+    first.close()
+    second.close()
 
 
 def test_kernel_execution_is_persisted_for_database_worker(monkeypatch):
@@ -1221,7 +1333,7 @@ def test_kernel_lease_refresh_reports_missing_owned_run(monkeypatch):
         def __exit__(self, *args):
             return False
         def execute(self, query, params=None):
-            assert "AND lease_owner=%s" in query
+            assert "AND lease_expires_at > NOW() AND lease_owner=%s" in query
             return FakeCursor()
     monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
     assert main.refresh_kernel_lease("run-123", "old-worker") is False
@@ -1272,7 +1384,7 @@ def test_kernel_persist_refuses_to_overwrite_after_lease_is_lost(monkeypatch):
         def __exit__(self, *args):
             return False
         def execute(self, query, params=None):
-            assert "AND lease_owner=%s" in query
+            assert "AND lease_owner=%s AND lease_expires_at > NOW()" in query
             assert params[-1] == "old-worker"
             return FakeCursor()
     monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
@@ -1822,11 +1934,11 @@ def test_omnia_user_reply_sanitizer_removes_source_appendices_and_urls():
 
 def test_scanner_keeps_working_when_optional_coco_classifier_fails():
     source = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
-    assert "Optional object detector unavailable:" in source
-    assert "let detections=[];" in source
-    assert "if(objectDetector){" in source
+    # The COCO classifier is deliberately not initialized: the scanner uses
+    # promptable segmentation instead, avoiding concurrent MediaPipe runtimes.
+    assert "loadMaskTracker()" in source
+    assert "loadObjectDetector(),15000" not in source
     assert "objectDetector=null;" in source
-    assert "Классификатор недоступен; работаю по центральной области." in source
 
 def test_object_scan_chat_card_contains_only_image_without_auto_prompt():
     source = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
@@ -1893,7 +2005,8 @@ def test_scanner_timeout_does_not_fake_contour_or_capture():
     assert "Настоящий контур предмета устарел или не получен." in source
     assert "Реальный контур ещё не подтверждён; автоматический снимок не выполняется." in source
     assert "Предмет пока не считаю найденным" in source
-    assert "Камера и увеличение продолжают работать" in source
+    assert "Ищу предмет и его настоящий силуэт." in source
+    assert "прямоугольник вместо контура не показываю." in source
 
 def test_object_scan_does_not_pass_or_store_a_user_prompt():
     source = Path(main.__file__).read_text(encoding="utf-8")
@@ -2000,7 +2113,7 @@ def test_scanner_locks_first_tracked_object_with_template_tracker_and_pauses_aft
 
 def test_scanner_cache_version_refreshes_locked_contour_logic():
     worker = (main.STATIC_DIR / "sw.js").read_text(encoding="utf-8")
-    assert "omnia-mobile-shell-v120" in worker
+    assert "omnia-mobile-shell-v121" in worker
 
 
 def test_research_route_fails_closed_when_search_pages_are_unreadable(monkeypatch):

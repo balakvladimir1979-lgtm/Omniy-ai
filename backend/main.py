@@ -15,6 +15,7 @@ import os
 import time
 from collections import defaultdict, deque
 from pathlib import Path
+from threading import Lock
 from typing import Literal
 from zipfile import ZipFile, BadZipFile
 from xml.etree import ElementTree as ET
@@ -1098,57 +1099,84 @@ def clear_chat_history(_: None = Depends(require_session)) -> dict[str, bool]:
     return {"deleted": True}
 
 
+_memory_schema_ready = False
+_learning_schema_ready = False
+_data_schema_lock = Lock()
+
+
 def memory_connection():
+    global _memory_schema_ready
     if not DATABASE_URL:
         raise HTTPException(status_code=503, detail="Persistent memory database is not configured")
+    conn = None
     try:
         conn = psycopg.connect(DATABASE_URL, connect_timeout=5, row_factory=dict_row)
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS omnia_memory (
-                id BIGSERIAL PRIMARY KEY,
-                text TEXT NOT NULL,
-                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-            )
-        """)
-        # PostgreSQL's built-in simple configuration supports Cyrillic and Latin
-        # token search without extensions or an external embedding service.
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_omnia_memory_fulltext "
-            "ON omnia_memory USING GIN (to_tsvector('simple', text))"
-        )
+        if not _memory_schema_ready:
+            with _data_schema_lock:
+                if not _memory_schema_ready:
+                    conn.execute("""
+                        CREATE TABLE IF NOT EXISTS omnia_memory (
+                            id BIGSERIAL PRIMARY KEY,
+                            text TEXT NOT NULL,
+                            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                        )
+                    """)
+                    conn.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_omnia_memory_fulltext "
+                        "ON omnia_memory USING GIN (to_tsvector('simple', text))"
+                    )
+                    conn.commit()
+                    _memory_schema_ready = True
         return conn
     except Exception as exc:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
         raise HTTPException(status_code=503, detail="Persistent memory database is unavailable") from exc
 
 
 def learning_connection():
+    global _learning_schema_ready
     if not DATABASE_URL:
         raise HTTPException(status_code=503,detail="Persistent learning database is not configured")
+    conn = None
     try:
-        conn=psycopg.connect(DATABASE_URL,connect_timeout=5,row_factory=dict_row)
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS omnia_learning_proposals(
-                id BIGSERIAL PRIMARY KEY,
-                title TEXT NOT NULL,
-                observed_issue TEXT NOT NULL,
-                proposed_change TEXT NOT NULL,
-                validation_plan TEXT NOT NULL,
-                status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','rejected')),
-                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                decided_at TIMESTAMPTZ
-            )
-        """)
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS omnia_learning_lessons(
-                id BIGSERIAL PRIMARY KEY,
-                category TEXT NOT NULL,
-                lesson TEXT NOT NULL,
-                evidence TEXT NOT NULL,
-                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-            )
-        """)
+        conn = psycopg.connect(DATABASE_URL,connect_timeout=5,row_factory=dict_row)
+        if not _learning_schema_ready:
+            with _data_schema_lock:
+                if not _learning_schema_ready:
+                    conn.execute("""
+                        CREATE TABLE IF NOT EXISTS omnia_learning_proposals(
+                            id BIGSERIAL PRIMARY KEY,
+                            title TEXT NOT NULL,
+                            observed_issue TEXT NOT NULL,
+                            proposed_change TEXT NOT NULL,
+                            validation_plan TEXT NOT NULL,
+                            status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','rejected')),
+                            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                            decided_at TIMESTAMPTZ
+                        )
+                    """)
+                    conn.execute("""
+                        CREATE TABLE IF NOT EXISTS omnia_learning_lessons(
+                            id BIGSERIAL PRIMARY KEY,
+                            category TEXT NOT NULL,
+                            lesson TEXT NOT NULL,
+                            evidence TEXT NOT NULL,
+                            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                        )
+                    """)
+                    conn.commit()
+                    _learning_schema_ready = True
         return conn
     except Exception as exc:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
         raise HTTPException(status_code=503,detail="Persistent learning store is unavailable") from exc
 
 
@@ -2313,34 +2341,52 @@ def bound_kernel_memory(items: list[str], max_items: int = 30, max_item_chars: i
     return bounded
 
 
+_kernel_schema_ready = False
+_kernel_schema_lock = Lock()
+
+
 def kernel_connection():
+    global _kernel_schema_ready
     if not DATABASE_URL:
         raise HTTPException(status_code=503, detail="Kernel run history requires persistent database storage")
+    conn = None
     try:
         conn = psycopg.connect(DATABASE_URL, connect_timeout=5, row_factory=dict_row)
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS omnia_kernel_runs(
-                id UUID PRIMARY KEY,
-                task TEXT NOT NULL,
-                status TEXT NOT NULL,
-                trace JSONB NOT NULL DEFAULT '[]'::jsonb,
-                result TEXT NOT NULL DEFAULT '',
-                memory JSONB NOT NULL DEFAULT '[]'::jsonb,
-                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                completed_at TIMESTAMPTZ,
-                lease_owner TEXT,
-                lease_expires_at TIMESTAMPTZ
-            )
-        """)
-        conn.execute("ALTER TABLE omnia_kernel_runs ADD COLUMN IF NOT EXISTS memory JSONB NOT NULL DEFAULT '[]'::jsonb")
-        conn.execute("ALTER TABLE omnia_kernel_runs ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()")
-        conn.execute("ALTER TABLE omnia_kernel_runs ADD COLUMN IF NOT EXISTS lease_owner TEXT")
-        conn.execute("ALTER TABLE omnia_kernel_runs ADD COLUMN IF NOT EXISTS lease_expires_at TIMESTAMPTZ")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_omnia_kernel_runs_created ON omnia_kernel_runs(created_at DESC)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_omnia_kernel_runs_queue ON omnia_kernel_runs(status, created_at)")
+        # The queue worker polls frequently and heartbeats every 30 seconds.
+        # Run DDL migrations once per process, not on every connection.
+        if not _kernel_schema_ready:
+            with _kernel_schema_lock:
+                if not _kernel_schema_ready:
+                    conn.execute("""
+                        CREATE TABLE IF NOT EXISTS omnia_kernel_runs(
+                            id UUID PRIMARY KEY,
+                            task TEXT NOT NULL,
+                            status TEXT NOT NULL,
+                            trace JSONB NOT NULL DEFAULT '[]'::jsonb,
+                            result TEXT NOT NULL DEFAULT '',
+                            memory JSONB NOT NULL DEFAULT '[]'::jsonb,
+                            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                            completed_at TIMESTAMPTZ,
+                            lease_owner TEXT,
+                            lease_expires_at TIMESTAMPTZ
+                        )
+                    """)
+                    conn.execute("ALTER TABLE omnia_kernel_runs ADD COLUMN IF NOT EXISTS memory JSONB NOT NULL DEFAULT '[]'::jsonb")
+                    conn.execute("ALTER TABLE omnia_kernel_runs ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()")
+                    conn.execute("ALTER TABLE omnia_kernel_runs ADD COLUMN IF NOT EXISTS lease_owner TEXT")
+                    conn.execute("ALTER TABLE omnia_kernel_runs ADD COLUMN IF NOT EXISTS lease_expires_at TIMESTAMPTZ")
+                    conn.execute("CREATE INDEX IF NOT EXISTS idx_omnia_kernel_runs_created ON omnia_kernel_runs(created_at DESC)")
+                    conn.execute("CREATE INDEX IF NOT EXISTS idx_omnia_kernel_runs_queue ON omnia_kernel_runs(status, created_at)")
+                    conn.commit()
+                    _kernel_schema_ready = True
         return conn
     except Exception as exc:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
         raise HTTPException(status_code=503, detail="Kernel run history is unavailable") from exc
 
 
@@ -2368,7 +2414,7 @@ def persist_kernel_run(run_id: str, status: str, trace: list[dict[str, object]],
             status, json.dumps(trace, ensure_ascii=False), result, status, status, status, run_id
         )
         if worker_id:
-            query += " AND lease_owner=%s"
+            query += " AND lease_owner=%s AND lease_expires_at > NOW()"
             params += (worker_id,)
         updated = conn.execute(query, params)
         if worker_id and updated is not None and getattr(updated, "rowcount", None) == 0:
@@ -2402,6 +2448,7 @@ async def run_closed_kernel(run_id: str, task: str, memory: list[str], worker_id
         trace.append({"step":"memory_retrieval","status":memory_state,"detail":memory_diagnostics})
         trace.append({"step":"planning_and_specialists","status":"running",
                       "detail":"Координатор назначает специалистов; команда работает в отдельной задаче сервера."})
+        planning_step = trace[-1]
         persist_kernel_run(run_id, "running", trace, worker_id=worker_id)
         async def save_agent_checkpoint(agent_result: dict[str, object]) -> None:
             # Persist each completed specialist immediately, including failures,
@@ -2420,8 +2467,10 @@ async def run_closed_kernel(run_id: str, task: str, memory: list[str], worker_id
             TeamRequest(task=task, memory=memory[:30]), None, None,
             progress_callback=save_agent_checkpoint
         )
-        trace[-1]["status"] = "completed"
-        trace[-1]["agents"] = [item["agent"] for item in team["stages"]]
+        # Agent checkpoints may have been appended while the team ran.
+        # Update the planning stage by its stable reference, never trace[-1].
+        planning_step["status"] = "completed"
+        planning_step["agents"] = [item["agent"] for item in team["stages"]]
         evidence = "\n\n".join(
             "АГЕНТ " + item["agent"] + " (" + item["model"] + "):\n" + item["reply"][:4500]
             for item in team["stages"] if item.get("status", "completed") == "completed" and item.get("reply")
@@ -2438,8 +2487,8 @@ async def run_closed_kernel(run_id: str, task: str, memory: list[str], worker_id
                           for item in failed_agents) if failed_agents else "нет"
             )
         )
-        trace[-1]["partial"] = bool(team.get("partial") or failed_agents)
-        trace[-1]["failed_agents"] = [str(item.get("agent", "unknown")) for item in failed_agents]
+        planning_step["partial"] = bool(team.get("partial") or failed_agents)
+        planning_step["failed_agents"] = [str(item.get("agent", "unknown")) for item in failed_agents]
         persist_kernel_run(run_id, "running", trace, worker_id=worker_id)
         trace.append({"step":"independent_audit","status":"running",
                       "detail":"Отдельный проверяющий ищет противоречия, неподтверждённые выводы и незакрытые требования."})
@@ -2604,7 +2653,7 @@ def refresh_kernel_lease(run_id: str, worker_id: str | None = None) -> bool:
         query = (
             "UPDATE omnia_kernel_runs SET updated_at=NOW(),"
             "lease_expires_at=NOW() + INTERVAL '90 seconds' "
-            "WHERE id=%s AND status='running'"
+            "WHERE id=%s AND status='running' AND lease_expires_at > NOW()"
         )
         params: tuple[object, ...] = (run_id,)
         if worker_id:
