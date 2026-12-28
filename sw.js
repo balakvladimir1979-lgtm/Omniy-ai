@@ -1,4 +1,4 @@
-const CACHE = "omnia-mobile-shell-v111";
+const CACHE = "omnia-mobile-shell-v112";
 const APP_SHELL = "./";
 const FILES = [
   APP_SHELL,
