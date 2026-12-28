@@ -197,6 +197,8 @@ footer{text-align:center;color:#71839a;font-size:10px;padding:10px 0 18px}
 .topbar{justify-content:flex-start}.topbar #connection{margin-left:auto}
 .app-sidebar{position:fixed;z-index:60;left:0;top:0;bottom:0;width:min(300px,86vw);padding:18px 13px calc(18px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:12px;background:#0d1725;border-right:1px solid #2b405c;box-shadow:12px 0 35px #0008;transform:translateX(-105%);transition:transform .22s ease}
 .app-sidebar.open{transform:translateX(0)}
+.sidebar-heading{display:flex;align-items:center;justify-content:space-between;min-height:38px;padding:0 3px;color:#f2f7ff;letter-spacing:.08em}
+#sidebar-close{display:none;width:36px;height:36px;border:1px solid #3b587b;border-radius:10px;background:#17283c;color:#fff;font-size:23px;line-height:1}
 .sidebar-new-chat{width:100%;min-height:44px;text-align:left;padding:10px 13px;border:1px solid #3b587b;border-radius:12px;background:#1a304a;color:#f2f7ff;font-weight:700}
 .sidebar-search-label{font-size:11px;color:var(--muted)}.sidebar-search{min-height:40px}
 .sidebar-links{display:grid;gap:5px}
@@ -211,7 +213,10 @@ footer{text-align:center;color:#71839a;font-size:10px;padding:10px 0 18px}
  .app-sidebar{top:62px;bottom:12px;left:12px;width:280px;border:1px solid var(--line);border-radius:16px;transform:none;box-shadow:none}
  .menu-toggle{display:none}.sidebar-backdrop{display:none!important}
 }
-@media(max-width:899px){.app-sidebar{top:0}.topbar{position:sticky}}
+@media(max-width:899px){.app-sidebar{top:0}#sidebar-close{display:inline-grid;place-items:center}.topbar{position:sticky}}
+/* A touch device may request desktop-site width; keep its sidebar dismissible. */
+@media(hover:none) and (pointer:coarse){.app-sidebar{transform:translateX(-105%)}.app-sidebar.open{transform:translateX(0)}#sidebar-close{display:inline-grid;place-items:center}.menu-toggle{display:inline-flex}.sidebar-backdrop[hidden]{display:none!important}}
+.sidebar-backdrop[hidden]{display:none!important}
 @media(prefers-reduced-motion:reduce){.app-sidebar{transition:none}}
 
 .camera-file-label{position:relative;display:inline-flex;align-items:center;justify-content:center;min-height:34px;padding:6px 10px;border:1px solid var(--line);border-radius:9px;background:#18324d;color:var(--text);font:inherit;font-size:11px;font-weight:600;cursor:pointer;overflow:hidden}.camera-file-input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font-size:100px}
