@@ -911,7 +911,11 @@ def enforce_rate_limit(key: str, limit: int, window_seconds: int) -> None:
 
     bucket_key = hashlib.sha256(key.encode("utf-8", errors="replace")).hexdigest()
     try:
-        with psycopg.connect(DATABASE_URL, connect_timeout=5) as conn:
+        with psycopg.connect(
+            DATABASE_URL,
+            connect_timeout=5,
+            options="-c statement_timeout=5000 -c lock_timeout=3000",
+        ) as conn:
             if not _rate_limit_schema_ready:
                 with _rate_limit_schema_lock:
                     if not _rate_limit_schema_ready:
