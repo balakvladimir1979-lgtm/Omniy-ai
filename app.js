@@ -423,6 +423,7 @@ function selectImage(file) {
   }
   selectedImageFile = file;
   selectedObjectScanMode = true;
+  $("prompt").value = "";
   if (selectedImagePreviewUrl) URL.revokeObjectURL(selectedImagePreviewUrl);
   selectedImagePreviewUrl = URL.createObjectURL(file);
   if (chatImageName) chatImageName.textContent = "Фото готово: " + file.name;
@@ -449,6 +450,7 @@ function selectAttachments(files) {
   }
   if (images.length) {
     selectedObjectScanMode = true;
+    $("prompt").value = "";
     selectedImageFile = images[0];
     if (selectedImagePreviewUrl) URL.revokeObjectURL(selectedImagePreviewUrl);
     selectedImagePreviewUrl = URL.createObjectURL(selectedImageFile);
@@ -1770,7 +1772,7 @@ $("live-camera-auto")?.addEventListener("click",()=>{
   else if(liveCameraStream && liveCameraScanMode) startObjectDetection();
 });
 $("live-camera-stop")?.addEventListener("click",stopLiveCamera);
-$("object-scan-button")?.addEventListener("click",()=>{document.querySelector(".media-menu")?.removeAttribute("open");startLiveCamera("",true);});
+$("object-scan-button")?.addEventListener("click",()=>{document.querySelector(".media-menu")?.removeAttribute("open");$("prompt").value="";startLiveCamera("",true);});
 window.addEventListener("pagehide",stopLiveCamera);
 
 function renderMemory() {
