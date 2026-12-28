@@ -662,7 +662,8 @@ def test_memory_retrieval_uses_postgres_fulltext_and_keyword_ranking(monkeypatch
 
     monkeypatch.setattr(main, "memory_connection", lambda: FakeConnection())
     items = main.retrieve_relevant_memories("редкие монеты", limit=5)
-    assert "to_tsvector('simple', text)" in captured["query"]
+    assert "to_tsvector('simple', m.text)" in captured["query"]
+    assert "LEFT JOIN omnia_memory_provenance" in captured["query"]
     assert "to_tsquery('simple', %s)" in captured["query"]
     assert captured["params"][0] == captured["params"][1]
     assert len(items) == 2
@@ -844,6 +845,8 @@ def test_memory_and_learning_schema_migrations_run_once_per_process(monkeypatch)
 
     assert sum("CREATE TABLE IF NOT EXISTS omnia_memory" in q for q in statements) == 1
     assert sum("CREATE INDEX IF NOT EXISTS idx_omnia_memory_fulltext" in q for q in statements) == 1
+    assert sum("CREATE TABLE IF NOT EXISTS omnia_memory_provenance" in q for q in statements) == 1
+    assert sum("CREATE INDEX IF NOT EXISTS idx_omnia_memory_provenance_task" in q for q in statements) == 1
     assert sum("CREATE TABLE IF NOT EXISTS omnia_learning_proposals" in q for q in statements) == 1
     assert sum("CREATE TABLE IF NOT EXISTS omnia_learning_lessons" in q for q in statements) == 1
     assert commits == [True, True]
@@ -2308,3 +2311,55 @@ def test_model_capability_contract_does_not_treat_provider_name_as_audio_or_embe
     assert "speech_recognition" not in profile["capabilities"]
     assert "embeddings" not in profile["capabilities"]
     assert "graph_reasoning" not in profile["capabilities"]
+
+
+
+def test_memory_write_model_validates_provenance_and_confidence():
+    valid = main.MemoryWrite(
+        text="Наблюдение по результатам проверки",
+        memory_kind="hypothesis",
+        source="kernel_audit",
+        confidence=0.65,
+        task_id="run-123",
+    )
+    assert valid.memory_kind == "hypothesis"
+    assert valid.source == "kernel_audit"
+    assert valid.confidence == 0.65
+    assert valid.task_id == "run-123"
+    with pytest.raises(Exception):
+        main.MemoryWrite(text="Факт", memory_kind="invented_kind")
+    with pytest.raises(Exception):
+        main.MemoryWrite(text="Факт", confidence=1.5)
+
+
+def test_memory_retrieval_marks_old_rows_as_unattributed():
+    from datetime import datetime, timezone
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            class Result:
+                def fetchall(self):
+                    return [{
+                        "id": 42, "text": "Проверенный факт о редкой монете",
+                        "created_at": datetime(2026, 1, 1, tzinfo=timezone.utc),
+                        "full_text_score": 0.7,
+                        "memory_kind": None, "source": None,
+                        "confidence": None, "task_id": None,
+                    }]
+            return Result()
+
+    # The legacy row has no provenance row; retrieval must not invent its source.
+    # It remains a note with an explicit unattributed marker.
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(main, "memory_connection", lambda: FakeConnection())
+    try:
+        items = main.retrieve_relevant_memories("редкая монета", limit=3)
+    finally:
+        monkeypatch.undo()
+    assert items[0]["provenance"]["source"] == "legacy_unattributed"
+    assert items[0]["provenance"]["memory_kind"] == "note"
+    assert items[0]["provenance"]["confidence"] is None
