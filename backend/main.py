@@ -2104,7 +2104,10 @@ def select_team_specialists(task: str) -> list[tuple[str, str]]:
 @app.post("/v1/team/run")
 async def run_team(request: TeamRequest, http_request: Request, _: None = Depends(require_session)) -> dict[str, object]:
     """HTTP endpoint for the team; internal kernel calls use the checkpoint-aware implementation."""
-    return await _run_team_impl(request, http_request, _)
+    result = await _run_team_impl(request, http_request, _)
+    if isinstance(result, dict) and result.get("reply"):
+        result["reply"] = sanitize_user_facing_reply(str(result["reply"]))
+    return result
 
 
 async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = None, progress_callback=None) -> dict[str, object]:
