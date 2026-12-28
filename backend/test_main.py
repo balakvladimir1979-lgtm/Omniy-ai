@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 import re
 import struct
 
@@ -1636,6 +1637,6 @@ def test_scanner_without_jspi_skips_mediapipe_and_uses_grabcut_fallback():
 
 
 def test_chat_instructions_require_concise_direct_answers():
-    source = (main.STATIC_DIR.parent / "main.py").read_text(encoding="utf-8")
+    source = Path(main.__file__).read_text(encoding="utf-8")
     assert "ФОРМАТ ОТВЕТА OMNIA (обязательный)" in source
     assert "Убирай приветствия, повтор вопроса" in source
