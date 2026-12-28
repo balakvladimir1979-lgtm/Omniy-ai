@@ -2035,7 +2035,7 @@ def test_scanner_loads_grabcut_before_camera_search_and_tracks_the_locked_target
     assert "detectorActive=true;" in startup
     assert "function trackLockedObjectWithTemplate()" in source
     assert "cv.matchTemplate(" in source
-    assert "always uses the centre ROI until a real mask locks the target" in source
+    assert "before the first lock, always segment a small centre ROI" in source
     assert "loadMaskTracker(),90000" not in startup
 
 def test_scanner_pins_stable_candidate_before_waiting_for_real_mask():
