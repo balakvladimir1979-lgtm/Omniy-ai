@@ -2552,3 +2552,14 @@ def test_memory_retrieval_defaults_missing_verification_to_unverified(monkeypatc
     items = main.retrieve_relevant_memories("непроверенная старая запись", limit=3)
     assert items
     assert items[0]["provenance"]["verification_status"] == "unverified"
+
+
+
+def test_memory_schema_migration_retrofits_verification_check_constraint():
+    import inspect
+
+    source = inspect.getsource(main.memory_connection)
+    assert "pg_constraint" in source
+    assert "omnia_memory_provenance_verification_status_check" in source
+    assert "ADD CONSTRAINT omnia_memory_provenance_verification_status_check" in source
+    assert "verification_status IN ('unverified','corroborated','verified')" in source
