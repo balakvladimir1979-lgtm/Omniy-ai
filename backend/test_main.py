@@ -2574,3 +2574,79 @@ def test_creator_approved_learning_lessons_are_not_described_as_independently_ve
     assert "УРОКИ, ОДОБРЕННЫЕ СОЗДАТЕЛЕМ" in source
     assert "Проверенный урок" not in source
     assert "проверенные уроки" not in source
+
+
+
+def test_memory_evidence_endpoint_requires_creator_session():
+    assert client.post("/v1/memory/1/evidence", json={
+        "source_name": "Каталог",
+        "evidence_url": "https://example.org/item",
+        "evidence_summary": "Запись каталога для последующей сверки"
+    }).status_code == 401
+    assert client.get("/v1/memory/1/evidence").status_code == 401
+
+
+def test_memory_evidence_rejects_non_https_urls():
+    with pytest.raises(main.HTTPException) as exc:
+        main.submit_memory_evidence(1, main.MemoryEvidenceWrite(
+            source_name="Источник",
+            evidence_url="http://example.org/item",
+            evidence_summary="Описание источника для последующей проверки"
+        ), None)
+    assert exc.value.status_code == 422
+
+
+def test_submitted_memory_evidence_does_not_promote_verification(monkeypatch):
+    from datetime import datetime, timezone
+
+    captured = []
+
+    class FakeResult:
+        def __init__(self, row=None):
+            self.row = row
+
+        def fetchone(self):
+            return self.row
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, query, params=None):
+            captured.append((query, params))
+            if "SELECT id FROM omnia_memory WHERE" in query:
+                return FakeResult({"id": 7})
+            if "INSERT INTO omnia_memory_evidence" in query:
+                return FakeResult({
+                    "id": 11, "memory_id": 7, "source_name": "Каталог",
+                    "evidence_url": "https://example.org/item",
+                    "evidence_summary": "Описание записи каталога для сверки",
+                    "submitted_by": "creator", "evidence_status": "submitted",
+                    "created_at": datetime(2026, 12, 28, tzinfo=timezone.utc),
+                })
+            if "SELECT verification_status FROM omnia_memory_provenance" in query:
+                return FakeResult({"verification_status": "unverified"})
+            raise AssertionError("Unexpected SQL: " + query)
+
+    monkeypatch.setattr(main, "memory_connection", lambda: FakeConnection())
+    result = main.submit_memory_evidence(7, main.MemoryEvidenceWrite(
+        source_name="Каталог",
+        evidence_url="https://example.org/item",
+        evidence_summary="Описание записи каталога для сверки"
+    ), None)
+    assert result["item"]["evidence_status"] == "submitted"
+    assert result["verification_status"] == "unverified"
+    assert "не меняет статус" in result["message"]
+    assert not any("UPDATE omnia_memory_provenance" in query for query, _ in captured)
+
+
+def test_memory_evidence_schema_is_auditable_and_separate_from_verification():
+    import inspect
+
+    source = inspect.getsource(main.memory_connection)
+    assert "CREATE TABLE IF NOT EXISTS omnia_memory_evidence" in source
+    assert "submitted_by TEXT NOT NULL DEFAULT 'creator'" in source
+    assert "evidence_status TEXT NOT NULL DEFAULT 'submitted'" in source
