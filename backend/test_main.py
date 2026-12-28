@@ -1650,7 +1650,8 @@ def test_opencv_grabcut_cdn_is_allowed_by_content_security_policy():
 def test_chat_instructions_require_concise_direct_answers():
     source = Path(main.__file__).read_text(encoding="utf-8")
     assert "ФОРМАТ ОТВЕТА OMNIA (обязательный)" in source
-    assert "Убирай приветствия, повтор вопроса" in source
+    assert "лишнюю атрибуцию и библиографию" in source
+    assert "Источники используй для внутренней проверки" in source
 
 
 
