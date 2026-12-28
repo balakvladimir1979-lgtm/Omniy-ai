@@ -994,10 +994,10 @@ def test_kernel_idempotency_key_is_validated_and_schema_is_migrated():
     assert "idx_omnia_kernel_runs_request_key" in schema
 
 
-def test_kernel_idempotency_reuses_existing_run_and_rejects_payload_mismatch(monkeypatch):
+def test_kernel_idempotency_reuses_existing_run_before_rate_or_provider_checks(monkeypatch):
     monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct-password")
     monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
-    monkeypatch.setattr(main, "available_providers", lambda: [{"id": "groq"}])
+    monkeypatch.setattr(main, "available_providers", lambda: [])
     existing = {"id": "11111111-1111-4111-8111-111111111111",
                 "task": "Проверь работу ядра", "memory": ["контекст"], "status": "running"}
     class FakeCursor:
@@ -1007,12 +1007,10 @@ def test_kernel_idempotency_reuses_existing_run_and_rejects_payload_mismatch(mon
         def __enter__(self): return self
         def __exit__(self, *args): return False
         def execute(self, query, params=None):
-            if "INSERT INTO omnia_kernel_runs" in query:
-                return FakeCursor(None)
-            if "SELECT id,task,memory,status FROM omnia_kernel_runs" in query:
-                return FakeCursor(existing)
-            raise AssertionError("Unexpected SQL")
+            assert "SELECT id,task,memory,status FROM omnia_kernel_runs" in query
+            return FakeCursor(existing)
     monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
+    monkeypatch.setattr(main, "enforce_rate_limit", lambda *args: (_ for _ in ()).throw(AssertionError("retry was rate limited")))
     token = client.post("/v1/session", json={"password": "correct-password"}).json()["access_token"]
     headers = {"Authorization": f"Bearer {token}", "Idempotency-Key": "22222222-2222-4222-8222-222222222222"}
     response = client.post("/v1/kernel/execute", headers=headers,
