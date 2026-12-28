@@ -876,14 +876,15 @@ async def app_lifespan(application: FastAPI):
     try:
         yield
     finally:
-        for task_name in ("reminder_worker_task", "kernel_worker_task"):
-            task = getattr(application.state, task_name, None)
-            if task:
+        tasks = [
+            task for task_name in ("reminder_worker_task", "kernel_worker_task")
+            if (task := getattr(application.state, task_name, None)) is not None
+        ]
+        for task in tasks:
+            if not task.done():
                 task.cancel()
-                try:
-                    await task
-                except asyncio.CancelledError:
-                    pass
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
 
 
 app = FastAPI(title=APP_NAME, version="0.3.0", lifespan=app_lifespan)
