@@ -2463,3 +2463,92 @@ def test_memory_retrieval_marks_old_rows_as_unattributed():
     assert items[0]["provenance"]["source"] == "legacy_unattributed"
     assert items[0]["provenance"]["memory_kind"] == "note"
     assert items[0]["provenance"]["confidence"] is None
+
+
+
+def test_memory_prompt_defaults_to_unverified_even_when_kind_is_fact():
+    rendered = main.format_memory_for_prompt({
+        "text": "Пользователь сообщил, что предмет серебряный",
+        "provenance": {
+            "memory_kind": "fact",
+            "source": "user_input",
+        },
+    })
+    assert "тип=fact" in rendered
+    assert "источник=user_input" in rendered
+    assert "статус=не проверено" in rendered
+    assert "проверено" not in rendered.replace("не проверено", "")
+
+
+def test_public_memory_write_cannot_spoof_agent_or_verifier_origin(monkeypatch):
+    from datetime import datetime, timezone
+
+    captured = []
+
+    class FakeResult:
+        rowcount = 1
+
+        def fetchone(self):
+            return {
+                "id": 73,
+                "text": "Сообщение пользователя",
+                "created_at": datetime(2026, 12, 28, tzinfo=timezone.utc),
+            }
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, query, params=None):
+            captured.append((query, params))
+            return FakeResult()
+
+    monkeypatch.setattr(main, "memory_connection", lambda: FakeConnection())
+    request = main.MemoryWrite(
+        text="Сообщение пользователя",
+        memory_kind="fact",
+        source="independent_verification",
+        confidence=1.0,
+    )
+    result = main.save_memory(request, None)
+    provenance_write = next(
+        entry for entry in captured if "INSERT INTO omnia_memory_provenance" in entry[0]
+    )
+    assert provenance_write[1][2] == "user_input"
+    assert "unverified" in provenance_write[0]
+    assert result["item"]["provenance"]["source"] == "user_input"
+    assert result["item"]["provenance"]["verification_status"] == "unverified"
+
+
+def test_memory_retrieval_defaults_missing_verification_to_unverified(monkeypatch):
+    from datetime import datetime, timezone
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, query, params=None):
+            class Result:
+                def fetchall(self):
+                    return [{
+                        "id": 91,
+                        "text": "Непроверенная старая запись о предмете",
+                        "created_at": datetime(2026, 1, 1, tzinfo=timezone.utc),
+                        "full_text_score": 0.8,
+                        "memory_kind": "fact",
+                        "source": "legacy_agent",
+                        "confidence": 0.9,
+                        "task_id": None,
+                    }]
+            return Result()
+
+    monkeypatch.setattr(main, "memory_connection", lambda: FakeConnection())
+    items = main.retrieve_relevant_memories("непроверенная старая запись", limit=3)
+    assert items
+    assert items[0]["provenance"]["verification_status"] == "unverified"
