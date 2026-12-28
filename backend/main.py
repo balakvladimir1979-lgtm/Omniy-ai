@@ -2318,10 +2318,37 @@ def select_team_specialists(task: str, coordinator_plan: str = "") -> list[tuple
 
 @app.post("/v1/team/run")
 async def run_team(request: TeamRequest, http_request: Request, _: None = Depends(require_session)) -> dict[str, object]:
-    """HTTP endpoint for the team; internal kernel calls use the checkpoint-aware implementation."""
+    """Run the team with the same persistent-memory context used by the closed-loop kernel."""
+    memory_items = list(request.memory)
+    memory_status = "completed"
+    try:
+        remembered = retrieve_relevant_memories(request.task, limit=6)
+        memory_items.extend(format_memory_for_prompt(item) for item in remembered)
+    except Exception as exc:
+        memory_status = "degraded"
+        import logging
+        logging.getLogger("omnia.team.memory").warning(
+            "Persistent memory retrieval failed for direct team request: %s", type(exc).__name__
+        )
+    try:
+        learned = retrieve_relevant_learning_lessons(request.task, limit=6)
+        memory_items.extend(
+            "[Проверенный урок; категория=" + str(item.get("category") or "other") + "] "
+            + str(item.get("lesson") or "")
+            for item in learned
+        )
+    except Exception as exc:
+        memory_status = "degraded"
+        import logging
+        logging.getLogger("omnia.team.memory").warning(
+            "Learning lesson retrieval failed for direct team request: %s", type(exc).__name__
+        )
+    request.memory = bound_kernel_memory(memory_items)
     result = await _run_team_impl(request, http_request, _)
-    if isinstance(result, dict) and result.get("reply"):
-        result["reply"] = sanitize_user_facing_reply(str(result["reply"]))
+    if isinstance(result, dict):
+        result["memory_context_status"] = memory_status
+        if result.get("reply"):
+            result["reply"] = sanitize_user_facing_reply(str(result["reply"]))
     return result
 
 
