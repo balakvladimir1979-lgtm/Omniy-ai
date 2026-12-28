@@ -1,0 +1,174 @@
+"""Real PostgreSQL integration tests for OMNIA durable memory and kernel leases.
+
+Run only against an isolated, disposable PostgreSQL database (CI service container).
+"""
+import os
+import uuid
+
+import psycopg
+import pytest
+
+import main
+
+
+DATABASE_URL = os.getenv("DATABASE_URL", "")
+pytestmark = pytest.mark.skipif(
+    not DATABASE_URL,
+    reason="requires an isolated disposable PostgreSQL DATABASE_URL",
+)
+
+
+@pytest.fixture(autouse=True)
+def isolated_omnia_data_stores():
+    main.DATABASE_URL = DATABASE_URL
+    main._memory_schema_ready = False
+    main._kernel_schema_ready = False
+    main._learning_schema_ready = False
+
+    with main.memory_connection() as conn:
+        conn.execute(
+            "TRUNCATE omnia_memory_verification_events, omnia_memory_evidence, "
+            "omnia_memory_provenance, omnia_memory RESTART IDENTITY CASCADE"
+        )
+    with main.kernel_connection() as conn:
+        conn.execute("TRUNCATE omnia_kernel_runs")
+
+    yield
+
+    with main.memory_connection() as conn:
+        conn.execute(
+            "TRUNCATE omnia_memory_verification_events, omnia_memory_evidence, "
+            "omnia_memory_provenance, omnia_memory RESTART IDENTITY CASCADE"
+        )
+    with main.kernel_connection() as conn:
+        conn.execute("TRUNCATE omnia_kernel_runs")
+
+
+def test_postgres_memory_write_list_search_and_delete_round_trip():
+    saved = main.save_memory(
+        main.MemoryWrite(
+            text="OMNIA integration memory remembers the silver coin catalog reference",
+            memory_kind="fact",
+            source="forged_external_source",
+            confidence=0.8,
+            task_id="postgres-memory-roundtrip",
+        ),
+        None,
+    )
+    memory_id = saved["item"]["id"]
+
+    listed = main.list_memory(None)
+    assert any(item["id"] == memory_id for item in listed["items"])
+    stored = next(item for item in listed["items"] if item["id"] == memory_id)
+    assert stored["provenance"]["source"] == "user_input"
+    assert stored["provenance"]["verification_status"] == "unverified"
+
+    found = main.search_memory("silver coin catalog", 5, None)
+    assert any(item["id"] == memory_id for item in found["items"])
+
+    assert main.delete_memory(memory_id, None) == {"deleted": True}
+    assert all(item["id"] != memory_id for item in main.list_memory(None)["items"])
+
+
+def test_postgres_memory_evidence_verification_and_immutable_audit_round_trip():
+    saved = main.save_memory(
+        main.MemoryWrite(
+            text="OMNIA integration fact requires two independent source records",
+            memory_kind="fact",
+            confidence=0.7,
+            task_id="postgres-memory-verification",
+        ),
+        None,
+    )
+    memory_id = saved["item"]["id"]
+
+    first = main.submit_memory_evidence(
+        memory_id,
+        main.MemoryEvidenceWrite(
+            source_name="Catalog A",
+            evidence_url="https://example.org/catalog-a/item-17",
+            evidence_summary="First catalog record for the integration test item.",
+        ),
+        None,
+    )
+    second = main.submit_memory_evidence(
+        memory_id,
+        main.MemoryEvidenceWrite(
+            source_name="Archive B",
+            evidence_url="https://archive.example.net/record-17",
+            evidence_summary="Second archive record for the integration test item.",
+        ),
+        None,
+    )
+    evidence_ids = [first["item"]["id"], second["item"]["id"]]
+
+    decision = main.record_memory_verification(
+        memory_id,
+        main.MemoryVerificationDecision(
+            verification_status="verified",
+            evidence_ids=evidence_ids,
+            rationale="Two source records were checked and matched against the same item.",
+        ),
+        "postgres-integration-verifier",
+    )
+    assert decision["verification_status"] == "verified"
+    assert decision["evidence_ids"] == evidence_ids
+
+    audit = main.list_memory_verification_events(memory_id, None)
+    assert audit["count"] == 1
+    assert audit["items"][0]["new_status"] == "verified"
+    assert audit["items"][0]["verifier_id"] == "postgres-integration-verifier"
+
+    evidence = main.list_memory_evidence(memory_id, None)
+    assert {item["evidence_status"] for item in evidence["items"]} == {"reviewed"}
+
+    with pytest.raises(main.HTTPException) as blocked:
+        main.delete_memory(memory_id, None)
+    assert blocked.value.status_code == 409
+
+
+def test_postgres_kernel_worker_lease_rejects_stale_owner_and_persists_owner_result():
+    run_id = str(uuid.uuid4())
+    with main.kernel_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO omnia_kernel_runs
+                (id, task, status, trace, lease_owner, lease_expires_at)
+            VALUES (%s, %s, 'running', '[]'::jsonb, %s, NOW() + INTERVAL '60 seconds')
+            """,
+            (run_id, "PostgreSQL kernel lease integration", "worker-owner"),
+        )
+
+    with pytest.raises(RuntimeError, match="lease lost"):
+        main.persist_kernel_run(
+            run_id,
+            "running",
+            [{"step": "unauthorized", "status": "completed"}],
+            worker_id="different-worker",
+        )
+
+    with main.kernel_connection() as conn:
+        row = conn.execute(
+            "SELECT status, trace, lease_owner FROM omnia_kernel_runs WHERE id=%s",
+            (run_id,),
+        ).fetchone()
+    assert row["status"] == "running"
+    assert row["trace"] == []
+    assert row["lease_owner"] == "worker-owner"
+
+    main.persist_kernel_run(
+        run_id,
+        "completed",
+        [{"step": "execution", "status": "completed"}],
+        result="integration result",
+        worker_id="worker-owner",
+    )
+    with main.kernel_connection() as conn:
+        row = conn.execute(
+            "SELECT status, result, lease_owner, lease_expires_at FROM omnia_kernel_runs WHERE id=%s",
+            (run_id,),
+        ).fetchone()
+    assert row["status"] == "completed"
+    assert row["result"] == "integration result"
+    assert row["lease_owner"] is None
+    assert row["lease_expires_at"] is None
