@@ -3161,6 +3161,7 @@ def test_untrusted_memory_context_is_inserted_before_latest_user_not_system_prom
 def test_memory_verifier_readiness_is_reported_without_exposing_credentials(monkeypatch):
     monkeypatch.setattr(main, "DATABASE_URL", "")
     monkeypatch.setattr(main, "available_providers", lambda: [])
+    monkeypatch.setattr(main, "SESSION_SECRET", "s" * 32)
     monkeypatch.setattr(main, "MEMORY_VERIFIER_PASSWORD", "")
     monkeypatch.setattr(main, "MEMORY_VERIFIER_ID", "")
 
