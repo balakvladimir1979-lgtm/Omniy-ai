@@ -1336,10 +1336,6 @@ async function runObjectDetection() {
       if(!maskTracker&&candidate&&interactiveSegmenter) {
         await updateObjectContour(candidate);
         if(scannerSegmentationFailed&&!latestMaskCanvas)await updateGrabCutContour(candidate);
-        if(centerScanCandidate && (!latestMaskBounds || Date.now()-latestMaskAt>=1800)) {
-          centerScanCandidate=null;
-          candidate=null;
-        }
       } else if(!maskTracker&&candidate&&grabCutCv) {
         await updateGrabCutContour(candidate);
       } else if(!maskTracker && !candidate && liveCameraScanMode && (interactiveSegmenter||grabCutCv) &&
