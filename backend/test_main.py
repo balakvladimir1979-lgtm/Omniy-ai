@@ -1715,3 +1715,37 @@ def test_global_chat_answers_do_not_append_source_attribution_unless_requested()
     assert "reply + search_footer(" not in route
     assert "НЕЗАВИСИМЫЙ ПОИСК НЕДОСТУПЕН:" not in route
     assert "ВНЕШНЯЯ ПРОВЕРКА НЕ ВЫПОЛНЕНА:" not in route
+
+
+def test_closed_kernel_preserves_partial_result_when_audit_and_final_providers_fail(monkeypatch):
+    persisted = []
+    monkeypatch.setattr(main, "retrieve_relevant_memories", lambda task, limit=6: [])
+    monkeypatch.setattr(main, "retrieve_relevant_learning_lessons", lambda task, limit=6: [])
+
+    async def fake_team(request, http_request, dependency, progress_callback=None):
+        return {
+            "stages": [{"agent": "researcher", "status": "completed", "model": "test", "reply": "Проверенные данные специалиста."}],
+            "completed_agents": ["researcher"], "failed_agents": [], "partial": False,
+        }
+
+    async def unavailable_route(*args, **kwargs):
+        raise main.HTTPException(status_code=502, detail="Все провайдеры исчерпали лимиты")
+
+    monkeypatch.setattr(main, "_run_team_impl", fake_team)
+    monkeypatch.setattr(main, "route_ai_request", unavailable_route)
+    monkeypatch.setattr(main, "persist_kernel_run",
+                        lambda run_id, status, trace, result="", worker_id=None: persisted.append((status, trace, result, worker_id)))
+
+    main.asyncio.run(main.run_closed_kernel("run-provider-outage", "Проверь ядро", [], "worker-1"))
+
+    status, trace, result, _ = persisted[-1]
+    assert status == "completed"
+    assert "ЧАСТИЧНЫЙ РЕЗУЛЬТАТ" in result
+    assert "Проверенные данные специалиста." in result
+    assert any(step["step"] == "independent_audit" and step["status"] == "failed" for step in trace)
+    assert any(step["step"] == "targeted_correction" and step["status"] == "blocked" for step in trace)
+    assert any(step["step"] == "final_synthesis" and step["status"] == "degraded" for step in trace)
+    diagnostics = main.kernel_run_diagnostics(trace, status)
+    assert diagnostics["partial"] is True
+    assert any("аудит" in warning.lower() for warning in diagnostics["warnings"])
+    assert any("частичный результат" in warning.lower() for warning in diagnostics["warnings"])
