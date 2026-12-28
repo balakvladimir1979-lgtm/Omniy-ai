@@ -818,6 +818,35 @@ def test_kernel_agent_checkpoints_do_not_corrupt_planning_stage(monkeypatch):
     assert any("researcher" in warning for warning in diagnostics["warnings"])
 
 
+def test_kernel_schema_migrations_run_once_per_process(monkeypatch):
+    statements = []
+    commits = []
+
+    class FakeConnection:
+        def execute(self, query, params=None):
+            statements.append(query)
+            return self
+        def commit(self):
+            commits.append(True)
+        def close(self):
+            pass
+
+    monkeypatch.setattr(main, "DATABASE_URL", "postgresql://kernel-test")
+    monkeypatch.setattr(main, "_kernel_schema_ready", False)
+    monkeypatch.setattr(main.psycopg, "connect",
+                        lambda *args, **kwargs: FakeConnection())
+
+    first = main.kernel_connection()
+    second = main.kernel_connection()
+
+    assert first is not second
+    assert sum("CREATE TABLE IF NOT EXISTS omnia_kernel_runs" in q for q in statements) == 1
+    assert sum("CREATE INDEX IF NOT EXISTS" in q for q in statements) == 2
+    assert commits == [True]
+    first.close()
+    second.close()
+
+
 def test_kernel_execution_is_persisted_for_database_worker(monkeypatch):
     monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct-password")
     monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
