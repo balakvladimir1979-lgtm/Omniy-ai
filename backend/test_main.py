@@ -2563,8 +2563,10 @@ def test_memory_schema_migration_retrofits_verification_check_constraint():
     assert "omnia_memory_provenance_verification_status_check" in source
     assert "ADD CONSTRAINT omnia_memory_provenance_verification_status_check" in source
     assert "verification_status IN ('unverified','corroborated','verified')" in source
-    assert "DO $" in source
+    assert "DO $\n" in source
     assert "END $" in source
+    assert "DO $\n" not in source
+    assert "END $" not in source
 
 
 
