@@ -2654,14 +2654,26 @@ if(kernelForm)kernelForm.addEventListener("submit",async event=>{
   button.disabled=true;
   target.textContent="Ядро запущено: планирование → агенты → независимый аудит → исправление. Подожди завершения.";
   try{
+    const pendingStorageKey="omnia.kernel.pendingRequest";
+    let pending=null;
+    try{pending=JSON.parse(sessionStorage.getItem(pendingStorageKey)||"null");}catch(_){pending=null;}
+    if(!pending||pending.task!==task||!pending.key||!pending.payload){
+      const payload={task,memory:store.read("omnia.memory",[]).slice(0,30).map(item=>item.text)};
+      const key=crypto.randomUUID?crypto.randomUUID():"xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g,c=>{
+        const r=Math.random()*16|0;return(c==="x"?r:(r&3|8)).toString(16);
+      });
+      pending={task,key,payload};
+      sessionStorage.setItem(pendingStorageKey,JSON.stringify(pending));
+    }
     const response=await fetch(config().url.replace(/\/$/,"")+"/v1/kernel/execute",{
-      method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+token()},
-      body:JSON.stringify({task,memory:store.read("omnia.memory",[]).slice(0,30).map(item=>item.text)})
+      method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+token(),"Idempotency-Key":pending.key},
+      body:JSON.stringify(pending.payload)
     });
     const accepted=await response.json().catch(()=>({}));
     if(!response.ok)throw new Error(accepted.detail||"Внутреннее ядро не приняло задачу.");
     const runId=accepted.run_id;
     if(!runId)throw new Error("Сервер не вернул идентификатор запуска ядра.");
+    try{const saved=JSON.parse(sessionStorage.getItem(pendingStorageKey)||"null");if(saved?.key===pending.key)sessionStorage.removeItem(pendingStorageKey);}catch(_){}
     target.textContent="Задача принята сервером. Ядро выполняет её независимо от соединения с телефоном…";
     const base=config().url.replace(/\/$/,"");
     let completedRun=null;
