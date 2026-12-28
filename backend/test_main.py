@@ -1049,7 +1049,7 @@ def test_scanner_has_opencv_grabcut_pixel_mask_fallback():
 
 def test_service_worker_cache_version_refreshes_scanner_shell():
     service_worker = (main.STATIC_DIR / "sw.js").read_text(encoding="utf-8")
-    assert 'omnia-mobile-shell-v118' in service_worker
+    assert 'omnia-mobile-shell-v119' in service_worker
     assert '"./styles.css"' in service_worker
 
 
@@ -1963,7 +1963,7 @@ def test_global_chat_prompt_forbids_invented_facts_and_fake_actions():
 
 def test_scanner_cache_version_refreshes_locked_contour_logic():
     worker = (main.STATIC_DIR / "sw.js").read_text(encoding="utf-8")
-    assert 'omnia-mobile-shell-v118' in worker
+    assert 'omnia-mobile-shell-v119' in worker
 
 
 def test_scanner_camera_overlay_uses_untransformed_layout_size_to_prevent_drift():
@@ -1980,14 +1980,14 @@ def test_scanner_locks_first_tracked_object_with_template_tracker_and_pauses_aft
     source = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
     assert "scannerObjectLocked&&scannerLockedDetection" in source
     assert "trackLockedObjectWithTemplate()" in source
-    assert "background detections cannot steal focus" in source
+    assert "a random person/chair/background class must never steal aim" in source
     assert "cv.matchTemplate(search,scannerTemplateGray,result,cv.TM_CCOEFF_NORMED)" in source
     assert 'detectorActive=false;if(detectorTimer)clearTimeout(detectorTimer)' in source
     assert "lockScannerObject(detection)" in source
 
 def test_scanner_cache_version_refreshes_locked_contour_logic():
     worker = (main.STATIC_DIR / "sw.js").read_text(encoding="utf-8")
-    assert "omnia-mobile-shell-v118" in worker
+    assert "omnia-mobile-shell-v119" in worker
 
 
 def test_research_route_fails_closed_when_search_pages_are_unreadable(monkeypatch):
@@ -2030,11 +2030,12 @@ def test_scanner_loads_grabcut_before_camera_search_and_tracks_the_locked_target
     start = source.index("async function startObjectDetection()")
     end = source.index("function resetScannerTrackingState()", start)
     startup = source[start:end]
-    assert "loadGrabCutEngine(),30000" in startup
-    assert startup.index("await withScannerTimeout(") < startup.index("runObjectDetection()")
+    assert "loadGrabCutEngine(),35000" in startup
+    assert startup.index("runObjectDetection();") < startup.index("loadGrabCutEngine(),35000")
+    assert "detectorActive=true;" in startup
     assert "function trackLockedObjectWithTemplate()" in source
     assert "cv.matchTemplate(" in source
-    assert "Prefer the item the user is aiming at" in source
+    assert "always uses the centre ROI until a real mask locks the target" in source
     assert "loadMaskTracker(),90000" not in startup
 
 def test_scanner_pins_stable_candidate_before_waiting_for_real_mask():
@@ -2044,3 +2045,22 @@ def test_scanner_pins_stable_candidate_before_waiting_for_real_mask():
     assert "candidate=selectTrackedDetection(candidates,scannerPendingTarget)||scannerPendingTarget" in source
     assert "scannerObjectLocked=true" in source
 
+
+
+def test_scanner_starts_without_waiting_for_cdn_and_prioritizes_center_target():
+    source = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    startup = source[source.index("async function startObjectDetection()"):source.index("function resetScannerTrackingState()")]
+    loop = source[source.index("async function runObjectDetection()"):source.index("async function runScannerFallback()")]
+    assert startup.index("detectorActive=true;") < startup.index("loadGrabCutEngine(),35000")
+    assert "scanNow-scannerNoDetectionSince>=180" in loop
+    assert 'categoryName:"Центральная область · поиск"' in loop
+    assert "candidate=centerSearchCandidate;" in loop
+    assert "background detections cannot steal focus" not in loop
+
+
+def test_scanner_has_pixel_region_fallback_when_opencv_cdn_is_unavailable():
+    source = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    assert "async function updateColorRegionContour(detection)" in source
+    assert "colorDistance(q)<58" in source
+    assert "updateColorRegionContour(candidate)" in source
+    assert "grabCutUnavailable=true" in source
