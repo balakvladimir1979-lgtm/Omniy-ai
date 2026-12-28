@@ -8,7 +8,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 import psycopg
 
-from backup.backup import postgres_environment
+from backup import postgres_environment
 
 
 def test_custom_dump_restores_into_a_separate_database():
