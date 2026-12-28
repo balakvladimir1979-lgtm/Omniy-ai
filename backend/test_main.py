@@ -766,6 +766,58 @@ def test_closed_kernel_runs_correction_when_audit_is_not_explicitly_clear(monkey
     assert correction["status"] == "completed"
 
 
+def test_kernel_agent_checkpoints_do_not_corrupt_planning_stage(monkeypatch):
+    persisted = []
+    monkeypatch.setattr(main, "retrieve_relevant_memories", lambda task, limit=6: [])
+    monkeypatch.setattr(main, "retrieve_relevant_learning_lessons", lambda task, limit=6: [])
+
+    async def fake_team(request, http_request, dependency, progress_callback=None):
+        await progress_callback({"agent": "coordinator", "status": "completed",
+                                 "model": "test-model", "reply": "План"})
+        await progress_callback({"agent": "researcher", "status": "failed",
+                                 "model": "test-model", "error": "timeout"})
+        return {
+            "stages": [
+                {"agent": "coordinator", "status": "completed", "model": "test-model", "reply": "План"},
+                {"agent": "researcher", "status": "failed", "model": "test-model", "error": "timeout"},
+            ],
+            "completed_agents": ["coordinator"],
+            "failed_agents": [{"agent": "researcher", "error": "timeout"}],
+            "partial": True,
+        }
+
+    async def fake_route(messages, instructions, max_tokens, **kwargs):
+        prompt = messages[0]["content"]
+        if "Проведи независимый аудит" in prompt:
+            return "СТАТУС: ПРОВЕРЕНО\\nАудит выполнен.", "audit-model"
+        if "Исправь результат команды" in prompt:
+            return "Частичный результат исправлен.", "correction-model"
+        if "Подготовь окончательный ответ" in prompt:
+            return "Итог с указанием сбоя специалиста.", "final-model"
+        raise AssertionError("Unexpected kernel model call")
+
+    monkeypatch.setattr(main, "_run_team_impl", fake_team)
+    monkeypatch.setattr(main, "route_ai_request", fake_route)
+    monkeypatch.setattr(
+        main, "persist_kernel_run",
+        lambda run_id, status, trace, result="", worker_id=None:
+            persisted.append((status, trace, result, worker_id)),
+    )
+
+    main.asyncio.run(main.run_closed_kernel("run-checkpoints", "Проверь ядро", [], "worker-1"))
+    trace = persisted[-1][1]
+    planning = next(item for item in trace if item["step"] == "planning_and_specialists")
+    checkpoints = [item for item in trace if item["step"] == "agent_checkpoint"]
+
+    assert planning["status"] == "completed"
+    assert planning["partial"] is True
+    assert planning["failed_agents"] == ["researcher"]
+    assert [item["agent"] for item in checkpoints] == ["coordinator", "researcher"]
+    diagnostics = main.kernel_run_diagnostics(trace, "completed")
+    assert diagnostics["partial"] is True
+    assert any("researcher" in warning for warning in diagnostics["warnings"])
+
+
 def test_kernel_execution_is_persisted_for_database_worker(monkeypatch):
     monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct-password")
     monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
