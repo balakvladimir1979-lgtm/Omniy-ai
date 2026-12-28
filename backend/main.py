@@ -1386,6 +1386,12 @@ def kernel_queue_snapshot() -> dict[str, int]:
             "SELECT COUNT(*) AS count FROM omnia_kernel_runs "
             "WHERE status='running' AND lease_expires_at IS NOT NULL AND lease_expires_at < NOW()"
         ).fetchone()
+        failure_rows = conn.execute(
+            "SELECT COALESCE(trace->-1->>'step','unknown') AS step, "
+            "COALESCE(trace->-1->>'error','unknown') AS error, COUNT(*) AS count "
+            "FROM omnia_kernel_runs WHERE status='failed' "
+            "GROUP BY 1,2 ORDER BY count DESC LIMIT 8"
+        ).fetchall()
     counts = {str(row["status"]): int(row["count"]) for row in rows}
     return {
         "queued": counts.get("queued", 0),
@@ -1393,6 +1399,10 @@ def kernel_queue_snapshot() -> dict[str, int]:
         "completed": counts.get("completed", 0),
         "failed": counts.get("failed", 0),
         "expired_leases": int((expired or {}).get("count", 0)),
+        "failure_summary": [
+            {"step": str(row["step"]), "error": str(row["error"]), "count": int(row["count"])}
+            for row in failure_rows
+        ],
     }
 
 
