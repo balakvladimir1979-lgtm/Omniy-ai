@@ -1344,7 +1344,10 @@ async function runObjectDetection() {
     }
     if(maskTracker){
       const trackedCandidate=await trackMaskFrame(candidate);
-      if(trackedCandidate)candidate=trackedCandidate;
+      if(trackedCandidate){
+        candidate=trackedCandidate;
+        if(latestMaskBounds&&Date.now()-latestMaskAt<1800)scannerSegmentationFailed=false;
+      }
       else if(maskTrackerRegistered&&Date.now()-latestMaskAt>2100&&(!candidate||!isMaskForDetection(candidate))){
         // Keep the centre ROI alive while the tracker retries instead of resetting zoom.
         candidate=centerSearchCandidate||candidate;
@@ -1354,9 +1357,14 @@ async function runObjectDetection() {
       lastSegmentationAt=scanNow;
       if(!maskTracker&&candidate&&interactiveSegmenter) {
         await updateObjectContour(candidate);
-        if(scannerSegmentationFailed&&!latestMaskCanvas)await updateGrabCutContour(candidate);
+        if(latestMaskBounds&&Date.now()-latestMaskAt<1800)scannerSegmentationFailed=false;
+        if(scannerSegmentationFailed&&!latestMaskCanvas){
+          const grabCutReady=await updateGrabCutContour(candidate);
+          if(grabCutReady)scannerSegmentationFailed=false;
+        }
       } else if(!maskTracker&&candidate&&grabCutCv) {
-        await updateGrabCutContour(candidate);
+        const grabCutReady=await updateGrabCutContour(candidate);
+        if(grabCutReady)scannerSegmentationFailed=false;
       } else if(!maskTracker && !candidate && liveCameraScanMode && (interactiveSegmenter||grabCutCv) &&
                 scanNow-scannerNoDetectionSince>=1200) {
         // COCO detectors miss coins, stamps, hallmarks and small antiques.
