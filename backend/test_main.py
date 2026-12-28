@@ -440,7 +440,7 @@ def test_object_scanner_keeps_visual_result_when_web_search_crashes(monkeypatch)
     assert "не подтверждены" in body["reply"]
     assert "ПОИСК" not in body["reply"]
     assert body["scan_type"] == "object"
-    assert "object-research:error" in body["model"]
+    assert "native-search-fallback" in body["model"]
 
 
 def test_object_scan_image_variants_keep_one_object_and_three_evidence_views():
