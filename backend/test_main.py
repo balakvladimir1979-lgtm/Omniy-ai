@@ -3325,3 +3325,28 @@ def test_fastapi_lifespan_cancels_every_worker_when_one_shutdown_fails(monkeypat
         assert all(event.is_set() for event in stopped.values())
 
     asyncio.run(scenario())
+
+
+def test_memory_verifier_readiness_requires_all_authentication_constraints(monkeypatch):
+    monkeypatch.setattr(main, "MEMORY_VERIFIER_ID", "independent-reviewer-1")
+    monkeypatch.setattr(main, "MEMORY_VERIFIER_PASSWORD", "verifier-password-123")
+    monkeypatch.setattr(main, "SESSION_SECRET", "s" * 32)
+    assert main.memory_verifier_configured() is True
+
+    monkeypatch.setattr(main, "MEMORY_VERIFIER_PASSWORD", "short")
+    assert main.memory_verifier_configured() is False
+
+    monkeypatch.setattr(main, "MEMORY_VERIFIER_PASSWORD", "verifier-password-123")
+    monkeypatch.setattr(main, "SESSION_SECRET", "too-short")
+    assert main.memory_verifier_configured() is False
+
+    monkeypatch.setattr(main, "SESSION_SECRET", "s" * 32)
+    monkeypatch.setattr(main, "MEMORY_VERIFIER_ID", "   ")
+    assert main.memory_verifier_configured() is False
+
+
+def test_tools_status_does_not_claim_invalid_memory_verifier_is_ready(monkeypatch):
+    monkeypatch.setattr(main, "MEMORY_VERIFIER_ID", "independent-reviewer-1")
+    monkeypatch.setattr(main, "MEMORY_VERIFIER_PASSWORD", "short")
+    monkeypatch.setattr(main, "SESSION_SECRET", "s" * 32)
+    assert main.build_tools_status()["memory_verification"] is False
