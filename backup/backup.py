@@ -57,6 +57,18 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def verify_dump_archive(path: Path) -> None:
+    """Ask pg_restore to parse the custom archive before any upload is attempted."""
+    subprocess.run(
+        ["pg_restore", "--list", str(path)],
+        check=True,
+        timeout=120,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+
+
 def main() -> None:
     logging.basicConfig(
         level=os.getenv("LOG_LEVEL", "INFO").upper(),
@@ -103,6 +115,7 @@ def main() -> None:
         size = dump_path.stat().st_size
         if size <= 0:
             raise RuntimeError("pg_dump produced an empty backup")
+        verify_dump_archive(dump_path)
 
         LOG.info("Uploading backup object key=%s size_bytes=%d", key, size)
         client.upload_file(
