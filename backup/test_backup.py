@@ -52,10 +52,6 @@ class BackupHelpersTests(unittest.TestCase):
             self.assertEqual(sha256_file(path), hashlib.sha256(payload).hexdigest())
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
     def test_verify_dump_archive_uses_pg_restore_list(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "dump"
@@ -67,3 +63,7 @@ if __name__ == "__main__":
             self.assertEqual(args[0][2], str(path))
             self.assertTrue(kwargs["check"])
             self.assertEqual(kwargs["timeout"], 120)
+
+
+if __name__ == "__main__":
+    unittest.main()
