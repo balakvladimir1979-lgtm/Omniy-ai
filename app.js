@@ -1013,7 +1013,9 @@ async function trackMaskFrame(candidate){
     if(!maskTrackerRegistered){
       let box=candidate?.boundingBox;
       if(!box&&scannerNoDetectionSince&&Date.now()-scannerNoDetectionSince>=1200){
-        box={originX:liveVideo.videoWidth*.30,originY:liveVideo.videoHeight*.22,width:liveVideo.videoWidth*.40,height:liveVideo.videoHeight*.56};
+        // Match the centre fallback in runObjectDetection: a smaller ROI is needed
+        // so the auto-zoom can enlarge small coins and hallmarks instead of staying near 1x.
+        box={originX:liveVideo.videoWidth*.36,originY:liveVideo.videoHeight*.30,width:liveVideo.videoWidth*.28,height:liveVideo.videoHeight*.40};
       }
       if(!box)return null;
       const left=Math.max(0,Math.min(.98,box.originX/liveVideo.videoWidth));
