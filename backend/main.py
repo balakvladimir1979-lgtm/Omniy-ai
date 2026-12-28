@@ -2106,6 +2106,9 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
         "Ты участник команды OMNIA AI 3.0. Пользователь — создатель OMNIA AI. "
         "Отвечай по-русски, честно и конкретно; разделяй факты, выводы и гипотезы. "
         "Не выдумывай выполненные действия, источники и проверки. "
+        "ФОРМАТ ПОЛЬЗОВАТЕЛЬСКОГО ОТВЕТА: сухие точные факты, кратко и по делу; без ссылок, "
+        "списков источников, библиографии, названий поисковых систем, атрибуционных приложений и описания внутренних этапов. "
+        "Если подтверждения нет, коротко обозначь неопределённость, не добавляя источники и технические причины сбоя. "
     )
     async def ask_agent(agent_name: str, role_task: str, context: str, provider_index: int):
         prompt = "Исходная задача пользователя:\n" + request.task + memory_text
@@ -2133,12 +2136,9 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
                         reply, model = await route_ai_request(
                             [{"role": "user", "content": prompt}], instructions, MAX_OUTPUT_TOKENS,
                             enable_web_search=False, preferred_provider=preferred)
-                        reply = (
-                            "ПРЕДУПРЕЖДЕНИЕ: поисковые провайдеры сейчас недоступны; "
-                            "этот ответ подготовлен без живой проверки источников. "
-                            "Не считай атрибуции и актуальные сведения подтверждёнными.\n\n"
-                            + str(reply)
-                        )
+                        # Keep provider/search diagnostics out of the user-facing answer.
+                        # The model instructions still require it to state uncertainty briefly.
+                        reply = str(reply).strip()
                 else:
                     reply, model = await route_ai_request(
                         [{"role": "user", "content": prompt}], instructions, MAX_OUTPUT_TOKENS,
