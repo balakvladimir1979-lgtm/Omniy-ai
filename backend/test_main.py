@@ -2690,6 +2690,14 @@ def test_submitted_memory_evidence_does_not_promote_verification(monkeypatch):
 
 
 
+def test_memory_retention_cleanup_preserves_items_with_verification_events():
+    import inspect
+    source = inspect.getsource(main.save_memory)
+    assert "NOT EXISTS" in source
+    assert "omnia_memory_verification_events" in source
+    assert "v.memory_id=m.id" in source
+
+
 def test_memory_verification_audit_history_requires_creator_session():
     response = client.get("/v1/memory/1/verification-events")
     assert response.status_code == 401
@@ -2725,7 +2733,7 @@ def test_memory_verification_audit_history_is_creator_protected_and_readable(mon
     assert result["count"] == 1
     assert result["items"][0]["evidence_ids"] == [11, 12]
     assert result["items"][0]["new_status"] == "verified"
-    assert "append_only_audit_trail" in result["policy"]
+    assert "retained_while_parent_memory_exists" in result["policy"]
 
 
 def test_memory_verification_audit_history_returns_404_for_missing_memory(monkeypatch):
