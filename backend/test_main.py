@@ -245,8 +245,9 @@ def test_openrouter_model_pool_uses_one_server_key(monkeypatch):
     providers = main.available_providers()
     openrouter_models = [item for item in providers if item["id"].startswith("openrouter_")]
     assert [item["model"] for item in openrouter_models] == [
-        "anthropic/claude-sonnet-5.6", "google/gemini-3.8-flash"
+        "anthropic/claude-sonnet-5.6", "google/gemini-3.8-flash", "openrouter/free"
     ]
+    assert openrouter_models[-1]["model"] == "openrouter/free"
     assert all("key" not in item for item in openrouter_models)
 
 
