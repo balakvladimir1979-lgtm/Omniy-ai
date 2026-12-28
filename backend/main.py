@@ -2431,6 +2431,32 @@ def persist_kernel_run(run_id: str, status: str, trace: list[dict[str, object]],
             raise RuntimeError("Kernel worker lease lost; refusing to overwrite another worker's result")
 
 
+def kernel_failure_metadata(exc: Exception) -> dict[str, object]:
+    """Return safe, stable diagnostics without exposing provider payloads or exception details."""
+    if isinstance(exc, HTTPException):
+        status = int(exc.status_code)
+        status_codes = {
+            400: "invalid_request",
+            401: "authentication_required",
+            403: "permission_denied",
+            404: "resource_not_found",
+            408: "request_timeout",
+            413: "payload_too_large",
+            422: "validation_failed",
+            429: "rate_limited",
+            500: "internal_server_error",
+            502: "upstream_bad_gateway",
+            503: "dependency_unavailable",
+            504: "upstream_timeout",
+        }
+        return {"failure_code": status_codes.get(status, "http_error"), "http_status": status}
+    if isinstance(exc, (TimeoutError, asyncio.TimeoutError)):
+        return {"failure_code": "execution_timeout"}
+    if isinstance(exc, KernelLeaseLost):
+        return {"failure_code": "worker_lease_lost"}
+    return {"failure_code": "internal_error"}
+
+
 async def run_closed_kernel(run_id: str, task: str, memory: list[str], worker_id: str | None = None) -> None:
     """Execute the closed-loop kernel outside the HTTP request lifecycle."""
     trace: list[dict[str, object]] = [
@@ -2620,10 +2646,14 @@ async def run_closed_kernel(run_id: str, task: str, memory: list[str], worker_id
             trace[-1]["summary"] = final[:6000]
         persist_kernel_run(run_id, "completed", trace, str(final or ""), worker_id=worker_id)
     except Exception as exc:
-        trace.append({"step":"execution","status":"failed","error":type(exc).__name__,
+        failure = kernel_failure_metadata(exc)
+        trace.append({"step":"execution","status":"failed","error":type(exc).__name__, **failure,
                       "detail":"Внутренний этап завершился ошибкой; подробности сохранены в серверном журнале без ключей."})
+        safe_failure = str(failure["failure_code"])
+        if failure.get("http_status") is not None:
+            safe_failure += " (HTTP " + str(failure["http_status"]) + ")"
         try:
-            persist_kernel_run(run_id, "failed", trace, "Задача ядра завершилась ошибкой: " + type(exc).__name__, worker_id=worker_id)
+            persist_kernel_run(run_id, "failed", trace, "Задача ядра завершилась ошибкой: " + safe_failure, worker_id=worker_id)
         except Exception:
             import logging
             logging.getLogger("omnia.kernel").exception("Could not persist failed kernel run %s", run_id)
