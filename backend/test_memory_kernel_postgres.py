@@ -406,11 +406,12 @@ def test_postgres_expired_kernel_lease_recovery_requeues_or_fails_at_attempt_lim
 def test_postgres_kernel_workers_atomically_claim_distinct_queued_runs():
     run_ids = [str(uuid.uuid4()), str(uuid.uuid4())]
     with main.kernel_connection() as conn:
-        conn.executemany(
-            "INSERT INTO omnia_kernel_runs (id, task, status, trace, memory) "
-            "VALUES (%s, %s, 'queued', '[]'::jsonb, '[]'::jsonb)",
-            [(run_ids[0], "Concurrent claim A"), (run_ids[1], "Concurrent claim B")],
-        )
+        for run_id, task in zip(run_ids, ("Concurrent claim A", "Concurrent claim B")):
+            conn.execute(
+                "INSERT INTO omnia_kernel_runs (id, task, status, trace, memory) "
+                "VALUES (%s, %s, 'queued', '[]'::jsonb, '[]'::jsonb)",
+                (run_id, task),
+            )
 
     start = Barrier(2)
 
