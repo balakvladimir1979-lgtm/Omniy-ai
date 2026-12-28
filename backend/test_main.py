@@ -1711,6 +1711,16 @@ def test_object_scan_hides_source_attribution_and_returns_one_concise_answer():
 
 
 
+def test_team_fallback_does_not_prefix_search_attribution_to_user_reply():
+    source = Path(main.__file__).read_text(encoding="utf-8")
+    team_start = source.index("async def _run_team_impl")
+    team_end = source.index("@app.post(", team_start + 20)
+    team = source[team_start:team_end]
+    assert "ПРЕДУПРЕЖДЕНИЕ: поисковые провайдеры сейчас недоступны" not in team
+    assert "ФОРМАТ ПОЛЬЗОВАТЕЛЬСКОГО ОТВЕТА" in team
+    assert "reply = str(reply).strip()" in team
+
+
 def test_global_chat_answers_do_not_append_source_attribution_unless_requested():
     source = Path(main.__file__).read_text(encoding="utf-8")
     assert "источники используй только для внутренней проверки и не перечисляй без прямого запроса" in source
