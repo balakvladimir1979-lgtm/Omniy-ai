@@ -1973,7 +1973,7 @@ def test_global_chat_prompt_forbids_invented_facts_and_fake_actions():
 
 def test_scanner_cache_version_refreshes_locked_contour_logic():
     worker = (main.STATIC_DIR / "sw.js").read_text(encoding="utf-8")
-    assert 'omnia-mobile-shell-v116' in worker
+    assert 'omnia-mobile-shell-v117' in worker
 
 
 def test_scanner_camera_overlay_uses_untransformed_layout_size_to_prevent_drift():
