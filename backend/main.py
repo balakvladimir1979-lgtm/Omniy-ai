@@ -3268,6 +3268,7 @@ async def kernel_worker() -> None:
                             trace=CASE WHEN run_attempts >= 3 THEN trace ||
                                 jsonb_build_array(jsonb_build_object(
                                     'step','recovery','status','failed',
+                                    'error','recovery_attempt_limit',
                                     'detail','Достигнут лимит в 3 попытки; задача завершена без бесконечного перезапуска.'
                                 )) ELSE trace END,
                             lease_owner=NULL,lease_expires_at=NULL
@@ -3344,7 +3345,7 @@ def kernel_run_diagnostics(trace: object, run_status: str = "") -> dict[str, obj
 @app.get("/v1/kernel/runs")
 def list_kernel_runs(_: None = Depends(require_session)) -> dict[str,object]:
     with kernel_connection() as conn:
-        rows=conn.execute("SELECT id,task,status,trace,result,created_at,completed_at FROM omnia_kernel_runs ORDER BY created_at DESC LIMIT 30").fetchall()
+        rows=conn.execute("SELECT id,task,status,trace,result,created_at,completed_at,run_attempts FROM omnia_kernel_runs ORDER BY created_at DESC LIMIT 30").fetchall()
     items = []
     for row in rows:
         trace = row["trace"] if isinstance(row["trace"], list) else []
