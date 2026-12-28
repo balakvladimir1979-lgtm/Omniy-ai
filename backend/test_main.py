@@ -17,6 +17,13 @@ def isolate_rate_limits_between_tests():
     main.RATE_LIMIT_BUCKETS.clear()
 
 
+
+def test_openrouter_default_fallbacks_do_not_select_paid_models():
+    assert main.OPENROUTER_MODELS
+    assert all(model == "openrouter/free" or model.endswith(":free") for model in main.OPENROUTER_MODELS)
+    assert "anthropic/claude-sonnet-4.6" not in main.OPENROUTER_MODELS
+
+
 def test_openrouter_free_router_is_registered_as_dynamic_vision_fallback(monkeypatch):
     original = {key: value.copy() for key, value in main.PROVIDER_CONFIG.items()}
     monkeypatch.setattr(main, "PROVIDER_CONFIG", original)
