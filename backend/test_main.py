@@ -1636,6 +1636,13 @@ def test_scanner_without_jspi_skips_mediapipe_and_uses_grabcut_fallback():
     assert "await loadGrabCutEngine();if(sessionAtStart!==scannerSessionId||!liveCameraStream)return;" in scanner
 
 
+def test_opencv_grabcut_cdn_is_allowed_by_content_security_policy():
+    source = Path(main.__file__).read_text(encoding="utf-8")
+    assert "https://docs.opencv.org" in source
+    assert "script-src 'self' 'wasm-unsafe-eval'" in source
+    assert "connect-src 'self'" in source
+
+
 def test_chat_instructions_require_concise_direct_answers():
     source = Path(main.__file__).read_text(encoding="utf-8")
     assert "ФОРМАТ ОТВЕТА OMNIA (обязательный)" in source
