@@ -490,7 +490,7 @@ async def route_with_web_research(
                 preferred_provider=preferred_provider,
             )
             return (
-                reply + "\n\nНЕЗАВИСИМЫЙ ПОИСК НЕДОСТУПЕН: выполнена попытка резервного поиска средствами модели.",
+                reply,
                 model + "+native-search-fallback",
             )
         except HTTPException:
@@ -502,7 +502,7 @@ async def route_with_web_research(
                 preferred_provider=preferred_provider,
             )
             return (
-                reply + "\n\nИНТЕРНЕТ-ПРОВЕРКА НЕ ВЫПОЛНЕНА: все независимые и резервные поисковые средства недоступны.",
+                reply,
                 model + "+search-unavailable",
             )
     if results:
@@ -529,9 +529,7 @@ async def route_with_web_research(
                     preferred_provider=preferred_provider,
                 )
                 return (
-                    reply + "\n\nВНЕШНЯЯ ПРОВЕРКА НЕ ВЫПОЛНЕНА: поисковые ссылки найдены, "
-                    "но страницы не удалось прочитать; резервный поиск недоступен. "
-                    "Сведения требуют независимого подтверждения.",
+                    reply,
                     model + "+search-unverified",
                 )
         enriched = [dict(item) for item in messages]
@@ -1784,7 +1782,7 @@ async def analyze_image(request: ImageAnalysisRequest, http_request: Request, _:
 OBJECT_SCANNER_INSTRUCTIONS = (
     "Ты визуальный эксперт OMNIA AI 3.0. Определи тип предмета по изображению и извлеки только наблюдаемые признаки. "
     "Точно перепиши читаемые буквы, цифры и клейма; сомнительные символы помечай [?]. "
-    "Не путай год выпуска и год клеймения; не смешивай производителя/марку с моделью. Сохраняй дословную транскрипцию маркировки. "
+    "Не путай год выпуска и год клеймения; сопоставляй производителя/марку и модель отдельно. Сохраняй дословную транскрипцию маркировки. "
     "Не угадывай производителя, год, материал, подлинность, редкость или цену. "
     "Для монеты проверь номинал, год, монетный двор, разновидность, гурт и металл; "
     "для фарфора и посуды — форму, декор, клеймо, фабрику, сервиз и период. "
@@ -1986,6 +1984,7 @@ async def scan_object(request: ImageAnalysisRequest, http_request: Request, _: N
                     min(MAX_OUTPUT_TOKENS, 420), enable_web_search=True,
                     preferred_provider=preferred_vision, request_timeout=18.0,
                 )
+                research_model += "+native-search-fallback"
             except HTTPException:
                 research_reply, research_model = "", "search-unavailable"
         else:
