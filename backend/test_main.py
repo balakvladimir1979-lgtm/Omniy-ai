@@ -2324,6 +2324,31 @@ def test_model_capability_contract_does_not_treat_provider_name_as_audio_or_embe
 
 
 
+def test_memory_prompt_format_preserves_provenance_without_claiming_verification():
+    rendered = main.format_memory_for_prompt({
+        "text": "Старая запись о предмете",
+        "provenance": {
+            "memory_kind": "hypothesis",
+            "source": "kernel_audit",
+            "confidence": 0.65,
+            "task_id": "run-123",
+        },
+    })
+    assert "тип=hypothesis" in rendered
+    assert "источник=kernel_audit" in rendered
+    assert "уверенность=0.65" in rendered
+    assert "задача=run-123" in rendered
+    assert "Старая запись о предмете" in rendered
+
+    legacy = main.format_memory_for_prompt({
+        "text": "Старая запись",
+        "provenance": {"memory_kind": "note", "source": "legacy_unattributed"},
+    })
+    assert "тип=note" in legacy
+    assert "источник=legacy_unattributed" in legacy
+    assert "уверенность=не указана" in legacy
+
+
 def test_memory_write_model_validates_provenance_and_confidence():
     valid = main.MemoryWrite(
         text="Наблюдение по результатам проверки",
