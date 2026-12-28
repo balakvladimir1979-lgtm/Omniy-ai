@@ -1589,7 +1589,7 @@ async function runObjectDetection() {
           const grabCutReady=await updateGrabCutContour(candidate);
           if(grabCutReady){scannerSegmentationFailed=false;lockScannerObject(candidate);}
         }
-      } else if(!maskTracker&&candidate&&grabCutCv) {
+      } else if(!maskTracker&&candidate&&grabCutCv&&!grabCutUnavailable) {
         const grabCutReady=await updateGrabCutContour(candidate);
         if(grabCutReady){scannerSegmentationFailed=false;lockScannerObject(candidate);}
       } else if(!maskTracker&&candidate&&grabCutUnavailable) {
