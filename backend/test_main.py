@@ -1848,6 +1848,7 @@ def test_scanner_starts_segmentation_without_waiting_for_optional_classifier():
     assert "loadGrabCutEngine(),20000" in scanner
     assert "await loadObjectDetector()" not in scanner
     assert "увеличение работает во время наведения" in scanner
+    assert scanner.index("runObjectDetection();") < scanner.index("loadMaskTracker(),12000")
 
 
 def test_scanner_timeout_does_not_fake_contour_or_capture():
