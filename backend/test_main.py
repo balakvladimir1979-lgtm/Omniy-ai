@@ -2690,6 +2690,54 @@ def test_submitted_memory_evidence_does_not_promote_verification(monkeypatch):
 
 
 
+def test_memory_verification_audit_history_is_creator_protected_and_readable(monkeypatch):
+    from datetime import datetime, timezone
+
+    class FakeResult:
+        def __init__(self, row=None, rows=None):
+            self.row, self.rows = row, rows or []
+        def fetchone(self): return self.row
+        def fetchall(self): return self.rows
+
+    class FakeConnection:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, query, params=None):
+            if "SELECT id FROM omnia_memory WHERE" in query:
+                return FakeResult(row={"id": 7})
+            if "FROM omnia_memory_verification_events" in query:
+                return FakeResult(rows=[{
+                    "id": 31, "memory_id": 7, "verifier_id": "reviewer-1",
+                    "previous_status": "unverified", "new_status": "verified",
+                    "evidence_ids": [11, 12],
+                    "rationale": "Сопоставлены первичные документы и запись каталога.",
+                    "created_at": datetime(2026, 12, 28, tzinfo=timezone.utc),
+                }])
+            raise AssertionError("Unexpected SQL: " + query)
+
+    monkeypatch.setattr(main, "memory_connection", lambda: FakeConnection())
+    result = main.list_memory_verification_events(7, None)
+    assert result["count"] == 1
+    assert result["items"][0]["evidence_ids"] == [11, 12]
+    assert result["items"][0]["new_status"] == "verified"
+    assert "append_only_audit_trail" in result["policy"]
+
+
+def test_memory_verification_audit_history_returns_404_for_missing_memory(monkeypatch):
+    class FakeResult:
+        def fetchone(self): return None
+        def fetchall(self): return []
+    class FakeConnection:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, query, params=None): return FakeResult()
+
+    monkeypatch.setattr(main, "memory_connection", lambda: FakeConnection())
+    with pytest.raises(main.HTTPException) as exc:
+        main.list_memory_verification_events(999, None)
+    assert exc.value.status_code == 404
+
+
 def test_memory_verification_requires_dedicated_verifier_session():
     response = client.post("/v1/memory/1/verification", json={
         "verification_status": "verified",
