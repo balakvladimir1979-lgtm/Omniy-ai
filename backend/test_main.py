@@ -475,7 +475,7 @@ def test_mobile_scanner_does_not_claim_fallback_contour_when_segmentation_fails(
 def test_object_scanner_instructions_separate_brand_model_and_year():
     instructions = main.OBJECT_SCANNER_INSTRUCTIONS.lower()
     assert "не путай год выпуска и год клеймения" in instructions
-    assert "производитель/марка" in instructions
+    assert "производителя/марку" in instructions
     assert "модель" in instructions
     assert "год" in instructions
     assert "неустановленное прямо обозначай" in instructions
