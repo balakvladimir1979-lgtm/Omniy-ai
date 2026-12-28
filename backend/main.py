@@ -1666,10 +1666,12 @@ async def chat(request: ChatRequest, http_request: Request, _: None = Depends(re
         except Exception as image_context_error:
             import logging
             logging.getLogger("omnia.object_context").warning(
-                "Saved image follow-up unavailable; using stored text analysis: %s",
+                "Saved image follow-up unavailable; refusing text-only visual guess: %s",
                 type(image_context_error).__name__)
-            reply, used_model = await route_with_web_research(
-                bounded_messages, instructions, MAX_OUTPUT_TOKENS, preferred_provider="gemini")
+            raise HTTPException(
+                status_code=503,
+                detail="Сохранённое фото найдено, но визуальная модель сейчас не смогла его повторно обработать. Я не буду угадывать по одной текстовой карточке. Повторите запрос позже; загружать фото заново не требуется."
+            ) from image_context_error
     else:
         reply, used_model = await route_with_web_research(
             bounded_messages,
