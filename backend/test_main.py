@@ -406,7 +406,12 @@ def test_object_scanner_keeps_visual_result_when_web_search_crashes(monkeypatch)
     monkeypatch.setattr(main, "available_providers", lambda: [{"id": "openai", "name": "OpenAI", "model": "test-vision"}])
 
     async def fake_route_ai_request(*args, **kwargs):
-        return "На фото видна керамическая ваза с клеймом.", "test-vision"
+        return (
+            "КАТЕГОРИЯ: ваза\n"
+            "НАБЛЮДАЕМЫЕ ПРИЗНАКИ: округлая форма, узкое горлышко\n"
+            "ДОСЛОВНО ЧИТАЕМЫЕ НАДПИСИ: не читается",
+            "test-vision",
+        )
 
     async def broken_search(*args, **kwargs):
         raise RuntimeError("metasearch temporarily unavailable")
@@ -429,8 +434,10 @@ def test_object_scanner_keeps_visual_result_when_web_search_crashes(monkeypatch)
 
     assert response.status_code == 200
     body = response.json()
-    assert "видна керамическая ваза" in body["reply"]
-    assert body["reply"] == "На фото видна керамическая ваза с клеймом."
+    assert "категорию «ваза»" in body["reply"]
+    assert "узкое горлышко" in body["reply"]
+    assert "производитель" in body["reply"]
+    assert "не подтверждены" in body["reply"]
     assert "ПОИСК" not in body["reply"]
     assert body["scan_type"] == "object"
     assert "native-search-fallback" in body["model"]
@@ -465,9 +472,9 @@ def test_mobile_scanner_does_not_claim_fallback_contour_when_segmentation_fails(
     app_source = (__import__("pathlib").Path(__file__).resolve().parents[1] / "app.js").read_text(encoding="utf-8")
 
     assert "Пиксельная сегментация недоступна" in app_source
-    assert "Автоматическую съёмку не выполняю" in app_source
-    assert "MediaPipe не получил маску после GPU и CPU" in app_source
-    assert "await updateGrabCutContour(detection)" in app_source
+    assert "Автосъёмка отключена" in app_source or "автоматический снимок не выполняется" in app_source
+    assert "MaskTracker не запустился ни на GPU, ни на CPU" in app_source
+    assert "await updateGrabCutContour(candidate)" in app_source
     assert "Резервный контур · макросканирование" not in app_source
     assert "using non-rectangular tracking fallback" not in app_source
 
@@ -1093,7 +1100,7 @@ def test_active_object_context_returns_saved_image_data_url(monkeypatch):
     monkeypatch.setattr(main, "DATABASE_URL", "postgresql://test")
     monkeypatch.setattr(main, "history_connection", lambda: FakeConnection())
     context = main.get_active_object_context()
-    assert "replace(encode(image_data,'base64'), E'\\n', '')" in queries[0]
+    assert any("replace(encode(image_data,'base64'), E'\\n', '')" in query for query in queries)
     assert context["image_data_url"] == "data:image/jpeg;base64," + encoded
     assert context["analysis"] == "Керамическая ваза"
 
@@ -1502,8 +1509,9 @@ def test_object_scanner_uses_native_search_when_all_catalog_search_batches_fail(
         if kwargs.get("enable_web_search"):
             return "Керамическая ваза. Совпадение по каталогу не подтверждено.", "test-native-search"
         return (
-            "НАБЛЮДАЕМЫЕ ПРИЗНАКИ: керамическая ваза с узким горлышком.\n"
-            "ДОСЛОВНО ЧИТАЕМЫЕ НАДПИСИ: не читается.",
+            "КАТЕГОРИЯ: ваза\n"
+            "НАБЛЮДАЕМЫЕ ПРИЗНАКИ: форма с узким горлышком\n"
+            "ДОСЛОВНО ЧИТАЕМЫЕ НАДПИСИ: не читается",
             "test-vision",
         )
 
@@ -1529,7 +1537,9 @@ def test_object_scanner_uses_native_search_when_all_catalog_search_batches_fail(
     assert response.status_code == 200
     body = response.json()
     assert calls == [False, True]
-    assert body["reply"] == "Керамическая ваза. Совпадение по каталогу не подтверждено."
+    assert "категорию «ваза»" in body["reply"]
+    assert "узким горлышком" in body["reply"]
+    assert "не подтверждены" in body["reply"]
     assert "ссылка" not in body["reply"].casefold()
     assert "поиск" not in body["reply"].casefold()
     assert body["model"].endswith("+native-search-fallback")
@@ -1550,7 +1560,12 @@ def test_object_scan_keeps_successful_search_batch_when_another_batch_fails(monk
     async def fake_route_ai_request(*args, **kwargs):
         captured["calls"] += 1
         if captured["calls"] == 1:
-            return "Предмет похож на старинные часы; маркировка не читается.", "test-vision"
+            return (
+                "КАТЕГОРИЯ: настольные часы\n"
+                "НАБЛЮДАЕМЫЕ ПРИЗНАКИ: круглый циферблат, корпус с ножками\n"
+                "ДОСЛОВНО ЧИТАЕМЫЕ НАДПИСИ: не читается",
+                "test-vision",
+            )
         return "Прочитанная страница подтверждает только общий тип предмета.", "test-research"
 
     async def fake_search(query, max_results=6, timeout_seconds=20):
@@ -1592,7 +1607,9 @@ def test_object_scan_keeps_successful_search_batch_when_another_batch_fails(monk
     assert len(captured["queries"]) == 2
     assert "test-research" in response.json()["model"]
     assert "https://catalog.example.org/item" not in response.json()["reply"]
-    assert response.json()["reply"] == "Прочитанная страница подтверждает только общий тип предмета."
+    assert "категорию «настольные часы»" in response.json()["reply"]
+    assert "круглый циферблат" in response.json()["reply"]
+    assert "не подтверждены" in response.json()["reply"]
 
 
 
@@ -1718,7 +1735,8 @@ def test_object_scan_hides_source_attribution_and_returns_one_concise_answer():
     assert "research_reply += search_footer" not in scanner
     assert "НЕЗАВИСИМАЯ ПРОВЕРКА:" not in scanner
     assert "ПЕРВИЧНОЕ РАСПОЗНАВАНИЕ (предварительное):" not in scanner
-    assert "reply = research_reply.strip() if fetched_sources and research_reply.strip() else visual_reply.strip()" in scanner
+    assert "reply = build_safe_object_scan_reply(visual_reply)" in scanner
+    assert "research_reply.strip() if fetched_sources" not in scanner
     assert "Не выводи ссылки, названия источников, цитаты" in scanner
     assert "Подтверждение источниками (ссылки)" not in scanner
 
