@@ -1626,3 +1626,16 @@ def test_scanner_mask_tracker_falls_back_from_webgpu_to_cpu():
     assert "MaskTracker GPU unavailable; trying CPU/XNNPACK" in scanner
     assert 'maskTrackerDelegate="CPU"' in scanner
     assert "Пиксельное сопровождение силуэта работает на CPU/XNNPACK" in scanner
+
+
+def test_scanner_without_jspi_skips_mediapipe_and_uses_grabcut_fallback():
+    scanner = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    assert 'if(typeof WebAssembly.promising!=="function")throw new Error("Браузер не поддерживает JSPI' in scanner
+    assert 'JSPI отсутствует в этом браузере; переключаюсь на независимый OpenCV GrabCut.' in scanner
+    assert "await loadGrabCutEngine();if(sessionAtStart!==scannerSessionId||!liveCameraStream)return;" in scanner
+
+
+def test_chat_instructions_require_concise_direct_answers():
+    source = (main.STATIC_DIR.parent / "main.py").read_text(encoding="utf-8")
+    assert "ФОРМАТ ОТВЕТА OMNIA (обязательный)" in source
+    assert "Убирай приветствия, повтор вопроса" in source
