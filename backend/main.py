@@ -2874,16 +2874,19 @@ def kernel_connection():
                             completed_at TIMESTAMPTZ,
                             lease_owner TEXT,
                             lease_expires_at TIMESTAMPTZ,
-                            run_attempts INTEGER NOT NULL DEFAULT 0
+                            run_attempts INTEGER NOT NULL DEFAULT 0,
+                            request_key UUID
                         )
                     """)
                     conn.execute("ALTER TABLE omnia_kernel_runs ADD COLUMN IF NOT EXISTS memory JSONB NOT NULL DEFAULT '[]'::jsonb")
+                    conn.execute("ALTER TABLE omnia_kernel_runs ADD COLUMN IF NOT EXISTS request_key UUID")
                     conn.execute("ALTER TABLE omnia_kernel_runs ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()")
                     conn.execute("ALTER TABLE omnia_kernel_runs ADD COLUMN IF NOT EXISTS lease_owner TEXT")
                     conn.execute("ALTER TABLE omnia_kernel_runs ADD COLUMN IF NOT EXISTS run_attempts INTEGER NOT NULL DEFAULT 0")
                     conn.execute("ALTER TABLE omnia_kernel_runs ADD COLUMN IF NOT EXISTS lease_expires_at TIMESTAMPTZ")
                     conn.execute("CREATE INDEX IF NOT EXISTS idx_omnia_kernel_runs_created ON omnia_kernel_runs(created_at DESC)")
                     conn.execute("CREATE INDEX IF NOT EXISTS idx_omnia_kernel_runs_queue ON omnia_kernel_runs(status, created_at)")
+                    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_omnia_kernel_runs_request_key ON omnia_kernel_runs(request_key)")
                     conn.commit()
                     _kernel_schema_ready = True
         return conn
@@ -3159,24 +3162,58 @@ async def run_closed_kernel(run_id: str, task: str, memory: list[str], worker_id
 
 @app.post("/v1/kernel/execute")
 async def execute_closed_kernel(request: KernelTaskRequest, http_request: Request,
+                                idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
                                 _: None = Depends(require_session)) -> dict[str,object]:
-    """Accept a kernel run quickly; execute it independently of mobile HTTP timeouts."""
+    """Accept a kernel run quickly; idempotency prevents duplicate jobs after mobile network retries."""
     enforce_rate_limit(client_key(http_request, "kernel"), 2, 600)
     if not available_providers():
         raise HTTPException(status_code=503, detail="AI provider key is not configured")
-    run_id = str(uuid.uuid4())
     task = request.task.strip()
     memory = bound_kernel_memory(request.memory)
+    parsed_key = None
+    if idempotency_key:
+        try:
+            parsed_key = str(uuid.UUID(idempotency_key))
+        except (TypeError, ValueError, AttributeError) as exc:
+            raise HTTPException(status_code=422, detail="Idempotency-Key must be a UUID") from exc
+    run_id = str(uuid.uuid4())
     with kernel_connection() as conn:
-        conn.execute(
-            "INSERT INTO omnia_kernel_runs(id,task,status,trace,memory) VALUES(%s,%s,%s,%s::jsonb,%s::jsonb)",
-            (run_id, task, "queued",
-             json.dumps([{"step":"accepted","status":"completed","detail":"Задача принята внутренним диспетчером OMNIA."}], ensure_ascii=False),
-             json.dumps(memory, ensure_ascii=False)),
-        )
+        if parsed_key:
+            inserted = conn.execute(
+                """INSERT INTO omnia_kernel_runs(id,task,status,trace,memory,request_key)
+                   VALUES(%s,%s,%s,%s::jsonb,%s::jsonb,%s)
+                   ON CONFLICT (request_key) DO NOTHING
+                   RETURNING id,task,memory""",
+                (run_id, task, "queued",
+                 json.dumps([{"step":"accepted","status":"completed","detail":"Задача принята внутренним диспетчером OMNIA."}], ensure_ascii=False),
+                 json.dumps(memory, ensure_ascii=False), parsed_key),
+            ).fetchone()
+            if inserted:
+                run_id = str(inserted["id"])
+            else:
+                existing = conn.execute(
+                    "SELECT id,task,memory,status FROM omnia_kernel_runs WHERE request_key=%s",
+                    (parsed_key,),
+                ).fetchone()
+                if not existing:
+                    raise HTTPException(status_code=503, detail="Could not resolve the idempotent kernel request")
+                stored_memory = existing.get("memory") or []
+                if existing["task"] != task or stored_memory != memory:
+                    raise HTTPException(status_code=409, detail="Idempotency-Key was already used for a different kernel request")
+                run_id = str(existing["id"])
+                return {"run_id":run_id,"status":existing["status"],"execution_mode":"durable_database_worker",
+                        "steps":[{"step":"accepted","status":"completed","detail":"Повторный запрос распознан; используется исходный запуск."}],
+                        "audit":"","final":"","poll_url":"/v1/kernel/runs","deduplicated":True}
+        else:
+            conn.execute(
+                "INSERT INTO omnia_kernel_runs(id,task,status,trace,memory) VALUES(%s,%s,%s,%s::jsonb,%s::jsonb)",
+                (run_id, task, "queued",
+                 json.dumps([{"step":"accepted","status":"completed","detail":"Задача принята внутренним диспетчером OMNIA."}], ensure_ascii=False),
+                 json.dumps(memory, ensure_ascii=False)),
+            )
     return {"run_id":run_id,"status":"queued","execution_mode":"durable_database_worker",
             "steps":[{"step":"accepted","status":"completed","detail":"Задача принята; выполнение продолжится на сервере."}],
-            "audit":"","final":"","poll_url":"/v1/kernel/runs"}
+            "audit":"","final":"","poll_url":"/v1/kernel/runs","deduplicated":False}
 
 
 class KernelLeaseLost(RuntimeError):
