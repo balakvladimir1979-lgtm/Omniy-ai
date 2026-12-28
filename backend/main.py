@@ -922,6 +922,7 @@ def enforce_rate_limit(key: str, limit: int, window_seconds: int) -> None:
                                 request_count BIGINT NOT NULL CHECK (request_count >= 0)
                             )
                         """)
+                        conn.commit()
                         _rate_limit_schema_ready = True
             row = conn.execute("""
                 INSERT INTO omnia_rate_limits (bucket_key, window_started_at, request_count)
