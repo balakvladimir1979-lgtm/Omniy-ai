@@ -426,7 +426,7 @@ def test_postgres_kernel_workers_atomically_claim_distinct_queued_runs():
     claimed_ids = [str(row["id"]) for row in rows]
     assert len(set(claimed_ids)) == 2
     assert set(claimed_ids) == set(run_ids)
-    assert {row["lease_owner"] if "lease_owner" in row else None for row in rows} <= {None}
+    assert {row["lease_owner"] for row in rows} == set(worker_ids)
     with main.kernel_connection() as conn:
         persisted = conn.execute(
             "SELECT id::text AS id, status, run_attempts, lease_owner "
