@@ -4199,7 +4199,7 @@ def system_diagnostics(_: None = Depends(require_session)) -> dict[str, object]:
         "memory_verification": {
             "configured": memory_verifier_configured(),
             "separate_role": True,
-            "status": "ready" if memory_verifier_configured() else "credentials_missing_or_invalid",
+            "status": "ready" if memory_verifier_configured() else "credentials_missing",
         },
         "agents": {"execution_mode": "coordinator_then_parallel_specialists_then_analyst", "max_parallel_specialists": 2, "available_specialists": list(AGENT_INSTRUCTIONS.keys())},
         "closed_kernel": {"configured": bool(available_providers() and DATABASE_URL), "mode": "plan_execute_audit_correct", "external_side_effects": "disabled_until_creator_confirmation"},
