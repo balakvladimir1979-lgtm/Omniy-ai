@@ -103,12 +103,14 @@ function renderMessages() {
   messages.forEach(item => {
     const el = document.createElement("article");
     el.className = "message " + (item.role === "user" ? "user" : "assistant");
-    const name = document.createElement("strong");
-    name.textContent = item.role === "user" ? "Вы" : "OMNIA";
-    const p = document.createElement("p");
-    p.textContent = item.text;
-    el.append(name, p);
-    if (item.role === "user" && (item.imagePreview || item.attachmentNames?.length)) {
+    if (String(item.text || "").trim()) {
+      const name = document.createElement("strong");
+      name.textContent = item.role === "user" ? "Вы" : "OMNIA";
+      const p = document.createElement("p");
+      p.textContent = item.text;
+      el.append(name, p);
+    }
+      if (item.role === "user" && (item.imagePreview || item.attachmentNames?.length)) {
       const gallery = document.createElement("div");
       gallery.className = "message-attachment-gallery";
       if (item.imagePreview) {
@@ -130,7 +132,7 @@ function renderMessages() {
       });
       el.append(gallery);
     }
-    if (item.role === "user" && (item.hasImage || item.hasAttachment)) {
+    if (item.role === "user" && (item.hasImage || item.hasAttachment) && !item.isObjectScan) {
       const attachment = document.createElement("small");
       attachment.className = "message-attachment " + (item.deliveryState || "");
       attachment.textContent = item.deliveryState === "analyzed"
@@ -198,7 +200,7 @@ async function sendChat(text, imageFile = null, attachmentNames = [], objectScan
     fileInputs: Array.from(chatFilesInput?.files || [])
   };
   const messages = store.read("omnia.messages", []);
-  const userMessage = {role:"user", text, at:Date.now(), hasImage:Boolean(imageFile), hasAttachment:attachmentNames.length > 0, attachmentNames, deliveryState:(imageFile||attachmentNames.length)?"sending":"sent"};
+  const userMessage = {role:"user", text:objectScan?"":text, at:Date.now(), hasImage:Boolean(imageFile), hasAttachment:attachmentNames.length > 0, attachmentNames, isObjectScan:Boolean(objectScan), deliveryState:(imageFile||attachmentNames.length)?"sending":"sent"};
   userMessage.imagePreview = await makeImageThumbnail(imageFile);
   messages.push(userMessage);
   store.write("omnia.messages", messages);
@@ -426,9 +428,8 @@ function selectImage(file) {
   renderAttachmentPreview();
   $("camera-state").textContent = "Фото готово к анализу. Можно добавить документы или отправить.";
   document.querySelector(".media-menu")?.removeAttribute("open");
-  if (chatForm && !$("send-button").disabled) {
-    if (!$("prompt").value.trim()) $("prompt").value = "Исследуй фотографию подробно: опиши видимые объекты, надписи и детали; отдели подтверждённые факты от предположений. Если доступен интернет-поиск, сравни признаки с независимыми источниками и укажи прямые ссылки.";
-  }
+  // Do not insert a hidden task or source-attribution request into the user's
+  // composer. The image-analysis endpoint supplies its own internal vision task.
 }
 function selectAttachments(files) {
   const selected = Array.from(files || []);
@@ -1278,11 +1279,21 @@ async function runObjectDetection() {
   if (!detectorActive || !liveCameraStream || !liveVideo?.videoWidth) return;
   try {
     const frameTime=performance.now();
-    const result=objectDetector.detectForVideo(liveVideo,frameTime);
-    let detections=[...(result.detections || [])];
+    let detections=[];
+    if(objectDetector){
+      try{
+        const result=objectDetector.detectForVideo(liveVideo,frameTime);
+        detections=[...(result.detections || [])];
+      }catch(detectorError){
+        console.warn("Optional object classifier failed during live scan; switching to centre ROI:",detectorError);
+        try{objectDetector.close();}catch{}
+        objectDetector=null;
+        scannerSegmentationNotice="Классификатор отключён; продолжаю пиксельный поиск в центре кадра.";
+      }
+    }
     // Every fourth pass, inspect a magnified center crop as a second detection scale.
     // This improves pickup of smaller objects without continuously uploading frames.
-    if(scannerDetectorFrame++ % 4===0) {
+    if(objectDetector && scannerDetectorFrame++ % 4===0) {
       const cropScale=1.8;
       const cropWidth=liveVideo.videoWidth/cropScale, cropHeight=liveVideo.videoHeight/cropScale;
       const cropX=(liveVideo.videoWidth-cropWidth)/2, cropY=(liveVideo.videoHeight-cropHeight)/2;
@@ -1461,7 +1472,16 @@ async function startObjectDetection() {
   $("scanner-phase").textContent="Автоматический поиск";
   $("camera-state").textContent="Загружаю локальный детектор предметов…";
   try {
-    await loadObjectDetector();
+    // The COCO classifier does not know many collectibles (coins, stamps, porcelain).
+    // It is an optional hint only; segmentation and centre-ROI search must still run
+    // when the classifier model cannot load on a mobile browser.
+    try {
+      await loadObjectDetector();
+    } catch (detectorError) {
+      objectDetector=null;
+      scannerSegmentationNotice="Классификатор объектов недоступен; выполняю поиск по центральной области и пиксельную сегментацию.";
+      console.warn("Optional object classifier unavailable; continuing with segmentation:",detectorError);
+    }
     scannerSegmentationFailed=false;
     $("camera-state").textContent="Загружаю модель непрерывного сопровождения силуэта предмета…";
     const sessionAtStart=scannerSessionId;
@@ -1726,9 +1746,9 @@ async function captureLiveFrame(sendAutomatically=false,objectScan=liveCameraSca
     const blob=await new Promise(resolve=>output.toBlob(resolve,"image/jpeg",0.96));
     if(!blob) throw new Error("Не удалось сохранить кадр.");
     if(!config().url || !token()) throw new Error("Сначала войдите в OMNIA.");
-    const prompt=$("prompt").value.trim() || (objectScan
-      ? "Проведи полную атрибуцию предмета по изображению. Сначала дословно прочитай видимые клейма и надписи, отдельно оцени производителя, модель, период изготовления, материал, состояние и редкость. Не угадывай нечитаемые данные. Выполни независимый поиск по каталогам и источникам, сопоставь найденные сведения и укажи ссылки."
-      : "Проанализируй изображение подробно и отдели подтверждённые факты от предположений.");
+    const prompt=objectScan
+      ? $("prompt").value.trim()
+      : ($("prompt").value.trim() || "Проанализируй изображение. Отдели видимые факты от предположений.");
     $("camera-state").textContent=objectScan?"Предмет зафиксирован. Передаю увеличенное изображение на анализ…":"Передаю снимок на анализ…";
     const ok=await sendChat(prompt,new File([blob],objectScan?"omnia-detected-object.jpg":"omnia-camera-photo.jpg",{type:"image/jpeg"}),[],objectScan);
     if(objectScan) selectedObjectScanMode=false;
