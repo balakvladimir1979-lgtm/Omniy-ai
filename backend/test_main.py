@@ -1056,6 +1056,16 @@ def test_team_specialist_routing_avoids_unrelated_agents_for_general_questions()
     assert selected == ["researcher"]
 
 
+def test_team_specialist_routing_uses_coordinator_plan_for_domain_selection():
+    selected = [
+        name for name, _ in main.select_team_specialists(
+            "Проверь эту систему.",
+            coordinator_plan="Для технической проверки подключить инженера и специалиста по безопасности.",
+        )
+    ]
+    assert selected == ["researcher", "engineer", "security"]
+
+
 def test_team_specialist_routing_selects_collectible_experts():
     selected = [name for name, _ in main.select_team_specialists("Определи клеймо на серебряной монете и оцени стоимость.")]
     assert selected == ["researcher", "antiquarian", "financier"]
