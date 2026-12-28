@@ -3206,3 +3206,11 @@ def test_kernel_history_polling_does_not_overlap_requests_or_clear_existing_cont
     assert app_js.index("if(!config().url||!token())") < app_js.index("if(kernelHistoryRefreshInFlight)return;")
     assert "kernelHistoryRefreshInFlight = false;" in app_js
     assert 'if(!target.childElementCount) target.textContent="Загружаю историю ядра…";' in app_js
+
+
+
+def test_kernel_history_live_refresh_preserves_expanded_run_details():
+    app_js = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    assert 'target.querySelectorAll("article[data-run-id]")' in app_js
+    assert 'card.dataset.runId=String(item.id??item.run_id??item.created_at??item.task??"")' in app_js
+    assert 'details.open=expandedRunIds.has(card.dataset.runId)' in app_js
