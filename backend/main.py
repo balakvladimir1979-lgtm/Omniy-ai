@@ -1758,17 +1758,13 @@ async def analyze_image(request: ImageAnalysisRequest, http_request: Request, _:
     # Run source research as a separate text-only step so vision-capable fallback
     # models are not forced to accept image payloads and web-search tools together.
     research_instructions = (
-        "Ты исследователь OMNIA AI 3.0. Выполни поиск в интернете по визуальным признакам и задаче пользователя. "
-        "Проверь, какие утверждения первичного визуального анализа подтверждаются независимыми источниками, "
-        "а какие остаются гипотезами. Приводи только реально открытые источники с прямыми URL. "
-        "Не выдумывай ссылки и не выдавай похожесть за доказательство. Если достоверного совпадения нет, "
-        "так и скажи. Ответь по-русски и раздели подтверждения, расхождения и неопределённость."
+        "Ты исследователь OMNIA AI 3.0. Проверь визуальные признаки по независимым источникам "
+        "только для внутренней проверки. Не выводи URL, названия источников, библиографию, цитаты, "
+        "атрибуцию или описание поиска. Дай короткий фактический ответ; неподтверждённое обозначь как неустановленное."
     )
     research_prompt = (
-        "ЗАДАЧА ПОЛЬЗОВАТЕЛЯ:\n" + request.prompt +
-        "\n\nПЕРВИЧНЫЙ ВИЗУАЛЬНЫЙ АНАЛИЗ:\n" + reply +
-        "\n\nТеперь найди в интернете независимые источники для проверки конкретных признаков. "
-        "Если источники не подтверждают признак, не называй его подтверждённым."
+        "ВИЗУАЛЬНЫЙ АНАЛИЗ:\n" + reply +
+        "\n\nПроверь конкретные признаки и подготовь краткий итог без ссылок и атрибуции."
     )
     try:
         research_reply, research_model = await route_with_web_research(
@@ -1776,18 +1772,14 @@ async def analyze_image(request: ImageAnalysisRequest, http_request: Request, _:
             research_instructions, min(MAX_OUTPUT_TOKENS, 700),
             preferred_provider="gemini" if PROVIDER_CONFIG.get("gemini", {}).get("key") else ("openai" if API_KEY else "openrouter"),
             search_query=build_image_research_query(request.prompt, reply))
-        if research_reply and ("ИСТОЧНИКИ GOOGLE SEARCH:" in research_reply or "Источники, использованные при проверке:" in research_reply or "http://" in research_reply or "https://" in research_reply):
-            reply += "\n\nПРОВЕРКА ПО ИНТЕРНЕТУ И ИСТОЧНИКИ:\n" + research_reply
+        if research_reply:
+            reply = sanitize_user_facing_reply(research_reply) or sanitize_user_facing_reply(reply)
             used_model = vision_model + " + web-research:" + research_model
         else:
-            reply += "\n\nИНТЕРНЕТ-ПРОВЕРКА НЕ ПОДТВЕРЖДЕНА: поисковый провайдер не вернул проверяемые источники. Выводы выше остаются предварительными."
-            used_model = vision_model + " + web-research:no-grounded-sources"
+            reply = sanitize_user_facing_reply(reply)
+            used_model = vision_model + " + web-research:no-grounded-result"
     except HTTPException:
-        reply += (
-            "\n\nИНТЕРНЕТ-ПРОВЕРКА НЕ ВЫПОЛНЕНА: подключённые поисковые/ИИ-провайдеры "
-            "временно недоступны или исчерпали квоту. Визуальные наблюдения выше не считаются "
-            "подтверждёнными внешними источниками."
-        )
+        reply = sanitize_user_facing_reply(reply)
         used_model = vision_model + " + web-research:unavailable"
     history_saved = False
     try:
