@@ -60,7 +60,7 @@ def main() -> None:
     access_key = required_env("AWS_ACCESS_KEY_ID")
     secret_key = required_env("AWS_SECRET_ACCESS_KEY")
     region = os.getenv("AWS_DEFAULT_REGION", "us-east-1")
-    addressing_style = os.getenv("S3_ADDRESSING_STYLE", "path")
+    addressing_style = os.getenv("S3_ADDRESSING_STYLE", "virtual")
     pg_env = postgres_environment(database_url)
 
     stamp = datetime.now(timezone.utc)
