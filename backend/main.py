@@ -979,6 +979,18 @@ class MemoryEvidenceWrite(BaseModel):
     evidence_url: str = Field(min_length=12, max_length=2048)
     evidence_summary: str = Field(min_length=10, max_length=2000)
 
+
+class MemoryVerificationDecision(BaseModel):
+    verification_status: Literal["corroborated", "verified"]
+    evidence_ids: list[int] = Field(min_length=2, max_length=20)
+    rationale: str = Field(min_length=20, max_length=2000)
+
+    @model_validator(mode="after")
+    def require_unique_evidence_ids(self):
+        if len(set(self.evidence_ids)) != len(self.evidence_ids):
+            raise ValueError("Evidence IDs must be unique")
+        return self
+
 class LearningProposalWrite(BaseModel):
     title: str = Field(min_length=3,max_length=160)
     observed_issue: str = Field(min_length=5,max_length=3000)
@@ -1225,6 +1237,22 @@ def memory_connection():
                     conn.execute(
                         "CREATE INDEX IF NOT EXISTS idx_omnia_memory_evidence_memory "
                         "ON omnia_memory_evidence(memory_id, id DESC)"
+                    )
+                    conn.execute("""
+                        CREATE TABLE IF NOT EXISTS omnia_memory_verification_events (
+                            id BIGSERIAL PRIMARY KEY,
+                            memory_id BIGINT NOT NULL REFERENCES omnia_memory(id) ON DELETE CASCADE,
+                            verifier_id TEXT NOT NULL,
+                            previous_status TEXT NOT NULL CHECK (previous_status IN ('unverified','corroborated','verified')),
+                            new_status TEXT NOT NULL CHECK (new_status IN ('corroborated','verified')),
+                            evidence_ids BIGINT[] NOT NULL,
+                            rationale TEXT NOT NULL,
+                            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                        )
+                    """)
+                    conn.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_omnia_memory_verification_events_memory "
+                        "ON omnia_memory_verification_events(memory_id, id DESC)"
                     )
                     # ADD COLUMN IF NOT EXISTS does not retrofit a CHECK constraint
                     # when an earlier deployment already created the column.
@@ -1637,6 +1665,68 @@ def list_memory_evidence(
         ).fetchall()
     return {"items":[{**row,"created_at":row["created_at"].isoformat()} for row in rows],
             "policy":"submitted_evidence_is_not_verification"}
+
+@app.post("/v1/memory/{memory_id}/verification")
+def record_memory_verification(
+    memory_id: int,
+    request: MemoryVerificationDecision,
+    verifier_id: str = Depends(require_memory_verifier_session),
+) -> dict[str, object]:
+    """Record a verifier decision and audit it atomically; source diversity is not proof by itself."""
+    with memory_connection() as conn:
+        memory = conn.execute(
+            "SELECT id FROM omnia_memory WHERE id=%s FOR UPDATE", (memory_id,)
+        ).fetchone()
+        if not memory:
+            raise HTTPException(status_code=404, detail="Memory item not found")
+        evidence_rows = conn.execute(
+            "SELECT id,evidence_url,evidence_status FROM omnia_memory_evidence "
+            "WHERE memory_id=%s AND id = ANY(%s) ORDER BY id",
+            (memory_id, request.evidence_ids),
+        ).fetchall()
+        if len(evidence_rows) != len(request.evidence_ids):
+            raise HTTPException(status_code=422, detail="Every evidence ID must belong to this memory item")
+        if any(row["evidence_status"] == "rejected" for row in evidence_rows):
+            raise HTTPException(status_code=422, detail="Rejected evidence cannot support verification")
+        conn.execute(
+            "INSERT INTO omnia_memory_provenance (memory_id,verification_status) "
+            "VALUES(%s,'unverified') ON CONFLICT (memory_id) DO NOTHING",
+            (memory_id,),
+        )
+        current = conn.execute(
+            "SELECT verification_status FROM omnia_memory_provenance WHERE memory_id=%s FOR UPDATE",
+            (memory_id,),
+        ).fetchone()
+        previous_status = (current or {}).get("verification_status") or "unverified"
+        rank = {"unverified": 0, "corroborated": 1, "verified": 2}
+        if rank[request.verification_status] < rank.get(previous_status, 0):
+            raise HTTPException(status_code=409, detail="Verification status cannot be downgraded")
+        conn.execute(
+            "UPDATE omnia_memory_evidence SET evidence_status='reviewed' "
+            "WHERE memory_id=%s AND id = ANY(%s)",
+            (memory_id, request.evidence_ids),
+        )
+        event = conn.execute(
+            "INSERT INTO omnia_memory_verification_events "
+            "(memory_id,verifier_id,previous_status,new_status,evidence_ids,rationale) "
+            "VALUES(%s,%s,%s,%s,%s,%s) "
+            "RETURNING id,created_at",
+            (memory_id, verifier_id, previous_status, request.verification_status,
+             request.evidence_ids, request.rationale.strip()),
+        ).fetchone()
+        conn.execute(
+            "UPDATE omnia_memory_provenance SET verification_status=%s WHERE memory_id=%s",
+            (request.verification_status, memory_id),
+        )
+    return {
+        "memory_id": memory_id,
+        "verification_status": request.verification_status,
+        "verifier_id": verifier_id,
+        "event_id": event["id"],
+        "created_at": event["created_at"].isoformat(),
+        "evidence_ids": request.evidence_ids,
+        "message": "Решение проверяющего записано в журнал. Разные URL или домены сами по себе не доказывают независимость источников.",
+    }
 
 
 @app.delete("/v1/memory/{memory_id}")
