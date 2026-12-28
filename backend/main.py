@@ -2387,7 +2387,7 @@ def persist_kernel_run(run_id: str, status: str, trace: list[dict[str, object]],
             status, json.dumps(trace, ensure_ascii=False), result, status, status, status, run_id
         )
         if worker_id:
-            query += " AND lease_owner=%s"
+            query += " AND lease_owner=%s AND lease_expires_at > NOW()"
             params += (worker_id,)
         updated = conn.execute(query, params)
         if worker_id and updated is not None and getattr(updated, "rowcount", None) == 0:
@@ -2626,7 +2626,7 @@ def refresh_kernel_lease(run_id: str, worker_id: str | None = None) -> bool:
         query = (
             "UPDATE omnia_kernel_runs SET updated_at=NOW(),"
             "lease_expires_at=NOW() + INTERVAL '90 seconds' "
-            "WHERE id=%s AND status='running'"
+            "WHERE id=%s AND status='running' AND lease_expires_at > NOW()"
         )
         params: tuple[object, ...] = (run_id,)
         if worker_id:
