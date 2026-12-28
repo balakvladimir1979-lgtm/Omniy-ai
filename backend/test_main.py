@@ -1049,7 +1049,7 @@ def test_scanner_has_opencv_grabcut_pixel_mask_fallback():
 
 def test_service_worker_cache_version_refreshes_scanner_shell():
     service_worker = (main.STATIC_DIR / "sw.js").read_text(encoding="utf-8")
-    assert 'omnia-mobile-shell-v116' in service_worker
+    assert 'omnia-mobile-shell-v117' in service_worker
     assert '"./styles.css"' in service_worker
 
 
@@ -2033,6 +2033,17 @@ def test_factual_identification_questions_trigger_source_verification():
     assert main.should_search_query("Определи производителя и год выпуска этого предмета") is True
     assert main.should_search_query("Кто такой Александр Македонский?") is True
     assert main.should_search_query("Привет") is False
+
+
+def test_scanner_loads_mask_tracker_before_camera_search_and_seeds_center_point():
+    source = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    start = source.index("async function startObjectDetection()")
+    end = source.index("function resetScannerTrackingState()", start)
+    startup = source[start:end]
+    assert "loadMaskTracker(),90000" in startup
+    assert startup.index("await withScannerTimeout(") < startup.index("runObjectDetection()")
+    assert "positivePoints:[{x:.5,y:.5}]" in source
+    assert "Prefer the item the user is aiming at" in source
 
 
 def test_scanner_pins_stable_candidate_before_waiting_for_real_mask():
