@@ -3272,7 +3272,10 @@ async def kernel_run_heartbeat(run_id: str, worker_id: str | None = None) -> Non
             logger.error("Kernel worker lost lease for run %s; heartbeat stopped", run_id)
             raise
         except Exception:
-            logger.exception("Kernel lease heartbeat failed for run %s; retrying", run_id)
+            logger.exception("Kernel lease heartbeat failed for run %s; retrying in 5 seconds", run_id)
+            # A transient database outage must not force a full 30-second wait
+            # before the next attempt; the lease itself lasts only 90 seconds.
+            await asyncio.sleep(5)
 
 
 async def run_kernel_task_with_lease(run_id: str, task: str, memory: list[str], worker_id: str) -> None:
