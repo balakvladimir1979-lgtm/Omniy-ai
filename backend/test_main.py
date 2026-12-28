@@ -3137,3 +3137,19 @@ def test_client_memory_is_encoded_as_bounded_individual_json_records():
     assert "</record>" not in rendered
     assert "\\u003c/record\\u003e" in rendered
     assert len(records[1]) < 1400
+
+
+
+def test_untrusted_memory_context_is_inserted_before_latest_user_not_system_prompt():
+    messages = [
+        {"role": "user", "content": "Предыдущий вопрос"},
+        {"role": "assistant", "content": "Ответ"},
+        {"role": "user", "content": "Текущий вопрос"},
+    ]
+    result = main.insert_untrusted_context_before_latest_user(messages, "memory json")
+    assert result[0] == messages[0]
+    assert result[1] == messages[1]
+    assert result[2]["role"] == "user"
+    assert "memory json" in result[2]["content"]
+    assert result[3] == messages[2]
+    assert len(messages) == 3
