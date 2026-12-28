@@ -1049,7 +1049,7 @@ def test_scanner_has_opencv_grabcut_pixel_mask_fallback():
 
 def test_service_worker_cache_version_refreshes_scanner_shell():
     service_worker = (main.STATIC_DIR / "sw.js").read_text(encoding="utf-8")
-    assert 'omnia-mobile-shell-v117' in service_worker
+    assert 'omnia-mobile-shell-v118' in service_worker
     assert '"./styles.css"' in service_worker
 
 
@@ -1466,22 +1466,15 @@ def test_specialist_registry_is_consistent_across_status_endpoints(monkeypatch):
     }
 
 
-def test_scanner_prefers_temporal_mask_tracker_for_live_object_contours():
-    app_js = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
-    assert "FilesetResolver.forMaskTracker" in app_js
-    assert "MaskTracker.createFromOptions" in app_js
-    assert "maskTracker.trackForVideo(liveVideo,timestamp)" in app_js
-    assert "maskTracker.addObject(1,{box:" in app_js
-    assert "updateContourFromTrackedMask(tracked)" in app_js
-    assert "maskTracker.close()" in app_js
-    assert "resetTrackedScannerObject()" in app_js
-    assert "edgetam_S512_m2_fp16.task" in app_js
-    assert "loadInteractiveSegmenter()" in app_js
-    assert "failedTracker.close()" in app_js
-    assert "scannerSegmentationErrors>=3&&maskTracker" in app_js
-    assert "loadMaskTracker(),90000" in app_js
-    assert "trackerTimeout" not in app_js
-
+def test_scanner_prefers_lightweight_grabcut_and_template_tracking_for_live_object_contours():
+    source = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    assert "async function updateGrabCutContour(detection)" in source
+    assert "cv.grabCut(" in source
+    assert "function captureScannerTemplate(detection)" in source
+    assert "function trackLockedObjectWithTemplate()" in source
+    assert "cv.matchTemplate(search,scannerTemplateGray,result,cv.TM_CCOEFF_NORMED)" in source
+    assert "latestMaskCanvas=smooth" in source
+    assert "Never draw a rectangle as a substitute for a missing pixel-accurate silhouette." in source
 
 def test_kernel_run_diagnostics_identifies_last_active_stage_on_failed_run():
     result = main.kernel_run_diagnostics([
@@ -1652,24 +1645,26 @@ def test_choose_object_context_uses_latest_when_no_subject_matches():
 
 
 
-def test_scanner_mask_tracker_falls_back_from_webgpu_to_cpu():
-    scanner = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
-    assert 'delegate:"GPU"' in scanner
-    assert 'delegate:"CPU"' in scanner
-    assert "MaskTracker GPU unavailable; trying CPU/XNNPACK" in scanner
-    assert 'maskTrackerDelegate="CPU"' in scanner
-    assert "Пиксельное сопровождение силуэта работает на CPU/XNNPACK" in scanner
+def test_scanner_does_not_require_experimental_webgpu_mask_tracker_on_android():
+    source = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    start = source.index("async function startObjectDetection()")
+    end = source.index("function resetScannerTrackingState()", start)
+    startup = source[start:end]
+    assert "loadGrabCutEngine(),30000" in startup
+    assert "loadMaskTracker(),90000" not in startup
+    assert "37 MB tracker model" not in startup
+    assert "Тяжёлый экспериментальный видеотрекер отключён для совместимости с Android." in startup
 
-
-def test_scanner_uses_grabcut_fallback_without_obsolete_interactive_adapter():
-    scanner = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
-    start = scanner.index("async function startObjectDetection()")
-    end = scanner.index("function resetScannerTrackingState()", start)
-    live_startup = scanner[start:end]
-    assert "loadGrabCutEngine(),20000" in live_startup
-    assert "loadInteractiveSegmenter(),12000" not in live_startup
-    assert "Avoid the obsolete setImage()/segment(strokes) adapter" in live_startup
-
+def test_scanner_uses_grabcut_as_primary_live_pixel_segmenter():
+    source = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    start = source.index("async function startObjectDetection()")
+    end = source.index("function resetScannerTrackingState()", start)
+    startup = source[start:end]
+    assert "await withScannerTimeout(" in startup
+    assert "loadGrabCutEngine(),30000" in startup
+    assert "runObjectDetection();" in startup
+    assert startup.index("loadGrabCutEngine(),30000") < startup.index("runObjectDetection();")
+    assert "loadInteractiveSegmenter()" not in startup
 
 def test_opencv_grabcut_cdn_is_allowed_by_content_security_policy():
     source = Path(main.__file__).read_text(encoding="utf-8")
@@ -1813,12 +1808,11 @@ def test_omnia_user_reply_sanitizer_removes_source_appendices_and_urls():
 
 def test_scanner_keeps_working_when_optional_coco_classifier_fails():
     source = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
-    assert "Optional object classifier unavailable; continuing with segmentation" in source
+    assert "Optional object detector unavailable:" in source
     assert "let detections=[];" in source
     assert "if(objectDetector){" in source
     assert "objectDetector=null;" in source
-    assert "Классификатор недоступен; поиск и сегментация продолжаются без него." in source
-
+    assert "Классификатор недоступен; использую локальную сегментацию области наведения." in source
 
 def test_object_scan_chat_card_contains_only_image_without_auto_prompt():
     source = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
@@ -1867,30 +1861,26 @@ def test_team_endpoint_sanitizes_user_facing_reply():
 
 
 
-def test_scanner_starts_segmentation_without_waiting_for_optional_classifier():
+def test_scanner_starts_grabcut_without_waiting_for_optional_classifier():
     source = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
     start = source.index("async function startObjectDetection()")
     end = source.index("function resetScannerTrackingState()", start)
     scanner = source[start:end]
     assert "void withScannerTimeout(" in scanner
-    assert "loadObjectDetector(),10000" in scanner
+    assert "loadObjectDetector(),15000" in scanner
     assert "await withScannerTimeout(" in scanner
-    assert "loadMaskTracker(),90000" in scanner
-    assert "loadGrabCutEngine(),20000" in scanner
-    assert "Avoid the obsolete setImage()/segment(strokes) adapter" in scanner
-    assert "loadInteractiveSegmenter(),12000" not in scanner
+    assert "loadGrabCutEngine(),30000" in scanner
     assert "await loadObjectDetector()" not in scanner
-    assert "Увеличение работает во время наведения" in scanner
-    assert scanner.index("runObjectDetection();") > scanner.index("loadMaskTracker(),90000")
-
+    assert scanner.index("loadObjectDetector(),15000") < scanner.index("loadGrabCutEngine(),30000")
+    assert scanner.index("runObjectDetection();") > scanner.index("loadGrabCutEngine(),30000")
 
 def test_scanner_timeout_does_not_fake_contour_or_capture():
     source = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
-    assert "Поиск и увеличение продолжаются, но автоснимок не выполняется без настоящей маски." in source
-    assert "if(latestMaskBounds&&Date.now()-latestMaskAt<1800)scannerSegmentationFailed=false;" in source
-    assert "Это ещё не подтверждённый предмет" in source
+    assert "if(sendAutomatically&&objectScan&&!maskFresh)" in source
+    assert "Настоящий контур предмета устарел или не получен." in source
+    assert "Реальный контур ещё не подтверждён; автоматический снимок не выполняется." in source
     assert "Предмет пока не считаю найденным" in source
-
+    assert "Автоматическое обнаружение не будет имитироваться" in source
 
 def test_object_scan_does_not_pass_or_store_a_user_prompt():
     source = Path(main.__file__).read_text(encoding="utf-8")
@@ -1973,7 +1963,7 @@ def test_global_chat_prompt_forbids_invented_facts_and_fake_actions():
 
 def test_scanner_cache_version_refreshes_locked_contour_logic():
     worker = (main.STATIC_DIR / "sw.js").read_text(encoding="utf-8")
-    assert 'omnia-mobile-shell-v117' in worker
+    assert 'omnia-mobile-shell-v118' in worker
 
 
 def test_scanner_camera_overlay_uses_untransformed_layout_size_to_prevent_drift():
@@ -1986,18 +1976,18 @@ def test_scanner_camera_overlay_uses_untransformed_layout_size_to_prevent_drift(
     assert "detectionCanvas.getBoundingClientRect()" not in draw
 
 
-def test_scanner_locks_first_tracked_object_and_pauses_after_upload():
+def test_scanner_locks_first_tracked_object_with_template_tracker_and_pauses_after_upload():
     source = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
     assert "scannerObjectLocked&&scannerLockedDetection" in source
-    assert "trackMaskFrame(maskTrackerRegistered?null:candidate)" in source
+    assert "trackLockedObjectWithTemplate()" in source
     assert "background detections cannot steal focus" in source
+    assert "cv.matchTemplate(search,scannerTemplateGray,result,cv.TM_CCOEFF_NORMED)" in source
     assert 'detectorActive=false;if(detectorTimer)clearTimeout(detectorTimer)' in source
     assert "lockScannerObject(detection)" in source
 
-
 def test_scanner_cache_version_refreshes_locked_contour_logic():
     worker = (main.STATIC_DIR / "sw.js").read_text(encoding="utf-8")
-    assert "omnia-mobile-shell-v117" in worker
+    assert "omnia-mobile-shell-v118" in worker
 
 
 def test_research_route_fails_closed_when_search_pages_are_unreadable(monkeypatch):
@@ -2035,20 +2025,22 @@ def test_factual_identification_questions_trigger_source_verification():
     assert main.should_search_query("Привет") is False
 
 
-def test_scanner_loads_mask_tracker_before_camera_search_and_seeds_center_point():
+def test_scanner_loads_grabcut_before_camera_search_and_tracks_the_locked_target():
     source = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
     start = source.index("async function startObjectDetection()")
     end = source.index("function resetScannerTrackingState()", start)
     startup = source[start:end]
-    assert "loadMaskTracker(),90000" in startup
+    assert "loadGrabCutEngine(),30000" in startup
     assert startup.index("await withScannerTimeout(") < startup.index("runObjectDetection()")
-    assert "positivePoints:[{x:.5,y:.5}]" in source
+    assert "function trackLockedObjectWithTemplate()" in source
+    assert "cv.matchTemplate(" in source
     assert "Prefer the item the user is aiming at" in source
-
+    assert "loadMaskTracker(),90000" not in startup
 
 def test_scanner_pins_stable_candidate_before_waiting_for_real_mask():
     source = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
     assert "scannerPendingTarget=null" in source
     assert "stableDetectionFrames>=3&&!scannerObjectLocked&&!scannerPendingTarget" in source
-    assert "scannerPendingTarget||candidates[0]||null" in source
+    assert "candidate=selectTrackedDetection(candidates,scannerPendingTarget)||scannerPendingTarget" in source
     assert "scannerObjectLocked=true" in source
+
