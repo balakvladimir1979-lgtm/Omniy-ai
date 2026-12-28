@@ -754,6 +754,31 @@ def test_kernel_queue_poll_delay_uses_bounded_backoff():
     assert main.next_kernel_poll_delay(20) == 10.0
 
 
+def test_kernel_heartbeat_retries_transient_database_errors_quickly(monkeypatch):
+    import asyncio
+
+    delays = []
+    outcomes = iter([RuntimeError("temporary database outage"), True, False])
+    real_sleep = asyncio.sleep
+
+    async def fake_sleep(seconds):
+        delays.append(seconds)
+        await real_sleep(0)
+
+    def fake_refresh(run_id, worker_id):
+        outcome = next(outcomes)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(main.asyncio, "sleep", fake_sleep)
+    monkeypatch.setattr(main, "refresh_kernel_lease", fake_refresh)
+    with pytest.raises(main.KernelLeaseLost):
+        asyncio.run(main.kernel_run_heartbeat("run-123", "worker-1"))
+
+    assert delays == [30, 5, 30]
+
+
 def test_kernel_lease_refresh_only_updates_running_jobs(monkeypatch):
     captured = {}
     class FakeConnection:
