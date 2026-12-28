@@ -1578,7 +1578,7 @@ def submit_memory_evidence(
 ) -> dict[str, object]:
     """Record creator-submitted evidence without claiming independent verification."""
     evidence_url = request.evidence_url.strip()
-    if not re.fullmatch(r"https://[^\\s]+", evidence_url, flags=re.IGNORECASE):
+    if not re.fullmatch(r"https://[^\s]+", evidence_url, flags=re.IGNORECASE):
         raise HTTPException(status_code=422, detail="Evidence URL must use HTTPS")
     with memory_connection() as conn:
         memory = conn.execute(
