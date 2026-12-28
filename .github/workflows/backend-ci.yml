@@ -44,7 +44,7 @@ jobs:
       - name: Run tests
         run: pytest -q
       - name: Check mobile JavaScript syntax
-        run: node --check ../app.js && node --check ../sw.js
+        run: node --check ../app.js && node --check ../sw.js && node --test ../tests/service-worker.test.mjs
       - name: Validate PWA manifest JSON
         run: python -m json.tool ../manifest.webmanifest > /dev/null
       - name: Build unified mobile container
