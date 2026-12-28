@@ -2597,12 +2597,13 @@ let kernelHistoryPollingTimer = null;
 let kernelHistoryRefreshInFlight = false;
 async function refreshKernelHistory() {
   const target=$("kernel-history");
-  if(!target || kernelHistoryRefreshInFlight)return;
-  kernelHistoryRefreshInFlight = true;
+  if(!target)return;
   if(!config().url||!token()){
     target.textContent="Подключи сервер OMNIA в настройках, чтобы увидеть историю запусков.";
     return;
   }
+  if(kernelHistoryRefreshInFlight)return;
+  kernelHistoryRefreshInFlight = true;
   if(!target.childElementCount) target.textContent="Загружаю историю ядра…";
   try{
     const response=await fetch(config().url.replace(/\/$/,"")+"/v1/kernel/runs",{
