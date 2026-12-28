@@ -3261,3 +3261,11 @@ def test_history_reminder_and_push_schema_ddl_runs_once_per_process(monkeypatch)
         assert sum(expected_ddl in statement for statement in all_statements) == 1
         assert sum(len(conn.statements) for conn in created) == expected_statements
         assert sum(conn.commits for conn in created) == 1
+
+
+def test_module_status_exposes_independent_memory_verifier_readiness():
+    source = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    assert '["Независимая проверка памяти", data.memory_verification' in source
+    assert 'diagnostics.memory_verification?.status === "ready"' in source
+    assert "OMNIA_MEMORY_VERIFIER_ID" in source
+    assert "OMNIA_MEMORY_VERIFIER_PASSWORD" in source

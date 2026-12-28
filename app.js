@@ -2306,6 +2306,7 @@ async function refreshModulesStatus() {
       ["Контекст создателя", data.creator_context, "не включён"],
       ["Память телефона", data.device_memory_context, "не включена"],
       ["Долговременная память PostgreSQL", data.persistent_server_memory, "не подключена"],
+      ["Независимая проверка памяти", data.memory_verification, "нужны отдельные учётные данные проверяющего"],
       ["История диалога на сервере", data.persistent_chat_history, "не подключена"],
       ["Параллельная команда агентов", data.team_orchestration, "не включена"],
       ["Поиск по долговременной памяти", Boolean(data.memory_retrieval && data.persistent_server_memory), "не подключён"],
@@ -2337,7 +2338,8 @@ async function refreshModulesStatus() {
         const runtime = document.createElement("p");
         const cooling = (diagnostics.providers || []).filter(item => item.cooldown_remaining_seconds > 0).map(item => item.id + ": пауза " + item.cooldown_remaining_seconds + " с");
         const memoryCount = diagnostics.memory?.saved_note_count;
-        runtime.textContent = "Диагностика: серверная память " + (diagnostics.memory?.ready ? "доступна (" + memoryCount + " заметок)" : "недоступна") + "; модели на паузе: " + (cooling.join(", ") || "нет") + "; Telegram: " + (diagnostics.telegram?.ready ? "настроен" : "не хватает переменных " + (diagnostics.telegram?.missing_variable_names || []).join(", ")) + "; локальная модель: " + (diagnostics.local_model?.ready ? "готова" : "не установлена");
+        const verifierStatus = diagnostics.memory_verification?.status === "ready" ? "настроена" : "не настроена: нужны OMNIA_MEMORY_VERIFIER_ID и OMNIA_MEMORY_VERIFIER_PASSWORD";
+        runtime.textContent = "Диагностика: серверная память " + (diagnostics.memory?.ready ? "доступна (" + memoryCount + " заметок)" : "недоступна") + "; независимая проверка памяти: " + verifierStatus + "; модели на паузе: " + (cooling.join(", ") || "нет") + "; Telegram: " + (diagnostics.telegram?.ready ? "настроен" : "не хватает переменных " + (diagnostics.telegram?.missing_variable_names || []).join(", ")) + "; локальная модель: " + (diagnostics.local_model?.ready ? "готова" : "не установлена");
         list.append(runtime);
       }
     } catch {}
