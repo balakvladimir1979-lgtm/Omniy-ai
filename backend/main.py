@@ -1259,7 +1259,7 @@ def memory_connection():
                     # Keep audit records immutable: deleting a parent memory with
                     # verification history must be rejected, not cascade-delete the audit.
                     conn.execute("""
-                        DO $
+                        DO $$
                         DECLARE fk_name TEXT;
                         BEGIN
                             SELECT conname INTO fk_name
@@ -1276,7 +1276,7 @@ def memory_connection():
                             ALTER TABLE omnia_memory_verification_events
                             ADD CONSTRAINT omnia_memory_verification_events_memory_id_fkey
                             FOREIGN KEY (memory_id) REFERENCES omnia_memory(id) ON DELETE RESTRICT;
-                        END $;
+                        END $$;
                     """)
                     # ADD COLUMN IF NOT EXISTS does not retrofit a CHECK constraint
                     # when an earlier deployment already created the column.
