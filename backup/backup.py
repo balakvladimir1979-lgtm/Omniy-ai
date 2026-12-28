@@ -49,6 +49,14 @@ def postgres_environment(database_url: str) -> dict[str, str]:
     return env
 
 
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def main() -> None:
     logging.basicConfig(
         level=os.getenv("LOG_LEVEL", "INFO").upper(),
@@ -91,7 +99,7 @@ def main() -> None:
         ]
         LOG.info("Starting PostgreSQL logical backup")
         subprocess.run(command, env=pg_env, check=True, timeout=3600)
-        digest = hashlib.sha256(dump_path.read_bytes()).hexdigest()
+        digest = sha256_file(dump_path)
         size = dump_path.stat().st_size
         if size <= 0:
             raise RuntimeError("pg_dump produced an empty backup")
