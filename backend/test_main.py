@@ -1904,11 +1904,11 @@ def test_omnia_user_reply_sanitizer_removes_source_appendices_and_urls():
 
 def test_scanner_keeps_working_when_optional_coco_classifier_fails():
     source = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
-    assert "Optional object detector unavailable:" in source
-    assert "let detections=[];" in source
-    assert "if(objectDetector){" in source
+    # The COCO classifier is deliberately not initialized: the scanner uses
+    # promptable segmentation instead, avoiding concurrent MediaPipe runtimes.
+    assert "loadMaskTracker()" in source
+    assert "loadObjectDetector()" not in source
     assert "objectDetector=null;" in source
-    assert "Классификатор недоступен; работаю по центральной области." in source
 
 def test_object_scan_chat_card_contains_only_image_without_auto_prompt():
     source = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
@@ -1975,7 +1975,8 @@ def test_scanner_timeout_does_not_fake_contour_or_capture():
     assert "Настоящий контур предмета устарел или не получен." in source
     assert "Реальный контур ещё не подтверждён; автоматический снимок не выполняется." in source
     assert "Предмет пока не считаю найденным" in source
-    assert "Камера и увеличение продолжают работать" in source
+    assert "Ищу предмет и его настоящий силуэт." in source
+    assert "Прямоугольник вместо контура не показываю." in source
 
 def test_object_scan_does_not_pass_or_store_a_user_prompt():
     source = Path(main.__file__).read_text(encoding="utf-8")
@@ -2082,7 +2083,7 @@ def test_scanner_locks_first_tracked_object_with_template_tracker_and_pauses_aft
 
 def test_scanner_cache_version_refreshes_locked_contour_logic():
     worker = (main.STATIC_DIR / "sw.js").read_text(encoding="utf-8")
-    assert "omnia-mobile-shell-v120" in worker
+    assert "omnia-mobile-shell-v121" in worker
 
 
 def test_research_route_fails_closed_when_search_pages_are_unreadable(monkeypatch):
