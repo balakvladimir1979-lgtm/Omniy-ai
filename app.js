@@ -1462,6 +1462,12 @@ async function startObjectDetection() {
       console.warn("Live MaskTracker unavailable; falling back to still-image segmentation:",trackerError);
       scannerSegmentationNotice="Видеотрекер силуэта не запустился: "+String(trackerError?.message||trackerError?.name||trackerError||"неизвестная ошибка").replace(/[\\r\\n]+/g," ").slice(0,180)+". Проверяю покадровую сегментацию.";
       try{
+        // MaskTracker's Web implementation requires JSPI. When the browser
+        // lacks it, do not initialize another MediaPipe model and pretend the
+        // video tracker can recover: use the independent OpenCV pixel pipeline.
+        if(typeof WebAssembly.promising!=="function"){
+          throw new Error("JSPI отсутствует в этом браузере; переключаюсь на независимый OpenCV GrabCut.");
+        }
         await loadInteractiveSegmenter();
         if(sessionAtStart!==scannerSessionId||!liveCameraStream)return;
         scannerSegmentationFailed=false;
