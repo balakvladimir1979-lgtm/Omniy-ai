@@ -314,7 +314,8 @@ def test_research_route_uses_independent_search_results_and_any_model(monkeypatc
         [{"role": "user", "content": "Найди сведения об истории OMNIA AI"}],
         "Инструкции", 300,
     ))
-    assert "https://example.org/source" in reply
+    assert reply == "Краткий проверенный ответ"
+    assert "https://example.org/source" not in reply
     assert model == "groq/test-model+ddgs-verified-fetch"
 
 
@@ -429,7 +430,8 @@ def test_object_scanner_keeps_visual_result_when_web_search_crashes(monkeypatch)
     assert response.status_code == 200
     body = response.json()
     assert "видна керамическая ваза" in body["reply"]
-    assert "РЕЗЕРВНЫЙ ПОИСК МОДЕЛИ" in body["reply"]
+    assert body["reply"] == "На фото видна керамическая ваза с клеймом."
+    assert "ПОИСК" not in body["reply"]
     assert body["scan_type"] == "object"
     assert "native-search-fallback" in body["model"]
 
@@ -472,11 +474,11 @@ def test_mobile_scanner_does_not_claim_fallback_contour_when_segmentation_fails(
 
 def test_object_scanner_instructions_separate_brand_model_and_year():
     instructions = main.OBJECT_SCANNER_INSTRUCTIONS.lower()
-    assert "не путай" in instructions
-    assert "производитель/марка" in instructions
+    assert "не путай год выпуска и год клеймения" in instructions
+    assert "производителя/марку" in instructions
     assert "модель" in instructions
     assert "год" in instructions
-    assert "не установлено" in instructions
+    assert "неустановленное прямо обозначай" in instructions
     assert "дословную транскрипцию" in instructions
 
 
@@ -1032,7 +1034,7 @@ def test_scanner_has_opencv_grabcut_pixel_mask_fallback():
 
 def test_service_worker_cache_version_refreshes_scanner_shell():
     service_worker = (main.STATIC_DIR / "sw.js").read_text(encoding="utf-8")
-    assert 'omnia-mobile-shell-v107' in service_worker
+    assert 'omnia-mobile-shell-v108' in service_worker
     assert '"./styles.css"' in service_worker
 
 
@@ -1488,7 +1490,7 @@ def test_object_scanner_uses_native_search_when_all_catalog_search_batches_fail(
     async def fake_route_ai_request(*args, **kwargs):
         calls.append(kwargs.get("enable_web_search", False))
         if kwargs.get("enable_web_search"):
-            return "Резервный поиск: найден каталог, ссылка требует проверки.", "test-native-search"
+            return "Керамическая ваза. Совпадение по каталогу не подтверждено.", "test-native-search"
         return (
             "НАБЛЮДАЕМЫЕ ПРИЗНАКИ: керамическая ваза с узким горлышком.\n"
             "ДОСЛОВНО ЧИТАЕМЫЕ НАДПИСИ: не читается.",
@@ -1517,8 +1519,9 @@ def test_object_scanner_uses_native_search_when_all_catalog_search_batches_fail(
     assert response.status_code == 200
     body = response.json()
     assert calls == [False, True]
-    assert "резервный поиск модели" in body["reply"].casefold()
-    assert "отдельную проверку доступности первоисточников" in body["reply"]
+    assert body["reply"] == "Керамическая ваза. Совпадение по каталогу не подтверждено."
+    assert "ссылка" not in body["reply"].casefold()
+    assert "поиск" not in body["reply"].casefold()
     assert body["model"].endswith("+native-search-fallback")
 
 
@@ -1578,7 +1581,8 @@ def test_object_scan_keeps_successful_search_batch_when_another_batch_fails(monk
     assert response.status_code == 200
     assert len(captured["queries"]) == 2
     assert "test-research" in response.json()["model"]
-    assert "https://catalog.example.org/item" in response.json()["reply"]
+    assert "https://catalog.example.org/item" not in response.json()["reply"]
+    assert response.json()["reply"] == "Прочитанная страница подтверждает только общий тип предмета."
 
 
 
@@ -1646,7 +1650,8 @@ def test_opencv_grabcut_cdn_is_allowed_by_content_security_policy():
 def test_chat_instructions_require_concise_direct_answers():
     source = Path(main.__file__).read_text(encoding="utf-8")
     assert "ФОРМАТ ОТВЕТА OMNIA (обязательный)" in source
-    assert "Убирай приветствия, повтор вопроса" in source
+    assert "лишнюю атрибуцию и библиографию" in source
+    assert "Источники используй для внутренней проверки" in source
 
 
 
@@ -1666,15 +1671,47 @@ def test_object_scan_queries_are_category_aware():
     assert any("музейный каталог" in query for query in cup_queries)
 
 
-def test_scanner_zoom_fallback_and_sidebar_close_are_present():
+def test_scanner_zoom_fallback_and_sidebar_swipe_are_present():
     javascript = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
     stylesheet = (main.STATIC_DIR / "styles.css").read_text(encoding="utf-8")
     html = (main.STATIC_DIR / "index.html").read_text(encoding="utf-8")
     assert "0.82/Math.max(0.10,relative)" in javascript
     assert "Math.min(3.0" in javascript
+    assert "targetScannerZoom=scanMode?1.55:1" in javascript
     assert "Центральная область · поиск" in javascript
-    assert "width:liveVideo.videoWidth*.28,height:liveVideo.videoHeight*.40" in javascript
+    assert "scanNow-scannerNoDetectionSince>=650" in javascript
     assert "Реальный контур ещё не подтверждён" in javascript
-    assert 'id="sidebar-close"' in html
-    assert "sidebarClose?.addEventListener(\"click\",closeSidebar)" in javascript
+    assert 'id="sidebar-close"' not in html
+    assert "gesture.startedInside&&dx<0" in javascript
+    assert "gesture.startedAtEdge&&dx>0" in javascript
+    assert "event.clientX<=28" in javascript
+    assert "touch-action:pan-y" in stylesheet
+    assert "body:not(.scanner-open){touch-action:pan-y pinch-zoom}" in stylesheet
+    assert ".sidebar-backdrop:not([hidden]){display:block!important}" in stylesheet
     assert "@media(hover:none) and (pointer:coarse)" in stylesheet
+
+
+def test_object_scan_hides_source_attribution_and_returns_one_concise_answer():
+    source = Path(main.__file__).read_text(encoding="utf-8")
+    scan_start = source.index('@app.post("/v1/scan-object")')
+    scan_end = source.index('@app.post("/v1/', scan_start + 10)
+    scanner = source[scan_start:scan_end]
+    assert "research_reply += search_footer" not in scanner
+    assert "НЕЗАВИСИМАЯ ПРОВЕРКА:" not in scanner
+    assert "ПЕРВИЧНОЕ РАСПОЗНАВАНИЕ (предварительное):" not in scanner
+    assert "reply = research_reply.strip() or visual_reply.strip()" in scanner
+    assert "Не выводи ссылки, названия источников, цитаты" in scanner
+    assert "Подтверждение источниками (ссылки)" not in scanner
+
+
+
+def test_global_chat_answers_do_not_append_source_attribution_unless_requested():
+    source = Path(main.__file__).read_text(encoding="utf-8")
+    assert "источники используй только для внутренней проверки и не перечисляй без прямого запроса" in source
+    assert "лишнюю атрибуцию и библиографию" in source
+    route_start = source.index("async def route_with_web_research")
+    route_end = source.index("\n\nasync def route_ai_request", route_start)
+    route = source[route_start:route_end]
+    assert "reply + search_footer(" not in route
+    assert "НЕЗАВИСИМЫЙ ПОИСК НЕДОСТУПЕН:" not in route
+    assert "ВНЕШНЯЯ ПРОВЕРКА НЕ ВЫПОЛНЕНА:" not in route
