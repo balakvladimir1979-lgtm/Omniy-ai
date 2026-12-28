@@ -1452,7 +1452,7 @@ async function runObjectDetection() {
     });
     // Keep following the same object by overlap + centre distance. A fresh
     // detector result may update its position, but a different background object
-    // cannot steal the lock. If detections briefly disappear, hold the last box
+    // background detections cannot steal focus or steal the lock. If detections briefly disappear, hold the last box
     // for a short grace period while GrabCut retries the same region.
     const scanNow=Date.now();
     let candidate=null;
