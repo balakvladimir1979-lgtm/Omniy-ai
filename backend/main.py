@@ -4111,7 +4111,7 @@ def memory_verifier_configured() -> bool:
     """Return whether the independent verifier can actually authenticate."""
     return bool(
         len(MEMORY_VERIFIER_PASSWORD) >= 12
-        and MEMORY_VERIFIER_ID
+        and MEMORY_VERIFIER_ID.strip()
         and len(SESSION_SECRET.encode("utf-8")) >= 32
     )
 
