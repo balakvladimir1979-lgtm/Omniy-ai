@@ -706,7 +706,7 @@ def test_kernel_lease_refresh_only_updates_running_jobs(monkeypatch):
 
     monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
     main.refresh_kernel_lease("run-123", "worker-1")
-    assert "WHERE id=%s AND status='running' AND lease_owner=%s" in captured["query"]
+    assert "WHERE id=%s AND status='running' AND lease_expires_at > NOW() AND lease_owner=%s" in captured["query"]
     assert "lease_expires_at=NOW() + INTERVAL '90 seconds'" in captured["query"]
     assert captured["params"] == ("run-123", "worker-1")
 
@@ -1303,7 +1303,7 @@ def test_kernel_lease_refresh_reports_missing_owned_run(monkeypatch):
         def __exit__(self, *args):
             return False
         def execute(self, query, params=None):
-            assert "AND lease_owner=%s" in query
+            assert "AND lease_owner=%s AND lease_expires_at > NOW()" in query
             return FakeCursor()
     monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
     assert main.refresh_kernel_lease("run-123", "old-worker") is False
@@ -1354,7 +1354,7 @@ def test_kernel_persist_refuses_to_overwrite_after_lease_is_lost(monkeypatch):
         def __exit__(self, *args):
             return False
         def execute(self, query, params=None):
-            assert "AND lease_owner=%s" in query
+            assert "AND lease_owner=%s AND lease_expires_at > NOW()" in query
             assert params[-1] == "old-worker"
             return FakeCursor()
     monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
