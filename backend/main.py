@@ -4107,6 +4107,15 @@ async def extract_uploaded_file(
         raise HTTPException(status_code=422, detail="В файле не найден извлекаемый текст. Для сканированного PDF используйте изображение/фото.")
     return {"filename": filename, "text": extracted, "truncated": len(extracted) >= MAX_ATTACHMENT_TEXT}
 
+def memory_verifier_configured() -> bool:
+    """Return whether the independent verifier can actually authenticate."""
+    return bool(
+        len(MEMORY_VERIFIER_PASSWORD) >= 12
+        and MEMORY_VERIFIER_ID.strip()
+        and len(SESSION_SECRET.encode("utf-8")) >= 32
+    )
+
+
 def build_tools_status() -> dict[str, object]:
     worker = getattr(app.state, "reminder_worker_task", None)
     return {
@@ -4135,7 +4144,7 @@ def build_tools_status() -> dict[str, object]:
         "push_notifications": push_configured(),
         "scheduled_automation": bool(DATABASE_URL and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY and VAPID_SUBJECT and worker and not worker.done()),
         "persistent_server_memory": bool(DATABASE_URL),
-        "memory_verification": bool(MEMORY_VERIFIER_PASSWORD and MEMORY_VERIFIER_ID),
+        "memory_verification": memory_verifier_configured(),
         "memory_retrieval": "PostgreSQL full-text (Cyrillic/Latin) plus keyword relevance over explicitly saved memories; no embeddings" if DATABASE_URL else "unavailable",
         "controlled_self_improvement": bool(DATABASE_URL),
         "learning_change_control": "creator_approval_required; versioned_tested_deployment_only",
@@ -4188,9 +4197,9 @@ def system_diagnostics(_: None = Depends(require_session)) -> dict[str, object]:
         "web_search": {"enabled": bool(WEB_SEARCH_ENABLED), "independent_fallbacks": ["auto", "bing", "brave"], "page_fetch_verification": True, "max_pages_per_query": 6},
         "memory": memory_status,
         "memory_verification": {
-            "configured": bool(MEMORY_VERIFIER_PASSWORD and MEMORY_VERIFIER_ID),
+            "configured": memory_verifier_configured(),
             "separate_role": True,
-            "status": "ready" if MEMORY_VERIFIER_PASSWORD and MEMORY_VERIFIER_ID else "credentials_missing",
+            "status": "ready" if memory_verifier_configured() else "credentials_missing",
         },
         "agents": {"execution_mode": "coordinator_then_parallel_specialists_then_analyst", "max_parallel_specialists": 2, "available_specialists": list(AGENT_INSTRUCTIONS.keys())},
         "closed_kernel": {"configured": bool(available_providers() and DATABASE_URL), "mode": "plan_execute_audit_correct", "external_side_effects": "disabled_until_creator_confirmation"},
