@@ -1647,3 +1647,33 @@ def test_chat_instructions_require_concise_direct_answers():
     source = Path(main.__file__).read_text(encoding="utf-8")
     assert "ФОРМАТ ОТВЕТА OMNIA (обязательный)" in source
     assert "Убирай приветствия, повтор вопроса" in source
+
+
+
+def test_object_scan_queries_are_category_aware():
+    coin_queries = main.build_object_scan_queries(
+        "1 рубль 1924", "распознай предмет", "круглая монета с гербом", "монета"
+    )
+    assert len(coin_queries) == 3
+    assert any("монетный двор" in query for query in coin_queries)
+    assert any("реализованные продажи" in query for query in coin_queries)
+
+    cup_queries = main.build_object_scan_queries(
+        "ЛФЗ", "распознай предмет", "фарфоровая чашка с золотым ободком", "чашка из фарфора"
+    )
+    assert len(cup_queries) == 3
+    assert any("клеймо производитель сервиз" in query for query in cup_queries)
+    assert any("музейный каталог" in query for query in cup_queries)
+
+
+def test_scanner_zoom_fallback_and_sidebar_close_are_present():
+    javascript = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    stylesheet = (main.STATIC_DIR / "styles.css").read_text(encoding="utf-8")
+    html = (main.STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    assert "0.82/Math.max(0.10,relative)" in javascript
+    assert "Math.min(3.0" in javascript
+    assert "Центральная область · поиск" in javascript
+    assert "Реальный контур ещё не подтверждён" in javascript
+    assert 'id="sidebar-close"' in html
+    assert "sidebarClose?.addEventListener(\"click\",closeSidebar)" in javascript
+    assert "@media(hover:none) and (pointer:coarse)" in stylesheet
