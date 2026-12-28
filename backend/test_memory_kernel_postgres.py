@@ -35,6 +35,8 @@ def isolated_omnia_data_stores():
         )
     with main.kernel_connection() as conn:
         conn.execute("TRUNCATE omnia_kernel_runs")
+    with main.learning_connection() as conn:
+        conn.execute("TRUNCATE omnia_learning_proposals, omnia_learning_lessons RESTART IDENTITY")
 
     yield
 
@@ -45,6 +47,8 @@ def isolated_omnia_data_stores():
         )
     with main.kernel_connection() as conn:
         conn.execute("TRUNCATE omnia_kernel_runs")
+    with main.learning_connection() as conn:
+        conn.execute("TRUNCATE omnia_learning_proposals, omnia_learning_lessons RESTART IDENTITY")
 
 
 def test_postgres_memory_write_list_search_and_delete_round_trip():
@@ -288,3 +292,59 @@ def test_memory_delete_serializes_with_concurrent_verification_audit():
         assert blocked.value.status_code == 409
 
     assert any(item["id"] == memory_id for item in main.list_memory(None)["items"])
+
+
+
+def test_postgres_controlled_learning_requires_approval_and_is_idempotent():
+    baseline_lessons = main.list_learning_lessons(None)["items"]
+
+    rejected = main.create_learning_proposal(
+        main.LearningProposalWrite(
+            title="Rejected integration proposal",
+            observed_issue="A test issue that must not become an active lesson.",
+            proposed_change="Do not apply the rejected proposed behavior.",
+            validation_plan="Confirm the rejected proposal is absent from approved lessons.",
+        ),
+        None,
+    )["item"]
+    assert rejected["status"] == "pending"
+    assert len(main.list_learning_lessons(None)["items"]) == len(baseline_lessons)
+
+    rejected_decision = main.decide_learning_proposal(
+        rejected["id"],
+        main.LearningDecision(decision="rejected"),
+        None,
+    )
+    assert rejected_decision["item"]["status"] == "rejected"
+    assert len(main.list_learning_lessons(None)["items"]) == len(baseline_lessons)
+
+    approved = main.create_learning_proposal(
+        main.LearningProposalWrite(
+            title="Approved integration proposal",
+            observed_issue="A test issue with a reproducible validation plan.",
+            proposed_change="Apply the approved test lesson to relevant future tasks.",
+            validation_plan="Confirm the lesson is stored only after creator approval.",
+        ),
+        None,
+    )["item"]
+    assert approved["status"] == "pending"
+    assert len(main.list_learning_lessons(None)["items"]) == len(baseline_lessons)
+
+    approved_decision = main.decide_learning_proposal(
+        approved["id"],
+        main.LearningDecision(decision="approved"),
+        None,
+    )
+    assert approved_decision["item"]["status"] == "approved"
+    lessons = main.list_learning_lessons(None)["items"]
+    assert len(lessons) == len(baseline_lessons) + 1
+    assert lessons[0]["lesson"] == approved["proposed_change"]
+
+    with pytest.raises(main.HTTPException) as duplicate_decision:
+        main.decide_learning_proposal(
+            approved["id"],
+            main.LearningDecision(decision="rejected"),
+            None,
+        )
+    assert duplicate_decision.value.status_code == 404
+    assert len(main.list_learning_lessons(None)["items"]) == len(baseline_lessons) + 1
