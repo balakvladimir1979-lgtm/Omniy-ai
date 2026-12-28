@@ -1207,6 +1207,18 @@ def test_provider_retry_delay_caps_unreasonable_values_and_uses_default():
     assert main.provider_retry_delay_seconds(None, "try again in 999 days", 30.0) == 7 * 24 * 3600.0
 
 
+
+def test_credit_limited_provider_cooldown_is_route_specific(monkeypatch):
+    main._provider_cooldowns.clear()
+    monkeypatch.setattr(main.time, "monotonic", lambda: 100.0)
+    main.cooldown_provider_for_credit("openrouter_4", 300.0)
+    assert main.provider_cooldown_until("openrouter_4") == 400.0
+    assert main.provider_cooldown_until("openrouter_1") == 0.0
+    assert main.provider_cooldown_until("deepseek") == 0.0
+    main._provider_cooldowns.clear()
+
+
+
 def test_openrouter_upstream_rate_limit_does_not_cool_down_other_models():
     assert main.provider_cooldown_key("openrouter_1", "provider_name Google AI Studio provider_error_code 429") == "openrouter_1"
     assert main.provider_cooldown_key("openrouter_2", "provider_name Anthropic provider_error_code 429") == "openrouter_2"
