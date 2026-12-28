@@ -1077,12 +1077,14 @@ def test_active_object_image_is_compacted_and_saved_for_followups(monkeypatch):
 def test_active_object_context_returns_saved_image_data_url(monkeypatch):
     from datetime import datetime, timezone
     encoded = "aGVsbG8="
+    queries = []
     class FakeConnection:
         def __enter__(self):
             return self
         def __exit__(self, *args):
             return False
         def execute(self, query, params=None):
+            queries.append(query)
             class Cursor:
                 def fetchall(self):
                     return [{"id":1, "prompt":"Ваза", "analysis":"Керамическая ваза", "model":"vision",
@@ -1091,6 +1093,7 @@ def test_active_object_context_returns_saved_image_data_url(monkeypatch):
     monkeypatch.setattr(main, "DATABASE_URL", "postgresql://test")
     monkeypatch.setattr(main, "history_connection", lambda: FakeConnection())
     context = main.get_active_object_context()
+    assert "replace(encode(image_data,'base64'), E'\\n', '')" in queries[0]
     assert context["image_data_url"] == "data:image/jpeg;base64," + encoded
     assert context["analysis"] == "Керамическая ваза"
 
