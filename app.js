@@ -2613,10 +2613,12 @@ async function refreshKernelHistory() {
     if(!response.ok)throw new Error(data.detail||"Не удалось загрузить историю ядра.");
     const items=Array.isArray(data.items)?data.items:[];
     if(!items.length){target.textContent="Запусков ядра пока нет.";return;}
+    const expandedRunIds=new Set([...target.querySelectorAll("article[data-run-id]")].filter(card=>card.querySelector("details[open]")).map(card=>card.dataset.runId));
     const fragment=document.createDocumentFragment();
     for(const item of items.slice(0,20)){
       const card=document.createElement("article");
       card.className="agent-card";
+      card.dataset.runId=String(item.id??item.run_id??item.created_at??item.task??"");
       const heading=document.createElement("h4");
       heading.textContent=String(item.task||"Задача без названия").slice(0,180);
       const meta=document.createElement("p");
@@ -2627,6 +2629,7 @@ async function refreshKernelHistory() {
         " · попыток: "+String(Number(item.run_attempts)||0)+
         (item.partial?" · ЧАСТИЧНО, есть незавершённые этапы":"")+" · "+date;
       const details=document.createElement("details");
+      details.open=expandedRunIds.has(card.dataset.runId);
       const summary=document.createElement("summary");
       summary.textContent="Показать этапы и результат";
       const trace=Array.isArray(item.trace)?item.trace:[];
