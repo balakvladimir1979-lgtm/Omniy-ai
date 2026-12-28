@@ -1783,14 +1783,12 @@ async function startObjectDetection() {
   $("live-camera-auto").textContent="Ⅱ Пауза";
   runObjectDetection();
 
-  void withScannerTimeout(loadObjectDetector(),15000,
-    "Классификатор не загрузился за 15 секунд; наведение по центру продолжится.")
-    .catch(error=>{
-      if(sessionAtStart!==scannerSessionId||!liveCameraStream)return;
-      objectDetector=null;
-      scannerSegmentationNotice="Классификатор недоступен; работаю по центральной области.";
-      console.warn("Optional object detector unavailable:",error);
-    });
+  // This scanner targets arbitrary small collectibles, not the COCO label set.
+  // A second MediaPipe task was also being initialized concurrently with
+  // MaskTracker, which can race the shared Emscripten Module factory on Web.
+  // Use the centre-point EdgeTAM prompt as the primary selection path.
+  try{objectDetector?.close?.();}catch{}
+  objectDetector=null;
 
   // EdgeTAM is the primary live segmentation engine. This loader and its
   // tracking pipeline existed in the code but were never initialized; scans
