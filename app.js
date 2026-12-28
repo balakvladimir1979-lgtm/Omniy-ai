@@ -1334,16 +1334,17 @@ async function runObjectDetection() {
         // Prompt segmentation at the screen centre rather than waiting for a class label.
         const vw=liveVideo.videoWidth, vh=liveVideo.videoHeight;
         const centerCandidate={
-          categories:[{categoryName:"Центральный объект",score:0.5}],
-          boundingBox:{originX:vw*0.30,originY:vh*0.22,width:vw*0.40,height:vh*0.56}
+          categories:[{categoryName:"Центральная область · поиск",score:0.5}],
+          // Smaller ROI gives the software zoom room to magnify coins, stamps and small objects.
+          boundingBox:{originX:vw*0.36,originY:vh*0.30,width:vw*0.28,height:vh*0.40}
         };
+        // Keep zoom/framing active even if a segmentation engine is temporarily unavailable.
+        // This is only a search region, never a claimed detection or a substitute contour.
+        candidate=centerCandidate;
+        centerScanCandidate=centerCandidate;
         if(interactiveSegmenter)await updateObjectContour(centerCandidate);
-        else await updateGrabCutContour(centerCandidate);
-        if(latestMaskBounds && Date.now()-latestMaskAt<1800) {
-          centerScanCandidate=centerCandidate;
-          candidate=centerCandidate;
-        } else {
-          centerScanCandidate=null;
+        else if(grabCutCv)await updateGrabCutContour(centerCandidate);
+        if(!(latestMaskBounds && Date.now()-latestMaskAt<1800)) {
           latestContour=null;latestMaskCanvas=null;previousMaskCanvas=null;latestMaskBounds=null;latestMaskDetection=null;
         }
       } else if(!candidate) {
@@ -1358,7 +1359,9 @@ async function runObjectDetection() {
     if(candidate) {
       const b=candidate.boundingBox;
       const relative=Math.max(b.width/liveVideo.videoWidth,b.height/liveVideo.videoHeight);
-      targetScannerZoom=Math.max(1,Math.min(2.4,0.58/Math.max(0.12,relative)));
+      // Fill most of the viewfinder with the subject; the previous 0.58 target
+      // barely zoomed at all for the 40x56% centre-search region (about 1.03x).
+      targetScannerZoom=Math.max(1,Math.min(3.0,0.82/Math.max(0.10,relative)));
       if(Date.now()-lastOpticalZoomAt>1300){
         lastOpticalZoomAt=Date.now();
         applyScannerOpticalZoom(liveCameraStream.getVideoTracks()[0],targetScannerZoom).catch(()=>{});
@@ -1394,9 +1397,12 @@ async function runObjectDetection() {
     drawDetectedObject(candidate);
     const stable=detectionIsStable(candidate);
     const contourReady=Boolean(latestMaskBounds&&Date.now()-latestMaskAt<1800&&isMaskForDetection(candidate));
-    if(stable&&!contourReady&&!scannerSegmentationFailed){
+    if(candidate?.categories?.[0]?.categoryName?.includes("Центральная область")&&!contourReady){
+      $("scanner-phase").textContent="Увеличиваю центральную область";
+      $("camera-state").textContent="Увеличиваю область поиска. Реальный контур ещё не подтверждён; автоматический снимок не выполняется.";
+    } else if(stable&&!contourReady&&!scannerSegmentationFailed){
       $("scanner-phase").textContent="Уточняю силуэт предмета";
-      $("camera-state").textContent="Объект найден. Сейчас обвожу его реальные границы по пикселям — снимок будет после уточнения контура.";
+      $("camera-state").textContent="Предмет обнаружен. Выделяю реальные границы по пикселям; снимок будет только после подтверждения контура.";
     } else if(stable&&!contourReady&&scannerSegmentationFailed){
       $("scanner-phase").textContent="Не удалось выделить контур";
       $("camera-state").textContent="Предмет обнаружен, но настоящий пиксельный контур пока не получен. Автоматическую съёмку не выполняю, чтобы не отправить случайный кадр. Измените освещение или фон; можно сделать ручной снимок.";
@@ -1799,10 +1805,17 @@ async function syncPersistentMemory() {
 }
 // Responsive ChatGPT-style sidebar, local search and local new-chat action.
 const sidebar = $("app-sidebar"), menuToggle = $("menu-toggle"), backdrop = $("sidebar-backdrop");
+const sidebarClose = $("sidebar-close");
 function closeSidebar() { sidebar?.classList.remove("open"); if (backdrop) backdrop.hidden = true; menuToggle?.setAttribute("aria-expanded","false"); }
 function openSidebar() { sidebar?.classList.add("open"); if (backdrop) backdrop.hidden = false; menuToggle?.setAttribute("aria-expanded","true"); }
 menuToggle?.addEventListener("click",() => sidebar?.classList.contains("open") ? closeSidebar() : openSidebar());
+sidebarClose?.addEventListener("click",closeSidebar);
 backdrop?.addEventListener("click",closeSidebar);
+document.addEventListener("pointerdown",event=>{
+  if(!sidebar?.classList.contains("open"))return;
+  if(sidebar.contains(event.target)||menuToggle?.contains(event.target))return;
+  closeSidebar();
+},true);
 $("new-chat-button")?.addEventListener("click",() => {
   store.write("omnia.messages",[]); store.write("omnia.chat.startedAt",Date.now()); renderMessages(); $("prompt").value = ""; $("chat-search").value = "";
   document.querySelectorAll(".message").forEach(item => item.hidden = false);
