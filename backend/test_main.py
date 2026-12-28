@@ -1812,7 +1812,7 @@ def test_scanner_keeps_working_when_optional_coco_classifier_fails():
     assert "let detections=[];" in source
     assert "if(objectDetector){" in source
     assert "objectDetector=null;" in source
-    assert "Классификатор недоступен; поиск и сегментация продолжаются без него." in source
+    assert "Классификатор недоступен; использую локальную сегментацию области наведения." in source
 
 def test_object_scan_chat_card_contains_only_image_without_auto_prompt():
     source = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
@@ -1871,7 +1871,7 @@ def test_scanner_starts_grabcut_without_waiting_for_optional_classifier():
     assert "await withScannerTimeout(" in scanner
     assert "loadGrabCutEngine(),30000" in scanner
     assert "await loadObjectDetector()" not in scanner
-    assert "не блокирует запуск камеры" in scanner
+    assert scanner.index("loadObjectDetector(),15000") < scanner.index("loadGrabCutEngine(),30000")
     assert scanner.index("runObjectDetection();") > scanner.index("loadGrabCutEngine(),30000")
 
 def test_scanner_timeout_does_not_fake_contour_or_capture():
@@ -1963,7 +1963,7 @@ def test_global_chat_prompt_forbids_invented_facts_and_fake_actions():
 
 def test_scanner_cache_version_refreshes_locked_contour_logic():
     worker = (main.STATIC_DIR / "sw.js").read_text(encoding="utf-8")
-    assert 'omnia-mobile-shell-v117' in worker
+    assert 'omnia-mobile-shell-v118' in worker
 
 
 def test_scanner_camera_overlay_uses_untransformed_layout_size_to_prevent_drift():
@@ -1987,7 +1987,7 @@ def test_scanner_locks_first_tracked_object_with_template_tracker_and_pauses_aft
 
 def test_scanner_cache_version_refreshes_locked_contour_logic():
     worker = (main.STATIC_DIR / "sw.js").read_text(encoding="utf-8")
-    assert "omnia-mobile-shell-v117" in worker
+    assert "omnia-mobile-shell-v118" in worker
 
 
 def test_research_route_fails_closed_when_search_pages_are_unreadable(monkeypatch):
