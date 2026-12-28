@@ -1473,69 +1473,97 @@ async function runScannerFallback(reason) {
   $("camera-state").textContent="Локальный детектор или модуль контура недоступен ("+(reason || "ошибка загрузки")+"). OMNIA не будет выдавать случайный центральный кадр за найденный предмет. Повторите поиск или сделайте ручной снимок.";
 }
 
+function withScannerTimeout(promise,timeoutMs,message){
+  let timer=0;
+  return Promise.race([
+    Promise.resolve(promise),
+    new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error(message)),timeoutMs);})
+  ]).finally(()=>clearTimeout(timer));
+}
 async function startObjectDetection() {
   if (!liveCameraStream) return;
-  $("scanner-phase").textContent="Автоматический поиск";
-  $("camera-state").textContent="Загружаю локальный детектор предметов…";
+  const sessionAtStart=scannerSessionId;
+  $("scanner-phase").textContent="Запуск пиксельной сегментации";
+  $("camera-state").textContent="Сначала запускаю выделение реального силуэта. Классификатор предметов загружается отдельно и не блокирует сканер.";
+  scannerSegmentationFailed=false;
+  scannerSegmentationNotice="";
+
+  // COCO is only a class-label hint. Start it in the background: slow CDN,
+  // WASM or model downloads must never hold up the actual segmentation engine.
+  void withScannerTimeout(
+    loadObjectDetector(),10000,
+    "Классификатор не загрузился за 10 секунд; продолжаю без него."
+  ).catch(detectorError=>{
+    if(sessionAtStart!==scannerSessionId||!liveCameraStream)return;
+    objectDetector=null;
+    scannerSegmentationNotice="Классификатор недоступен; поиск и сегментация продолжаются без него.";
+    console.warn("Optional object classifier unavailable; continuing with segmentation:",detectorError);
+  });
+
   try {
-    // The COCO classifier does not know many collectibles (coins, stamps, porcelain).
-    // It is an optional hint only; segmentation and centre-ROI search must still run
-    // when the classifier model cannot load on a mobile browser.
-    try {
-      await loadObjectDetector();
-    } catch (detectorError) {
-      objectDetector=null;
-      scannerSegmentationNotice="Классификатор объектов недоступен; выполняю поиск по центральной области и пиксельную сегментацию.";
-      console.warn("Optional object classifier unavailable; continuing with segmentation:",detectorError);
-    }
-    scannerSegmentationFailed=false;
-    $("camera-state").textContent="Загружаю модель непрерывного сопровождения силуэта предмета…";
-    const sessionAtStart=scannerSessionId;
     try{
-      await loadMaskTracker();
+      await withScannerTimeout(
+        loadMaskTracker(),12000,
+        "MaskTracker не запустился за 12 секунд; переключаюсь на резервную сегментацию."
+      );
       if(sessionAtStart!==scannerSessionId||!liveCameraStream){
         try{maskTracker?.close();}catch{}maskTracker=null;return;
       }
       scannerSegmentationFailed=false;
       $("scanner-phase").textContent="Поиск · непрерывное сопровождение силуэта";
       $("camera-state").textContent=maskTrackerDelegate==="CPU"
-        ? "Пиксельное сопровождение силуэта работает на CPU/XNNPACK (резервный режим)."
+        ? "Пиксельное сопровождение силуэта работает на CPU/XNNPACK."
         : "Пиксельное сопровождение силуэта работает на GPU/WebGPU.";
     }catch(trackerError){
       if(sessionAtStart!==scannerSessionId||!liveCameraStream)return;
-      console.warn("Live MaskTracker unavailable; falling back to still-image segmentation:",trackerError);
-      scannerSegmentationNotice="Видеотрекер силуэта не запустился: "+String(trackerError?.message||trackerError?.name||trackerError||"неизвестная ошибка").replace(/[\\r\\n]+/g," ").slice(0,180)+". Проверяю покадровую сегментацию.";
+      console.warn("Live MaskTracker unavailable or timed out; trying independent segmentation:",trackerError);
+      scannerSegmentationNotice="Видеотрекер не запустился вовремя. Проверяю резервную пиксельную сегментацию.";
       try{
-        // MaskTracker's Web implementation requires JSPI. When the browser
-        // lacks it, do not initialize another MediaPipe model and pretend the
-        // video tracker can recover: use the independent OpenCV pixel pipeline.
         if(typeof WebAssembly.promising!=="function"){
-          throw new Error("JSPI отсутствует в этом браузере; переключаюсь на независимый OpenCV GrabCut.");
+          throw new Error("JSPI отсутствует; использую независимый OpenCV GrabCut.");
         }
-        await loadInteractiveSegmenter();
+        await withScannerTimeout(
+          loadInteractiveSegmenter(),12000,
+          "MediaPipe Segmenter не запустился за 12 секунд."
+        );
         if(sessionAtStart!==scannerSessionId||!liveCameraStream)return;
         scannerSegmentationFailed=false;
-        $("scanner-phase").textContent="Резервный режим · контур по отдельным кадрам";
+        $("scanner-phase").textContent="Резервная сегментация · покадровый контур";
+        $("camera-state").textContent="Запущена резервная пиксельная сегментация.";
       }catch(segmenterError){
         try{
-          await loadGrabCutEngine();if(sessionAtStart!==scannerSessionId||!liveCameraStream)return;
-          scannerSegmentationFailed=false;$("scanner-phase").textContent="Резервный контур · GrabCut";
-          $("camera-state").textContent="MediaPipe недоступен. Запущен резервный пиксельный алгоритм GrabCut.";
+          await withScannerTimeout(
+            loadGrabCutEngine(),20000,
+            "OpenCV GrabCut не запустился за 20 секунд."
+          );
+          if(sessionAtStart!==scannerSessionId||!liveCameraStream)return;
+          scannerSegmentationFailed=false;
+          $("scanner-phase").textContent="Резервный контур · GrabCut";
+          $("camera-state").textContent="Запущен независимый резервный алгоритм выделения силуэта.";
         }catch(grabCutError){
-          scannerSegmentationFailed=true;$("scanner-phase").textContent="Пиксельная сегментация недоступна";
-          $("camera-state").textContent="Не загрузились MaskTracker, MediaPipe и GrabCut. Автосъёмка остановлена; доступен ручной снимок.";
-          console.warn("All segmentation engines unavailable:",segmenterError,grabCutError);
+          scannerSegmentationFailed=true;
+          $("scanner-phase").textContent="Пиксельная сегментация не готова";
+          $("camera-state").textContent="Алгоритмы контура не запустились вовремя. Поиск и увеличение продолжаются, но автоснимок не выполняется без настоящей маски.";
+          console.warn("All segmentation engines unavailable or timed out:",segmenterError,grabCutError);
         }
       }
     }
-    stableDetection=null; stableDetectionFrames=0; lostDetectionFrames=0; capturedCurrentObject=false; scannerNoDetectionSince=0; scannerFallbackCaptured=false; scannerFallbackAttempts=0; centerScanCandidate=null;maskTrackerRegistered=false;maskTrackerTimestamp=0;maskTrackerLostFrames=0;try{maskTracker?.reset();}catch{}
+
+    if(sessionAtStart!==scannerSessionId||!liveCameraStream)return;
+    stableDetection=null;stableDetectionFrames=0;lostDetectionFrames=0;
+    capturedCurrentObject=false;scannerNoDetectionSince=0;scannerFallbackCaptured=false;
+    scannerFallbackAttempts=0;centerScanCandidate=null;maskTrackerRegistered=false;
+    maskTrackerTimestamp=0;maskTrackerLostFrames=0;try{maskTracker?.reset();}catch{}
     detectorActive=true;
     $("live-camera-auto").textContent="Ⅱ Пауза";
-    $("scanner-phase").textContent="Поиск предмета · автофокус · адаптация света";
-    $("camera-state").textContent=scannerSegmentationNotice||"Ищу предмет. Контур появится только после выделения его реального силуэта по пикселям; затем сделаю увеличенный снимок.";
+    if(!scannerSegmentationFailed){
+      $("scanner-phase").textContent="Поиск предмета · реальный пиксельный контур";
+      $("camera-state").textContent=scannerSegmentationNotice||"Ищу предмет. Увеличение работает во время наведения; снимок отправлю после получения настоящего силуэта.";
+    }
     runObjectDetection();
   } catch (error) {
-    await runScannerFallback(error.message || error.name || "не удалось загрузить детектор");
+    if(sessionAtStart!==scannerSessionId||!liveCameraStream)return;
+    await runScannerFallback(error.message || error.name || "ошибка запуска сегментации");
   }
 }
 function resetScannerTrackingState(){
