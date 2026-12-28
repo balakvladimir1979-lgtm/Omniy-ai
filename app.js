@@ -1302,22 +1302,34 @@ async function runObjectDetection() {
     }).sort((a,b)=>(b.categories?.[0]?.score || 0)-(a.categories?.[0]?.score || 0));
     let candidate=candidates[0] || null;
     const scanNow=Date.now();
+    let centerSearchCandidate=null;
     if(candidate) {
       scannerNoDetectionSince=0;
       centerScanCandidate=null;
     } else if(!scannerNoDetectionSince) {
       scannerNoDetectionSince=scanNow;
     }
-    // Keep the centre-segmented candidate between inference ticks so the
-    // stability counter sees consecutive frames rather than a single 760 ms pulse.
-    if(!candidate && liveCameraScanMode && centerScanCandidate &&
-       latestMaskBounds && scanNow-latestMaskAt<1800) {
+    // Magnify the centre search area even when the detector cannot label
+    // a coin, hallmark or small antique. This is framing, not a detection.
+    if(!candidate&&liveCameraScanMode&&scannerNoDetectionSince&&scanNow-scannerNoDetectionSince>=650){
+      const vw=liveVideo.videoWidth,vh=liveVideo.videoHeight;
+      centerSearchCandidate={
+        categories:[{categoryName:"Центральная область · поиск",score:0}],
+        boundingBox:{originX:vw*.36,originY:vh*.30,width:vw*.28,height:vh*.40}
+      };
+      candidate=centerSearchCandidate;
+      centerScanCandidate=centerSearchCandidate;
+    }
+    if(!candidate&&liveCameraScanMode&&centerScanCandidate&&latestMaskBounds&&scanNow-latestMaskAt<1800){
       candidate=centerScanCandidate;
     }
     if(maskTracker){
       const trackedCandidate=await trackMaskFrame(candidate);
       if(trackedCandidate)candidate=trackedCandidate;
-      else if(maskTrackerRegistered&&Date.now()-latestMaskAt>2100&&(!candidate||!isMaskForDetection(candidate)))candidate=null;
+      else if(maskTrackerRegistered&&Date.now()-latestMaskAt>2100&&(!candidate||!isMaskForDetection(candidate))){
+        // Keep the centre ROI alive while the tracker retries instead of resetting zoom.
+        candidate=centerSearchCandidate||candidate;
+      }
     }
     if(scanNow-lastSegmentationAt>520){
       lastSegmentationAt=scanNow;
@@ -1553,7 +1565,7 @@ async function startLiveCamera(deviceId = "", scanMode = false) {
     if (liveCameraStream) { liveCameraStream.getTracks().forEach(track=>track.stop()); liveCameraStream=null; }
     liveCameraScanMode=Boolean(scanMode);
     resetScannerTrackingState();
-    scannerZoom=1;targetScannerZoom=1;lightCompensation=1;
+    scannerZoom=1;targetScannerZoom=scanMode?1.55:1;scannerDesiredCenterX=.5;scannerDesiredCenterY=.5;lightCompensation=1;
     const acquiredStream=await requestCamera(deviceId);
     if(sessionId!==scannerSessionId) {
       acquiredStream.getTracks().forEach(track=>track.stop());
@@ -1805,19 +1817,49 @@ async function syncPersistentMemory() {
     $("server-state").textContent = "Сервер подключён, но синхронизация памяти не удалась. Локальные заметки сохранены.";
   }
 }
-// Responsive ChatGPT-style sidebar, local search and local new-chat action.
+// ChatGPT-like mobile drawer: swipe left on the open panel to close it;
+// swipe right from the left screen edge to reopen it.
 const sidebar = $("app-sidebar"), menuToggle = $("menu-toggle"), backdrop = $("sidebar-backdrop");
-const sidebarClose = $("sidebar-close");
 function closeSidebar() { sidebar?.classList.remove("open"); if (backdrop) backdrop.hidden = true; menuToggle?.setAttribute("aria-expanded","false"); }
 function openSidebar() { sidebar?.classList.add("open"); if (backdrop) backdrop.hidden = false; menuToggle?.setAttribute("aria-expanded","true"); }
 menuToggle?.addEventListener("click",() => sidebar?.classList.contains("open") ? closeSidebar() : openSidebar());
-sidebarClose?.addEventListener("click",closeSidebar);
 backdrop?.addEventListener("click",closeSidebar);
+let sidebarGesture=null,sidebarSwallowClickUntil=0;
 document.addEventListener("pointerdown",event=>{
-  if(!sidebar?.classList.contains("open"))return;
-  if(sidebar.contains(event.target)||menuToggle?.contains(event.target))return;
-  closeSidebar();
-},true);
+  if(!event.isPrimary || event.button>0 || !sidebar)return;
+  const isOpen=sidebar.classList.contains("open");
+  const startedInside=isOpen&&sidebar.contains(event.target);
+  const startedAtEdge=!isOpen&&event.clientX<=28;
+  if(!startedInside&&!startedAtEdge)return;
+  sidebarGesture={pointerId:event.pointerId,startX:event.clientX,startY:event.clientY,startedInside,startedAtEdge,horizontal:false};
+},{capture:true});
+document.addEventListener("pointermove",event=>{
+  const gesture=sidebarGesture;
+  if(!gesture||gesture.pointerId!==event.pointerId)return;
+  const dx=event.clientX-gesture.startX,dy=event.clientY-gesture.startY;
+  if(Math.abs(dx)>9&&Math.abs(dx)>Math.abs(dy)*1.15){
+    gesture.horizontal=true;
+    if(event.cancelable)event.preventDefault();
+  }
+},{capture:true,passive:false});
+document.addEventListener("pointerup",event=>{
+  const gesture=sidebarGesture;
+  if(!gesture||gesture.pointerId!==event.pointerId)return;
+  sidebarGesture=null;
+  const dx=event.clientX-gesture.startX,dy=event.clientY-gesture.startY;
+  if(!gesture.horizontal||Math.abs(dx)<64||Math.abs(dx)<Math.abs(dy)*1.2)return;
+  sidebarSwallowClickUntil=Date.now()+400;
+  if(gesture.startedInside&&dx<0)closeSidebar();
+  else if(gesture.startedAtEdge&&dx>0)openSidebar();
+},{capture:true});
+document.addEventListener("pointercancel",event=>{
+  if(sidebarGesture?.pointerId===event.pointerId)sidebarGesture=null;
+},{capture:true});
+document.addEventListener("click",event=>{
+  if(Date.now()>sidebarSwallowClickUntil)return;
+  sidebarSwallowClickUntil=0;
+  event.preventDefault();event.stopPropagation();
+},{capture:true});
 $("new-chat-button")?.addEventListener("click",() => {
   store.write("omnia.messages",[]); store.write("omnia.chat.startedAt",Date.now()); renderMessages(); $("prompt").value = ""; $("chat-search").value = "";
   document.querySelectorAll(".message").forEach(item => item.hidden = false);
