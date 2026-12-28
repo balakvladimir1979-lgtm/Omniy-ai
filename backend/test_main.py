@@ -1041,7 +1041,8 @@ def test_scanner_has_opencv_grabcut_pixel_mask_fallback():
     scanner = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
     assert "async function loadGrabCutEngine()" in scanner
     assert "async function updateGrabCutContour(detection)" in scanner
-    assert "cv.grabCut(rgb,mask,new cv.Rect(x,y,width,height),bgModel,fgModel,2,cv.GC_INIT_WITH_RECT)" in scanner
+    assert "labels.fill(cv.GC_BGD)" in scanner
+    assert "cv.grabCut(rgb,mask,new cv.Rect(x,y,width,height),bgModel,fgModel,4,cv.GC_INIT_WITH_MASK)" in scanner
     assert "rawMask[i]===1||rawMask[i]===3" in scanner
     assert "await updateGrabCutContour(detection)" in scanner
     assert "Резервный контур · GrabCut" in scanner
