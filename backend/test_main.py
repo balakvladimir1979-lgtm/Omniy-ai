@@ -935,7 +935,8 @@ def test_kernel_schema_migrations_run_once_per_process(monkeypatch):
 
     assert first is not second
     assert sum("CREATE TABLE IF NOT EXISTS omnia_kernel_runs" in q for q in statements) == 1
-    assert sum("CREATE INDEX IF NOT EXISTS" in q for q in statements) == 2
+    assert sum("CREATE INDEX IF NOT EXISTS" in q for q in statements) == 3
+    assert any("CREATE UNIQUE INDEX IF NOT EXISTS idx_omnia_kernel_runs_request_key" in q for q in statements)
     assert commits == [True]
     first.close()
     second.close()
@@ -979,6 +980,60 @@ def test_kernel_execution_is_persisted_for_database_worker(monkeypatch):
 def test_kernel_endpoint_requires_authenticated_session():
     assert client.post("/v1/kernel/execute", json={"task":"Проверь работу поиска"}).status_code == 401
     assert client.get("/v1/kernel/runs").status_code == 401
+
+
+def test_kernel_idempotency_key_is_validated_and_schema_is_migrated():
+    import inspect
+    source = inspect.getsource(main.execute_closed_kernel)
+    schema = inspect.getsource(main.kernel_connection)
+    assert 'alias="Idempotency-Key"' in source
+    assert "uuid.UUID(idempotency_key)" in source
+    assert "ON CONFLICT (request_key) DO NOTHING" in source
+    assert "Idempotency-Key was already used for a different kernel request" in source
+    assert "ADD COLUMN IF NOT EXISTS request_key UUID" in schema
+    assert "idx_omnia_kernel_runs_request_key" in schema
+
+
+def test_kernel_idempotency_reuses_existing_run_and_rejects_payload_mismatch(monkeypatch):
+    monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct-password")
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    monkeypatch.setattr(main, "available_providers", lambda: [{"id": "groq"}])
+    existing = {"id": "11111111-1111-4111-8111-111111111111",
+                "task": "Проверь работу ядра", "memory": ["контекст"], "status": "running"}
+    class FakeCursor:
+        def __init__(self, row): self.row = row
+        def fetchone(self): return self.row
+    class FakeConnection:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, query, params=None):
+            if "INSERT INTO omnia_kernel_runs" in query:
+                return FakeCursor(None)
+            if "SELECT id,task,memory,status FROM omnia_kernel_runs" in query:
+                return FakeCursor(existing)
+            raise AssertionError("Unexpected SQL")
+    monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
+    token = client.post("/v1/session", json={"password": "correct-password"}).json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}", "Idempotency-Key": "22222222-2222-4222-8222-222222222222"}
+    response = client.post("/v1/kernel/execute", headers=headers,
+                           json={"task": existing["task"], "memory": existing["memory"]})
+    assert response.status_code == 200
+    assert response.json()["run_id"] == existing["id"]
+    assert response.json()["deduplicated"] is True
+    mismatch = client.post("/v1/kernel/execute", headers=headers,
+                           json={"task": "Другая задача", "memory": existing["memory"]})
+    assert mismatch.status_code == 409
+
+
+def test_kernel_idempotency_rejects_non_uuid_key(monkeypatch):
+    monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct-password")
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    monkeypatch.setattr(main, "available_providers", lambda: [{"id": "groq"}])
+    token = client.post("/v1/session", json={"password": "correct-password"}).json()["access_token"]
+    response = client.post("/v1/kernel/execute",
+        headers={"Authorization": f"Bearer {token}", "Idempotency-Key": "not-a-uuid"},
+        json={"task": "Проверь работу ядра"})
+    assert response.status_code == 422
 
 
 def test_closed_kernel_is_reported_separately_from_team_orchestration(monkeypatch):
