@@ -1819,7 +1819,8 @@ def test_chat_endpoint_sanitizes_source_appendices_before_saving_reply():
 def test_uploaded_gallery_photos_use_object_scan_without_prefilled_user_prompt():
     source = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
     assert "selectedObjectScanMode = true;" in source
-    assert "selectedObjectScanMode = true;\n    selectedImageFile = images[0];" in source
+    assert "selectedObjectScanMode = true;\n  $(\"prompt\").value = \"\";" in source
+    assert "selectedObjectScanMode = true;\n    $(\"prompt\").value = \"\";\n    selectedImageFile = images[0];" in source
     assert "const fullPrompt = selectedObjectScanMode && imageFile" in source
     assert "const names = selectedObjectScanMode && imageFile ? []" in source
     assert "if (selectedObjectScanMode) {\n    $(\"camera-state\").textContent = \"Фото получено." in source
