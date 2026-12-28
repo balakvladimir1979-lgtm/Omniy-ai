@@ -1901,7 +1901,7 @@ def kernel_queue_snapshot() -> dict[str, int]:
         ).fetchone()
         failure_rows = conn.execute(
             "SELECT COALESCE(trace->-1->>'step','unknown') AS step, "
-            "COALESCE(trace->-1->>'error','unknown') AS error, COUNT(*) AS count "
+            "COALESCE(trace->-1->>'failure_code',trace->-1->>'error','unknown') AS error, COUNT(*) AS count "
             "FROM omnia_kernel_runs WHERE status='failed' "
             "GROUP BY 1,2 ORDER BY count DESC LIMIT 8"
         ).fetchall()
