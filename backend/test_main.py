@@ -1376,7 +1376,8 @@ def test_chat_uses_saved_object_image_for_followup_without_reupload(monkeypatch)
 
 
 def test_kernel_task_request_rejects_whitespace_only_task():
-    with pytest.raises(main.ValidationError):
+    from pydantic import ValidationError
+    with pytest.raises(ValidationError):
         main.KernelTaskRequest(task="   \n\t   ")
 
 
