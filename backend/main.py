@@ -1507,7 +1507,7 @@ def sanitize_user_facing_reply(value: str) -> str:
     )
     skipping_sources = False
     for line in text.splitlines():
-        heading_text = re.sub(r"^[\\s#>*`*_]+", "", line)
+        heading_text = re.sub(r"^[\s#>*`*_]+", "", line)
         if source_heading.search(heading_text):
             skipping_sources = True
             continue
@@ -1515,10 +1515,10 @@ def sanitize_user_facing_reply(value: str) -> str:
             if not line.strip():
                 skipping_sources = False
             continue
-        if re.match(r"^\\s*(?:[-*•]\\s*)?https?://\\S+\\s*$", line, re.IGNORECASE):
+        if re.match(r"^\s*(?:[-*•]\s*)?https?://\S+\s*$", line, re.IGNORECASE):
             continue
-        line = re.sub(r"https?://\\S+", "", line, flags=re.IGNORECASE).rstrip(" ,;—-")
-        line = re.sub(r"\\s{2,}", " ", line).strip()
+        line = re.sub(r"https?://\S+", "", line, flags=re.IGNORECASE).rstrip(" ,;—-")
+        line = re.sub(r"\s{2,}", " ", line).strip()
         if line:
             cleaned.append(line)
     return "\n".join(cleaned).strip()
