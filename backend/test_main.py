@@ -1008,7 +1008,9 @@ def test_scanner_switches_to_frame_segmentation_when_tracker_has_no_mask():
     assert "async function switchMaskTrackerToFallback(reason)" in scanner
     assert "await switchMaskTrackerToFallback(\"трекер не вернул маску объекта пять кадров подряд\")" in scanner
     assert "await switchMaskTrackerToFallback(\"формат или содержимое маски не удалось преобразовать в контур\")" in scanner
-    assert "if(!maskTracker&&candidate&&interactiveSegmenter)" in scanner
+    assert "await loadGrabCutEngine();" in scanner
+    assert "setImage()/segment(strokes)" in scanner
+    assert "Запущена независимая пиксельная сегментация GrabCut." in scanner
 
 
 def test_magic_touch_uses_multi_point_positive_and_negative_strokes_on_mobile():
@@ -1020,6 +1022,11 @@ def test_magic_touch_uses_multi_point_positive_and_negative_strokes_on_mobile():
     assert "Math.min(.045,Math.min(bw,bh)*.22)" in scanner
     assert "0.3–1.2% scribbles were too short" in scanner
     assert "mask=interactiveSegmenter.segment(strokes)" in scanner
+    # The legacy interactive adapter must not be loaded by the live scanner path.
+    start = scanner.index("async function startObjectDetection()")
+    end = scanner.index("function resetScannerTrackingState()", start)
+    live_startup = scanner[start:end]
+    assert "loadInteractiveSegmenter()" not in live_startup
 
 
 def test_scanner_has_opencv_grabcut_pixel_mask_fallback():
@@ -1844,8 +1851,9 @@ def test_scanner_starts_segmentation_without_waiting_for_optional_classifier():
     assert "loadObjectDetector(),10000" in scanner
     assert "await withScannerTimeout(" in scanner
     assert "loadMaskTracker(),12000" in scanner
-    assert "loadInteractiveSegmenter(),12000" in scanner
     assert "loadGrabCutEngine(),20000" in scanner
+    assert "Avoid the obsolete setImage()/segment(strokes) adapter" in scanner
+    assert "loadInteractiveSegmenter(),12000" not in scanner
     assert "await loadObjectDetector()" not in scanner
     assert "Увеличение работает во время наведения" in scanner
     assert scanner.index("runObjectDetection();") < scanner.index("loadMaskTracker(),12000")
