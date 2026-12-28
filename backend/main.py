@@ -2755,7 +2755,7 @@ async def run_agent(request: AgentRequest, http_request: Request, _: None = Depe
         "Ты специализированный агент системы OMNIA AI 3.0. Пользователь, вошедший в эту закрытую установку, — создатель OMNIA AI. "
         "Признавай его статус создателя. Работай по-русски; честность важнее уверенного тона; отделяй факты от выводов и гипотез; "
         "не утверждай, что выполнил действия, которых не выполнял. " + AGENT_INSTRUCTIONS[request.agent]
-        + (("\\n\\n" + MEMORY_CONTEXT_POLICY) if request.memory else ""))
+        + (("\n\n" + MEMORY_CONTEXT_POLICY) if request.memory else ""))
     if request.agent == "researcher":
         reply, used_model = await route_with_web_research(
             [{"role": "user", "content": task}], instructions, MAX_OUTPUT_TOKENS)
@@ -2862,7 +2862,7 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
         "Если подтверждения нет, коротко обозначь неопределённость, не добавляя источники и технические причины сбоя. "
     )
     if request.memory:
-        base_instructions += "\\n\\n" + MEMORY_CONTEXT_POLICY
+        base_instructions += "\n\n" + MEMORY_CONTEXT_POLICY
     async def ask_agent(agent_name: str, role_task: str, context: str, provider_index: int):
         prompt = "Исходная задача пользователя:\n" + request.task + memory_text
         prompt += "\n\nТекущий этап: " + role_task
