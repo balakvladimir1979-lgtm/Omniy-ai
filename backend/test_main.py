@@ -1651,6 +1651,7 @@ def test_scanner_does_not_require_experimental_webgpu_mask_tracker_on_android():
     start = source.index("async function startObjectDetection()")
     end = source.index("function resetScannerTrackingState()", start)
     startup = source[start:end]
+    assert "loadMaskTracker(),45000" in startup
     assert "loadGrabCutEngine(),35000" in startup
     assert "loadMaskTracker(),90000" not in startup
     assert "detectorActive=true;" in startup
@@ -1662,9 +1663,10 @@ def test_scanner_uses_grabcut_as_primary_live_pixel_segmenter():
     end = source.index("function resetScannerTrackingState()", start)
     startup = source[start:end]
     assert "void withScannerTimeout(" in startup
+    assert "loadMaskTracker(),45000" in startup
     assert "loadGrabCutEngine(),35000" in startup
     assert "runObjectDetection();" in startup
-    assert startup.index("runObjectDetection();") < startup.index("loadGrabCutEngine(),35000")
+    assert startup.index("runObjectDetection();") < startup.index("loadMaskTracker(),45000")
     assert "loadInteractiveSegmenter()" not in startup
 
 def test_opencv_grabcut_cdn_is_allowed_by_content_security_policy():
@@ -1862,18 +1864,17 @@ def test_team_endpoint_sanitizes_user_facing_reply():
 
 
 
-def test_scanner_starts_grabcut_without_waiting_for_optional_classifier():
+def test_scanner_uses_one_live_vision_model_and_starts_edgetam_without_detector_race():
     source = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
     start = source.index("async function startObjectDetection()")
     end = source.index("function resetScannerTrackingState()", start)
     scanner = source[start:end]
     assert "void withScannerTimeout(" in scanner
-    assert "loadObjectDetector(),15000" in scanner
-    assert "await withScannerTimeout(" not in scanner
-    assert "loadGrabCutEngine(),35000" in scanner
-    assert "await loadObjectDetector()" not in scanner
-    assert scanner.index("loadObjectDetector(),15000") < scanner.index("loadGrabCutEngine(),35000")
-    assert scanner.index("runObjectDetection();") < scanner.index("loadGrabCutEngine(),35000")
+    assert "loadMaskTracker(),45000" in scanner
+    assert "loadObjectDetector(),15000" not in scanner
+    assert "loadObjectDetector()" not in scanner
+    assert scanner.index("runObjectDetection();") < scanner.index("loadMaskTracker(),45000")
+    assert "objectDetector=null;" in scanner
 
 def test_scanner_timeout_does_not_fake_contour_or_capture():
     source = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
@@ -2026,13 +2027,13 @@ def test_factual_identification_questions_trigger_source_verification():
     assert main.should_search_query("Привет") is False
 
 
-def test_scanner_loads_grabcut_before_camera_search_and_tracks_the_locked_target():
+def test_scanner_loads_edgetam_after_camera_search_and_tracks_the_locked_target():
     source = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
     start = source.index("async function startObjectDetection()")
     end = source.index("function resetScannerTrackingState()", start)
     startup = source[start:end]
-    assert "loadGrabCutEngine(),35000" in startup
-    assert startup.index("runObjectDetection();") < startup.index("loadGrabCutEngine(),35000")
+    assert "loadMaskTracker(),45000" in startup
+    assert startup.index("runObjectDetection();") < startup.index("loadMaskTracker(),45000")
     assert "detectorActive=true;" in startup
     assert "function trackLockedObjectWithTemplate()" in source
     assert "cv.matchTemplate(" in source
