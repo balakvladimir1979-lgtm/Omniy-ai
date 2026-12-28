@@ -2273,7 +2273,7 @@ def select_team_specialists(task: str, coordinator_plan: str = "") -> list[tuple
     The plan is treated only as an additional routing hint, never as executable
     instructions. The original task remains the source of truth.
     """
-    routing_text = str(task or "") + "\\n" + str(coordinator_plan or "")[:4000]
+    routing_text = str(task or "") + "\n" + str(coordinator_plan or "")[:4000]
     task_lower = routing_text.casefold()
     specs = [
         ("researcher", "Найди независимые источники и подтверждения; отделяй проверенные сведения от гипотез."),
@@ -2290,9 +2290,9 @@ def select_team_specialists(task: str, coordinator_plan: str = "") -> list[tuple
         specs.append(("psychologist", "Дай бережный психологический разбор без диагноза и манипуляций."))
     if re.search(r"боль|симптом|лекар|медицин|здоров|диагноз|лечени|врач|анализ крови|давлени|температур", task_lower):
         specs.append(("medical", "Дай медицинскую справочную оценку, обозначь красные флаги и необходимость врача; не ставь диагноз."))
-    if re.search(r"код|программ|разработ|сервер|деплой|разверт|развертыв|api\b|база данных|баг|ошибк|архитектур|интеграц|модул|приложен|приложени|сканер|камера|ядр", task_lower):
+    if re.search(r"код|программ|разработ|сервер|деплой|разверт|развертыв|api\b|база данных|баг|ошибк|архитектур|интеграц|модул|приложен|приложени|сканер|камера|ядр|инженер|\bengineer\b", task_lower):
         specs.append(("engineer", "Проверь архитектуру и техническую реализацию, укажи проверяемые изменения и тесты."))
-    if re.search(r"безопас|уязвим|защит|авторизац|аутентификац|доступ|секрет|ключ api|персональн.*дан|взлом|шифрован|приватност|\\bsecurity\\b|специалист по безопасности", task_lower):
+    if re.search(r"безопас|уязвим|защит|авторизац|аутентификац|доступ|секрет|ключ api|персональн.*дан|взлом|шифрован|приватност|\bsecurity\b|специалист по безопасности", task_lower):
         specs.append(("security", "Проведи проверку безопасности, границ доступа и защиты данных."))
     return specs
 
