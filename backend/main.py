@@ -2868,11 +2868,13 @@ def kernel_connection():
                             completed_at TIMESTAMPTZ,
                             lease_owner TEXT,
                             lease_expires_at TIMESTAMPTZ
+                            run_attempts INTEGER NOT NULL DEFAULT 0
                         )
                     """)
                     conn.execute("ALTER TABLE omnia_kernel_runs ADD COLUMN IF NOT EXISTS memory JSONB NOT NULL DEFAULT '[]'::jsonb")
                     conn.execute("ALTER TABLE omnia_kernel_runs ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()")
                     conn.execute("ALTER TABLE omnia_kernel_runs ADD COLUMN IF NOT EXISTS lease_owner TEXT")
+                    conn.execute("ALTER TABLE omnia_kernel_runs ADD COLUMN IF NOT EXISTS run_attempts INTEGER NOT NULL DEFAULT 0")
                     conn.execute("ALTER TABLE omnia_kernel_runs ADD COLUMN IF NOT EXISTS lease_expires_at TIMESTAMPTZ")
                     conn.execute("CREATE INDEX IF NOT EXISTS idx_omnia_kernel_runs_created ON omnia_kernel_runs(created_at DESC)")
                     conn.execute("CREATE INDEX IF NOT EXISTS idx_omnia_kernel_runs_queue ON omnia_kernel_runs(status, created_at)")
@@ -3255,17 +3257,29 @@ async def kernel_worker() -> None:
             with kernel_connection() as conn:
                 # Reclaim only jobs whose renewable owner lease has expired.
                 conn.execute(
-                    "UPDATE omnia_kernel_runs SET status='queued',updated_at=NOW(),"
-                    "lease_owner=NULL,lease_expires_at=NULL "
-                    "WHERE status='running' AND (lease_expires_at IS NULL OR lease_expires_at < NOW())"
-                )
+                    """
+                        UPDATE omnia_kernel_runs
+                        SET status=CASE WHEN run_attempts >= 3 THEN 'failed' ELSE 'queued' END,
+                            updated_at=NOW(),
+                            completed_at=CASE WHEN run_attempts >= 3 THEN NOW() ELSE NULL END,
+                            result=CASE WHEN run_attempts >= 3
+                                THEN 'Задача остановлена: исчерпан лимит восстановлений после сбоев.'
+                                ELSE result END,
+                            trace=CASE WHEN run_attempts >= 3 THEN trace ||
+                                jsonb_build_array(jsonb_build_object(
+                                    'step','recovery','status','failed',
+                                    'detail','Достигнут лимит в 3 попытки; задача завершена без бесконечного перезапуска.'
+                                )) ELSE trace END,
+                            lease_owner=NULL,lease_expires_at=NULL
+                        WHERE status='running' AND (lease_expires_at IS NULL OR lease_expires_at < NOW())
+                    """
                 row = conn.execute(
                     "WITH candidate AS ("
-                    " SELECT id FROM omnia_kernel_runs WHERE status='queued' "
+                    " SELECT id FROM omnia_kernel_runs WHERE status='queued' AND run_attempts < 3 "
                     " ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED"
                     ") "
                     "UPDATE omnia_kernel_runs AS jobs "
-                    "SET status='running',updated_at=NOW(),lease_owner=%s,"
+                    "SET status='running',updated_at=NOW(),run_attempts=run_attempts+1,lease_owner=%s,"
                     "lease_expires_at=NOW() + INTERVAL '90 seconds' "
                     "FROM candidate WHERE jobs.id=candidate.id "
                     "RETURNING jobs.id,jobs.task,jobs.memory",
