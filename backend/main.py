@@ -1177,9 +1177,15 @@ def memory_connection():
                             source TEXT NOT NULL DEFAULT 'user_input',
                             confidence DOUBLE PRECISION CHECK (confidence IS NULL OR (confidence >= 0 AND confidence <= 1)),
                             task_id TEXT,
+                            verification_status TEXT NOT NULL DEFAULT 'unverified'
+                                CHECK (verification_status IN ('unverified','corroborated','verified')),
                             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
                         )
                     """)
+                    conn.execute(
+                        "ALTER TABLE omnia_memory_provenance ADD COLUMN IF NOT EXISTS "
+                        "verification_status TEXT NOT NULL DEFAULT 'unverified'"
+                    )
                     conn.execute(
                         "CREATE INDEX IF NOT EXISTS idx_omnia_memory_provenance_task "
                         "ON omnia_memory_provenance(task_id) WHERE task_id IS NOT NULL"
@@ -1394,9 +1400,15 @@ def format_memory_for_prompt(item: dict[str, object]) -> str:
         f"{float(confidence):.2f}" if isinstance(confidence, (int, float)) else "не указана"
     )
     task_label = f"; задача={task_id}" if task_id else ""
+    verification_status = str(provenance.get("verification_status") or "unverified")
+    verification_label = {
+        "unverified": "не проверено",
+        "corroborated": "есть независимые подтверждения",
+        "verified": "проверено",
+    }.get(verification_status, "не проверено")
     conflict_label = "; ВОЗМОЖНОЕ ПРОТИВОРЕЧИЕ — сверить записи" if item.get("conflict_status") == "possible_conflict" else ""
     return (
-        f"[тип={kind}; источник={source}; уверенность={confidence_label}{task_label}{conflict_label}] "
+        f"[тип={kind}; источник={source}; уверенность={confidence_label}; статус={verification_label}{task_label}{conflict_label}] "
         f"{str(item.get('text') or '').strip()}"
     )
 
@@ -1422,7 +1434,7 @@ def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, obj
     with memory_connection() as conn:
         rows = conn.execute(
             "SELECT m.id, m.text, m.created_at, p.memory_kind, p.source, p.confidence, p.task_id, "
-            "ts_rank_cd(to_tsvector('simple', m.text), to_tsquery('simple', %s)) AS full_text_score "
+            "p.verification_status, ts_rank_cd(to_tsvector('simple', m.text), to_tsquery('simple', %s)) AS full_text_score "
             "FROM omnia_memory m LEFT JOIN omnia_memory_provenance p ON p.memory_id = m.id "
             "WHERE to_tsvector('simple', m.text) @@ to_tsquery('simple', %s) "
             "ORDER BY full_text_score DESC, id DESC LIMIT 200",
@@ -1456,6 +1468,7 @@ def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, obj
                 "source": row.get("source") or "legacy_unattributed",
                 "confidence": row.get("confidence"),
                 "task_id": row.get("task_id"),
+                "verification_status": row.get("verification_status") or "unverified",
             },
         }
         for score, row in ranked[:max(1, min(limit, 20))]
@@ -1474,7 +1487,8 @@ def search_memory(q: str = "", limit: int = 8, _: None = Depends(require_session
 def list_memory(_: None = Depends(require_session)) -> dict[str, object]:
     with memory_connection() as conn:
         rows = conn.execute(
-            "SELECT m.id, m.text, m.created_at, p.memory_kind, p.source, p.confidence, p.task_id "
+            "SELECT m.id, m.text, m.created_at, p.memory_kind, p.source, p.confidence, p.task_id, "
+            "p.verification_status "
             "FROM omnia_memory m LEFT JOIN omnia_memory_provenance p ON p.memory_id = m.id "
             "ORDER BY m.id DESC LIMIT 200"
         ).fetchall()
@@ -1485,6 +1499,7 @@ def list_memory(_: None = Depends(require_session)) -> dict[str, object]:
             "source": row.get("source") or "legacy_unattributed",
             "confidence": row.get("confidence"),
             "task_id": row.get("task_id"),
+            "verification_status": row.get("verification_status") or "unverified",
         },
     } for row in rows]}
 
@@ -1497,17 +1512,20 @@ def save_memory(request: MemoryWrite, _: None = Depends(require_session)) -> dic
             (request.text.strip(),),
         ).fetchone()
         conn.execute(
-            "INSERT INTO omnia_memory_provenance(memory_id,memory_kind,source,confidence,task_id) "
-            "VALUES(%s,%s,%s,%s,%s)",
-            (row["id"], request.memory_kind, request.source.strip() or "user_input",
+            "INSERT INTO omnia_memory_provenance(memory_id,memory_kind,source,confidence,task_id,verification_status) "
+            "VALUES(%s,%s,%s,%s,%s,'unverified')",
+            # This public endpoint records a user assertion. A caller-supplied
+            # source label must never impersonate an agent or independent verifier.
+            (row["id"], request.memory_kind, "user_input",
              request.confidence, request.task_id.strip() if request.task_id else None),
         )
         conn.execute("DELETE FROM omnia_memory WHERE id < (SELECT id FROM omnia_memory ORDER BY id DESC OFFSET 199 LIMIT 1)")
     return {"item": {
         "id": row["id"], "text": row["text"], "created_at": row["created_at"].isoformat(),
         "provenance": {
-            "memory_kind": request.memory_kind, "source": request.source.strip() or "user_input",
+            "memory_kind": request.memory_kind, "source": "user_input",
             "confidence": request.confidence, "task_id": request.task_id,
+            "verification_status": "unverified",
         },
     }}
 
