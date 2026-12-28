@@ -2237,3 +2237,36 @@ def test_chat_never_falls_back_to_text_only_when_saved_image_vision_fails():
     assert "image_data_urls=[active_object[\"image_data_url\"]]" in block
     assert "визуальная модель сейчас не смогла его повторно обработать" in block
     assert "using stored text analysis" not in block
+
+
+
+def test_kernel_failure_metadata_uses_safe_codes_without_exposing_exception_details():
+    http_error = main.HTTPException(status_code=429, detail="secret provider response and token")
+    metadata = main.kernel_failure_metadata(http_error)
+    assert metadata == {"failure_code": "rate_limited", "http_status": 429}
+    assert "secret" not in str(metadata)
+    assert main.kernel_failure_metadata(TimeoutError("private timeout detail")) == {
+        "failure_code": "execution_timeout"
+    }
+    assert main.kernel_failure_metadata(RuntimeError("private provider payload")) == {
+        "failure_code": "internal_error"
+    }
+
+
+def test_kernel_execution_failure_persists_safe_failure_code(monkeypatch):
+    persisted = []
+    monkeypatch.setattr(main, "retrieve_relevant_memories",
+                        lambda task, limit=6: (_ for _ in ()).throw(
+                            main.HTTPException(status_code=503, detail="private upstream payload")))
+    monkeypatch.setattr(main, "persist_kernel_run",
+                        lambda run_id, status, trace, result="", worker_id=None:
+                        persisted.append((status, trace, result, worker_id)))
+    main.asyncio.run(main.run_closed_kernel("run-safe-failure", "Проверь ядро", [], "worker-1"))
+    status, trace, result, worker = persisted[-1]
+    execution = next(step for step in trace if step["step"] == "execution")
+    assert status == "failed"
+    assert execution["failure_code"] == "dependency_unavailable"
+    assert execution["http_status"] == 503
+    assert "private upstream payload" not in str(trace)
+    assert "private upstream payload" not in result
+    assert worker == "worker-1"
