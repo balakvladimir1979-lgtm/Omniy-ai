@@ -1493,6 +1493,19 @@ async def create_session(request: LoginRequest, http_request: Request) -> dict[s
             "expires_in": SESSION_MAX_AGE}
 
 
+def sanitize_object_scan_reply(value: str) -> str:
+    """Return one plain user-facing sentence, without field labels or source attribution."""
+    text = sanitize_user_facing_reply(value)
+    text = re.sub(r"(?im)^\s*(?:[-*•]+\s*)?(?:предмет|видимые признаки|наблюдаемые признаки|маркировка|дословно читаемые надписи|производитель(?:/период)?|период|материал|страна|модель|год|не установлено|оценка стоимости|стоимость|вывод)\s*[:—-]\s*", "", text)
+    text = re.sub(r"(?m)^\s*[-*•]+\s*", "", text)
+    text = re.sub(r"\s*\n+\s*", " ", text)
+    text = re.sub(r"\s{2,}", " ", text).strip(" \t\r\n;—-")
+    text = text.replace("**", "").replace("__", "")
+    if text and text[-1] not in ".!?…":
+        text += "."
+    return text[:2400]
+
+
 def sanitize_user_facing_reply(value: str) -> str:
     """Remove source appendices and raw URLs from ordinary user-facing answers."""
     text = str(value or "").strip()
@@ -1723,7 +1736,7 @@ def prepare_object_scan_variants(raw: bytes, mime_type: str) -> list[str]:
 class ImageAnalysisRequest(BaseModel):
     image_data: str = Field(min_length=100, max_length=12000000)
     mime_type: str = Field(min_length=3, max_length=100)
-    prompt: str = Field(default="Опиши изображение подробно. Отдели видимые факты от предположений.", max_length=2000)
+    prompt: str = Field(default="", max_length=2000)
 
 
 @app.post("/v1/analyze-image")
@@ -1738,6 +1751,7 @@ async def analyze_image(request: ImageAnalysisRequest, http_request: Request, _:
     if not raw or len(raw) > 8 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="Image must be smaller than 8 MB")
     image_urls = prepare_image_variants(raw, request.mime_type)
+    image_prompt = request.prompt.strip() or "Опиши изображение подробно. Отдели видимые факты от предположений."
     vision_instructions = (
         "Ты ведущий визуальный эксперт OMNIA AI 3.0. Отвечай по-русски. "
         "Изучи исходное изображение и приложенные увеличенные фрагменты. Сопоставляй детали между ними; "
@@ -1755,7 +1769,7 @@ async def analyze_image(request: ImageAnalysisRequest, http_request: Request, _:
     except Exception:
         pass
     reply, vision_model = await route_ai_request(
-        [{"role": "user", "content": request.prompt}],
+        [{"role": "user", "content": image_prompt}],
         vision_instructions + "\n\nЯДРО САМОСТОЯТЕЛЬНОГО МЫШЛЕНИЯ И САМОРЕФЛЕКСИИ OMNIA:\nРаботай как автономная аналитическая система с проверяемым циклом принятия решений, а не как генератор первого правдоподобного ответа. Для каждой нетривиальной задачи: (1) сформулируй цель и критерии успеха; (2) выдели известные факты, неизвестные данные и ограничения; (3) составь несколько правдоподобных гипотез/вариантов; (4) проверь их логикой, вычислениями, профильными источниками и инструментами; (5) ищи контрпримеры и признаки, опровергающие предпочтительную гипотезу; (6) сравни варианты по точности, безопасности, стоимости, обратимости и практической пользе; (7) выбери обоснованный вариант либо прямо укажи, что данных недостаточно; (8) после результата проверь достижение цели и при ошибке скорректируй план. Не выдавай предположение за факт и не называй решение абсолютно истинным или безошибочным. Для важных утверждений указывай степень уверенности и основание. При поиске проверяй независимость источников, дату, первоисточник и согласованность; если поиск не сработал, сообщи об этом. Перед внешним действием оцени последствия и требуй подтверждение для необратимых или опасных действий. Поддерживай рабочую модель собственной архитектуры: доступные инструменты, выполненные проверки, повторяющиеся ошибки и приоритеты улучшения; обновляй её только по наблюдаемым результатам. Внутреннее рассуждение не раскрывай дословно — давай краткое проверяемое обоснование, выводы и источники. Не утверждай, что обладаешь доказанным субъективным опытом, чувствами или сознанием: саморефлексия здесь является инженерным механизмом контроля, а не доказательством феноменального сознания. Создатель сохраняет приоритет управления, но корректная система обязана честно возражать, если данные опровергают предположение." , min(MAX_OUTPUT_TOKENS, 900),
         image_data_urls=image_urls, enable_web_search=False,
         preferred_provider="gemini" if PROVIDER_CONFIG.get("gemini", {}).get("key") else None)
@@ -1778,7 +1792,7 @@ async def analyze_image(request: ImageAnalysisRequest, http_request: Request, _:
             [{"role": "user", "content": research_prompt}],
             research_instructions, min(MAX_OUTPUT_TOKENS, 700),
             preferred_provider="gemini" if PROVIDER_CONFIG.get("gemini", {}).get("key") else ("openai" if API_KEY else "openrouter"),
-            search_query=build_image_research_query(request.prompt, reply))
+            search_query=build_image_research_query(image_prompt, reply))
         if research_reply:
             reply = sanitize_user_facing_reply(research_reply) or sanitize_user_facing_reply(reply)
             used_model = vision_model + " + web-research:" + research_model
@@ -1798,7 +1812,7 @@ async def analyze_image(request: ImageAnalysisRequest, http_request: Request, _:
     except Exception:
         history_saved = False
 
-    context_saved = save_active_object_context(request.prompt, reply, used_model, __import__("hashlib").sha256(raw).hexdigest(), raw)
+    context_saved = save_active_object_context("Автоматическое распознавание предмета", reply, used_model, __import__("hashlib").sha256(raw).hexdigest(), raw)
     return {"reply": reply, "model": used_model, "history_saved": history_saved, "object_context_saved": context_saved}
 
 
@@ -1881,7 +1895,7 @@ async def scan_object(request: ImageAnalysisRequest, http_request: Request, _: N
         "Определи категорию, производителя, модель, год, материал и страну только при наличии прямых признаков. "
         "Не выводи внутренние доказательства, поисковые формулировки и оценки уверенности. "
         "Не показывай поисковые формулировки и внутренние этапы. "
-        "Запрос пользователя: " + request.prompt
+        "Не используй пользовательскую подсказку: предмет нужно определить самостоятельно."
     )
     scanner_instructions = OBJECT_SCANNER_INSTRUCTIONS + (
         "\n\nОБЯЗАТЕЛЬНЫЙ КРАТКИЙ ФОРМАТ ДЛЯ ПОЛЬЗОВАТЕЛЯ: максимум 10 коротких строк. "
@@ -1924,7 +1938,7 @@ async def scan_object(request: ImageAnalysisRequest, http_request: Request, _: N
     visible_marks = mark_match.group(1).strip() if mark_match else ""
     if visible_marks.lower() in {"не читается", "не читаются", "не установлено", "[не читается]", "отсутствуют"}:
         visible_marks = ""
-    user_terms = re.sub(r"\s+", " ", request.prompt).strip()[:180]
+    user_terms = ""
     category_match = re.search(r"(?:КАТЕГОРИЯ|ТИП ПРЕДМЕТА|ПРЕДМЕТ)\s*[:—]\s*([^\n]{1,140})", visual_reply, re.IGNORECASE)
     detected_category = category_match.group(1).strip() if category_match else ""
     # Search only literal markings and a separately labelled list of observable traits.
@@ -1959,11 +1973,12 @@ async def scan_object(request: ImageAnalysisRequest, http_request: Request, _: N
         "Не смешивай год выпуска и год клеймения. Не считай внешнее сходство точным совпадением."
     )
     research_instructions = (
-        "Проверь конкретные признаки только по прочитанным страницам и независимым каталогам. "
-        "Не используй поисковые сниппеты как доказательство. Сопоставь маркировку, производителя, модель и даты. "
-        "Не выводи ссылки, названия источников, цитаты или библиографию. "
-        "Верни краткий пользовательский ответ: предмет, установленные характеристики, неустановленные характеристики "
-        "и стоимость только при наличии сопоставимых реализованных продаж. Без описания процесса поиска."
+        "Используй только факты, прямо подтверждённые прочитанными страницами и видимыми признаками на фото. "
+        "Поисковые сниппеты не являются доказательством. Не выводи производителя, модель, год, страну, материал, "
+        "подлинность или цену, если это не подтверждено совпадающей маркировкой и надёжными независимыми данными. "
+        "Если подтверждения нет, прямо скажи, что точная идентификация не установлена. "
+        "Верни одно-два обычных предложения на русском языке: без заголовков, полей, атрибуции, списков, таблиц, "
+        "ссылок, названий источников и описания поиска."
     )
     try:
         batches = await asyncio.gather(
@@ -2012,7 +2027,7 @@ async def scan_object(request: ImageAnalysisRequest, http_request: Request, _: N
                 research_reply, research_model = "", "search-unavailable"
         else:
             research_reply, research_model = "", "no-readable-results"
-        reply = research_reply.strip() or visual_reply.strip()
+        reply = research_reply.strip() if fetched_sources and research_reply.strip() else visual_reply.strip()
         used_model = vision_model + " + object-research:" + research_model
     except HTTPException:
         reply = visual_reply.strip()
@@ -2021,11 +2036,11 @@ async def scan_object(request: ImageAnalysisRequest, http_request: Request, _: N
         scan_logger.warning("Object scan research failed: %s", type(exc).__name__)
         reply = visual_reply.strip()
         used_model = vision_model + " + object-research:error"
-    reply = sanitize_user_facing_reply(reply)
+    reply = sanitize_object_scan_reply(reply)
     history_saved = False
     try:
         with history_connection() as conn:
-            conn.execute("INSERT INTO omnia_chat_messages (role, content) VALUES (%s, %s)", ("user", "[Сканер предмета] " + request.prompt[:8000]))
+            conn.execute("INSERT INTO omnia_chat_messages (role, content) VALUES (%s, %s)", ("user", "[Сканер предмета]"))
             conn.execute("INSERT INTO omnia_chat_messages (role, content) VALUES (%s, %s)", ("assistant", reply))
             conn.execute("DELETE FROM omnia_chat_messages WHERE id < (SELECT id FROM omnia_chat_messages ORDER BY id DESC OFFSET 499 LIMIT 1)")
         history_saved = True
