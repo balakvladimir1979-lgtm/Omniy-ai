@@ -229,8 +229,10 @@ async function sendChat(text, imageFile = null, attachmentNames = [], objectScan
       try{
         response=await fetch(config().url.replace(/\/$/,"")+(objectScan?"/v1/scan-object":"/v1/analyze-image"),{
           method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+token()},
-          body:JSON.stringify({image_data:dataUrl.slice(comma+1),mime_type:dataUrl.slice(5,dataUrl.indexOf(";")),
-            prompt:text||"Опиши изображение подробно. Отдели видимые факты от предположений."}),
+          body:JSON.stringify(objectScan
+            ? {image_data:dataUrl.slice(comma+1),mime_type:dataUrl.slice(5,dataUrl.indexOf(";"))}
+            : {image_data:dataUrl.slice(comma+1),mime_type:dataUrl.slice(5,dataUrl.indexOf(";")),
+               prompt:text||"Опиши изображение подробно. Отдели видимые факты от предположений."}),
           signal:imageController.signal
         });
       }catch(error){
@@ -619,14 +621,17 @@ function animateScannerZoom(timestamp){
   scannerZoom+=(targetScannerZoom-scannerZoom)*ease;
   scannerTargetCenterX+=(scannerDesiredCenterX-scannerTargetCenterX)*ease;
   scannerTargetCenterY+=(scannerDesiredCenterY-scannerTargetCenterY)*ease;
-  const viewWidth=scannerOverlay.clientWidth||liveVideo.clientWidth||1;
-  const viewHeight=scannerOverlay.clientHeight||liveVideo.clientHeight||1;
+  const viewRect=liveVideo.getBoundingClientRect();
+  const viewWidth=viewRect.width||liveVideo.clientWidth||1;
+  const viewHeight=viewRect.height||liveVideo.clientHeight||1;
   const residualZoom=Math.max(1,scannerZoom/Math.max(1,scannerOpticalZoom));
   const shiftX=(.5-scannerTargetCenterX)*viewWidth*(residualZoom-1);
   const shiftY=(.5-scannerTargetCenterY)*viewHeight*(residualZoom-1);
   const transform="translate3d("+shiftX.toFixed(1)+"px,"+shiftY.toFixed(1)+"px,0) scale("+residualZoom.toFixed(3)+")";
   // Force the live optical preview transform above any legacy stylesheet rule.
   // Keep the mask canvas on the exact same transform so the contour remains registered.
+  liveVideo.style.setProperty("transform-origin","center center","important");
+  detectionCanvas.style.setProperty("transform-origin","center center","important");
   liveVideo.style.setProperty("transform",transform,"important");
   detectionCanvas.style.setProperty("transform",transform,"important");
   $("scanner-zoom-label").textContent="Зум "+scannerZoom.toFixed(1)+"×";
@@ -771,7 +776,7 @@ function drawDetectedObject(detection) {
     // Never draw a rectangle as a substitute for a missing pixel-accurate silhouette.
     return;
   }
-  const category=detection.categories?.[0],label=(category?.categoryName||"Предмет")+" · "+Math.round((category?.score||0)*100)+"%";
+  const category=detection.categories?.[0],label=(Number(category?.score)>0.01?(category?.categoryName||"Объект")+" · "+Math.round(category.score*100)+"%":"Силуэт");
   ctx.font="600 "+Math.max(12,13*devicePixelRatio)+"px system-ui";
   const labelWidth=ctx.measureText(label).width+18*devicePixelRatio,labelHeight=27*devicePixelRatio;
   const anchor=maskFresh?latestMaskBounds:detection.boundingBox;
@@ -1775,7 +1780,7 @@ async function captureLiveFrame(sendAutomatically=false,objectScan=liveCameraSca
     if(!blob) throw new Error("Не удалось сохранить кадр.");
     if(!config().url || !token()) throw new Error("Сначала войдите в OMNIA.");
     const prompt=objectScan
-      ? $("prompt").value.trim()
+      ? ""
       : ($("prompt").value.trim() || "Проанализируй изображение. Отдели видимые факты от предположений.");
     $("camera-state").textContent=objectScan?"Предмет зафиксирован. Передаю увеличенное изображение на анализ…":"Передаю снимок на анализ…";
     const ok=await sendChat(prompt,new File([blob],objectScan?"omnia-detected-object.jpg":"omnia-camera-photo.jpg",{type:"image/jpeg"}),[],objectScan);
@@ -1785,10 +1790,10 @@ async function captureLiveFrame(sendAutomatically=false,objectScan=liveCameraSca
   } catch(error) {$("camera-state").textContent=error.message || "Не удалось передать кадр.";return false;}
   finally {liveFrameBusy=false;}
 }
-$("live-camera-start")?.addEventListener("click",()=>{document.querySelector(".media-menu")?.removeAttribute("open");startLiveCamera();});
+$("live-camera-start")?.addEventListener("click",()=>{document.querySelector(".media-menu")?.removeAttribute("open");startLiveCamera("",true);});
 $("scanner-macro-toggle")?.addEventListener("click",toggleScannerMacro);
 $("live-camera-switch")?.addEventListener("click",()=>{const id=cameraDeviceSelect?.value || "";if(id)startLiveCamera(id,liveCameraScanMode);});
-$("live-camera-capture")?.addEventListener("click",()=>captureLiveFrame(false,liveCameraScanMode,stableDetection?.detection));
+$("live-camera-capture")?.addEventListener("click",()=>captureLiveFrame(false,true,stableDetection?.detection));
 $("live-camera-auto")?.addEventListener("click",()=>{
   if(detectorActive){detectorActive=false;if(detectorTimer)clearTimeout(detectorTimer);detectorTimer=null;$("live-camera-auto").textContent="↻ Новый поиск";$("camera-state").textContent="Поиск приостановлен.";}
   else if(liveCameraStream && liveCameraScanMode) startObjectDetection();
