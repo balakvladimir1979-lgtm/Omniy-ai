@@ -724,6 +724,21 @@ def test_kernel_memory_is_deduplicated_and_bounded():
     assert "после лимита" not in bounded
 
 
+
+
+def test_kernel_worker_bounds_crash_recovery_and_records_attempts():
+    import inspect
+
+    connection_source = inspect.getsource(main.kernel_connection)
+    worker_source = inspect.getsource(main.kernel_worker)
+    assert "run_attempts INTEGER NOT NULL DEFAULT 0" in connection_source
+    assert "ADD COLUMN IF NOT EXISTS run_attempts INTEGER NOT NULL DEFAULT 0" in connection_source
+    assert "run_attempts >= 3 THEN 'failed' ELSE 'queued'" in worker_source
+    assert "run_attempts < 3" in worker_source
+    assert "run_attempts=run_attempts+1" in worker_source
+    assert "исчерпан лимит восстановлений" in worker_source
+    assert "jsonb_build_array(jsonb_build_object(" in worker_source
+
 def test_kernel_queue_poll_delay_uses_bounded_backoff():
     delay = 2.0
     observed = []
