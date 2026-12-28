@@ -1729,6 +1729,33 @@ def record_memory_verification(
     }
 
 
+@app.get("/v1/memory/{memory_id}/verification-events")
+def list_memory_verification_events(
+    memory_id: int,
+    _: None = Depends(require_creator_session),
+) -> dict[str, object]:
+    """Expose the immutable verification audit trail to the creator."""
+    with memory_connection() as conn:
+        memory = conn.execute(
+            "SELECT id FROM omnia_memory WHERE id=%s", (memory_id,)
+        ).fetchone()
+        if not memory:
+            raise HTTPException(status_code=404, detail="Memory item not found")
+        rows = conn.execute(
+            "SELECT id,memory_id,verifier_id,previous_status,new_status,evidence_ids,rationale,created_at "
+            "FROM omnia_memory_verification_events WHERE memory_id=%s ORDER BY id DESC LIMIT 100",
+            (memory_id,),
+        ).fetchall()
+    return {
+        "items": [
+            {**row, "evidence_ids": list(row["evidence_ids"]), "created_at": row["created_at"].isoformat()}
+            for row in rows
+        ],
+        "count": len(rows),
+        "policy": "append_only_audit_trail; evidence_source_diversity_is_not_proof",
+    }
+
+
 @app.delete("/v1/memory/{memory_id}")
 def delete_memory(memory_id: int, _: None = Depends(require_session)) -> dict[str, bool]:
     with memory_connection() as conn:
