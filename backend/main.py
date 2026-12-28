@@ -3501,7 +3501,7 @@ def claim_kernel_run(conn, worker_id: str):
         "SET status='running',updated_at=NOW(),run_attempts=run_attempts+1,lease_owner=%s,"
         "lease_expires_at=NOW() + INTERVAL '90 seconds' "
         "FROM candidate WHERE jobs.id=candidate.id "
-        "RETURNING jobs.id,jobs.task,jobs.memory",
+        "RETURNING jobs.id,jobs.task,jobs.memory,jobs.lease_owner",
         (worker_id,),
     ).fetchone()
 
