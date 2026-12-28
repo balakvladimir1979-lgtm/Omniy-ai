@@ -1031,7 +1031,7 @@ def test_scanner_has_opencv_grabcut_pixel_mask_fallback():
 
 def test_service_worker_cache_version_refreshes_scanner_shell():
     service_worker = (main.STATIC_DIR / "sw.js").read_text(encoding="utf-8")
-    assert 'omnia-mobile-shell-v104' in service_worker
+    assert 'omnia-mobile-shell-v105' in service_worker
     assert '"./styles.css"' in service_worker
 
 
