@@ -1919,3 +1919,34 @@ def test_object_scan_upload_has_no_hidden_prompt():
     assert "prompt:" not in upload[:object_payload_end]
     assert 'prompt:text||"Опиши изображение подробно.' in upload[object_payload_end:]
     assert 'const prompt=objectScan\n      ? ""' in scanner
+
+
+def test_safe_object_scan_reply_blocks_unverified_attribution_and_material():
+    visual = (
+        "ТИП ПРЕДМЕТА: фарфоровая чашка\n"
+        "НАБЛЮДАЕМЫЕ ПРИЗНАКИ: округлая форма, золотой орнамент; производитель ЛФЗ, 1950 год\n"
+        "ДОСЛОВНО ЧИТАЕМЫЕ НАДПИСИ: не читается"
+    )
+    reply = main.build_safe_object_scan_reply(visual).lower()
+    assert "чашка" in reply
+    assert "лфз" not in reply
+    assert "1950" not in reply
+    assert "фарфоров" not in reply
+    assert "золот" not in reply
+    assert "не подтверждены" in reply
+
+
+def test_safe_object_scan_reply_does_not_relay_freeform_model_identity():
+    visual = "Производитель: завод N. Год: 1924. Стоимость: 5000 рублей."
+    reply = main.build_safe_object_scan_reply(visual).lower()
+    assert "завод n" not in reply
+    assert "1924" not in reply
+    assert "5000" not in reply
+    assert "предмет" in reply
+
+
+def test_global_chat_prompt_forbids_invented_facts_and_fake_actions():
+    source = Path(main.__file__).read_text(encoding="utf-8")
+    assert "Запрещено выдумывать несуществующие факты" in source
+    assert "Не утверждай, что запускал код, видел устройство, измерял объект или выполнил" in source
+    assert "ПРОГРАММНОЕ ПРАВИЛО ДОСТОВЕРНОСТИ" in source
