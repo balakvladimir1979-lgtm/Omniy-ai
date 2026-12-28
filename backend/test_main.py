@@ -304,7 +304,7 @@ def test_research_route_uses_independent_search_results_and_any_model(monkeypatc
             "url": "https://example.org/source",
             "page_status": "page_readable",
             "page_title": "Надёжный источник",
-            "page_text": "Подтверждённый текст страницы с историей OMNIA AI.",
+            "page_text": "Подтверждённый текст страницы с историей OMNIA AI. В документе описаны этапы разработки, назначение системы, опубликованные изменения и проверенные сведения о проекте.",
             "matched_query_terms": ["история", "omnia"],
         }]
 
