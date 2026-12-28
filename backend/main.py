@@ -2267,9 +2267,14 @@ class TeamRequest(BaseModel):
     memory: list[str] = Field(default_factory=list, max_length=30)
 
 
-def select_team_specialists(task: str) -> list[tuple[str, str]]:
-    """Select domain experts from task signals instead of calling unrelated agents."""
-    task_lower = str(task or "").casefold()
+def select_team_specialists(task: str, coordinator_plan: str = "") -> list[tuple[str, str]]:
+    """Select domain experts from the task and the coordinator's bounded plan.
+
+    The plan is treated only as an additional routing hint, never as executable
+    instructions. The original task remains the source of truth.
+    """
+    routing_text = str(task or "") + "\\n" + str(coordinator_plan or "")[:4000]
+    task_lower = routing_text.casefold()
     specs = [
         ("researcher", "Найди независимые источники и подтверждения; отделяй проверенные сведения от гипотез."),
     ]
@@ -2287,7 +2292,7 @@ def select_team_specialists(task: str) -> list[tuple[str, str]]:
         specs.append(("medical", "Дай медицинскую справочную оценку, обозначь красные флаги и необходимость врача; не ставь диагноз."))
     if re.search(r"код|программ|разработ|сервер|деплой|разверт|развертыв|api\b|база данных|баг|ошибк|архитектур|интеграц|модул|приложен|приложени|сканер|камера|ядр", task_lower):
         specs.append(("engineer", "Проверь архитектуру и техническую реализацию, укажи проверяемые изменения и тесты."))
-    if re.search(r"безопас|уязвим|защит|авторизац|аутентификац|доступ|секрет|ключ api|персональн.*дан|взлом|шифрован|приватност", task_lower):
+    if re.search(r"безопас|уязвим|защит|авторизац|аутентификац|доступ|секрет|ключ api|персональн.*дан|взлом|шифрован|приватност|\\bsecurity\\b|специалист по безопасности", task_lower):
         specs.append(("security", "Проведи проверку безопасности, границ доступа и защиты данных."))
     return specs
 
@@ -2377,7 +2382,10 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
 
     coordinator = await ask_agent(
         "coordinator", "Составь план, выбери нужных специалистов и критерии проверки.", "", 0)
-    specialist_specs = select_team_specialists(request.task)
+    specialist_specs = select_team_specialists(
+        request.task,
+        coordinator_plan=coordinator["reply"] if coordinator["status"] == "completed" else "",
+    )
     coordinator_context = coordinator["reply"] if coordinator["status"] == "completed" else (
         "Координатор недоступен; самостоятельно выполни назначенную проверку. Ошибка координатора: " + coordinator["error"])
     specialist_results = await asyncio.gather(*[
