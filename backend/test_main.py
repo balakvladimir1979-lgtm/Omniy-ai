@@ -1812,3 +1812,21 @@ def test_chat_endpoint_sanitizes_source_appendices_before_saving_reply():
     chat_end = source.index('@app.get("/", include_in_schema=False)', chat_start)
     chat = source[chat_start:chat_end]
     assert "reply = sanitize_user_facing_reply(reply)" in chat
+
+
+
+def test_uploaded_gallery_photos_use_object_scan_without_prefilled_user_prompt():
+    source = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    assert "selectedObjectScanMode = true;" in source
+    assert "selectedObjectScanMode = true;\n    selectedImageFile = images[0];" in source
+    assert "const fullPrompt = selectedObjectScanMode && imageFile" in source
+    assert "const names = selectedObjectScanMode && imageFile ? []" in source
+    assert "if (selectedObjectScanMode) {\n    $(\"camera-state\").textContent = \"Фото получено." in source
+
+
+def test_team_endpoint_sanitizes_user_facing_reply():
+    source = main.Path(main.__file__).read_text(encoding="utf-8")
+    start = source.index("async def run_team(")
+    end = source.index("\n\nasync def _run_team_impl", start)
+    endpoint = source[start:end]
+    assert "sanitize_user_facing_reply" in endpoint
