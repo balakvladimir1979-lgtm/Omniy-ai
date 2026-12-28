@@ -935,11 +935,13 @@ async def require_session(authorization: str | None = Header(default=None)) -> N
         raise HTTPException(status_code=401, detail="Sign in required")
     token = authorization[7:]
     try:
-        serializer().loads(token, max_age=SESSION_MAX_AGE)
+        claims = serializer().loads(token, max_age=SESSION_MAX_AGE)
     except SignatureExpired as exc:
         raise HTTPException(status_code=401, detail="Session expired; sign in again") from exc
     except (BadSignature, HTTPException) as exc:
         raise HTTPException(status_code=401, detail="Invalid session") from exc
+    if not isinstance(claims, dict) or claims.get("scope") != "mobile-chat":
+        raise HTTPException(status_code=403, detail="Mobile creator session required")
 
 async def require_creator_session(authorization: str | None = Header(default=None)) -> None:
     if not authorization or not authorization.startswith("Bearer "):
