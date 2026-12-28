@@ -3152,3 +3152,28 @@ def test_untrusted_memory_context_is_inserted_before_latest_user_not_system_prom
     assert "memory json" in result[2]["content"]
     assert result[3] == messages[2]
     assert len(messages) == 3
+
+
+def test_memory_verifier_readiness_is_reported_without_exposing_credentials(monkeypatch):
+    monkeypatch.setattr(main, "DATABASE_URL", "")
+    monkeypatch.setattr(main, "available_providers", lambda: [])
+    monkeypatch.setattr(main, "MEMORY_VERIFIER_PASSWORD", "")
+    monkeypatch.setattr(main, "MEMORY_VERIFIER_ID", "")
+
+    tools_status = main.build_tools_status()
+    diagnostics = main.system_diagnostics(None)
+    assert tools_status["memory_verification"] is False
+    assert diagnostics["memory_verification"] == {
+        "configured": False,
+        "separate_role": True,
+        "status": "credentials_missing",
+    }
+
+    monkeypatch.setattr(main, "MEMORY_VERIFIER_PASSWORD", "a-dedicated-secret-not-returned")
+    monkeypatch.setattr(main, "MEMORY_VERIFIER_ID", "independent-reviewer")
+    tools_status = main.build_tools_status()
+    diagnostics = main.system_diagnostics(None)
+    assert tools_status["memory_verification"] is True
+    assert diagnostics["memory_verification"]["configured"] is True
+    assert diagnostics["memory_verification"]["status"] == "ready"
+    assert "a-dedicated-secret-not-returned" not in str(diagnostics)
