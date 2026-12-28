@@ -48,7 +48,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
-      DATABASE_URL: postgresql://omnia_test:omnia_test@localhost:5432/omnia_test
+      DATABASE_URL: postgresql://omnia_test:omnia_test@localhost:5432/omnia_test?sslmode=disable
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -63,3 +63,8 @@ jobs:
       - name: Run PostgreSQL rate-limit, memory, and kernel integration tests
         working-directory: backend
         run: pytest -q test_rate_limit_postgres.py test_memory_kernel_postgres.py
+      - name: Verify PostgreSQL logical backup and restore
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+          python -m pytest -q backup/test_restore_integration.py
