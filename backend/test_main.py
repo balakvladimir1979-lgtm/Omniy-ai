@@ -1339,7 +1339,7 @@ def test_scanner_has_opencv_grabcut_pixel_mask_fallback():
 
 def test_service_worker_cache_version_refreshes_scanner_shell():
     service_worker = (main.STATIC_DIR / "sw.js").read_text(encoding="utf-8")
-    assert 'omnia-mobile-shell-v122' in service_worker
+    assert 'omnia-mobile-shell-v123' in service_worker
     assert '"./styles.css"' in service_worker
 
 
@@ -2290,7 +2290,7 @@ def test_scanner_locks_first_tracked_object_with_template_tracker_and_pauses_aft
 
 def test_scanner_cache_version_refreshes_locked_contour_logic():
     worker = (main.STATIC_DIR / "sw.js").read_text(encoding="utf-8")
-    assert "omnia-mobile-shell-v122" in worker
+    assert "omnia-mobile-shell-v123" in worker
 
 
 def test_research_route_fails_closed_when_search_pages_are_unreadable(monkeypatch):
@@ -3000,3 +3000,13 @@ def test_memory_evidence_schema_is_auditable_and_separate_from_verification():
     assert "CREATE TABLE IF NOT EXISTS omnia_memory_evidence" in source
     assert "submitted_by TEXT NOT NULL DEFAULT 'creator'" in source
     assert "evidence_status TEXT NOT NULL DEFAULT 'submitted'" in source
+
+
+def test_mobile_kernel_retry_key_is_retained_until_run_finishes():
+    source = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    assert 'pendingStorageKey="omnia.kernel.pendingRequest"' in source
+    assert '"Idempotency-Key":pending.key' in source
+    accepted_cleanup = source.index("sessionStorage.removeItem(pendingStorageKey)")
+    terminal_check = source.index('if(!completedRun||!["completed","failed"].includes(completedRun.status))')
+    assert accepted_cleanup > terminal_check
+    assert "Задача продолжает выполняться на сервере" in source
