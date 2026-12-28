@@ -16,6 +16,7 @@ import hashlib
 import os
 import time
 from collections import defaultdict, deque
+from contextlib import asynccontextmanager
 from pathlib import Path
 from threading import Lock
 from typing import Literal
@@ -867,7 +868,25 @@ DIAGNOSTIC_RATE_LIMIT = int(os.getenv("OMNIA_DIAGNOSTIC_RATE_LIMIT", "3"))
 RATE_LIMIT_BUCKETS: dict[str, deque[float]] = defaultdict(deque)
 ALLOWED_ORIGINS = [x.strip() for x in os.getenv("OMNIA_ALLOWED_ORIGINS", "").split(",") if x.strip()]
 STATIC_DIR = Path(os.getenv("OMNIA_STATIC_DIR", str(Path(__file__).resolve().parent.parent))).resolve()
-app = FastAPI(title=APP_NAME, version="0.3.0")
+@asynccontextmanager
+async def app_lifespan(application: FastAPI):
+    """Start and stop background workers through FastAPI's supported lifespan API."""
+    application.state.reminder_worker_task = asyncio.create_task(reminder_worker())
+    application.state.kernel_worker_task = asyncio.create_task(kernel_worker())
+    try:
+        yield
+    finally:
+        for task_name in ("reminder_worker_task", "kernel_worker_task"):
+            task = getattr(application.state, task_name, None)
+            if task:
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+
+
+app = FastAPI(title=APP_NAME, version="0.3.0", lifespan=app_lifespan)
 
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
@@ -3795,24 +3814,6 @@ async def reminder_worker():
         except Exception:
             pass
         await asyncio.sleep(20)
-
-
-@app.on_event("startup")
-async def start_reminder_worker():
-    app.state.reminder_worker_task = asyncio.create_task(reminder_worker())
-    app.state.kernel_worker_task = asyncio.create_task(kernel_worker())
-
-
-@app.on_event("shutdown")
-async def stop_reminder_worker():
-    for task_name in ("reminder_worker_task", "kernel_worker_task"):
-        task = getattr(app.state, task_name, None)
-        if task:
-            task.cancel()
-            try:
-                await task
-            except asyncio.CancelledError:
-                pass
 
 
 class PushSubscriptionRequest(BaseModel):
