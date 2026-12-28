@@ -2663,7 +2663,7 @@ if(kernelForm)kernelForm.addEventListener("submit",async event=>{
         const r=Math.random()*16|0;return(c==="x"?r:(r&3|8)).toString(16);
       });
       pending={task,key,payload};
-      sessionStorage.setItem(pendingStorageKey,JSON.stringify(pending));
+      try{sessionStorage.setItem(pendingStorageKey,JSON.stringify(pending));}catch(_){/* Continue in-memory if browser storage is unavailable. */}
     }
     const response=await fetch(config().url.replace(/\/$/,"")+"/v1/kernel/execute",{
       method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+token(),"Idempotency-Key":pending.key},
