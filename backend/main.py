@@ -1099,57 +1099,84 @@ def clear_chat_history(_: None = Depends(require_session)) -> dict[str, bool]:
     return {"deleted": True}
 
 
+_memory_schema_ready = False
+_learning_schema_ready = False
+_data_schema_lock = Lock()
+
+
 def memory_connection():
+    global _memory_schema_ready
     if not DATABASE_URL:
         raise HTTPException(status_code=503, detail="Persistent memory database is not configured")
+    conn = None
     try:
         conn = psycopg.connect(DATABASE_URL, connect_timeout=5, row_factory=dict_row)
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS omnia_memory (
-                id BIGSERIAL PRIMARY KEY,
-                text TEXT NOT NULL,
-                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-            )
-        """)
-        # PostgreSQL's built-in simple configuration supports Cyrillic and Latin
-        # token search without extensions or an external embedding service.
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_omnia_memory_fulltext "
-            "ON omnia_memory USING GIN (to_tsvector('simple', text))"
-        )
+        if not _memory_schema_ready:
+            with _data_schema_lock:
+                if not _memory_schema_ready:
+                    conn.execute("""
+                        CREATE TABLE IF NOT EXISTS omnia_memory (
+                            id BIGSERIAL PRIMARY KEY,
+                            text TEXT NOT NULL,
+                            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                        )
+                    """)
+                    conn.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_omnia_memory_fulltext "
+                        "ON omnia_memory USING GIN (to_tsvector('simple', text))"
+                    )
+                    conn.commit()
+                    _memory_schema_ready = True
         return conn
     except Exception as exc:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
         raise HTTPException(status_code=503, detail="Persistent memory database is unavailable") from exc
 
 
 def learning_connection():
+    global _learning_schema_ready
     if not DATABASE_URL:
         raise HTTPException(status_code=503,detail="Persistent learning database is not configured")
+    conn = None
     try:
-        conn=psycopg.connect(DATABASE_URL,connect_timeout=5,row_factory=dict_row)
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS omnia_learning_proposals(
-                id BIGSERIAL PRIMARY KEY,
-                title TEXT NOT NULL,
-                observed_issue TEXT NOT NULL,
-                proposed_change TEXT NOT NULL,
-                validation_plan TEXT NOT NULL,
-                status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','rejected')),
-                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                decided_at TIMESTAMPTZ
-            )
-        """)
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS omnia_learning_lessons(
-                id BIGSERIAL PRIMARY KEY,
-                category TEXT NOT NULL,
-                lesson TEXT NOT NULL,
-                evidence TEXT NOT NULL,
-                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-            )
-        """)
+        conn = psycopg.connect(DATABASE_URL,connect_timeout=5,row_factory=dict_row)
+        if not _learning_schema_ready:
+            with _data_schema_lock:
+                if not _learning_schema_ready:
+                    conn.execute("""
+                        CREATE TABLE IF NOT EXISTS omnia_learning_proposals(
+                            id BIGSERIAL PRIMARY KEY,
+                            title TEXT NOT NULL,
+                            observed_issue TEXT NOT NULL,
+                            proposed_change TEXT NOT NULL,
+                            validation_plan TEXT NOT NULL,
+                            status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','rejected')),
+                            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                            decided_at TIMESTAMPTZ
+                        )
+                    """)
+                    conn.execute("""
+                        CREATE TABLE IF NOT EXISTS omnia_learning_lessons(
+                            id BIGSERIAL PRIMARY KEY,
+                            category TEXT NOT NULL,
+                            lesson TEXT NOT NULL,
+                            evidence TEXT NOT NULL,
+                            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                        )
+                    """)
+                    conn.commit()
+                    _learning_schema_ready = True
         return conn
     except Exception as exc:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
         raise HTTPException(status_code=503,detail="Persistent learning store is unavailable") from exc
 
 
