@@ -3269,3 +3269,28 @@ def test_module_status_exposes_independent_memory_verifier_readiness():
     assert 'diagnostics.memory_verification?.status === "ready"' in source
     assert "OMNIA_MEMORY_VERIFIER_ID" in source
     assert "OMNIA_MEMORY_VERIFIER_PASSWORD" in source
+
+
+def test_fastapi_lifespan_starts_and_stops_background_workers(monkeypatch):
+    started = {"reminder": asyncio.Event(), "kernel": asyncio.Event()}
+    stopped = {"reminder": asyncio.Event(), "kernel": asyncio.Event()}
+
+    def make_worker(name):
+        async def worker():
+            started[name].set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                stopped[name].set()
+                raise
+        return worker
+
+    monkeypatch.setattr(main, "reminder_worker", make_worker("reminder"))
+    monkeypatch.setattr(main, "kernel_worker", make_worker("kernel"))
+
+    async def scenario():
+        async with main.app_lifespan(main.app):
+            await asyncio.wait_for(asyncio.gather(*(event.wait() for event in started.values())), timeout=2)
+        assert all(event.is_set() for event in stopped.values())
+
+    asyncio.run(scenario())
