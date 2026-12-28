@@ -783,12 +783,14 @@ def test_kernel_worker_bounds_crash_recovery_and_records_attempts():
 
     connection_source = inspect.getsource(main.kernel_connection)
     worker_source = inspect.getsource(main.kernel_worker)
+    claim_source = inspect.getsource(main.claim_kernel_run)
     recovery_source = inspect.getsource(main.recover_expired_kernel_runs)
     history_source = inspect.getsource(main.list_kernel_runs)
     assert "run_attempts INTEGER NOT NULL DEFAULT 0" in connection_source
     assert "ADD COLUMN IF NOT EXISTS run_attempts INTEGER NOT NULL DEFAULT 0" in connection_source
     assert "run_attempts >= 3 THEN 'failed' ELSE 'queued'" in recovery_source
-    assert "run_attempts < 3" in worker_source
+    assert "claim_kernel_run(conn, worker_id)" in worker_source
+    assert "run_attempts < 3" in claim_source
     assert "run_attempts=run_attempts+1" in worker_source
     assert "исчерпан лимит восстановлений" in recovery_source
     assert "jsonb_build_array(jsonb_build_object(" in recovery_source
