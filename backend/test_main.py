@@ -1628,6 +1628,7 @@ def test_frontend_exposes_engineering_security_and_partial_status():
     assert 'security:"Специалист по безопасности"' in app_js
     assert "ЧАСТИЧНЫЙ РЕЗУЛЬТАТ: не все агенты завершили работу." in app_js
     assert 'data.failed_agents || []' in app_js
+    assert '" · попыток: "+String(Number(item.run_attempts)||0)' in app_js
 
 
 def test_legal_specialist_router_does_not_match_russian_word_isprav():
