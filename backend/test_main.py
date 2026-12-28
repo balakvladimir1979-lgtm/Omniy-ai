@@ -2689,6 +2689,127 @@ def test_submitted_memory_evidence_does_not_promote_verification(monkeypatch):
     assert not any("UPDATE omnia_memory_provenance" in query for query, _ in captured)
 
 
+
+def test_memory_verification_requires_dedicated_verifier_session():
+    response = client.post("/v1/memory/1/verification", json={
+        "verification_status": "verified",
+        "evidence_ids": [1, 2],
+        "rationale": "Проверены два источника и сопоставлены исходные сведения."
+    })
+    assert response.status_code == 401
+
+
+def test_memory_verification_requires_two_unique_evidence_ids():
+    response = client.post("/v1/memory/1/verification", json={
+        "verification_status": "verified",
+        "evidence_ids": [1, 1],
+        "rationale": "Проверены два источника и сопоставлены исходные сведения."
+    })
+    assert response.status_code == 422
+
+
+def test_memory_verification_records_auditable_decision_atomically(monkeypatch):
+    from datetime import datetime, timezone
+    captured = []
+
+    class FakeResult:
+        def __init__(self, rows=None, row=None):
+            self.rows, self.row = rows or [], row
+        def fetchone(self):
+            return self.row
+        def fetchall(self):
+            return self.rows
+
+    class FakeConnection:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, query, params=None):
+            captured.append((query, params))
+            if "SELECT id FROM omnia_memory WHERE" in query:
+                return FakeResult(row={"id": 7})
+            if "SELECT id,evidence_url,evidence_status FROM omnia_memory_evidence" in query:
+                return FakeResult(rows=[
+                    {"id": 11, "evidence_url": "https://catalog.example.org/a", "evidence_status": "submitted"},
+                    {"id": 12, "evidence_url": "https://archive.example.net/b", "evidence_status": "submitted"},
+                ])
+            if "SELECT verification_status FROM omnia_memory_provenance" in query:
+                return FakeResult(row={"verification_status": "unverified"})
+            if "INSERT INTO omnia_memory_verification_events" in query:
+                return FakeResult(row={"id": 31, "created_at": datetime(2026, 12, 28, tzinfo=timezone.utc)})
+            return FakeResult()
+
+    monkeypatch.setattr(main, "memory_connection", lambda: FakeConnection())
+    result = main.record_memory_verification(
+        7,
+        main.MemoryVerificationDecision(
+            verification_status="verified",
+            evidence_ids=[11, 12],
+            rationale="Сопоставлены первичные документы и независимая запись каталога."
+        ),
+        "reviewer-1",
+    )
+    assert result["verification_status"] == "verified"
+    assert result["event_id"] == 31
+    assert any("INSERT INTO omnia_memory_verification_events" in q for q, _ in captured)
+    assert any("UPDATE omnia_memory_provenance SET verification_status" in q for q, _ in captured)
+    assert any("UPDATE omnia_memory_evidence SET evidence_status" in q for q, _ in captured)
+
+
+def test_memory_verification_rejects_evidence_from_another_memory(monkeypatch):
+    class FakeResult:
+        def fetchone(self): return {"id": 7}
+        def fetchall(self): return [{"id": 11, "evidence_url": "https://example.org/a", "evidence_status": "submitted"}]
+    class FakeConnection:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, query, params=None):
+            if "SELECT id FROM omnia_memory WHERE" in query: return FakeResult()
+            if "SELECT id,evidence_url,evidence_status FROM omnia_memory_evidence" in query: return FakeResult()
+            raise AssertionError("No writes expected for incomplete evidence")
+    monkeypatch.setattr(main, "memory_connection", lambda: FakeConnection())
+    with pytest.raises(main.HTTPException) as exc:
+        main.record_memory_verification(
+            7,
+            main.MemoryVerificationDecision(
+                verification_status="corroborated",
+                evidence_ids=[11, 12],
+                rationale="Сопоставлены два разных документальных источника."
+            ),
+            "reviewer-1",
+        )
+    assert exc.value.status_code == 422
+
+
+def test_memory_verification_cannot_downgrade_status(monkeypatch):
+    class FakeResult:
+        def fetchone(self): return {"id": 7}
+        def fetchall(self): return [
+            {"id": 11, "evidence_url": "https://a.example.org/a", "evidence_status": "reviewed"},
+            {"id": 12, "evidence_url": "https://b.example.net/b", "evidence_status": "reviewed"},
+        ]
+    class FakeConnection:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, query, params=None):
+            if "SELECT id FROM omnia_memory WHERE" in query: return FakeResult()
+            if "SELECT id,evidence_url,evidence_status FROM omnia_memory_evidence" in query: return FakeResult()
+            if "SELECT verification_status FROM omnia_memory_provenance" in query:
+                return type("R", (), {"fetchone": lambda self: {"verification_status": "verified"}})()
+            raise AssertionError("No writes expected for downgrade")
+    monkeypatch.setattr(main, "memory_connection", lambda: FakeConnection())
+    with pytest.raises(main.HTTPException) as exc:
+        main.record_memory_verification(
+            7,
+            main.MemoryVerificationDecision(
+                verification_status="corroborated",
+                evidence_ids=[11, 12],
+                rationale="Повторная оценка подтверждает только часть исходных сведений."
+            ),
+            "reviewer-1",
+        )
+    assert exc.value.status_code == 409
+
+
 def test_memory_evidence_schema_is_auditable_and_separate_from_verification():
     import inspect
 
