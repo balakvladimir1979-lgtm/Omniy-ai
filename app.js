@@ -422,6 +422,7 @@ function selectImage(file) {
     return;
   }
   selectedImageFile = file;
+  selectedObjectScanMode = true;
   if (selectedImagePreviewUrl) URL.revokeObjectURL(selectedImagePreviewUrl);
   selectedImagePreviewUrl = URL.createObjectURL(file);
   if (chatImageName) chatImageName.textContent = "Фото готово: " + file.name;
@@ -447,6 +448,7 @@ function selectAttachments(files) {
     return;
   }
   if (images.length) {
+    selectedObjectScanMode = true;
     selectedImageFile = images[0];
     if (selectedImagePreviewUrl) URL.revokeObjectURL(selectedImagePreviewUrl);
     selectedImagePreviewUrl = URL.createObjectURL(selectedImageFile);
@@ -530,9 +532,11 @@ chatForm?.addEventListener("submit", async event => {
     const fallbackPrompt = imageFile
       ? "Проанализируй фото: подробно опиши видимые объекты, надписи и детали. Отдели факты от предположений."
       : "Проанализируй прикреплённые материалы. Составь содержательный ответ и укажи, если данных недостаточно.";
-    const fullPrompt = [prompt || fallbackPrompt, attachmentText].filter(Boolean).join("\n\n").slice(0,47000);
-    const names = files.map(file => file.name);
-    if (imageFile) names.unshift(imageFile.name);
+    const fullPrompt = selectedObjectScanMode && imageFile
+      ? prompt
+      : [prompt || fallbackPrompt, attachmentText].filter(Boolean).join("\n\n").slice(0,47000);
+    const names = selectedObjectScanMode && imageFile ? [] : files.map(file => file.name);
+    if (imageFile && !(selectedObjectScanMode && imageFile)) names.unshift(imageFile.name);
     const sent = await sendChat(fullPrompt, imageFile, names, selectedObjectScanMode, submittedComposerSnapshot);
     if (!sent) {
       setStatus("Сообщение не отправлено. Черновик сохранён — исправьте ошибку и повторите отправку.");
