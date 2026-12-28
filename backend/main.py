@@ -1494,6 +1494,29 @@ async def create_session(request: LoginRequest, http_request: Request) -> dict[s
 
 
 @app.post("/v1/chat", response_model=ChatResponse)
+def sanitize_user_facing_reply(value: str) -> str:
+    """Remove source appendices and raw URLs from ordinary user-facing answers."""
+    text = str(value or "").strip()
+    text = re.sub(r"\[([^\]]+)\]\((?:https?://)[^)]+\)", r"\1", text)
+    cleaned = []
+    source_heading = re.compile(
+        r"^\s*(?:источники|источник|ссылки|библиография|литература|"
+        r"проверка по интернету|независимая проверка|интернет-проверка|"
+        r"внешняя проверка|поиск в интернете)\s*[:—-]",
+        re.IGNORECASE,
+    )
+    for line in text.splitlines():
+        if source_heading.search(line):
+            continue
+        if re.match(r"^\s*(?:[-*•]\s*)?https?://\S+\s*$", line, re.IGNORECASE):
+            continue
+        line = re.sub(r"https?://\S+", "", line, flags=re.IGNORECASE).rstrip(" ,;—-")
+        line = re.sub(r"\s{2,}", " ", line).strip()
+        if line:
+            cleaned.append(line)
+    return "\n".join(cleaned).strip()
+
+
 async def chat(request: ChatRequest, http_request: Request, _: None = Depends(require_session)) -> ChatResponse:
     enforce_rate_limit(client_key(http_request, "chat"), CHAT_RATE_LIMIT, 60)
     if not available_providers():
@@ -1605,6 +1628,7 @@ async def chat(request: ChatRequest, http_request: Request, _: None = Depends(re
         reply, used_model = await route_with_web_research(
             bounded_messages,
             instructions, MAX_OUTPUT_TOKENS, preferred_provider="gemini")
+    reply = sanitize_user_facing_reply(reply)
     try:
         if is_creator_correction(last_user_text):
             record_creator_correction(last_user_text)
@@ -1998,6 +2022,7 @@ async def scan_object(request: ImageAnalysisRequest, http_request: Request, _: N
         scan_logger.warning("Object scan research failed: %s", type(exc).__name__)
         reply = visual_reply.strip()
         used_model = vision_model + " + object-research:error"
+    reply = sanitize_user_facing_reply(reply)
     history_saved = False
     try:
         with history_connection() as conn:
