@@ -563,6 +563,7 @@ const detectionCanvas = $("scanner-detection-overlay");
 const scannerOverlay = $("scanner-fullscreen");
 let scannerZoom=1,targetScannerZoom=1,scannerOpticalZoom=1,lastOpticalZoomAt=0,lightCompensation=1,lastLightSample=0,scannerDetectorFrame=0,scannerSessionId=0,scannerRetryAfter=0,scannerMacroEnabled=true,scannerNoDetectionSince=0,scannerFallbackCaptured=false,scannerFallbackAttempts=0;
 let scannerTargetCenterX=.5,scannerTargetCenterY=.5,scannerDesiredCenterX=.5,scannerDesiredCenterY=.5,scannerZoomAnimationFrame=0,scannerZoomLastFrame=0;
+let scannerObjectLocked=false,scannerLockedDetection=null,scannerZoomLocked=false;
 const scannerCropCanvas=document.createElement("canvas");
 let scannerSegmentationNotice="";
 let interactiveSegmenter=null,segmenterLoading=false,interactiveSegmenterCpuOnly=false,maskTracker=null,maskTrackerLoading=false,maskTrackerDelegate="",maskTrackerRegistered=false,maskTrackerBusy=false,maskTrackerTimestamp=0,maskTrackerLostFrames=0,lastSegmentationAt=0,latestContour=null,latestMaskCanvas=null,previousMaskCanvas=null,maskTransitionStartedAt=0,latestMaskBounds=null,latestMaskAt=0,latestMaskDetection=null,scannerViewportSync=null,scannerSegmentationFailed=false,scannerSegmentationErrors=0,centerScanCandidate=null;
@@ -621,9 +622,10 @@ function animateScannerZoom(timestamp){
   scannerZoom+=(targetScannerZoom-scannerZoom)*ease;
   scannerTargetCenterX+=(scannerDesiredCenterX-scannerTargetCenterX)*ease;
   scannerTargetCenterY+=(scannerDesiredCenterY-scannerTargetCenterY)*ease;
-  const viewRect=liveVideo.getBoundingClientRect();
-  const viewWidth=viewRect.width||liveVideo.clientWidth||1;
-  const viewHeight=viewRect.height||liveVideo.clientHeight||1;
+  // Use layout dimensions, not transformed bounds: transformed bounds fed back into
+  // translate make the zoom drift farther on every animation frame.
+  const viewWidth=liveVideo.clientWidth||1;
+  const viewHeight=liveVideo.clientHeight||1;
   const residualZoom=Math.max(1,scannerZoom/Math.max(1,scannerOpticalZoom));
   const shiftX=(.5-scannerTargetCenterX)*viewWidth*(residualZoom-1);
   const shiftY=(.5-scannerTargetCenterY)*viewHeight*(residualZoom-1);
@@ -753,7 +755,9 @@ function isMaskForDetection(detection) {
 }
 function drawDetectedObject(detection) {
   if (!detectionCanvas || !liveVideo?.videoWidth) return;
-  const rect=detectionCanvas.getBoundingClientRect(),width=Math.max(1,Math.round(rect.width*devicePixelRatio)),height=Math.max(1,Math.round(rect.height*devicePixelRatio));
+  // The canvas is transformed together with the video. Its backing bitmap must use
+  // untransformed layout dimensions, otherwise the contour is scaled twice.
+  const width=Math.max(1,Math.round(detectionCanvas.clientWidth*devicePixelRatio)),height=Math.max(1,Math.round(detectionCanvas.clientHeight*devicePixelRatio));
   if(detectionCanvas.width!==width||detectionCanvas.height!==height){detectionCanvas.width=width;detectionCanvas.height=height;}
   const ctx=detectionCanvas.getContext("2d");ctx.clearRect(0,0,width,height);if(!detection)return;
   // Match object-fit: cover used by the fullscreen camera preview.
@@ -983,6 +987,19 @@ function updateContourFromTrackedMask(tracked){
   const score=Number.isFinite(tracked.score)?1/(1+Math.exp(-tracked.score)):.72;
   return {categories:[{categoryName:"Предмет",score}],boundingBox:box};
 }
+function lockScannerObject(detection){
+  const box=detection?.boundingBox;
+  if(!box||!liveVideo?.videoWidth||!liveVideo?.videoHeight)return;
+  scannerObjectLocked=true;
+  scannerLockedDetection=detection;
+  scannerDesiredCenterX=Math.max(.05,Math.min(.95,(box.originX+box.width/2)/liveVideo.videoWidth));
+  scannerDesiredCenterY=Math.max(.05,Math.min(.95,(box.originY+box.height/2)/liveVideo.videoHeight));
+  if(!scannerZoomLocked){
+    const relative=Math.max(box.width/liveVideo.videoWidth,box.height/liveVideo.videoHeight);
+    targetScannerZoom=Math.max(1,Math.min(3.0,.82/Math.max(.10,relative)));
+    scannerZoomLocked=true;
+  }
+}
 function resetTrackedScannerObject(){
   if(maskTracker&&maskTrackerRegistered){try{maskTracker.removeObject(1);}catch{try{maskTracker.reset();}catch{}}}
   maskTrackerRegistered=false;maskTrackerLostFrames=0;
@@ -1053,6 +1070,7 @@ async function trackMaskFrame(candidate){
       return null;
     }
     maskTrackerLostFrames=0;
+    lockScannerObject(detection);
     return detection;
   }catch(error){
     scannerSegmentationErrors++;
@@ -1317,7 +1335,9 @@ async function runObjectDetection() {
       const area=(box.width*box.height)/(liveVideo.videoWidth*liveVideo.videoHeight);
       return score>=0.22 && area>=0.002 && area<=0.985;
     }).sort((a,b)=>(b.categories?.[0]?.score || 0)-(a.categories?.[0]?.score || 0));
-    let candidate=candidates[0] || null;
+    // Once a real mask has locked the object, background detections cannot steal focus.
+    let candidate=scannerObjectLocked&&scannerLockedDetection?scannerLockedDetection:(candidates[0]||null);
+    let trackedCandidateFresh=false;
     const scanNow=Date.now();
     let centerSearchCandidate=null;
     if(candidate) {
@@ -1328,7 +1348,7 @@ async function runObjectDetection() {
     }
     // Magnify the centre search area even when the detector cannot label
     // a coin, hallmark or small antique. This is framing, not a detection.
-    if(!candidate&&liveCameraScanMode&&scannerNoDetectionSince&&scanNow-scannerNoDetectionSince>=650){
+    if(!candidate&&!scannerObjectLocked&&liveCameraScanMode&&scannerNoDetectionSince&&scanNow-scannerNoDetectionSince>=650){
       const vw=liveVideo.videoWidth,vh=liveVideo.videoHeight;
       centerSearchCandidate={
         categories:[{categoryName:"Центральная область · поиск",score:0}],
@@ -1341,28 +1361,28 @@ async function runObjectDetection() {
       candidate=centerScanCandidate;
     }
     if(maskTracker){
-      const trackedCandidate=await trackMaskFrame(candidate);
+      const trackedCandidate=await trackMaskFrame(maskTrackerRegistered?null:candidate);
       if(trackedCandidate){
-        candidate=trackedCandidate;
+        candidate=trackedCandidate;trackedCandidateFresh=true;
+        scannerLockedDetection=trackedCandidate;
         if(latestMaskBounds&&Date.now()-latestMaskAt<1800)scannerSegmentationFailed=false;
-      }
-      else if(maskTrackerRegistered&&Date.now()-latestMaskAt>2100&&(!candidate||!isMaskForDetection(candidate))){
-        // Keep the centre ROI alive while the tracker retries instead of resetting zoom.
-        candidate=centerSearchCandidate||candidate;
+      }else if(maskTrackerRegistered){
+        // Hold the same target while the tracker retries. Do not jump to another object.
+        candidate=scannerLockedDetection;
       }
     }
     if(scanNow-lastSegmentationAt>520){
       lastSegmentationAt=scanNow;
       if(!maskTracker&&candidate&&interactiveSegmenter) {
         await updateObjectContour(candidate);
-        if(latestMaskBounds&&Date.now()-latestMaskAt<1800)scannerSegmentationFailed=false;
+        if(latestMaskBounds&&Date.now()-latestMaskAt<1800){scannerSegmentationFailed=false;lockScannerObject(candidate);}
         if(scannerSegmentationFailed&&!latestMaskCanvas){
           const grabCutReady=await updateGrabCutContour(candidate);
-          if(grabCutReady)scannerSegmentationFailed=false;
+          if(grabCutReady){scannerSegmentationFailed=false;lockScannerObject(candidate);}
         }
       } else if(!maskTracker&&candidate&&grabCutCv) {
         const grabCutReady=await updateGrabCutContour(candidate);
-        if(grabCutReady)scannerSegmentationFailed=false;
+        if(grabCutReady){scannerSegmentationFailed=false;lockScannerObject(candidate);}
       } else if(!maskTracker && !candidate && liveCameraScanMode && (interactiveSegmenter||grabCutCv) &&
                 scanNow-scannerNoDetectionSince>=1200) {
         // COCO detectors miss coins, stamps, hallmarks and small antiques.
@@ -1377,8 +1397,8 @@ async function runObjectDetection() {
         // This is only a search region, never a claimed detection or a substitute contour.
         candidate=centerCandidate;
         centerScanCandidate=centerCandidate;
-        if(interactiveSegmenter)await updateObjectContour(centerCandidate);
-        else if(grabCutCv)await updateGrabCutContour(centerCandidate);
+        if(interactiveSegmenter){await updateObjectContour(centerCandidate);if(latestMaskBounds&&Date.now()-latestMaskAt<1800)lockScannerObject(centerCandidate);}
+        else if(grabCutCv){const ok=await updateGrabCutContour(centerCandidate);if(ok)lockScannerObject(centerCandidate);}
         if(!(latestMaskBounds && Date.now()-latestMaskAt<1800)) {
           latestContour=null;latestMaskCanvas=null;previousMaskCanvas=null;latestMaskBounds=null;latestMaskDetection=null;
         }
@@ -1396,7 +1416,7 @@ async function runObjectDetection() {
       const relative=Math.max(b.width/liveVideo.videoWidth,b.height/liveVideo.videoHeight);
       // Fill most of the viewfinder with the subject; the previous 0.58 target
       // barely zoomed at all for the 40x56% centre-search region (about 1.03x).
-      targetScannerZoom=Math.max(1,Math.min(3.0,0.82/Math.max(0.10,relative)));
+      if(!scannerZoomLocked)targetScannerZoom=Math.max(1,Math.min(3.0,0.82/Math.max(0.10,relative)));
       if(Date.now()-lastOpticalZoomAt>1300){
         lastOpticalZoomAt=Date.now();
         applyScannerOpticalZoom(liveCameraStream.getVideoTracks()[0],targetScannerZoom).catch(()=>{});
@@ -1427,8 +1447,11 @@ async function runObjectDetection() {
     const focusBox=candidate?.boundingBox;
     const nextCenterX=focusBox?(focusBox.originX+focusBox.width/2)/liveVideo.videoWidth:.5;
     const nextCenterY=focusBox?(focusBox.originY+focusBox.height/2)/liveVideo.videoHeight:.5;
-    scannerDesiredCenterX+=(nextCenterX-scannerDesiredCenterX)*.34;
-    scannerDesiredCenterY+=(nextCenterY-scannerDesiredCenterY)*.34;
+    if(!scannerObjectLocked||trackedCandidateFresh){
+      const followEase=scannerObjectLocked?.14:.34;
+      scannerDesiredCenterX+=(nextCenterX-scannerDesiredCenterX)*followEase;
+      scannerDesiredCenterY+=(nextCenterY-scannerDesiredCenterY)*followEase;
+    }
     drawDetectedObject(candidate);
     const stable=detectionIsStable(candidate);
     const contourReady=Boolean(latestMaskBounds&&Date.now()-latestMaskAt<1800&&isMaskForDetection(candidate));
@@ -1448,9 +1471,12 @@ async function runObjectDetection() {
       $("camera-state").textContent=contourReady?"Силуэт выделен по пикселям. Улучшаю свет и резкость, делаю снимок и передаю его на анализ…":"Точная сегментация недоступна. Делаю резервный макрокадр и передаю его на анализ…";
       const scanSucceeded = await captureLiveFrame(true,true,stableDetection?.detection);
       if (liveCameraStream && scanSucceeded) {
-        $("scanner-phase").textContent="Анализ отправлен · поиск продолжается";
-        stableDetectionFrames=0;stableDetection=null;resetTrackedScannerObject();
-        $("camera-state").textContent="Снимок передан на анализ. Уберите предмет из кадра — затем автоматически найду следующий.";
+        // One scan = one fixed object. Pause detection after upload so it cannot
+        // abandon the analyzed object and wander toward another one.
+        detectorActive=false;if(detectorTimer)clearTimeout(detectorTimer);detectorTimer=null;
+        $("live-camera-auto").textContent="↻ Новый поиск";
+        $("scanner-phase").textContent="Объект зафиксирован · анализ отправлен";
+        $("camera-state").textContent="Снимок этого объекта передан в OMNIA на анализ. Контур и увеличение остаются на зафиксированном объекте.";
       } else if (liveCameraStream) {
         capturedCurrentObject=false;
         stableDetectionFrames=0;
@@ -1489,6 +1515,9 @@ function withScannerTimeout(promise,timeoutMs,message){
 async function startObjectDetection() {
   if (!liveCameraStream) return;
   const sessionAtStart=scannerSessionId;
+  scannerObjectLocked=false;scannerLockedDetection=null;scannerZoomLocked=false;
+  stableDetection=null;stableDetectionFrames=0;lostDetectionFrames=0;capturedCurrentObject=false;
+  try{maskTracker?.reset();}catch{}maskTrackerRegistered=false;maskTrackerLostFrames=0;
   $("scanner-phase").textContent="Запуск пиксельной сегментации";
   $("camera-state").textContent="Сначала запускаю выделение реального силуэта. Классификатор предметов загружается отдельно и не блокирует сканер.";
   scannerSegmentationFailed=false;
@@ -1586,6 +1615,9 @@ function resetScannerTrackingState(){
   centerScanCandidate=null;
   scannerSegmentationErrors=0;
   scannerSegmentationFailed=false;
+  scannerObjectLocked=false;
+  scannerLockedDetection=null;
+  scannerZoomLocked=false;
 }
 async function startLiveCamera(deviceId = "", scanMode = false) {
   if (cameraStarting) return;
