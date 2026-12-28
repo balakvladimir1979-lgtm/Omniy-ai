@@ -172,3 +172,65 @@ def test_postgres_kernel_worker_lease_rejects_stale_owner_and_persists_owner_res
     assert row["result"] == "integration result"
     assert row["lease_owner"] is None
     assert row["lease_expires_at"] is None
+
+
+def test_postgres_kernel_closed_loop_persists_team_audit_and_final_synthesis(monkeypatch):
+    run_id = str(uuid.uuid4())
+    with main.kernel_connection() as conn:
+        conn.execute(
+            "INSERT INTO omnia_kernel_runs (id, task, status, trace, memory) "
+            "VALUES (%s, %s, 'running', '[]'::jsonb, '[]'::jsonb)",
+            (run_id, "Integration test: plan a safe memory review",),
+        )
+
+    async def fake_team(request, creator_session, http_request, progress_callback=None):
+        stage = {
+            "agent": "planner",
+            "status": "completed",
+            "model": "test-agent",
+            "reply": "A bounded plan with explicit checks and no external side effects.",
+        }
+        if progress_callback:
+            await progress_callback(stage)
+        return {
+            "stages": [stage],
+            "completed_agents": ["planner"],
+            "failed_agents": [],
+            "partial": False,
+        }
+
+    async def fake_route(messages, instructions, max_output_tokens, **kwargs):
+        if "аудитор" in instructions.casefold():
+            return "СТАТУС: ПРОВЕРЕНО\nКритерии выполнены; неподтверждённых фактов нет.", "test-auditor"
+        return "Итог интеграционного испытания: цикл завершён и сохранён.", "test-synthesizer"
+
+    monkeypatch.setattr(main, "_run_team_impl", fake_team)
+    monkeypatch.setattr(main, "route_ai_request", fake_route)
+
+    main.asyncio.run(
+        main.run_closed_kernel(
+            run_id,
+            "Составь безопасный план проверки долговременной памяти OMNIA.",
+            [],
+        )
+    )
+
+    with main.kernel_connection() as conn:
+        row = conn.execute(
+            "SELECT status, result, trace FROM omnia_kernel_runs WHERE id=%s",
+            (run_id,),
+        ).fetchone()
+
+    assert row["status"] == "completed"
+    assert "цикл завершён" in row["result"]
+    statuses = {
+        (step.get("step"), step.get("status"))
+        for step in row["trace"]
+        if isinstance(step, dict)
+    }
+    assert ("memory_retrieval", "completed") in statuses
+    assert ("planning_and_specialists", "completed") in statuses
+    assert ("agent_checkpoint", "completed") in statuses
+    assert ("independent_audit", "completed") in statuses
+    assert ("targeted_correction", "skipped") in statuses
+    assert ("final_synthesis", "completed") in statuses
