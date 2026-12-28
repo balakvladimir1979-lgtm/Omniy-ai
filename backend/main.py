@@ -15,6 +15,7 @@ import os
 import time
 from collections import defaultdict, deque
 from pathlib import Path
+from threading import Lock
 from typing import Literal
 from zipfile import ZipFile, BadZipFile
 from xml.etree import ElementTree as ET
@@ -2313,34 +2314,52 @@ def bound_kernel_memory(items: list[str], max_items: int = 30, max_item_chars: i
     return bounded
 
 
+_kernel_schema_ready = False
+_kernel_schema_lock = Lock()
+
+
 def kernel_connection():
+    global _kernel_schema_ready
     if not DATABASE_URL:
         raise HTTPException(status_code=503, detail="Kernel run history requires persistent database storage")
+    conn = None
     try:
         conn = psycopg.connect(DATABASE_URL, connect_timeout=5, row_factory=dict_row)
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS omnia_kernel_runs(
-                id UUID PRIMARY KEY,
-                task TEXT NOT NULL,
-                status TEXT NOT NULL,
-                trace JSONB NOT NULL DEFAULT '[]'::jsonb,
-                result TEXT NOT NULL DEFAULT '',
-                memory JSONB NOT NULL DEFAULT '[]'::jsonb,
-                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                completed_at TIMESTAMPTZ,
-                lease_owner TEXT,
-                lease_expires_at TIMESTAMPTZ
-            )
-        """)
-        conn.execute("ALTER TABLE omnia_kernel_runs ADD COLUMN IF NOT EXISTS memory JSONB NOT NULL DEFAULT '[]'::jsonb")
-        conn.execute("ALTER TABLE omnia_kernel_runs ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()")
-        conn.execute("ALTER TABLE omnia_kernel_runs ADD COLUMN IF NOT EXISTS lease_owner TEXT")
-        conn.execute("ALTER TABLE omnia_kernel_runs ADD COLUMN IF NOT EXISTS lease_expires_at TIMESTAMPTZ")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_omnia_kernel_runs_created ON omnia_kernel_runs(created_at DESC)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_omnia_kernel_runs_queue ON omnia_kernel_runs(status, created_at)")
+        # The queue worker polls frequently and heartbeats every 30 seconds.
+        # Run DDL migrations once per process, not on every connection.
+        if not _kernel_schema_ready:
+            with _kernel_schema_lock:
+                if not _kernel_schema_ready:
+                    conn.execute("""
+                        CREATE TABLE IF NOT EXISTS omnia_kernel_runs(
+                            id UUID PRIMARY KEY,
+                            task TEXT NOT NULL,
+                            status TEXT NOT NULL,
+                            trace JSONB NOT NULL DEFAULT '[]'::jsonb,
+                            result TEXT NOT NULL DEFAULT '',
+                            memory JSONB NOT NULL DEFAULT '[]'::jsonb,
+                            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                            completed_at TIMESTAMPTZ,
+                            lease_owner TEXT,
+                            lease_expires_at TIMESTAMPTZ
+                        )
+                    """)
+                    conn.execute("ALTER TABLE omnia_kernel_runs ADD COLUMN IF NOT EXISTS memory JSONB NOT NULL DEFAULT '[]'::jsonb")
+                    conn.execute("ALTER TABLE omnia_kernel_runs ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()")
+                    conn.execute("ALTER TABLE omnia_kernel_runs ADD COLUMN IF NOT EXISTS lease_owner TEXT")
+                    conn.execute("ALTER TABLE omnia_kernel_runs ADD COLUMN IF NOT EXISTS lease_expires_at TIMESTAMPTZ")
+                    conn.execute("CREATE INDEX IF NOT EXISTS idx_omnia_kernel_runs_created ON omnia_kernel_runs(created_at DESC)")
+                    conn.execute("CREATE INDEX IF NOT EXISTS idx_omnia_kernel_runs_queue ON omnia_kernel_runs(status, created_at)")
+                    conn.commit()
+                    _kernel_schema_ready = True
         return conn
     except Exception as exc:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
         raise HTTPException(status_code=503, detail="Kernel run history is unavailable") from exc
 
 
