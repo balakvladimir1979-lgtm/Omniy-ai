@@ -2563,3 +2563,14 @@ def test_memory_schema_migration_retrofits_verification_check_constraint():
     assert "omnia_memory_provenance_verification_status_check" in source
     assert "ADD CONSTRAINT omnia_memory_provenance_verification_status_check" in source
     assert "verification_status IN ('unverified','corroborated','verified')" in source
+
+
+
+def test_creator_approved_learning_lessons_are_not_described_as_independently_verified():
+    import inspect
+
+    source = inspect.getsource(main)
+    assert "creator_approved_lessons_only" in source
+    assert "УРОКИ, ОДОБРЕННЫЕ СОЗДАТЕЛЕМ" in source
+    assert "Проверенный урок" not in source
+    assert "проверенные уроки" not in source
