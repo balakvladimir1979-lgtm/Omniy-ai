@@ -2610,6 +2610,7 @@ async function refreshKernelHistory() {
       const date=item.created_at?new Date(item.created_at).toLocaleString():"Дата неизвестна";
       const warnings=Array.isArray(item.warnings)?item.warnings:[];
       meta.textContent="Статус: "+String(item.status||"неизвестен")+
+        " · попыток: "+String(Number(item.run_attempts)||0)+
         (item.partial?" · ЧАСТИЧНО, есть незавершённые этапы":"")+" · "+date;
       const details=document.createElement("details");
       const summary=document.createElement("summary");
