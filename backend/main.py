@@ -3428,18 +3428,18 @@ class KernelLeaseLost(RuntimeError):
     """Raised when a worker no longer owns the persisted kernel run."""
 
 
-def refresh_kernel_lease(run_id: str, worker_id: str | None = None) -> bool:
-    """Extend a running job lease and report if the caller still owns it."""
+def refresh_kernel_lease(run_id: str, worker_id: str) -> bool:
+    """Extend a lease only when the caller presents its exact worker identity."""
+    if not worker_id or not worker_id.strip():
+        raise ValueError("A nonblank worker identity is required to refresh a kernel lease")
     with kernel_connection() as conn:
         query = (
             "UPDATE omnia_kernel_runs SET updated_at=NOW(),"
             "lease_expires_at=NOW() + INTERVAL '90 seconds' "
-            "WHERE id=%s AND status='running' AND lease_expires_at > NOW()"
+            "WHERE id=%s AND status='running' AND lease_expires_at > NOW() "
+            "AND lease_owner=%s"
         )
-        params: tuple[object, ...] = (run_id,)
-        if worker_id:
-            query += " AND lease_owner=%s"
-            params += (worker_id,)
+        params: tuple[object, ...] = (run_id, worker_id)
         updated = conn.execute(query, params)
         rowcount = getattr(updated, "rowcount", None)
         if rowcount == 0:
@@ -3447,7 +3447,7 @@ def refresh_kernel_lease(run_id: str, worker_id: str | None = None) -> bool:
         return True
 
 
-async def kernel_run_heartbeat(run_id: str, worker_id: str | None = None) -> None:
+async def kernel_run_heartbeat(run_id: str, worker_id: str) -> None:
     """Keep a live long-running kernel job leased; stop immediately on ownership loss."""
     import logging
     logger = logging.getLogger("omnia.kernel.heartbeat")

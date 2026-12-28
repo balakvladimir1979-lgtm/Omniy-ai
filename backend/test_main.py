@@ -3351,3 +3351,33 @@ def test_tools_status_does_not_claim_invalid_memory_verifier_is_ready(monkeypatc
     monkeypatch.setattr(main, "MEMORY_VERIFIER_PASSWORD", "short")
     monkeypatch.setattr(main, "SESSION_SECRET", "s" * 32)
     assert main.build_tools_status()["memory_verification"] is False
+
+
+
+def test_kernel_lease_refresh_rejects_missing_or_blank_worker_identity(monkeypatch):
+    database_touched = False
+
+    def unexpected_connection():
+        nonlocal database_touched
+        database_touched = True
+        raise AssertionError("Database must not be touched without a worker identity")
+
+    monkeypatch.setattr(main, "kernel_connection", unexpected_connection)
+
+    with pytest.raises(TypeError):
+        main.refresh_kernel_lease("run-123")
+
+    with pytest.raises(ValueError, match="worker identity is required"):
+        main.refresh_kernel_lease("run-123", "")
+
+    with pytest.raises(ValueError, match="worker identity is required"):
+        main.refresh_kernel_lease("run-123", "   ")
+
+    assert database_touched is False
+
+
+def test_kernel_heartbeat_requires_explicit_worker_identity():
+    import asyncio
+
+    with pytest.raises(TypeError):
+        asyncio.run(main.kernel_run_heartbeat("run-123"))
