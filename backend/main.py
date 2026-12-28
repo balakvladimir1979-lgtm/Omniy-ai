@@ -101,6 +101,13 @@ def provider_cooldown_key(provider_id: str, error_text: str = "") -> str:
     return str(config.get("account_group") or "openrouter")
 
 
+
+def cooldown_provider_for_credit(provider_id: str, seconds: float = 300.0) -> None:
+    """Temporarily skip only the provider route that returned insufficient-credit 402."""
+    _provider_cooldowns[provider_id] = time.monotonic() + max(1.0, float(seconds))
+
+
+
 def provider_cooldown_until(provider_id: str) -> float:
     """Honor both model-specific upstream pauses and the relevant key/account pause."""
     if not provider_id.startswith("openrouter_"):
@@ -805,6 +812,9 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
                 cooldown_seconds = provider_retry_delay_seconds(exc, error_text, default_cooldown)
                 _provider_cooldowns[cooldown_key] = time.monotonic() + cooldown_seconds
             if is_credit_limited:
+                # A 402 is route/account funding-specific, not a shared OpenRouter
+                # upstream outage. Pause only this route so free siblings can run.
+                cooldown_provider_for_credit(name, 300.0)
                 reason = "недостаточно кредитов (402)"
                 retry_hint = ""
             elif is_rate_limited:
