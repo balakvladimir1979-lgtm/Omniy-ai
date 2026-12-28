@@ -214,7 +214,8 @@ footer{text-align:center;color:#71839a;font-size:10px;padding:10px 0 18px}
 }
 @media(max-width:899px){.app-sidebar{top:0}.topbar{position:sticky}}
 /* A touch device may request desktop-site width; keep its sidebar dismissible. */
-@media(hover:none) and (pointer:coarse){.app-sidebar{transform:translateX(-105%)}.app-sidebar.open{transform:translateX(0)}.menu-toggle{display:inline-flex}.sidebar-backdrop{touch-action:pan-y}.sidebar-backdrop[hidden]{display:none!important}}
+@media(hover:none) and (pointer:coarse){.app-sidebar{transform:translateX(-105%)}.app-sidebar.open{transform:translateX(0)}.menu-toggle{display:inline-flex}.sidebar-backdrop{touch-action:pan-y}.sidebar-backdrop:not([hidden]){display:block!important}.sidebar-backdrop[hidden]{display:none!important}}
+body:not(.scanner-open){touch-action:pan-y pinch-zoom}
 .sidebar-backdrop[hidden]{display:none!important}
 @media(prefers-reduced-motion:reduce){.app-sidebar{transition:none}}
 
