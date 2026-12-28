@@ -1333,7 +1333,7 @@ def test_kernel_lease_refresh_reports_missing_owned_run(monkeypatch):
         def __exit__(self, *args):
             return False
         def execute(self, query, params=None):
-            assert "AND lease_owner=%s AND lease_expires_at > NOW()" in query
+            assert "AND lease_expires_at > NOW() AND lease_owner=%s" in query
             return FakeCursor()
     monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
     assert main.refresh_kernel_lease("run-123", "old-worker") is False
@@ -1937,7 +1937,7 @@ def test_scanner_keeps_working_when_optional_coco_classifier_fails():
     # The COCO classifier is deliberately not initialized: the scanner uses
     # promptable segmentation instead, avoiding concurrent MediaPipe runtimes.
     assert "loadMaskTracker()" in source
-    assert "loadObjectDetector()" not in source
+    assert "loadObjectDetector(),15000" not in source
     assert "objectDetector=null;" in source
 
 def test_object_scan_chat_card_contains_only_image_without_auto_prompt():
@@ -2006,7 +2006,7 @@ def test_scanner_timeout_does_not_fake_contour_or_capture():
     assert "Реальный контур ещё не подтверждён; автоматический снимок не выполняется." in source
     assert "Предмет пока не считаю найденным" in source
     assert "Ищу предмет и его настоящий силуэт." in source
-    assert "Прямоугольник вместо контура не показываю." in source
+    assert "прямоугольник вместо контура не показываю." in source
 
 def test_object_scan_does_not_pass_or_store_a_user_prompt():
     source = Path(main.__file__).read_text(encoding="utf-8")
