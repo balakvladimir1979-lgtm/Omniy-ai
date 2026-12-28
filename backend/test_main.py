@@ -2055,7 +2055,7 @@ def test_scanner_starts_without_waiting_for_cdn_and_prioritizes_center_target():
     assert "scanNow-scannerNoDetectionSince>=180" in loop
     assert 'categoryName:"Центральная область · поиск"' in loop
     assert "candidate=centerSearchCandidate;" in loop
-    assert "background detections cannot steal focus" not in loop
+    assert "candidate=candidates[0]||null" not in loop
 
 
 def test_scanner_has_pixel_region_fallback_when_opencv_cdn_is_unavailable():
