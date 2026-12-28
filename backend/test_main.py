@@ -1673,6 +1673,7 @@ def test_scanner_zoom_fallback_and_sidebar_close_are_present():
     assert "0.82/Math.max(0.10,relative)" in javascript
     assert "Math.min(3.0" in javascript
     assert "Центральная область · поиск" in javascript
+    assert "width:liveVideo.videoWidth*.28,height:liveVideo.videoHeight*.40" in javascript
     assert "Реальный контур ещё не подтверждён" in javascript
     assert 'id="sidebar-close"' in html
     assert "sidebarClose?.addEventListener(\"click\",closeSidebar)" in javascript
