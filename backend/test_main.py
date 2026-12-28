@@ -2052,7 +2052,7 @@ def test_scanner_starts_without_waiting_for_cdn_and_prioritizes_center_target():
     source = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
     startup = source[source.index("async function startObjectDetection()"):source.index("function resetScannerTrackingState()")]
     loop = source[source.index("async function runObjectDetection()"):source.index("async function runScannerFallback(")]
-    assert startup.index("detectorActive=true;") < startup.index("loadGrabCutEngine(),35000")
+    assert startup.index("detectorActive=true;") < startup.index("loadMaskTracker(),45000")
     assert "scanNow-scannerNoDetectionSince>=180" in loop
     assert 'categoryName:"Центральная область · поиск"' in loop
     assert "candidate=centerSearchCandidate;" in loop
@@ -2065,7 +2065,7 @@ def test_scanner_has_pixel_region_fallback_when_opencv_cdn_is_unavailable():
     assert "colorDistance(q)<58" in source
     assert "updateColorRegionContour(candidate)" in source
     assert "grabCutUnavailable=true" in source
-    assert "const contourTrusted=contourReady&&latestMaskMethod===\"grabcut\"" in source
+    assert "const contourTrusted=contourReady&&latestMaskMethod===\"mask-tracker\"" in source
     assert "stable && contourTrusted && !capturedCurrentObject" in source
 
 
@@ -2076,6 +2076,18 @@ def test_scanner_keeps_continuous_search_zoom_without_detector_candidate():
     assert "targetScannerZoom=liveCameraScanMode?1.65:1" in startup
     assert "targetScannerZoom=liveCameraScanMode?1.55:1" in loop
     assert "targetScannerZoom=1;" not in loop
+
+
+def test_scanner_initializes_edgetam_and_never_trusts_grabcut_as_exact_silhouette():
+    source = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    startup = source[source.index("async function startObjectDetection()"):source.index("function resetScannerTrackingState()")]
+    tracker = source[source.index("function updateContourFromTrackedMask"):source.index("function releaseScannerTemplate()")]
+    draw = source[source.index("function drawDetectedObject"):source.index("async function loadInteractiveSegmenter")]
+    assert "loadMaskTracker(),45000" in startup
+    assert 'latestMaskMethod="mask-tracker"' in tracker
+    assert 'latestMaskMethod==="mask-tracker"' in draw
+    assert 'latestMaskMethod==="mask-tracker"' in source
+    assert 'const contourTrusted=contourReady&&latestMaskMethod==="grabcut"' not in source
 
 
 def test_grabcut_uses_foreground_background_seed_mask_and_smooths_pixel_noise():
