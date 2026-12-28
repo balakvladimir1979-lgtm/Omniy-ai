@@ -1933,7 +1933,8 @@ def list_memory_verification_events(
 @app.delete("/v1/memory/{memory_id}")
 def delete_memory(memory_id: int, _: None = Depends(require_creator_session)) -> dict[str, bool]:
     with memory_connection() as conn:
-        exists = conn.execute("SELECT id FROM omnia_memory WHERE id=%s", (memory_id,)).fetchone()
+        # Serialize deletion with verification: both operations lock the parent row first.
+        exists = conn.execute("SELECT id FROM omnia_memory WHERE id=%s FOR UPDATE", (memory_id,)).fetchone()
         if not exists:
             raise HTTPException(status_code=404, detail="Memory item not found")
         audit = conn.execute(

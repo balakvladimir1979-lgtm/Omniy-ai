@@ -4,6 +4,9 @@ Run only against an isolated, disposable PostgreSQL database (CI service contain
 """
 import os
 import uuid
+import time
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 
 import psycopg
 import pytest
@@ -234,3 +237,54 @@ def test_postgres_kernel_closed_loop_persists_team_audit_and_final_synthesis(mon
     assert ("independent_audit", "completed") in statuses
     assert ("targeted_correction", "skipped") in statuses
     assert ("final_synthesis", "completed") in statuses
+
+
+
+def test_memory_delete_serializes_with_concurrent_verification_audit():
+    saved = main.save_memory(
+        main.MemoryWrite(
+            text="Concurrent verification and deletion must serialize",
+            memory_kind="fact",
+            confidence=0.8,
+            task_id="memory-delete-verification-race",
+        ),
+        None,
+    )
+    memory_id = saved["item"]["id"]
+    started = Event()
+
+    def attempt_delete():
+        started.set()
+        return main.delete_memory(memory_id, None)
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        with main.memory_connection() as conn:
+            conn.execute(
+                "SELECT id FROM omnia_memory WHERE id=%s FOR UPDATE",
+                (memory_id,),
+            ).fetchone()
+            future = executor.submit(attempt_delete)
+            assert started.wait(timeout=3)
+            time.sleep(0.2)
+            assert not future.done(), "deletion should wait for the verification transaction's parent-row lock"
+            conn.execute(
+                """
+                INSERT INTO omnia_memory_verification_events
+                    (memory_id, verifier_id, previous_status, new_status, evidence_ids, rationale)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    memory_id,
+                    "integration-verifier",
+                    "unverified",
+                    "corroborated",
+                    [],
+                    "Concurrent audit commit must win before deletion proceeds.",
+                ),
+            )
+
+        with pytest.raises(main.HTTPException) as blocked:
+            future.result(timeout=5)
+        assert blocked.value.status_code == 409
+
+    assert any(item["id"] == memory_id for item in main.list_memory(None)["items"])
