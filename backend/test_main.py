@@ -1871,3 +1871,30 @@ def test_scanner_timeout_does_not_fake_contour_or_capture():
     assert "if(latestMaskBounds&&Date.now()-latestMaskAt<1800)scannerSegmentationFailed=false;" in source
     assert "Это ещё не подтверждённый предмет" in source
     assert "Предмет пока не считаю найденным" in source
+
+
+def test_object_scan_does_not_pass_or_store_a_user_prompt():
+    source = Path(main.__file__).read_text(encoding="utf-8")
+    scan_start = source.index('@app.post("/v1/scan-object")')
+    scan_end = source.index('@app.post("/v1/', scan_start + 10)
+    scanner = source[scan_start:scan_end]
+    assert '"Запрос пользователя: " + request.prompt' not in scanner
+    assert 'user_terms = ""' in scanner
+    assert 'save_active_object_context("Автоматическое распознавание предмета"' in scanner
+
+
+def test_object_scan_reply_is_one_plain_sentence_without_field_attribution():
+    cleaned = main.sanitize_object_scan_reply(
+        "Предмет: настольные часы.\nМаркировка: не читается.\nИсточники: каталог музея"
+    )
+    assert "\n" not in cleaned
+    assert "Предмет:" not in cleaned
+    assert "Маркировка:" not in cleaned
+    assert "Источники" not in cleaned
+    assert cleaned.endswith(".")
+
+
+def test_object_scan_visual_fallback_must_not_claim_unverified_identity():
+    source = Path(main.__file__).read_text(encoding="utf-8")
+    assert "Если подтверждения нет, прямо скажи, что точная идентификация не установлена." in source
+    assert "одно-два обычных предложения" in source
