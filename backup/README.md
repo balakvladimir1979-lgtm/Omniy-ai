@@ -13,7 +13,7 @@ Use Railway variable references; do not paste credentials into source code:
 - `AWS_ACCESS_KEY_ID=${{omnia-db-backups.ACCESS_KEY_ID}}`
 - `AWS_SECRET_ACCESS_KEY=${{omnia-db-backups.SECRET_ACCESS_KEY}}`
 - `AWS_DEFAULT_REGION=${{omnia-db-backups.REGION}}`
-- `S3_ADDRESSING_STYLE=path`
+- `S3_ADDRESSING_STYLE=virtual`
 
 The bucket reference name must match the Railway bucket resource name exactly.
 Keep this service private; it needs no public domain or inbound port.
