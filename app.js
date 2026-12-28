@@ -988,32 +988,25 @@ async function switchMaskTrackerToFallback(reason){
   maskTracker=null;
   maskTrackerRegistered=false;
   maskTrackerLostFrames=0;
-  // Do not leave a stale tracker contour visible while the fallback initializes.
-  latestMaskCanvas=null;
-  previousMaskCanvas=null;
-  latestMaskBounds=null;
-  latestMaskDetection=null;
-  latestMaskAt=0;
+  latestMaskCanvas=null;previousMaskCanvas=null;latestMaskBounds=null;
+  latestMaskDetection=null;latestMaskAt=0;
   if(failedTracker){try{failedTracker.close();}catch{}}
+  // The Tasks-Vision InteractiveSegmenter API is callback-based and does not
+  // expose the setImage()/segment(strokes) contract used by the old adapter.
+  // Do not route live scanning through that incompatible adapter. Use the
+  // independent OpenCV GrabCut implementation, which consumes a real video
+  // frame and returns a pixel mask.
   try{
-    await loadInteractiveSegmenter();
+    await loadGrabCutEngine();
     if(!liveCameraStream||!liveCameraScanMode)return false;
-    scannerSegmentationErrors=0;
-    scannerSegmentationFailed=false;
-    $("scanner-phase").textContent="Резервный режим · контур по отдельным кадрам";
-    $("camera-state").textContent="Видеотрекер не выдал пригодную маску ("+(reason||"нет пиксельного контура")+"). Переключилась на независимую сегментацию кадра.";
+    scannerSegmentationErrors=0;scannerSegmentationFailed=false;
+    $("scanner-phase").textContent="Резервный контур · GrabCut";
+    $("camera-state").textContent="Видеотрекер недоступен ("+(reason||"нет пригодной маски")+"). Запущена независимая пиксельная сегментация GrabCut.";
     return true;
-  }catch(segmenterError){
-    try{
-      await loadGrabCutEngine();if(!liveCameraStream||!liveCameraScanMode)return false;
-      scannerSegmentationErrors=0;scannerSegmentationFailed=false;
-      $("scanner-phase").textContent="Резервный контур · GrabCut";
-      $("camera-state").textContent="MediaPipe недоступен. Включён резервный пиксельный алгоритм GrabCut.";return true;
-    }catch(error){
-      scannerSegmentationFailed=true;$("scanner-phase").textContent="Пиксельная сегментация недоступна";
-      $("camera-state").textContent="Не удалось запустить MaskTracker, MediaPipe и GrabCut. Автосъёмка остановлена; доступен ручной снимок.";
-      console.warn("All silhouette segmentation fallbacks failed:",segmenterError,error);return false;
-    }
+  }catch(error){
+    scannerSegmentationFailed=true;$("scanner-phase").textContent="Пиксельная сегментация недоступна";
+    $("camera-state").textContent="Не удалось запустить MaskTracker и OpenCV GrabCut. Автосъёмка остановлена; доступен ручной снимок.";
+    console.warn("Live silhouette fallback failed:",error);return false;
   }
 }
 async function trackMaskFrame(candidate){
@@ -1533,33 +1526,23 @@ async function startObjectDetection() {
       console.warn("Live MaskTracker unavailable or timed out; trying independent segmentation:",trackerError);
       scannerSegmentationNotice="Видеотрекер не запустился вовремя. Проверяю резервную пиксельную сегментацию.";
       try{
-        if(typeof WebAssembly.promising!=="function"){
-          throw new Error("JSPI отсутствует; использую независимый OpenCV GrabCut.");
-        }
+        // Avoid the obsolete setImage()/segment(strokes) adapter. It is not
+        // the Tasks-Vision InteractiveSegmenter JS contract and could report
+        // a loaded engine that cannot produce a mask. GrabCut is the supported
+        // independent fallback here: it segments the actual live camera frame.
         await withScannerTimeout(
-          loadInteractiveSegmenter(),12000,
-          "MediaPipe Segmenter не запустился за 12 секунд."
+          loadGrabCutEngine(),20000,
+          "OpenCV GrabCut не запустился за 20 секунд."
         );
         if(sessionAtStart!==scannerSessionId||!liveCameraStream)return;
         scannerSegmentationFailed=false;
-        $("scanner-phase").textContent="Резервная сегментация · покадровый контур";
-        $("camera-state").textContent="Запущена резервная пиксельная сегментация.";
-      }catch(segmenterError){
-        try{
-          await withScannerTimeout(
-            loadGrabCutEngine(),20000,
-            "OpenCV GrabCut не запустился за 20 секунд."
-          );
-          if(sessionAtStart!==scannerSessionId||!liveCameraStream)return;
-          scannerSegmentationFailed=false;
-          $("scanner-phase").textContent="Резервный контур · GrabCut";
-          $("camera-state").textContent="Запущен независимый резервный алгоритм выделения силуэта.";
-        }catch(grabCutError){
-          scannerSegmentationFailed=true;
-          $("scanner-phase").textContent="Пиксельная сегментация не готова";
-          $("camera-state").textContent="Алгоритмы контура не запустились вовремя. Поиск и увеличение продолжаются, но автоснимок не выполняется без настоящей маски.";
-          console.warn("All segmentation engines unavailable or timed out:",segmenterError,grabCutError);
-        }
+        $("scanner-phase").textContent="Резервный контур · GrabCut";
+        $("camera-state").textContent="Запущен независимый пиксельный алгоритм GrabCut по кадру камеры.";
+      }catch(grabCutError){
+        scannerSegmentationFailed=true;
+        $("scanner-phase").textContent="Пиксельная сегментация не готова";
+        $("camera-state").textContent="MaskTracker и OpenCV GrabCut не запустились. Поиск и увеличение продолжаются, но автоснимок не выполняется без настоящей маски.";
+        console.warn("Live segmentation engines unavailable or timed out:",grabCutError);
       }
     }
 
