@@ -3200,7 +3200,9 @@ def test_kernel_history_renders_partial_specialist_failures_and_trace_details():
 
 def test_kernel_history_polling_does_not_overlap_requests_or_clear_existing_content():
     app_js = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
-    assert "if(!target || kernelHistoryRefreshInFlight)return;" in app_js
+    assert "if(!target)return;" in app_js
+    assert "if(kernelHistoryRefreshInFlight)return;" in app_js
     assert "kernelHistoryRefreshInFlight = true;" in app_js
+    assert app_js.index("if(!config().url||!token())") < app_js.index("if(kernelHistoryRefreshInFlight)return;")
     assert "kernelHistoryRefreshInFlight = false;" in app_js
     assert 'if(!target.childElementCount) target.textContent="Загружаю историю ядра…";' in app_js
