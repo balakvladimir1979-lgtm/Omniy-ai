@@ -1051,6 +1051,46 @@ def test_kernel_does_not_accept_clearance_phrase_embedded_in_negative_or_qualifi
     assert main.kernel_audit_requires_correction("Статус: ПРОВЕРЕНО, но остались неподтверждённые выводы.")
     assert main.kernel_audit_requires_correction("Комментарий: статус: проверено")
 
+def test_direct_team_endpoint_injects_shared_persistent_memory_and_lessons(monkeypatch):
+    captured = {}
+
+    def fake_memory(query, limit=8):
+        assert query == "Проверь архитектуру ядра OMNIA"
+        assert limit == 6
+        return [{
+            "text": "Пользователь требует проверять изменения тестами.",
+            "provenance": {
+                "memory_kind": "decision",
+                "source": "creator_instruction",
+                "confidence": 1.0,
+                "task_id": "omnia-core",
+            },
+        }]
+
+    def fake_lessons(query, limit=6):
+        assert query == "Проверь архитектуру ядра OMNIA"
+        return [{"category": "agents", "lesson": "Сначала проверять план координатора."}]
+
+    async def fake_team(request, http_request, session):
+        captured["memory"] = list(request.memory)
+        return {"reply": "Проверка завершена."}
+
+    monkeypatch.setattr(main, "retrieve_relevant_memories", fake_memory)
+    monkeypatch.setattr(main, "retrieve_relevant_learning_lessons", fake_lessons)
+    monkeypatch.setattr(main, "_run_team_impl", fake_team)
+
+    result = main.asyncio.run(main.run_team(
+        main.TeamRequest(task="Проверь архитектуру ядра OMNIA", memory=["Локальная заметка"]),
+        None,
+        None,
+    ))
+
+    assert result["memory_context_status"] == "completed"
+    assert any("тип=decision" in item and "creator_instruction" in item for item in captured["memory"])
+    assert any("Сначала проверять план координатора" in item for item in captured["memory"])
+    assert "Локальная заметка" in captured["memory"]
+
+
 def test_team_specialist_routing_avoids_unrelated_agents_for_general_questions():
     selected = [name for name, _ in main.select_team_specialists("Объясни, как работает Wi-Fi роутер.")]
     assert selected == ["researcher"]
