@@ -564,6 +564,7 @@ const scannerOverlay = $("scanner-fullscreen");
 let scannerZoom=1,targetScannerZoom=1,scannerOpticalZoom=1,lastOpticalZoomAt=0,lightCompensation=1,lastLightSample=0,scannerDetectorFrame=0,scannerSessionId=0,scannerRetryAfter=0,scannerMacroEnabled=true,scannerNoDetectionSince=0,scannerFallbackCaptured=false,scannerFallbackAttempts=0;
 let scannerTargetCenterX=.5,scannerTargetCenterY=.5,scannerDesiredCenterX=.5,scannerDesiredCenterY=.5,scannerZoomAnimationFrame=0,scannerZoomLastFrame=0;
 let scannerObjectLocked=false,scannerLockedDetection=null,scannerZoomLocked=false,scannerPendingTarget=null;
+let scannerLastTrackedAt=0;
 const scannerCropCanvas=document.createElement("canvas");
 let scannerSegmentationNotice="";
 let interactiveSegmenter=null,segmenterLoading=false,interactiveSegmenterCpuOnly=false,maskTracker=null,maskTrackerLoading=false,maskTrackerDelegate="",maskTrackerRegistered=false,maskTrackerBusy=false,maskTrackerTimestamp=0,maskTrackerLostFrames=0,lastSegmentationAt=0,latestContour=null,latestMaskCanvas=null,previousMaskCanvas=null,maskTransitionStartedAt=0,latestMaskBounds=null,latestMaskAt=0,latestMaskDetection=null,scannerViewportSync=null,scannerSegmentationFailed=false,scannerSegmentationErrors=0,centerScanCandidate=null;
@@ -991,6 +992,7 @@ function lockScannerObject(detection){
   const box=detection?.boundingBox;
   if(!box||!liveVideo?.videoWidth||!liveVideo?.videoHeight)return;
   scannerObjectLocked=true;
+  scannerLastTrackedAt=Date.now();
   scannerLockedDetection=detection;
   scannerPendingTarget=null;
   scannerDesiredCenterX=Math.max(.05,Math.min(.95,(box.originX+box.width/2)/liveVideo.videoWidth));
@@ -1282,6 +1284,27 @@ async function updateObjectContour(detection){
   }
   finally{try{mask?.close?.();}catch{}}
 }
+function selectTrackedDetection(detections, reference) {
+  const ref=reference?.boundingBox;
+  if(!ref||!Array.isArray(detections)||!detections.length)return null;
+  const rcx=ref.originX+ref.width/2,rcy=ref.originY+ref.height/2;
+  let best=null,bestScore=-Infinity;
+  for(const item of detections){
+    const b=item?.boundingBox;if(!b)continue;
+    const cx=b.originX+b.width/2,cy=b.originY+b.height/2;
+    const distance=Math.hypot((cx-rcx)/Math.max(1,liveVideo.videoWidth),(cy-rcy)/Math.max(1,liveVideo.videoHeight));
+    const ix=Math.max(0,Math.min(ref.originX+ref.width,b.originX+b.width)-Math.max(ref.originX,b.originX));
+    const iy=Math.max(0,Math.min(ref.originY+ref.height,b.originY+b.height)-Math.max(ref.originY,b.originY));
+    const intersection=ix*iy;
+    const union=ref.width*ref.height+b.width*b.height-intersection;
+    const iou=union>0?intersection/union:0;
+    if(distance>.18&&iou<.04)continue;
+    const score=iou*2.2-distance*2+(Number(item.categories?.[0]?.score)||0)*.12;
+    if(score>bestScore){bestScore=score;best=item;}
+  }
+  return best;
+}
+
 function detectionIsStable(candidate) {
   if (!candidate) {
     lostDetectionFrames++;
@@ -1358,10 +1381,32 @@ async function runObjectDetection() {
       return centerDistance(a)-centerDistance(b) ||
         (b.categories?.[0]?.score||0)-(a.categories?.[0]?.score||0);
     });
-    // Once a real mask has locked the object, background detections cannot steal focus.
-    let candidate=scannerObjectLocked&&scannerLockedDetection?scannerLockedDetection:(scannerPendingTarget||candidates[0]||null);
-    let trackedCandidateFresh=false;
+    // Keep following the same object by overlap + centre distance. A fresh
+    // detector result may update its position, but a different background object
+    // cannot steal the lock. If detections briefly disappear, hold the last box
+    // for a short grace period while GrabCut retries the same region.
     const scanNow=Date.now();
+    let candidate=null;
+    let trackedCandidateFresh=false;
+    if(scannerObjectLocked&&scannerLockedDetection){
+      const matched=selectTrackedDetection(candidates,scannerLockedDetection);
+      if(matched){
+        candidate=matched;
+        scannerLockedDetection=matched;
+        scannerLastTrackedAt=scanNow;
+        trackedCandidateFresh=true;
+      }else if(scanNow-scannerLastTrackedAt<1000){
+        candidate=scannerLockedDetection;
+      }else{
+        scannerObjectLocked=false;scannerLockedDetection=null;scannerZoomLocked=false;
+        scannerPendingTarget=null;scannerLastTrackedAt=0;
+        resetTrackedScannerObject();
+      }
+    }
+    if(!candidate&&scannerPendingTarget){
+      candidate=selectTrackedDetection(candidates,scannerPendingTarget)||scannerPendingTarget;
+    }
+    if(!candidate)candidate=candidates[0]||null;
     let centerSearchCandidate=null;
     if(candidate) {
       scannerNoDetectionSince=0;
@@ -1542,84 +1587,48 @@ async function startObjectDetection() {
   scannerObjectLocked=false;scannerLockedDetection=null;scannerZoomLocked=false;scannerPendingTarget=null;
   stableDetection=null;stableDetectionFrames=0;lostDetectionFrames=0;capturedCurrentObject=false;
   scannerZoom=1;targetScannerZoom=1;scannerDesiredCenterX=.5;scannerDesiredCenterY=.5;
-  try{maskTracker?.reset();}catch{}maskTrackerRegistered=false;maskTrackerLostFrames=0;
-  $("scanner-phase").textContent="Запуск пиксельной сегментации";
-  $("camera-state").textContent="Сначала запускаю выделение реального силуэта. Классификатор предметов загружается отдельно и не блокирует сканер.";
-  scannerSegmentationFailed=false;
-  scannerSegmentationNotice="";
+  scannerSegmentationFailed=false;scannerSegmentationNotice="";
+  try{maskTracker?.close?.();}catch{}
+  maskTracker=null;maskTrackerRegistered=false;maskTrackerBusy=false;
+  try{interactiveSegmenter?.close?.();}catch{}
+  interactiveSegmenter=null;
 
-  // COCO is only a class-label hint. Start it in the background: slow CDN,
-  // WASM or model downloads must never hold up the actual segmentation engine.
+  $("scanner-phase").textContent="Запуск лёгкого конвейера сканирования";
+  $("camera-state").textContent="Загружаю детектор и пиксельную сегментацию. Тяжёлый экспериментальный видеотрекер отключён для совместимости с Android.";
+
+  // Object classification is a hint only. It loads in parallel and is never
+  // allowed to block camera startup or to fabricate a detection.
   void withScannerTimeout(
-    loadObjectDetector(),10000,
-    "Классификатор не загрузился за 10 секунд; продолжаю без него."
-  ).catch(detectorError=>{
+    loadObjectDetector(),15000,
+    "Классификатор не загрузился за 15 секунд; продолжу поиск по центральной области."
+  ).catch(error=>{
     if(sessionAtStart!==scannerSessionId||!liveCameraStream)return;
     objectDetector=null;
-    scannerSegmentationNotice="Классификатор недоступен; поиск и сегментация продолжаются без него.";
-    console.warn("Optional object classifier unavailable; continuing with segmentation:",detectorError);
+    scannerSegmentationNotice="Классификатор недоступен; использую локальную сегментацию области наведения.";
+    console.warn("Optional object detector unavailable:",error);
   });
 
-  // Do not run detections or move the preview while the 37 MB tracker model
-  // is still loading. The old order let background COCO detections steer the
-  // camera before the pixel tracker was ready.
-
-  try {
-    try{
-      await withScannerTimeout(
-        loadMaskTracker(),90000,
-        "MaskTracker не загрузился за 90 секунд; переключаюсь на резервную сегментацию."
-      );
-      if(sessionAtStart!==scannerSessionId||!liveCameraStream){
-        try{maskTracker?.close();}catch{}maskTracker=null;return;
-      }
-      scannerSegmentationFailed=false;
-      $("scanner-phase").textContent="Поиск · непрерывное сопровождение силуэта";
-      $("camera-state").textContent=maskTrackerDelegate==="CPU"
-        ? "Пиксельное сопровождение силуэта работает на CPU/XNNPACK."
-        : "Пиксельное сопровождение силуэта работает на GPU/WebGPU.";
-    }catch(trackerError){
-      if(sessionAtStart!==scannerSessionId||!liveCameraStream)return;
-      console.warn("Live MaskTracker unavailable or timed out; trying independent segmentation:",trackerError);
-      scannerSegmentationNotice="Видеотрекер не запустился вовремя. Проверяю резервную пиксельную сегментацию.";
-      try{
-        // Avoid the obsolete setImage()/segment(strokes) adapter. It is not
-        // the Tasks-Vision InteractiveSegmenter JS contract and could report
-        // a loaded engine that cannot produce a mask. GrabCut is the supported
-        // independent fallback here: it segments the actual live camera frame.
-        await withScannerTimeout(
-          loadGrabCutEngine(),20000,
-          "OpenCV GrabCut не запустился за 20 секунд."
-        );
-        if(sessionAtStart!==scannerSessionId||!liveCameraStream)return;
-        scannerSegmentationFailed=false;
-        $("scanner-phase").textContent="Резервный контур · GrabCut";
-        $("camera-state").textContent="Запущен независимый пиксельный алгоритм GrabCut по кадру камеры.";
-      }catch(grabCutError){
-        scannerSegmentationFailed=true;
-        $("scanner-phase").textContent="Пиксельная сегментация не готова";
-        $("camera-state").textContent="MaskTracker и OpenCV GrabCut не запустились. Поиск и увеличение продолжаются, но автоснимок не выполняется без настоящей маски.";
-        console.warn("Live segmentation engines unavailable or timed out:",grabCutError);
-      }
-    }
-
+  try{
+    await withScannerTimeout(
+      loadGrabCutEngine(),30000,
+      "OpenCV GrabCut не запустился за 30 секунд."
+    );
     if(sessionAtStart!==scannerSessionId||!liveCameraStream)return;
+    scannerSegmentationFailed=false;
+    $("scanner-phase").textContent="Пиксельная сегментация готова";
+    $("camera-state").textContent="OpenCV GrabCut готов. Ищу предмет, сопровождаю цель и строю реальный контур по маске пикселей.";
     stableDetection=null;stableDetectionFrames=0;lostDetectionFrames=0;
     capturedCurrentObject=false;scannerNoDetectionSince=0;scannerFallbackCaptured=false;
-    scannerFallbackAttempts=0;centerScanCandidate=null;maskTrackerRegistered=false;
-    maskTrackerTimestamp=0;maskTrackerLostFrames=0;try{maskTracker?.reset();}catch{}
-    // Start the camera search only after the real segmentation engine is ready
-    // (or the explicit fallback has finished initializing).
+    scannerFallbackAttempts=0;centerScanCandidate=null;scannerLastTrackedAt=0;
     detectorActive=true;
     $("live-camera-auto").textContent="Ⅱ Пауза";
     runObjectDetection();
-    if(detectorActive&&!scannerSegmentationFailed){
-      $("scanner-phase").textContent="Поиск предмета · реальный пиксельный контур";
-      $("camera-state").textContent=scannerSegmentationNotice||"Ищу предмет. Увеличение работает во время наведения; снимок отправлю после получения настоящего силуэта.";
-    }
-  } catch (error) {
+  }catch(error){
     if(sessionAtStart!==scannerSessionId||!liveCameraStream)return;
-    await runScannerFallback(error.message || error.name || "ошибка запуска сегментации");
+    scannerSegmentationFailed=true;
+    $("scanner-phase").textContent="Пиксельная сегментация не готова";
+    $("camera-state").textContent="OpenCV GrabCut не запустился: "+String(error?.message||error).slice(0,180)+". Автоматическое обнаружение не будет имитироваться; ручной снимок доступен.";
+    await runScannerFallback(error?.message||"GrabCut unavailable");
   }
 }
 function resetScannerTrackingState(){
@@ -1646,6 +1655,7 @@ function resetScannerTrackingState(){
   scannerObjectLocked=false;
   scannerLockedDetection=null;
   scannerZoomLocked=false;
+  scannerLastTrackedAt=0;
   scannerPendingTarget=null;
 }
 async function startLiveCamera(deviceId = "", scanMode = false) {
