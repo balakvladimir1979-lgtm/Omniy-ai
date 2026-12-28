@@ -314,7 +314,8 @@ def test_research_route_uses_independent_search_results_and_any_model(monkeypatc
         [{"role": "user", "content": "Найди сведения об истории OMNIA AI"}],
         "Инструкции", 300,
     ))
-    assert "https://example.org/source" in reply
+    assert reply == "Краткий проверенный ответ"
+    assert "https://example.org/source" not in reply
     assert model == "groq/test-model+ddgs-verified-fetch"
 
 
@@ -429,7 +430,8 @@ def test_object_scanner_keeps_visual_result_when_web_search_crashes(monkeypatch)
     assert response.status_code == 200
     body = response.json()
     assert "видна керамическая ваза" in body["reply"]
-    assert "РЕЗЕРВНЫЙ ПОИСК МОДЕЛИ" in body["reply"]
+    assert body["reply"] == "На фото видна керамическая ваза с клеймом."
+    assert "ПОИСК" not in body["reply"]
     assert body["scan_type"] == "object"
     assert "native-search-fallback" in body["model"]
 
@@ -472,11 +474,11 @@ def test_mobile_scanner_does_not_claim_fallback_contour_when_segmentation_fails(
 
 def test_object_scanner_instructions_separate_brand_model_and_year():
     instructions = main.OBJECT_SCANNER_INSTRUCTIONS.lower()
-    assert "не путай" in instructions
+    assert "не путай год выпуска и год клеймения" in instructions
     assert "производитель/марка" in instructions
     assert "модель" in instructions
     assert "год" in instructions
-    assert "не установлено" in instructions
+    assert "неустановленное прямо обозначай" in instructions
     assert "дословную транскрипцию" in instructions
 
 
@@ -1488,7 +1490,7 @@ def test_object_scanner_uses_native_search_when_all_catalog_search_batches_fail(
     async def fake_route_ai_request(*args, **kwargs):
         calls.append(kwargs.get("enable_web_search", False))
         if kwargs.get("enable_web_search"):
-            return "Резервный поиск: найден каталог, ссылка требует проверки.", "test-native-search"
+            return "Керамическая ваза. Совпадение по каталогу не подтверждено.", "test-native-search"
         return (
             "НАБЛЮДАЕМЫЕ ПРИЗНАКИ: керамическая ваза с узким горлышком.\n"
             "ДОСЛОВНО ЧИТАЕМЫЕ НАДПИСИ: не читается.",
@@ -1517,8 +1519,9 @@ def test_object_scanner_uses_native_search_when_all_catalog_search_batches_fail(
     assert response.status_code == 200
     body = response.json()
     assert calls == [False, True]
-    assert "резервный поиск модели" in body["reply"].casefold()
-    assert "отдельную проверку доступности первоисточников" in body["reply"]
+    assert body["reply"] == "Керамическая ваза. Совпадение по каталогу не подтверждено."
+    assert "ссылка" not in body["reply"].casefold()
+    assert "поиск" not in body["reply"].casefold()
     assert body["model"].endswith("+native-search-fallback")
 
 
@@ -1578,7 +1581,8 @@ def test_object_scan_keeps_successful_search_batch_when_another_batch_fails(monk
     assert response.status_code == 200
     assert len(captured["queries"]) == 2
     assert "test-research" in response.json()["model"]
-    assert "https://catalog.example.org/item" in response.json()["reply"]
+    assert "https://catalog.example.org/item" not in response.json()["reply"]
+    assert response.json()["reply"] == "Прочитанная страница подтверждает только общий тип предмета."
 
 
 
