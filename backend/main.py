@@ -1604,7 +1604,11 @@ def save_memory(request: MemoryWrite, _: None = Depends(require_session)) -> dic
             (row["id"], request.memory_kind, "user_input",
              request.confidence, request.task_id.strip() if request.task_id else None),
         )
-        conn.execute("DELETE FROM omnia_memory WHERE id < (SELECT id FROM omnia_memory ORDER BY id DESC OFFSET 199 LIMIT 1)")
+        conn.execute(
+            "DELETE FROM omnia_memory m WHERE m.id < "
+            "(SELECT id FROM omnia_memory ORDER BY id DESC OFFSET 199 LIMIT 1) "
+            "AND NOT EXISTS (SELECT 1 FROM omnia_memory_verification_events v WHERE v.memory_id=m.id)"
+        )
     return {"item": {
         "id": row["id"], "text": row["text"], "created_at": row["created_at"].isoformat(),
         "provenance": {
@@ -1752,7 +1756,7 @@ def list_memory_verification_events(
             for row in rows
         ],
         "count": len(rows),
-        "policy": "append_only_audit_trail; evidence_source_diversity_is_not_proof",
+        "policy": "audit_history_retained_while_parent_memory_exists; evidence_source_diversity_is_not_proof",
     }
 
 
