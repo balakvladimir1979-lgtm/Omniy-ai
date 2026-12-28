@@ -1256,6 +1256,28 @@ def memory_connection():
                         "CREATE INDEX IF NOT EXISTS idx_omnia_memory_verification_events_memory "
                         "ON omnia_memory_verification_events(memory_id, id DESC)"
                     )
+                    # Keep audit records immutable: deleting a parent memory with
+                    # verification history must be rejected, not cascade-delete the audit.
+                    conn.execute("""
+                        DO $
+                        DECLARE fk_name TEXT;
+                        BEGIN
+                            SELECT conname INTO fk_name
+                            FROM pg_constraint
+                            WHERE conrelid = 'omnia_memory_verification_events'::regclass
+                              AND contype = 'f'
+                              AND confrelid = 'omnia_memory'::regclass;
+                            IF fk_name IS NOT NULL THEN
+                                EXECUTE format(
+                                    'ALTER TABLE omnia_memory_verification_events DROP CONSTRAINT %I',
+                                    fk_name
+                                );
+                            END IF;
+                            ALTER TABLE omnia_memory_verification_events
+                            ADD CONSTRAINT omnia_memory_verification_events_memory_id_fkey
+                            FOREIGN KEY (memory_id) REFERENCES omnia_memory(id) ON DELETE RESTRICT;
+                        END $;
+                    """)
                     # ADD COLUMN IF NOT EXISTS does not retrofit a CHECK constraint
                     # when an earlier deployment already created the column.
                     conn.execute("""
@@ -1763,11 +1785,21 @@ def list_memory_verification_events(
 
 
 @app.delete("/v1/memory/{memory_id}")
-def delete_memory(memory_id: int, _: None = Depends(require_session)) -> dict[str, bool]:
+def delete_memory(memory_id: int, _: None = Depends(require_creator_session)) -> dict[str, bool]:
     with memory_connection() as conn:
-        result = conn.execute("DELETE FROM omnia_memory WHERE id = %s", (memory_id,))
-    if result.rowcount == 0:
-        raise HTTPException(status_code=404, detail="Memory item not found")
+        exists = conn.execute("SELECT id FROM omnia_memory WHERE id=%s", (memory_id,)).fetchone()
+        if not exists:
+            raise HTTPException(status_code=404, detail="Memory item not found")
+        audit = conn.execute(
+            "SELECT id FROM omnia_memory_verification_events WHERE memory_id=%s LIMIT 1",
+            (memory_id,),
+        ).fetchone()
+        if audit:
+            raise HTTPException(
+                status_code=409,
+                detail="Memory item has verification audit history and cannot be deleted",
+            )
+        conn.execute("DELETE FROM omnia_memory WHERE id = %s", (memory_id,))
     return {"deleted": True}
 
 
