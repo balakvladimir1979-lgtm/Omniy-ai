@@ -3295,3 +3295,33 @@ def test_fastapi_lifespan_starts_and_stops_background_workers(monkeypatch):
         assert all(event.is_set() for event in stopped.values())
 
     asyncio.run(scenario())
+
+
+def test_fastapi_lifespan_cancels_every_worker_when_one_shutdown_fails(monkeypatch):
+    started = {"reminder": asyncio.Event(), "kernel": asyncio.Event()}
+    stopped = {"reminder": asyncio.Event(), "kernel": asyncio.Event()}
+
+    def make_worker(name, fail_on_shutdown=False):
+        async def worker():
+            started[name].set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                stopped[name].set()
+                if fail_on_shutdown:
+                    raise RuntimeError("simulated worker shutdown failure")
+                raise
+        return worker
+
+    monkeypatch.setattr(main, "reminder_worker", make_worker("reminder", fail_on_shutdown=True))
+    monkeypatch.setattr(main, "kernel_worker", make_worker("kernel"))
+
+    async def scenario():
+        async with main.app_lifespan(main.app):
+            await asyncio.wait_for(
+                asyncio.gather(*(event.wait() for event in started.values())),
+                timeout=2,
+            )
+        assert all(event.is_set() for event in stopped.values())
+
+    asyncio.run(scenario())
