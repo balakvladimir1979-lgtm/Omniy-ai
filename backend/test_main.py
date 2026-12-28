@@ -819,6 +819,36 @@ def test_kernel_agent_checkpoints_do_not_corrupt_planning_stage(monkeypatch):
     assert any("researcher" in warning for warning in diagnostics["warnings"])
 
 
+def test_memory_and_learning_schema_migrations_run_once_per_process(monkeypatch):
+    statements = []
+    commits = []
+
+    class FakeConnection:
+        def execute(self, query, params=None):
+            statements.append(query)
+            return self
+        def commit(self):
+            commits.append(True)
+        def close(self):
+            pass
+
+    monkeypatch.setattr(main, "DATABASE_URL", "postgresql://kernel-test")
+    monkeypatch.setattr(main, "_memory_schema_ready", False)
+    monkeypatch.setattr(main, "_learning_schema_ready", False)
+    monkeypatch.setattr(main.psycopg, "connect",
+                        lambda *args, **kwargs: FakeConnection())
+
+    for _ in range(2):
+        main.memory_connection().close()
+        main.learning_connection().close()
+
+    assert sum("CREATE TABLE IF NOT EXISTS omnia_memory" in q for q in statements) == 1
+    assert sum("CREATE INDEX IF NOT EXISTS idx_omnia_memory_fulltext" in q for q in statements) == 1
+    assert sum("CREATE TABLE IF NOT EXISTS omnia_learning_proposals" in q for q in statements) == 1
+    assert sum("CREATE TABLE IF NOT EXISTS omnia_learning_lessons" in q for q in statements) == 1
+    assert commits == [True, True]
+
+
 def test_kernel_schema_migrations_run_once_per_process(monkeypatch):
     statements = []
     commits = []
