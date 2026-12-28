@@ -843,7 +843,7 @@ def test_memory_and_learning_schema_migrations_run_once_per_process(monkeypatch)
         main.memory_connection().close()
         main.learning_connection().close()
 
-    assert sum("CREATE TABLE IF NOT EXISTS omnia_memory" in q for q in statements) == 1
+    assert sum("CREATE TABLE IF NOT EXISTS omnia_memory (" in q for q in statements) == 1
     assert sum("CREATE INDEX IF NOT EXISTS idx_omnia_memory_fulltext" in q for q in statements) == 1
     assert sum("CREATE TABLE IF NOT EXISTS omnia_memory_provenance" in q for q in statements) == 1
     assert sum("CREATE INDEX IF NOT EXISTS idx_omnia_memory_provenance_task" in q for q in statements) == 1
@@ -2344,7 +2344,7 @@ def test_memory_retrieval_marks_old_rows_as_unattributed():
             class Result:
                 def fetchall(self):
                     return [{
-                        "id": 42, "text": "Проверенный факт о редкой монете",
+                        "id": 42, "text": "Проверенный факт: редкая монета из серебра",
                         "created_at": datetime(2026, 1, 1, tzinfo=timezone.utc),
                         "full_text_score": 0.7,
                         "memory_kind": None, "source": None,
