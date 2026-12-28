@@ -6,7 +6,7 @@ import os
 import uuid
 import time
 from concurrent.futures import ThreadPoolExecutor
-from threading import Event
+from threading import Barrier, Event
 
 import psycopg
 import pytest
@@ -401,3 +401,39 @@ def test_postgres_expired_kernel_lease_recovery_requeues_or_fails_at_attempt_lim
         assert failed["completed_at"] is not None
         assert failed["trace"][-1]["error"] == "recovery_attempt_limit"
         assert "лимит восстановлений" in failed["result"]
+
+
+def test_postgres_kernel_workers_atomically_claim_distinct_queued_runs():
+    run_ids = [str(uuid.uuid4()), str(uuid.uuid4())]
+    with main.kernel_connection() as conn:
+        for run_id, task in zip(run_ids, ("Concurrent claim A", "Concurrent claim B")):
+            conn.execute(
+                "INSERT INTO omnia_kernel_runs (id, task, status, trace, memory) "
+                "VALUES (%s, %s, 'queued', '[]'::jsonb, '[]'::jsonb)",
+                (run_id, task),
+            )
+
+    start = Barrier(2)
+
+    def claim(worker_id):
+        with main.kernel_connection() as conn:
+            start.wait(timeout=5)
+            return main.claim_kernel_run(conn, worker_id)
+
+    worker_ids = ["worker-a", "worker-b"]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        rows = list(pool.map(claim, worker_ids))
+
+    claimed_ids = [str(row["id"]) for row in rows]
+    assert len(set(claimed_ids)) == 2
+    assert set(claimed_ids) == set(run_ids)
+    assert {row["lease_owner"] for row in rows} == set(worker_ids)
+    with main.kernel_connection() as conn:
+        persisted = conn.execute(
+            "SELECT id::text AS id, status, run_attempts, lease_owner "
+            "FROM omnia_kernel_runs WHERE id::text = ANY(%s)",
+            (run_ids,),
+        ).fetchall()
+    assert {row["id"] for row in persisted} == set(run_ids)
+    assert all(row["status"] == "running" and row["run_attempts"] == 1 for row in persisted)
+    assert {row["lease_owner"] for row in persisted} == set(worker_ids)

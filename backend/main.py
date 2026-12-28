@@ -3490,6 +3490,22 @@ def recover_expired_kernel_runs(conn) -> int:
     return max(0, int(getattr(result, "rowcount", 0) or 0))
 
 
+def claim_kernel_run(conn, worker_id: str):
+    """Atomically claim one queued run; concurrent workers cannot receive the same job."""
+    return conn.execute(
+        "WITH candidate AS ("
+        " SELECT id FROM omnia_kernel_runs WHERE status='queued' AND run_attempts < 3 "
+        " ORDER BY created_at,id LIMIT 1 FOR UPDATE SKIP LOCKED"
+        ") "
+        "UPDATE omnia_kernel_runs AS jobs "
+        "SET status='running',updated_at=NOW(),run_attempts=run_attempts+1,lease_owner=%s,"
+        "lease_expires_at=NOW() + INTERVAL '90 seconds' "
+        "FROM candidate WHERE jobs.id=candidate.id "
+        "RETURNING jobs.id,jobs.task,jobs.memory,jobs.lease_owner",
+        (worker_id,),
+    ).fetchone()
+
+
 async def kernel_worker() -> None:
     """Claim persisted kernel jobs from PostgreSQL; queued work survives web-process restarts."""
     import logging
@@ -3500,18 +3516,7 @@ async def kernel_worker() -> None:
         try:
             with kernel_connection() as conn:
                 recover_expired_kernel_runs(conn)
-                row = conn.execute(
-                    "WITH candidate AS ("
-                    " SELECT id FROM omnia_kernel_runs WHERE status='queued' AND run_attempts < 3 "
-                    " ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED"
-                    ") "
-                    "UPDATE omnia_kernel_runs AS jobs "
-                    "SET status='running',updated_at=NOW(),run_attempts=run_attempts+1,lease_owner=%s,"
-                    "lease_expires_at=NOW() + INTERVAL '90 seconds' "
-                    "FROM candidate WHERE jobs.id=candidate.id "
-                    "RETURNING jobs.id,jobs.task,jobs.memory",
-                    (worker_id,),
-                ).fetchone()
+                row = claim_kernel_run(conn, worker_id)
             if row:
                 idle_delay = 2.0
                 run_id = str(row["id"])
