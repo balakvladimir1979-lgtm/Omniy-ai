@@ -2813,6 +2813,12 @@ class KernelTaskRequest(BaseModel):
     task: str = Field(min_length=3, max_length=8000)
     memory: list[str] = Field(default_factory=list, max_length=30)
 
+    @model_validator(mode="after")
+    def reject_blank_task(self):
+        if not self.task.strip():
+            raise ValueError("Kernel task must contain non-whitespace text")
+        return self
+
 
 def bound_kernel_memory(items: list[str], max_items: int = 30, max_item_chars: int = 1500,
                        max_total_chars: int = 12000) -> list[str]:
