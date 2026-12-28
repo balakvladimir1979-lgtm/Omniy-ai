@@ -1898,3 +1898,19 @@ def test_object_scan_visual_fallback_must_not_claim_unverified_identity():
     source = Path(main.__file__).read_text(encoding="utf-8")
     assert "Если подтверждения нет, прямо скажи, что точная идентификация не установлена." in source
     assert "одно-два обычных предложения" in source
+
+
+def test_mobile_camera_button_starts_autonomous_object_scanning():
+    scanner = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    stylesheet = (main.STATIC_DIR / "styles.css").read_text(encoding="utf-8")
+    assert 'startLiveCamera("",true)' in scanner
+    assert 'captureLiveFrame(false,true,stableDetection?.detection)' in scanner
+    assert 'object-fit:cover' in stylesheet
+
+
+def test_object_scan_upload_has_no_hidden_prompt():
+    scanner = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    assert 'body:JSON.stringify(objectScan' in scanner
+    assert '? {image_data:dataUrl.slice(comma+1),mime_type:dataUrl.slice(5,dataUrl.indexOf(";"))}' in scanner
+    assert 'prompt:text||"Опиши изображение подробно.' not in scanner
+    assert 'const prompt=objectScan\n      ? ""' in scanner
