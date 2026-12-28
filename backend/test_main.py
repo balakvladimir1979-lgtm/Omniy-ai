@@ -112,6 +112,48 @@ def test_session_issues_token(monkeypatch):
     assert response.json()["access_token"]
 
 
+
+def test_memory_verifier_login_uses_separate_secret_and_role(monkeypatch):
+    monkeypatch.setattr(main, "MEMORY_VERIFIER_PASSWORD", "verifier-password-123")
+    monkeypatch.setattr(main, "MEMORY_VERIFIER_ID", "independent-reviewer-1")
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    response = client.post("/v1/memory/verifier/session", json={"password": "verifier-password-123"})
+    assert response.status_code == 200
+    body = response.json()
+    claims = main.serializer().loads(body["access_token"])
+    assert body["role"] == "memory-verifier"
+    assert claims == {"scope": "memory-verifier", "verifier_id": "independent-reviewer-1"}
+
+
+def test_memory_verifier_login_rejects_creator_password(monkeypatch):
+    monkeypatch.setattr(main, "LOGIN_PASSWORD", "creator-password-123")
+    monkeypatch.setattr(main, "MEMORY_VERIFIER_PASSWORD", "different-verifier-password")
+    monkeypatch.setattr(main, "MEMORY_VERIFIER_ID", "independent-reviewer-1")
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    response = client.post("/v1/memory/verifier/session", json={"password": "creator-password-123"})
+    assert response.status_code == 401
+
+
+def test_memory_verifier_role_requires_dedicated_scope(monkeypatch):
+    monkeypatch.setattr(main, "LOGIN_PASSWORD", "creator-password-123")
+    monkeypatch.setattr(main, "MEMORY_VERIFIER_ID", "independent-reviewer-1")
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    creator_login = client.post("/v1/session", json={"password": "creator-password-123"})
+    token = creator_login.json()["access_token"]
+    import asyncio
+    with pytest.raises(main.HTTPException) as exc:
+        asyncio.run(main.require_memory_verifier_session(f"Bearer {token}"))
+    assert exc.value.status_code == 403
+
+
+def test_memory_verifier_login_requires_explicit_configuration(monkeypatch):
+    monkeypatch.setattr(main, "MEMORY_VERIFIER_PASSWORD", "")
+    monkeypatch.setattr(main, "MEMORY_VERIFIER_ID", "")
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    response = client.post("/v1/memory/verifier/session", json={"password": "verifier-password-123"})
+    assert response.status_code == 503
+
+
 def test_valid_session_reaches_chat_provider_check(monkeypatch):
     monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct-password")
     monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
