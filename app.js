@@ -618,8 +618,10 @@ function animateScannerZoom(timestamp){
   const shiftX=(.5-scannerTargetCenterX)*viewWidth*(residualZoom-1);
   const shiftY=(.5-scannerTargetCenterY)*viewHeight*(residualZoom-1);
   const transform="translate3d("+shiftX.toFixed(1)+"px,"+shiftY.toFixed(1)+"px,0) scale("+residualZoom.toFixed(3)+")";
-  liveVideo.style.transform=transform;
-  detectionCanvas.style.transform=transform;
+  // Force the live optical preview transform above any legacy stylesheet rule.
+  // Keep the mask canvas on the exact same transform so the contour remains registered.
+  liveVideo.style.setProperty("transform",transform,"important");
+  detectionCanvas.style.setProperty("transform",transform,"important");
   $("scanner-zoom-label").textContent="Зум "+scannerZoom.toFixed(1)+"×";
   scannerZoomAnimationFrame=requestAnimationFrame(animateScannerZoom);
 }
@@ -1392,7 +1394,7 @@ async function runObjectDetection() {
         detectionCanvas.style.filter=liveVideo.style.filter;
       }
     } else {
-      targetScannerZoom=liveCameraScanMode?1.55:1;
+      targetScannerZoom=liveCameraScanMode?2.0:1;
       if(Date.now()-lastOpticalZoomAt>1300){
         lastOpticalZoomAt=Date.now();
         applyScannerOpticalZoom(liveCameraStream.getVideoTracks()[0],1).catch(()=>{});
@@ -1561,7 +1563,7 @@ async function startLiveCamera(deviceId = "", scanMode = false) {
     if (liveCameraStream) { liveCameraStream.getTracks().forEach(track=>track.stop()); liveCameraStream=null; }
     liveCameraScanMode=Boolean(scanMode);
     resetScannerTrackingState();
-    scannerZoom=1;targetScannerZoom=scanMode?1.55:1;scannerDesiredCenterX=.5;scannerDesiredCenterY=.5;lightCompensation=1;
+    scannerZoom=1;targetScannerZoom=scanMode?2.0:1;scannerDesiredCenterX=.5;scannerDesiredCenterY=.5;lightCompensation=1;
     const acquiredStream=await requestCamera(deviceId);
     if(sessionId!==scannerSessionId) {
       acquiredStream.getTracks().forEach(track=>track.stop());
@@ -1822,7 +1824,7 @@ menuToggle?.addEventListener("click",() => sidebar?.classList.contains("open") ?
 backdrop?.addEventListener("click",closeSidebar);
 let sidebarGesture=null,sidebarSwallowClickUntil=0;
 document.addEventListener("pointerdown",event=>{
-  if(!event.isPrimary || event.button>0 || !sidebar)return;
+  if(!event.isPrimary || event.button>0 || event.pointerType==="touch" || !sidebar)return;
   const isOpen=sidebar.classList.contains("open");
   const startedInside=isOpen&&sidebar.contains(event.target);
   const startedAtEdge=!isOpen&&event.clientX<=28;
@@ -1851,6 +1853,37 @@ document.addEventListener("pointerup",event=>{
 document.addEventListener("pointercancel",event=>{
   if(sidebarGesture?.pointerId===event.pointerId)sidebarGesture=null;
 },{capture:true});
+// Native touch handlers are used on phones: a horizontal swipe closes the open
+// drawer; a rightward swipe beginning at the left screen edge opens it again.
+let sidebarTouchGesture=null;
+document.addEventListener("touchstart",event=>{
+  if(!sidebar||event.touches.length!==1)return;
+  const touch=event.touches[0],isOpen=sidebar.classList.contains("open");
+  const startedInside=isOpen&&sidebar.contains(event.target);
+  const startedAtEdge=!isOpen&&touch.clientX<=32;
+  if(!startedInside&&!startedAtEdge)return;
+  sidebarTouchGesture={startX:touch.clientX,startY:touch.clientY,startedInside,startedAtEdge,horizontal:false};
+},{capture:true,passive:true});
+document.addEventListener("touchmove",event=>{
+  const gesture=sidebarTouchGesture;
+  if(!gesture||event.touches.length!==1)return;
+  const touch=event.touches[0],dx=touch.clientX-gesture.startX,dy=touch.clientY-gesture.startY;
+  if(Math.abs(dx)>8&&Math.abs(dx)>Math.abs(dy)*1.15){
+    gesture.horizontal=true;
+    if(event.cancelable)event.preventDefault();
+  }
+},{capture:true,passive:false});
+document.addEventListener("touchend",event=>{
+  const gesture=sidebarTouchGesture;
+  if(!gesture)return;
+  sidebarTouchGesture=null;
+  const touch=event.changedTouches[0],dx=touch.clientX-gesture.startX,dy=touch.clientY-gesture.startY;
+  if(!gesture.horizontal||Math.abs(dx)<56||Math.abs(dx)<Math.abs(dy)*1.2)return;
+  sidebarSwallowClickUntil=Date.now()+400;
+  if(gesture.startedInside&&dx<0)closeSidebar();
+  else if(gesture.startedAtEdge&&dx>0)openSidebar();
+},{capture:true,passive:true});
+document.addEventListener("touchcancel",()=>{sidebarTouchGesture=null;},{capture:true,passive:true});
 document.addEventListener("click",event=>{
   if(Date.now()>sidebarSwallowClickUntil)return;
   sidebarSwallowClickUntil=0;
