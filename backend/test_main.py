@@ -2699,8 +2699,14 @@ def test_memory_verification_requires_dedicated_verifier_session():
     assert response.status_code == 401
 
 
-def test_memory_verification_requires_two_unique_evidence_ids():
-    response = client.post("/v1/memory/1/verification", json={
+def test_memory_verification_requires_two_unique_evidence_ids(monkeypatch):
+    monkeypatch.setattr(main, "MEMORY_VERIFIER_PASSWORD", "verifier-password-123")
+    monkeypatch.setattr(main, "MEMORY_VERIFIER_ID", "independent-reviewer-1")
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    login = client.post("/v1/memory/verifier/session", json={"password": "verifier-password-123"})
+    response = client.post("/v1/memory/1/verification", headers={
+        "Authorization": f"Bearer {login.json()['access_token']}"
+    }, json={
         "verification_status": "verified",
         "evidence_ids": [1, 1],
         "rationale": "Проверены два источника и сопоставлены исходные сведения."
@@ -2793,6 +2799,7 @@ def test_memory_verification_cannot_downgrade_status(monkeypatch):
         def execute(self, query, params=None):
             if "SELECT id FROM omnia_memory WHERE" in query: return FakeResult()
             if "SELECT id,evidence_url,evidence_status FROM omnia_memory_evidence" in query: return FakeResult()
+            if "INSERT INTO omnia_memory_provenance" in query: return FakeResult()
             if "SELECT verification_status FROM omnia_memory_provenance" in query:
                 return type("R", (), {"fetchone": lambda self: {"verification_status": "verified"}})()
             raise AssertionError("No writes expected for downgrade")
