@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from backup import postgres_environment, required_env, sha256_file
+from backup import postgres_environment, required_env, sha256_file, verify_dump_archive
 
 
 class BackupHelpersTests(unittest.TestCase):
@@ -54,3 +54,16 @@ class BackupHelpersTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_verify_dump_archive_uses_pg_restore_list(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "dump"
+            path.write_bytes(b"custom archive")
+            with patch("backup.subprocess.run") as run:
+                verify_dump_archive(path)
+            args, kwargs = run.call_args
+            self.assertEqual(args[0][:2], ["pg_restore", "--list"])
+            self.assertEqual(args[0][2], str(path))
+            self.assertTrue(kwargs["check"])
+            self.assertEqual(kwargs["timeout"], 120)
