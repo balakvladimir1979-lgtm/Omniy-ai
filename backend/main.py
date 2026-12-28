@@ -1534,7 +1534,7 @@ def build_safe_object_scan_reply(visual_reply: str) -> str:
     traits = re.sub(r"\s{2,}", " ", traits).strip(" ,;—-")
 
     if category:
-        lead = "По изображению можно предположить категорию «" + category.lower() + "»
+        lead = "По изображению можно предположить категорию «" + category.lower() + "»"
     else:
         lead = "На фотографии виден предмет"
     if traits:
