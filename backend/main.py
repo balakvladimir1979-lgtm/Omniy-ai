@@ -1927,6 +1927,7 @@ async def scan_object(request: ImageAnalysisRequest, http_request: Request, _: N
     search_seed = re.sub(r"\s+", " ", " ".join(
         part for part in (visible_marks, user_terms, visual_terms) if part
     )).strip()[:520]
+    queries = build_object_scan_queries(visible_marks, user_terms, visual_terms, detected_category)
     research_card = {
         "category": detected_category or "не установлена",
         "visible_marks": visible_marks or "нет читаемой маркировки",
@@ -1958,7 +1959,6 @@ async def scan_object(request: ImageAnalysisRequest, http_request: Request, _: N
         "если источник один, укажи ограничение. Не выдумывай факты, каталоги и цены. При отсутствии точного совпадения прямо скажи, что атрибуция не подтверждена."
     )
     try:
-        queries = build_object_scan_queries(visible_marks, user_terms, visual_terms, detected_category)
         # A timeout/provider error for one query must not discard successful
         # results from the other independent catalog searches.
         batches = await asyncio.gather(
