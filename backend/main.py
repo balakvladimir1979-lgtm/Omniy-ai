@@ -841,6 +841,8 @@ VAPID_PUBLIC_KEY = os.getenv("VAPID_PUBLIC_KEY", "")
 VAPID_PRIVATE_KEY = os.getenv("VAPID_PRIVATE_KEY", "")
 VAPID_SUBJECT = os.getenv("VAPID_SUBJECT", "")
 LOGIN_PASSWORD = os.getenv("OMNIA_LOGIN_PASSWORD", "")
+MEMORY_VERIFIER_PASSWORD = os.getenv("OMNIA_MEMORY_VERIFIER_PASSWORD", "")
+MEMORY_VERIFIER_ID = os.getenv("OMNIA_MEMORY_VERIFIER_ID", "").strip()
 SESSION_SECRET = os.getenv("OMNIA_SESSION_SECRET", "")
 SESSION_MAX_AGE = int(os.getenv("OMNIA_SESSION_MAX_AGE", "604800"))
 MAX_OUTPUT_TOKENS = int(os.getenv("OMNIA_MAX_OUTPUT_TOKENS", "1200"))
@@ -948,6 +950,21 @@ async def require_creator_session(authorization: str | None = Header(default=Non
         raise HTTPException(status_code=401,detail="Invalid or expired creator session") from exc
     if not isinstance(claims,dict) or claims.get("scope")!="mobile-chat":
         raise HTTPException(status_code=403,detail="Creator approval required")
+
+
+async def require_memory_verifier_session(authorization: str | None = Header(default=None)) -> str:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Memory verifier sign-in required")
+    try:
+        claims = serializer().loads(authorization[7:], max_age=SESSION_MAX_AGE)
+    except (BadSignature, SignatureExpired, HTTPException) as exc:
+        raise HTTPException(status_code=401, detail="Invalid or expired memory verifier session") from exc
+    if (not isinstance(claims, dict)
+            or claims.get("scope") != "memory-verifier"
+            or claims.get("verifier_id") != MEMORY_VERIFIER_ID
+            or not MEMORY_VERIFIER_ID):
+        raise HTTPException(status_code=403, detail="Dedicated memory verifier role required")
+    return MEMORY_VERIFIER_ID
 
 
 class MemoryWrite(BaseModel):
@@ -1754,6 +1771,27 @@ async def create_session(request: LoginRequest, http_request: Request) -> dict[s
         raise HTTPException(status_code=401, detail="Incorrect password")
     return {"access_token": serializer().dumps({"scope": "mobile-chat"}), "token_type": "bearer",
             "expires_in": SESSION_MAX_AGE}
+
+
+@app.post("/v1/memory/verifier/session")
+async def create_memory_verifier_session(request: LoginRequest, http_request: Request) -> dict[str, object]:
+    enforce_rate_limit(client_key(http_request, "memory-verifier-login"), LOGIN_RATE_LIMIT, 600)
+    if (len(MEMORY_VERIFIER_PASSWORD) < 12 or not MEMORY_VERIFIER_ID
+            or len(SESSION_SECRET.encode("utf-8")) < 32):
+        raise HTTPException(status_code=503, detail=(
+            "Configure OMNIA_MEMORY_VERIFIER_PASSWORD (at least 12 characters), "
+            "OMNIA_MEMORY_VERIFIER_ID, and a signing secret of at least 32 bytes"
+        ))
+    if not hmac.compare_digest(request.password.encode(), MEMORY_VERIFIER_PASSWORD.encode()):
+        raise HTTPException(status_code=401, detail="Incorrect memory verifier password")
+    return {
+        "access_token": serializer().dumps({
+            "scope": "memory-verifier", "verifier_id": MEMORY_VERIFIER_ID
+        }),
+        "token_type": "bearer",
+        "expires_in": SESSION_MAX_AGE,
+        "role": "memory-verifier",
+    }
 
 
 def build_safe_object_scan_reply(visual_reply: str) -> str:
