@@ -565,6 +565,7 @@ let scannerZoom=1,targetScannerZoom=1,scannerOpticalZoom=1,lastOpticalZoomAt=0,l
 let scannerTargetCenterX=.5,scannerTargetCenterY=.5,scannerDesiredCenterX=.5,scannerDesiredCenterY=.5,scannerZoomAnimationFrame=0,scannerZoomLastFrame=0;
 let scannerObjectLocked=false,scannerLockedDetection=null,scannerZoomLocked=false,scannerPendingTarget=null;
 let scannerLastTrackedAt=0;
+let scannerTemplateGray=null,scannerTemplateBox=null,scannerTemplateScale=0,scannerTemplateLastAt=0,scannerTemplateFailures=0;
 const scannerCropCanvas=document.createElement("canvas");
 let scannerSegmentationNotice="";
 let interactiveSegmenter=null,segmenterLoading=false,interactiveSegmenterCpuOnly=false,maskTracker=null,maskTrackerLoading=false,maskTrackerDelegate="",maskTrackerRegistered=false,maskTrackerBusy=false,maskTrackerTimestamp=0,maskTrackerLostFrames=0,lastSegmentationAt=0,latestContour=null,latestMaskCanvas=null,previousMaskCanvas=null,maskTransitionStartedAt=0,latestMaskBounds=null,latestMaskAt=0,latestMaskDetection=null,scannerViewportSync=null,scannerSegmentationFailed=false,scannerSegmentationErrors=0,centerScanCandidate=null;
@@ -988,11 +989,78 @@ function updateContourFromTrackedMask(tracked){
   const score=Number.isFinite(tracked.score)?1/(1+Math.exp(-tracked.score)):.72;
   return {categories:[{categoryName:"Предмет",score}],boundingBox:box};
 }
+function releaseScannerTemplate(){
+  try{scannerTemplateGray?.delete?.();}catch{}
+  scannerTemplateGray=null;scannerTemplateBox=null;scannerTemplateScale=0;
+  scannerTemplateLastAt=0;scannerTemplateFailures=0;
+}
+function captureScannerTemplate(detection){
+  if(scannerTemplateGray||!grabCutCv?.Mat||!liveVideo?.videoWidth||!detection?.boundingBox)return false;
+  let rgba=null,gray=null,roi=null;
+  try{
+    const cv=grabCutCv,vw=liveVideo.videoWidth,vh=liveVideo.videoHeight;
+    const scale=Math.min(1,420/Math.max(vw,vh)),fw=Math.max(32,Math.round(vw*scale)),fh=Math.max(32,Math.round(vh*scale));
+    const frame=document.createElement("canvas");frame.width=fw;frame.height=fh;
+    const context=frame.getContext("2d");if(!context)return false;
+    context.drawImage(liveVideo,0,0,fw,fh);
+    rgba=cv.imread(frame);gray=new cv.Mat();cv.cvtColor(rgba,gray,cv.COLOR_RGBA2GRAY);
+    const b=detection.boundingBox,padX=Math.max(4,b.width*.06),padY=Math.max(4,b.height*.06);
+    const x=Math.max(0,Math.floor((b.originX-padX)*scale)),y=Math.max(0,Math.floor((b.originY-padY)*scale));
+    const right=Math.min(fw,Math.ceil((b.originX+b.width+padX)*scale)),bottom=Math.min(fh,Math.ceil((b.originY+b.height+padY)*scale));
+    if(right-x<14||bottom-y<14)return false;
+    roi=gray.roi(new cv.Rect(x,y,right-x,bottom-y));
+    scannerTemplateGray=roi.clone();
+    scannerTemplateScale=scale;
+    scannerTemplateBox={originX:x/scale,originY:y/scale,width:(right-x)/scale,height:(bottom-y)/scale};
+    scannerTemplateLastAt=Date.now();scannerTemplateFailures=0;
+    return true;
+  }catch(error){
+    console.warn("OpenCV template tracker could not initialize:",error);
+    releaseScannerTemplate();return false;
+  }finally{for(const mat of [rgba,gray,roi])try{mat?.delete?.();}catch{}}
+}
+function trackLockedObjectWithTemplate(){
+  if(!scannerTemplateGray||!scannerTemplateBox||!grabCutCv?.Mat||!liveVideo?.videoWidth)return null;
+  const now=Date.now();if(now-scannerTemplateLastAt<160)return null;
+  scannerTemplateLastAt=now;
+  let rgba=null,gray=null,search=null,result=null;
+  try{
+    const cv=grabCutCv,vw=liveVideo.videoWidth,vh=liveVideo.videoHeight,scale=scannerTemplateScale;
+    const fw=Math.max(32,Math.round(vw*scale)),fh=Math.max(32,Math.round(vh*scale));
+    const frame=document.createElement("canvas");frame.width=fw;frame.height=fh;
+    const context=frame.getContext("2d");if(!context)return null;
+    context.drawImage(liveVideo,0,0,fw,fh);
+    rgba=cv.imread(frame);gray=new cv.Mat();cv.cvtColor(rgba,gray,cv.COLOR_RGBA2GRAY);
+    const old=scannerTemplateBox,marginX=Math.max(old.width*1.35,56),marginY=Math.max(old.height*1.35,56);
+    const x=Math.max(0,Math.floor((old.originX-marginX)*scale)),y=Math.max(0,Math.floor((old.originY-marginY)*scale));
+    const right=Math.min(fw,Math.ceil((old.originX+old.width+marginX)*scale)),bottom=Math.min(fh,Math.ceil((old.originY+old.height+marginY)*scale));
+    const tw=scannerTemplateGray.cols,th=scannerTemplateGray.rows;
+    if(right-x<tw||bottom-y<th)return null;
+    search=gray.roi(new cv.Rect(x,y,right-x,bottom-y));result=new cv.Mat();
+    cv.matchTemplate(search,scannerTemplateGray,result,cv.TM_CCOEFF_NORMED);
+    const match=cv.minMaxLoc(result),score=Number(match.maxVal);
+    if(!Number.isFinite(score)||score<.58){scannerTemplateFailures++;return null;}
+    const next={originX:(x+match.maxLoc.x)/scale,originY:(y+match.maxLoc.y)/scale,width:tw/scale,height:th/scale};
+    const shift=Math.hypot(next.originX-old.originX,next.originY-old.originY);
+    if(shift>Math.max(150,Math.hypot(old.width,old.height)*1.4)){scannerTemplateFailures++;return null;}
+    scannerTemplateBox=next;scannerTemplateFailures=0;
+    return {categories:scannerLockedDetection?.categories||[{categoryName:"Сопровождаемый предмет",score}],boundingBox:{
+      originX:next.originX+next.width*.06,originY:next.originY+next.height*.06,
+      width:next.width*.88,height:next.height*.88
+    }};
+  }catch(error){
+    scannerTemplateFailures++;
+    if(scannerTemplateFailures===1)console.warn("Template tracking frame failed:",error);
+    return null;
+  }finally{for(const mat of [rgba,gray,search,result])try{mat?.delete?.();}catch{}}
+}
+
 function lockScannerObject(detection){
   const box=detection?.boundingBox;
   if(!box||!liveVideo?.videoWidth||!liveVideo?.videoHeight)return;
   scannerObjectLocked=true;
   scannerLastTrackedAt=Date.now();
+  if(!scannerTemplateGray)captureScannerTemplate(detection);
   scannerLockedDetection=detection;
   scannerPendingTarget=null;
   scannerDesiredCenterX=Math.max(.05,Math.min(.95,(box.originX+box.width/2)/liveVideo.videoWidth));
@@ -1004,6 +1072,7 @@ function lockScannerObject(detection){
   }
 }
 function resetTrackedScannerObject(){
+  releaseScannerTemplate();
   if(maskTracker&&maskTrackerRegistered){try{maskTracker.removeObject(1);}catch{try{maskTracker.reset();}catch{}}}
   maskTrackerRegistered=false;maskTrackerLostFrames=0;
   latestMaskCanvas=null;previousMaskCanvas=null;latestMaskBounds=null;latestMaskDetection=null;latestMaskAt=0;
@@ -1389,8 +1458,14 @@ async function runObjectDetection() {
     let candidate=null;
     let trackedCandidateFresh=false;
     if(scannerObjectLocked&&scannerLockedDetection){
+      const templateMatch=trackLockedObjectWithTemplate();
       const matched=selectTrackedDetection(candidates,scannerLockedDetection);
-      if(matched){
+      if(templateMatch){
+        candidate=templateMatch;
+        scannerLockedDetection=templateMatch;
+        scannerLastTrackedAt=scanNow;
+        trackedCandidateFresh=true;
+      }else if(matched){
         candidate=matched;
         scannerLockedDetection=matched;
         scannerLastTrackedAt=scanNow;
@@ -1400,6 +1475,7 @@ async function runObjectDetection() {
       }else{
         scannerObjectLocked=false;scannerLockedDetection=null;scannerZoomLocked=false;
         scannerPendingTarget=null;scannerLastTrackedAt=0;
+        releaseScannerTemplate();
         resetTrackedScannerObject();
       }
     }
@@ -1656,6 +1732,7 @@ function resetScannerTrackingState(){
   scannerLockedDetection=null;
   scannerZoomLocked=false;
   scannerLastTrackedAt=0;
+  releaseScannerTemplate();
   scannerPendingTarget=null;
 }
 async function startLiveCamera(deviceId = "", scanMode = false) {
