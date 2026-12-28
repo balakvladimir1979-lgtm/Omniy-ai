@@ -1812,14 +1812,32 @@ def build_image_research_query(prompt: str, visual_reply: str) -> str:
     return str(prompt or "").strip() + "\n" + str(visual_reply or "")[:1200]
 
 
-def build_object_scan_queries(visible_marks: str, user_terms: str, visual_terms: str) -> list[str]:
-    """Build targeted catalog queries only from literal marks, observed traits and user context."""
+def build_object_scan_queries(visible_marks: str, user_terms: str, visual_terms: str, category: str = "") -> list[str]:
+    """Build an internal, category-aware research card from observable evidence only."""
     parts = []
     for raw in (visible_marks, visual_terms, user_terms):
         value = re.sub(r"\s+", " ", str(raw or "")).strip(" ,;—-")
         if value and value.casefold() not in {item.casefold() for item in parts}:
             parts.append(value)
-    query_seed = " ".join(parts)[:420] or "антикварный предмет маркировка каталог"
+    query_seed = " ".join(parts)[:420] or "предмет по фотографии каталог"
+    normalized_category = str(category or "").casefold()
+    if re.search(r"монет|нумизмат|coin|жетон", normalized_category):
+        return [
+            query_seed + " монета номинал год монетный двор разновидность официальный нумизматический каталог",
+            query_seed + " монета каталог аукционные реализованные продажи цена",
+            query_seed + " монета гурт металл подлинность справочник",
+        ]
+    if re.search(r"чашк|фарфор|керамик|сервиз|porcelain|ceramic", normalized_category):
+        return [
+            query_seed + " чашка фарфор клеймо производитель сервиз каталог",
+            query_seed + " фарфоровая чашка музейный каталог фабрика период",
+            query_seed + " чашка сервиз аукционные реализованные продажи цена",
+        ]
+    if re.search(r"марка|stamp|почтов", normalized_category):
+        return [
+            query_seed + " почтовая марка каталог номер разновидность",
+            query_seed + " марка каталог аукционные реализованные продажи цена",
+        ]
     return [
         query_seed + " официальный каталог производитель маркировка",
         query_seed + " музейный каталог аукционная запись точное совпадение",
@@ -1897,6 +1915,8 @@ async def scan_object(request: ImageAnalysisRequest, http_request: Request, _: N
     if visible_marks.lower() in {"не читается", "не читаются", "не установлено", "[не читается]", "отсутствуют"}:
         visible_marks = ""
     user_terms = re.sub(r"\s+", " ", request.prompt).strip()[:180]
+    category_match = re.search(r"(?:КАТЕГОРИЯ|ТИП ПРЕДМЕТА|ПРЕДМЕТ)\s*[:—]\s*([^\n]{1,140})", visual_reply, re.IGNORECASE)
+    detected_category = category_match.group(1).strip() if category_match else ""
     # Search only literal markings and a separately labelled list of observable traits.
     # Never feed model-generated brand/year guesses back into the search query.
     traits_match = re.search(
@@ -1907,13 +1927,27 @@ async def scan_object(request: ImageAnalysisRequest, http_request: Request, _: N
     search_seed = re.sub(r"\s+", " ", " ".join(
         part for part in (visible_marks, user_terms, visual_terms) if part
     )).strip()[:520]
+    research_card = {
+        "category": detected_category or "не установлена",
+        "visible_marks": visible_marks or "нет читаемой маркировки",
+        "observed_traits": visual_terms or "см. визуальные признаки",
+        "research_goals": (
+            ["номинал, год, монетный двор, разновидность, гурт, каталог и реализованные продажи"]
+            if re.search(r"монет|нумизмат|coin|жетон", detected_category, re.IGNORECASE)
+            else ["производитель, фабричное клеймо, тип/сервиз, период, каталог и реализованные продажи"]
+            if re.search(r"чашк|фарфор|керамик|сервиз|porcelain|ceramic", detected_category, re.IGNORECASE)
+            else ["точная идентификация, маркировка, производитель, период, каталог и сопоставимые продажи"]
+        ),
+        "queries": queries,
+    }
     research_prompt = (
-        "Проверь по независимым источникам только следующие исходные данные. Запрос пользователя: "
-        + user_terms + ". Дословно читаемые маркировки: " + (visible_marks or "не выделены; не подменяй их догадками.")
-        + "\nПервичное визуальное заключение — только гипотезы:\n" + visual_reply[:2800]
-        + "\nНайди точные совпадения в профильных/музейных каталогах и аукционных записях. "
-          "Проверяй отдельно производителя, модель и год. Если год или марка не подтверждены, "
-          "не повторяй их как факт. Покажи несовпадения и прямые ссылки."
+        "Внутренняя карточка исследования OMNIA (не показывай пользователю как анкету): "
+        + json.dumps(research_card, ensure_ascii=False)
+        + "\nПроверь по независимым источникам только наблюдаемые признаки и маркировки. "
+        + "Первичное визуальное заключение — гипотезы:\n" + visual_reply[:2800]
+        + "\nПроверь точные совпадения в профильных/музейных каталогах и аукционных записях. "
+          "Проверяй отдельно производителя, модель и год. Если поле не подтверждено, "
+          "не повторяй его как факт. Верни краткий результат и прямые ссылки."
     )
     research_instructions = (
         "Ты верификатор атрибуции. Не доверяй автоматически визуальной модели. Источник должен подтверждать "
@@ -1924,7 +1958,7 @@ async def scan_object(request: ImageAnalysisRequest, http_request: Request, _: N
         "если источник один, укажи ограничение. Не выдумывай факты, каталоги и цены. При отсутствии точного совпадения прямо скажи, что атрибуция не подтверждена."
     )
     try:
-        queries = build_object_scan_queries(visible_marks, user_terms, visual_terms)
+        queries = build_object_scan_queries(visible_marks, user_terms, visual_terms, detected_category)
         # A timeout/provider error for one query must not discard successful
         # results from the other independent catalog searches.
         batches = await asyncio.gather(
