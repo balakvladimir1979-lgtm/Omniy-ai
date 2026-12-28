@@ -138,7 +138,12 @@ def available_providers() -> list[dict[str, str]]:
             shared_key = os.getenv("OPENROUTER_API_KEY", "")
             configured_models = [
                 item.strip() for item in os.getenv("OPENROUTER_MODELS", "").split(",") if item.strip()
-            ] or OPENROUTER_MODELS
+            ] or list(OPENROUTER_MODELS)
+            # Dynamic free router selects an actually available free model and
+            # filters for image understanding when the request includes an image.
+            # Keep it as a final fallback after the explicitly preferred models.
+            if "openrouter/free" not in configured_models:
+                configured_models.append("openrouter/free")
             for old_id in [key for key in PROVIDER_CONFIG if key.startswith("openrouter_")]:
                 PROVIDER_CONFIG.pop(old_id, None)
             for model_index, model_name in enumerate(configured_models, start=1):
@@ -185,6 +190,10 @@ def is_image_capable_provider(item: dict[str, str]) -> bool:
             "qwen", "vision", "llama-4", "llama4"
         ))
     if provider_id.startswith("openrouter_"):
+        # OpenRouter's free router dynamically selects a model that supports
+        # the request's required modalities, including image understanding.
+        if model == "openrouter/free":
+            return True
         # OpenRouter vision models use several families, not only a "-vl" suffix.
         return any(token in model for token in (
             "gemini", "claude", "gpt-4o", "gpt-5", "qwen", "llava",
