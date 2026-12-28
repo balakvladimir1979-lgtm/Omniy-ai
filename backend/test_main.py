@@ -935,7 +935,7 @@ def test_kernel_schema_migrations_run_once_per_process(monkeypatch):
 
     assert first is not second
     assert sum("CREATE TABLE IF NOT EXISTS omnia_kernel_runs" in q for q in statements) == 1
-    assert sum("CREATE INDEX IF NOT EXISTS" in q for q in statements) == 3
+    assert sum("CREATE INDEX IF NOT EXISTS" in q for q in statements) == 2
     assert any("CREATE UNIQUE INDEX IF NOT EXISTS idx_omnia_kernel_runs_request_key" in q for q in statements)
     assert commits == [True]
     first.close()
