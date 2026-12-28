@@ -304,7 +304,8 @@ def test_research_route_uses_independent_search_results_and_any_model(monkeypatc
             "url": "https://example.org/source",
             "page_status": "page_readable",
             "page_title": "Надёжный источник",
-            "text": "Подтверждённый текст страницы.",
+            "page_text": "Подтверждённый текст страницы с историей OMNIA AI.",
+            "matched_query_terms": ["история", "omnia"],
         }]
 
     monkeypatch.setattr(main, "independent_web_search", fake_search)
@@ -1997,3 +1998,38 @@ def test_scanner_locks_first_tracked_object_and_pauses_after_upload():
 def test_scanner_cache_version_refreshes_locked_contour_logic():
     worker = (main.STATIC_DIR / "sw.js").read_text(encoding="utf-8")
     assert "omnia-mobile-shell-v115" in worker
+
+
+def test_research_route_fails_closed_when_search_pages_are_unreadable(monkeypatch):
+    monkeypatch.setattr(main, "WEB_SEARCH_ENABLED", True)
+
+    async def fake_search(query, max_results=9):
+        return [{"title": "Snippet only", "url": "https://example.org/snippet", "snippet": "Unverified snippet"}]
+
+    async def fake_fetch(results, query, max_pages=6):
+        return [{
+            "title": "Snippet only",
+            "url": results[0]["url"],
+            "page_status": "fetch_failed",
+            "page_text": "",
+            "matched_query_terms": [],
+        }]
+
+    async def forbidden_model_call(*args, **kwargs):
+        raise AssertionError("The model must not answer a factual request without readable evidence.")
+
+    monkeypatch.setattr(main, "independent_web_search", fake_search)
+    monkeypatch.setattr(main, "fetch_search_sources", fake_fetch)
+    monkeypatch.setattr(main, "route_ai_request", forbidden_model_call)
+    reply, model = main.asyncio.run(main.route_with_web_research(
+        [{"role": "user", "content": "Найди подтверждённую историю OMNIA AI"}],
+        "Инструкции", 300,
+    ))
+    assert "не буду выдавать предположение за факт" in reply
+    assert model == "verification-no-readable-source"
+
+
+def test_factual_identification_questions_trigger_source_verification():
+    assert main.should_search_query("Определи производителя и год выпуска этого предмета") is True
+    assert main.should_search_query("Кто такой Александр Македонский?") is True
+    assert main.should_search_query("Привет") is False
