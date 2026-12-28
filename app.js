@@ -1231,9 +1231,33 @@ async function updateGrabCutContour(detection){
     const x=Math.max(1,Math.floor((b.originX-padX)*scale)),y=Math.max(1,Math.floor((b.originY-padY)*scale));
     const right=Math.min(fw-1,Math.ceil((b.originX+b.width+padX)*scale)),bottom=Math.min(fh-1,Math.ceil((b.originY+b.height+padY)*scale));
     const width=right-x,height=bottom-y;if(width<12||height<12)throw new Error("Область объекта слишком мала.");
-    cv.grabCut(rgb,mask,new cv.Rect(x,y,width,height),bgModel,fgModel,2,cv.GC_INIT_WITH_RECT);
+    // Seed GrabCut with foreground/background labels instead of a rectangle-only
+    // initialization. The inner seed follows the centre of the tracked object;
+    // the outer band is definite background, so the resulting edge follows image
+    // boundaries instead of collapsing into a rounded central blob.
+    const labels=mask.data;
+    labels.fill(cv.GC_BGD);
+    const cx=x+width*.5,cy=y+height*.5,rx=width*.49,ry=height*.49;
+    for(let py=y;py<bottom;py++)for(let px=x;px<right;px++){
+      const nx=(px-cx)/Math.max(1,rx),ny=(py-cy)/Math.max(1,ry),r=nx*nx+ny*ny;
+      const at=py*fw+px;
+      if(r<.12)labels[at]=cv.GC_FGD;
+      else if(r<.72)labels[at]=cv.GC_PR_FGD;
+      else labels[at]=cv.GC_PR_BGD;
+    }
+    cv.grabCut(rgb,mask,new cv.Rect(x,y,width,height),bgModel,fgModel,4,cv.GC_INIT_WITH_MASK);
     const rawMask=mask.data,total=fw*fh,binary=new Uint8Array(total),queue=new Int32Array(total);
     for(let i=0;i<total;i++)if(rawMask[i]===1||rawMask[i]===3)binary[i]=1;
+    // Remove isolated speckles and soften one-pixel jaggedness while preserving
+    // the object's actual edge; the following connected-component pass keeps
+    // only the component attached to the centre seed.
+    const cleaned=new Uint8Array(total);
+    for(let py=Math.max(1,y);py<Math.min(fh-1,bottom);py++)for(let px=Math.max(1,x);px<Math.min(fw-1,right);px++){
+      let neighbours=0;
+      for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++)if(binary[(py+dy)*fw+px+dx])neighbours++;
+      cleaned[py*fw+px]=neighbours>=5?1:0;
+    }
+    binary.set(cleaned);
     const sx=Math.max(x,Math.min(right-1,Math.round((b.originX+b.width*.5)*scale))),sy=Math.max(y,Math.min(bottom-1,Math.round((b.originY+b.height*.5)*scale)));
     let seed=sy*fw+sx;
     if(!binary[seed]){
@@ -1649,7 +1673,8 @@ async function runObjectDetection() {
         detectionCanvas.style.filter=liveVideo.style.filter;
       }
     } else {
-      targetScannerZoom=1;
+      // Keep a gentle live search magnification while the user aims; do not snap back to 1x between detector frames.
+      targetScannerZoom=liveCameraScanMode?1.55:1;
       if(Date.now()-lastOpticalZoomAt>1300){
         lastOpticalZoomAt=Date.now();
         applyScannerOpticalZoom(liveCameraStream.getVideoTracks()[0],1).catch(()=>{});
@@ -1731,7 +1756,7 @@ async function startObjectDetection() {
   resetTrackedScannerObject();
   scannerObjectLocked=false;scannerLockedDetection=null;scannerZoomLocked=false;scannerPendingTarget=null;
   stableDetection=null;stableDetectionFrames=0;lostDetectionFrames=0;capturedCurrentObject=false;
-  scannerZoom=1;targetScannerZoom=1;scannerDesiredCenterX=.5;scannerDesiredCenterY=.5;
+  scannerZoom=1;targetScannerZoom=liveCameraScanMode?1.65:1;scannerDesiredCenterX=.5;scannerDesiredCenterY=.5;
   scannerSegmentationFailed=false;scannerSegmentationNotice="";grabCutUnavailable=false;grabCutLastAt=0;
   try{maskTracker?.close?.();}catch{}
   maskTracker=null;maskTrackerRegistered=false;maskTrackerBusy=false;

@@ -1041,7 +1041,8 @@ def test_scanner_has_opencv_grabcut_pixel_mask_fallback():
     scanner = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
     assert "async function loadGrabCutEngine()" in scanner
     assert "async function updateGrabCutContour(detection)" in scanner
-    assert "cv.grabCut(rgb,mask,new cv.Rect(x,y,width,height),bgModel,fgModel,2,cv.GC_INIT_WITH_RECT)" in scanner
+    assert "labels.fill(cv.GC_BGD)" in scanner
+    assert "cv.grabCut(rgb,mask,new cv.Rect(x,y,width,height),bgModel,fgModel,4,cv.GC_INIT_WITH_MASK)" in scanner
     assert "rawMask[i]===1||rawMask[i]===3" in scanner
     assert "await updateGrabCutContour(detection)" in scanner
     assert "Резервный контур · GrabCut" in scanner
@@ -2066,3 +2067,32 @@ def test_scanner_has_pixel_region_fallback_when_opencv_cdn_is_unavailable():
     assert "grabCutUnavailable=true" in source
     assert "const contourTrusted=contourReady&&latestMaskMethod===\"grabcut\"" in source
     assert "stable && contourTrusted && !capturedCurrentObject" in source
+
+
+def test_scanner_keeps_continuous_search_zoom_without_detector_candidate():
+    source = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    startup = source[source.index("async function startObjectDetection()"):source.index("function resetScannerTrackingState()")]
+    loop = source[source.index("async function runObjectDetection()"):source.index("async function runScannerFallback(")]
+    assert "targetScannerZoom=liveCameraScanMode?1.65:1" in startup
+    assert "targetScannerZoom=liveCameraScanMode?1.55:1" in loop
+    assert "targetScannerZoom=1;" not in loop
+
+
+def test_grabcut_uses_foreground_background_seed_mask_and_smooths_pixel_noise():
+    source = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    grabcut = source[source.index("async function updateGrabCutContour"):source.index("async function updateColorRegionContour")]
+    assert "labels.fill(cv.GC_BGD)" in grabcut
+    assert "labels[at]=cv.GC_FGD" in grabcut
+    assert "labels[at]=cv.GC_PR_FGD" in grabcut
+    assert "cv.GC_INIT_WITH_MASK" in grabcut
+    assert "const cleaned=new Uint8Array(total)" in grabcut
+
+
+def test_chat_never_falls_back_to_text_only_when_saved_image_vision_fails():
+    source = main.Path(main.__file__).read_text(encoding="utf-8")
+    start = source.index("if active_object and active_object.get(\"image_data_url\"):")
+    end = source.index("else:\n        reply, used_model = await route_with_web_research", start)
+    block = source[start:end]
+    assert "image_data_urls=[active_object[\"image_data_url\"]]" in block
+    assert "визуальная модель сейчас не смогла его повторно обработать" in block
+    assert "using stored text analysis" not in block
