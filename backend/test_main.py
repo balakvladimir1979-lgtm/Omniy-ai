@@ -1868,11 +1868,11 @@ def test_scanner_starts_grabcut_without_waiting_for_optional_classifier():
     scanner = source[start:end]
     assert "void withScannerTimeout(" in scanner
     assert "loadObjectDetector(),15000" in scanner
-    assert "await withScannerTimeout(" in scanner
-    assert "loadGrabCutEngine(),30000" in scanner
+    assert "await withScannerTimeout(" not in scanner
+    assert "loadGrabCutEngine(),35000" in scanner
     assert "await loadObjectDetector()" not in scanner
     assert scanner.index("loadObjectDetector(),15000") < scanner.index("loadGrabCutEngine(),30000")
-    assert scanner.index("runObjectDetection();") > scanner.index("loadGrabCutEngine(),30000")
+    assert scanner.index("runObjectDetection();") < scanner.index("loadGrabCutEngine(),35000")
 
 def test_scanner_timeout_does_not_fake_contour_or_capture():
     source = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
