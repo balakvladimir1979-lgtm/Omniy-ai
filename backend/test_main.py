@@ -1912,5 +1912,10 @@ def test_object_scan_upload_has_no_hidden_prompt():
     scanner = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
     assert 'body:JSON.stringify(objectScan' in scanner
     assert '? {image_data:dataUrl.slice(comma+1),mime_type:dataUrl.slice(5,dataUrl.indexOf(";"))}' in scanner
-    assert 'prompt:text||"Опиши изображение подробно.' not in scanner
+    upload_start = scanner.index("body:JSON.stringify(objectScan")
+    upload_end = scanner.index("signal:imageController.signal", upload_start)
+    upload = scanner[upload_start:upload_end]
+    object_payload_end = upload.index(": {image_data:")
+    assert "prompt:" not in upload[:object_payload_end]
+    assert 'prompt:text||"Опиши изображение подробно.' in upload[object_payload_end:]
     assert 'const prompt=objectScan\n      ? ""' in scanner
