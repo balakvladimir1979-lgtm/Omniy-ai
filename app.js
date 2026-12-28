@@ -648,11 +648,22 @@ function startScannerZoomAnimation(){
 }
 async function applyScannerOpticalZoom(track,requested){
   const range=track?.getCapabilities?.()?.zoom;
-  if(!range||!Number.isFinite(Number(range.max)))return false;
-  const min=Number(range.min??1),max=Number(range.max),value=Math.max(min,Math.min(max,requested));
-  // Hardware zoom constraints are discrete on many Android cameras and cause visible jumps.
-  // Keep optical zoom fixed; the animation loop performs continuous sensor-space zoom instead.
-  return Math.abs(value-scannerOpticalZoom)<.16;
+  if(!range||!Number.isFinite(Number(range.max))||typeof track?.applyConstraints!=="function")return false;
+  const min=Number(range.min??1),max=Number(range.max);
+  const target=Math.max(min,Math.min(max,Number(requested)||min));
+  const current=Number(track.getSettings?.()?.zoom??scannerOpticalZoom??min);
+  if(Math.abs(target-current)<.08){scannerOpticalZoom=current;return true;}
+  // Step the physical lens zoom gradually; CSS interpolation fills the gaps.
+  const next=Math.max(min,Math.min(max,current+Math.max(-.22,Math.min(.22,target-current))));
+  try{
+    await track.applyConstraints({advanced:[{zoom:next}]});
+    scannerOpticalZoom=Number(track.getSettings?.()?.zoom??next);
+    return true;
+  }catch(error){
+    console.debug("Optical camera zoom unavailable; retaining smooth digital zoom:",error);
+    scannerOpticalZoom=1;
+    return false;
+  }
 }
 async function applyScannerFocus(track) {
   const caps=track?.getCapabilities?.() || {};
@@ -985,7 +996,7 @@ function updateContourFromTrackedMask(tracked){
     : {originX:cMinX/mw*vw,originY:cMinY/mh*vh,width:(cMaxX-cMinX+1)/mw*vw,height:(cMaxY-cMinY+1)/mh*vh};
   previousMaskCanvas=latestMaskCanvas;maskTransitionStartedAt=Date.now();latestMaskCanvas=smooth;
   latestMaskBounds={x:cMinX/mw*vw,y:cMinY/mh*vh,width:(cMaxX-cMinX+1)/mw*vw,height:(cMaxY-cMinY+1)/mh*vh};
-  latestMaskDetection=box;latestMaskAt=Date.now();scannerSegmentationErrors=0;scannerSegmentationFailed=false;
+  latestMaskDetection=box;latestMaskAt=Date.now();latestMaskMethod="mask-tracker";scannerSegmentationErrors=0;scannerSegmentationFailed=false;
   const score=Number.isFinite(tracked.score)?1/(1+Math.exp(-tracked.score)):.72;
   return {categories:[{categoryName:"Предмет",score}],boundingBox:box};
 }
@@ -1653,7 +1664,7 @@ async function runObjectDetection() {
       // Fill most of the viewfinder with the subject; the previous 0.58 target
       // barely zoomed at all for the 40x56% centre-search region (about 1.03x).
       if(!scannerZoomLocked)targetScannerZoom=Math.max(1,Math.min(3.0,0.82/Math.max(0.10,relative)));
-      if(Date.now()-lastOpticalZoomAt>1300){
+      if(Date.now()-lastOpticalZoomAt>420){
         lastOpticalZoomAt=Date.now();
         applyScannerOpticalZoom(liveCameraStream.getVideoTracks()[0],targetScannerZoom).catch(()=>{});
       }
@@ -1675,7 +1686,7 @@ async function runObjectDetection() {
     } else {
       // Keep a gentle live search magnification while the user aims; do not snap back to 1x between detector frames.
       targetScannerZoom=liveCameraScanMode?1.55:1;
-      if(Date.now()-lastOpticalZoomAt>1300){
+      if(Date.now()-lastOpticalZoomAt>420){
         lastOpticalZoomAt=Date.now();
         applyScannerOpticalZoom(liveCameraStream.getVideoTracks()[0],1).catch(()=>{});
       }
