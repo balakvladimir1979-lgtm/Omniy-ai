@@ -1695,3 +1695,16 @@ def test_object_scan_hides_source_attribution_and_returns_one_concise_answer():
     assert "reply = research_reply.strip() or visual_reply.strip()" in scanner
     assert "Не выводи ссылки, названия источников, цитаты" in scanner
     assert "Подтверждение источниками (ссылки)" not in scanner
+
+
+
+def test_global_chat_answers_do_not_append_source_attribution_unless_requested():
+    source = Path(main.__file__).read_text(encoding="utf-8")
+    assert "источники используй только для внутренней проверки и не перечисляй без прямого запроса" in source
+    assert "лишнюю атрибуцию и библиографию" in source
+    route_start = source.index("async def route_with_web_research")
+    route_end = source.index("\n\nasync def route_ai_request", route_start)
+    route = source[route_start:route_end]
+    assert "reply + search_footer(" not in route
+    assert "НЕЗАВИСИМЫЙ ПОИСК НЕДОСТУПЕН:" not in route
+    assert "ВНЕШНЯЯ ПРОВЕРКА НЕ ВЫПОЛНЕНА:" not in route
