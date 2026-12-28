@@ -1625,4 +1625,4 @@ def test_scanner_mask_tracker_falls_back_from_webgpu_to_cpu():
     assert 'delegate:"CPU"' in scanner
     assert "MaskTracker GPU unavailable; trying CPU/XNNPACK" in scanner
     assert 'maskTrackerDelegate="CPU"' in scanner
-    assert "пиксельное сопровождение силуэта работает на CPU/XNNPACK" in scanner
+    assert "Пиксельное сопровождение силуэта работает на CPU/XNNPACK" in scanner
