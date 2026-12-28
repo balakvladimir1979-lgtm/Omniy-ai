@@ -2255,12 +2255,14 @@ def test_kernel_failure_metadata_uses_safe_codes_without_exposing_exception_deta
 
 def test_kernel_execution_failure_persists_safe_failure_code(monkeypatch):
     persisted = []
-    monkeypatch.setattr(main, "retrieve_relevant_memories",
-                        lambda task, limit=6: (_ for _ in ()).throw(
-                            main.HTTPException(status_code=503, detail="private upstream payload")))
-    monkeypatch.setattr(main, "persist_kernel_run",
-                        lambda run_id, status, trace, result="", worker_id=None:
-                        persisted.append((status, trace, result, worker_id)))
+    monkeypatch.setattr(main, "retrieve_relevant_memories", lambda task, limit=6: [])
+
+    def fail_first_running_persist(run_id, status, trace, result="", worker_id=None):
+        if status == "running":
+            raise main.HTTPException(status_code=503, detail="private upstream payload")
+        persisted.append((status, trace, result, worker_id))
+
+    monkeypatch.setattr(main, "persist_kernel_run", fail_first_running_persist)
     main.asyncio.run(main.run_closed_kernel("run-safe-failure", "Проверь ядро", [], "worker-1"))
     status, trace, result, worker = persisted[-1]
     execution = next(step for step in trace if step["step"] == "execution")
