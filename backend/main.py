@@ -957,6 +957,11 @@ class MemoryWrite(BaseModel):
     confidence: float | None = Field(default=None, ge=0.0, le=1.0)
     task_id: str | None = Field(default=None, max_length=120)
 
+class MemoryEvidenceWrite(BaseModel):
+    source_name: str = Field(min_length=2, max_length=200)
+    evidence_url: str = Field(min_length=12, max_length=2048)
+    evidence_summary: str = Field(min_length=10, max_length=2000)
+
 class LearningProposalWrite(BaseModel):
     title: str = Field(min_length=3,max_length=160)
     observed_issue: str = Field(min_length=5,max_length=3000)
@@ -1186,6 +1191,23 @@ def memory_connection():
                         "ALTER TABLE omnia_memory_provenance ADD COLUMN IF NOT EXISTS "
                         "verification_status TEXT NOT NULL DEFAULT 'unverified' "
                         "CHECK (verification_status IN ('unverified','corroborated','verified'))"
+                    )
+                    conn.execute("""
+                        CREATE TABLE IF NOT EXISTS omnia_memory_evidence (
+                            id BIGSERIAL PRIMARY KEY,
+                            memory_id BIGINT NOT NULL REFERENCES omnia_memory(id) ON DELETE CASCADE,
+                            source_name TEXT NOT NULL,
+                            evidence_url TEXT NOT NULL,
+                            evidence_summary TEXT NOT NULL,
+                            submitted_by TEXT NOT NULL DEFAULT 'creator',
+                            evidence_status TEXT NOT NULL DEFAULT 'submitted'
+                                CHECK (evidence_status IN ('submitted','reviewed','rejected')),
+                            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                        )
+                    """)
+                    conn.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_omnia_memory_evidence_memory "
+                        "ON omnia_memory_evidence(memory_id, id DESC)"
                     )
                     # ADD COLUMN IF NOT EXISTS does not retrofit a CHECK constraint
                     # when an earlier deployment already created the column.
@@ -1546,6 +1568,58 @@ def save_memory(request: MemoryWrite, _: None = Depends(require_session)) -> dic
             "verification_status": "unverified",
         },
     }}
+
+
+@app.post("/v1/memory/{memory_id}/evidence")
+def submit_memory_evidence(
+    memory_id: int,
+    request: MemoryEvidenceWrite,
+    _: None = Depends(require_creator_session),
+) -> dict[str, object]:
+    """Record creator-submitted evidence without claiming independent verification."""
+    evidence_url = request.evidence_url.strip()
+    if not re.fullmatch(r"https://[^\\s]+", evidence_url, flags=re.IGNORECASE):
+        raise HTTPException(status_code=422, detail="Evidence URL must use HTTPS")
+    with memory_connection() as conn:
+        memory = conn.execute(
+            "SELECT id FROM omnia_memory WHERE id = %s", (memory_id,)
+        ).fetchone()
+        if not memory:
+            raise HTTPException(status_code=404, detail="Memory item not found")
+        row = conn.execute(
+            "INSERT INTO omnia_memory_evidence"
+            "(memory_id,source_name,evidence_url,evidence_summary,submitted_by,evidence_status) "
+            "VALUES(%s,%s,%s,%s,'creator','submitted') "
+            "RETURNING id,memory_id,source_name,evidence_url,evidence_summary,submitted_by,evidence_status,created_at",
+            (memory_id, request.source_name.strip(), evidence_url, request.evidence_summary.strip()),
+        ).fetchone()
+        provenance = conn.execute(
+            "SELECT verification_status FROM omnia_memory_provenance WHERE memory_id=%s",
+            (memory_id,),
+        ).fetchone()
+    return {
+        "item": {**row, "created_at": row["created_at"].isoformat()},
+        "verification_status": (provenance or {}).get("verification_status") or "unverified",
+        "message": "Источник записан для последующей проверки. Само добавление ссылки не подтверждает факт и не меняет статус памяти.",
+    }
+
+
+@app.get("/v1/memory/{memory_id}/evidence")
+def list_memory_evidence(
+    memory_id: int,
+    _: None = Depends(require_creator_session),
+) -> dict[str, object]:
+    with memory_connection() as conn:
+        exists = conn.execute("SELECT id FROM omnia_memory WHERE id=%s", (memory_id,)).fetchone()
+        if not exists:
+            raise HTTPException(status_code=404, detail="Memory item not found")
+        rows = conn.execute(
+            "SELECT id,memory_id,source_name,evidence_url,evidence_summary,submitted_by,evidence_status,created_at "
+            "FROM omnia_memory_evidence WHERE memory_id=%s ORDER BY id DESC LIMIT 100",
+            (memory_id,),
+        ).fetchall()
+    return {"items":[{**row,"created_at":row["created_at"].isoformat()} for row in rows],
+            "policy":"submitted_evidence_is_not_verification"}
 
 
 @app.delete("/v1/memory/{memory_id}")
