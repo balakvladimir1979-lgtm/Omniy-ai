@@ -2376,26 +2376,41 @@ async def run_closed_kernel(run_id: str, task: str, memory: list[str], worker_id
             "В начале укажи СТАТУС: ПРОВЕРЕНО или СТАТУС: ЕСТЬ ПРОБЕЛЫ. Затем перечисли конкретные замечания "
             "и обязательные исправления. Если доказательств недостаточно, так и напиши."
         )
-        audit, audit_model = await route_ai_request(
-            [{"role":"user","content":audit_prompt}],
-            "Ты независимый аудитор ядра OMNIA. Будь строгим: проверяй полноту, точность, ссылки, арифметику и ограничения. "
-            "Не выдумывай фактические проверки. Кратко и по-русски.",
-            min(MAX_OUTPUT_TOKENS,650), preferred_provider="gemini", request_timeout=20.0,
-        )
-        trace[-1]["status"] = "completed"
-        trace[-1]["model"] = audit_model
-        trace[-1]["summary"] = str(audit or "")[:6000]
+        audit_available = True
+        try:
+            audit, audit_model = await route_ai_request(
+                [{"role":"user","content":audit_prompt}],
+                "Ты независимый аудитор ядра OMNIA. Будь строгим: проверяй полноту, точность, ссылки, арифметику и ограничения. "
+                "Не выдумывай фактические проверки. Кратко и по-русски.",
+                min(MAX_OUTPUT_TOKENS,650), preferred_provider="gemini", request_timeout=20.0,
+            )
+            if not str(audit or "").strip():
+                raise RuntimeError("Пустой ответ независимого аудитора")
+            trace[-1]["status"] = "completed"
+            trace[-1]["model"] = audit_model
+            trace[-1]["summary"] = str(audit or "")[:6000]
+        except Exception as audit_error:
+            audit_available = False
+            audit = (
+                "Независимый аудит не выполнен: подключённые ИИ-провайдеры недоступны "
+                "или исчерпали лимиты. Результат специалистов не прошёл независимую проверку."
+            )
+            trace[-1]["status"] = "failed"
+            trace[-1]["error"] = type(audit_error).__name__
+            trace[-1]["summary"] = audit
         persist_kernel_run(run_id, "running", trace, worker_id=worker_id)
         correction_text = ""
-        if kernel_audit_requires_correction(audit) or bool(team.get("partial") or failed_agents):
+        if not audit_available:
+            trace.append({"step":"targeted_correction","status":"blocked",
+                          "detail":"Исправление заблокировано: независимый аудит не завершён."})
+        elif kernel_audit_requires_correction(audit) or bool(team.get("partial") or failed_agents):
             trace.append({"step":"targeted_correction","status":"running",
-                          "detail":"Аудитор не подтвердил полноту результата или указал пробелы; выполняю один ограниченный проход исправления."})
+                          "detail":"Аудитор указал пробелы; выполняю один ограниченный проход исправления."})
             persist_kernel_run(run_id, "running", trace, worker_id=worker_id)
             correction_prompt = (
                 "Исправь результат команды OMNIA строго по замечаниям независимого аудитора. "
                 "Не добавляй неподтверждённые сведения и не скрывай ограничения. "
                 "Для каждого замечания укажи: исправлено, не исправлено или требует данных пользователя. "
-                "Сохрани ссылки и доказательства только если они реально присутствуют в исходных материалах. "
                 "Верни исправленный рабочий вариант и короткий список оставшихся пробелов.\n\n"
                 "ИСХОДНАЯ ЗАДАЧА:\n" + task +
                 "\n\nРЕЗУЛЬТАТЫ КОМАНДЫ:\n" + evidence +
@@ -2417,12 +2432,15 @@ async def run_closed_kernel(run_id: str, task: str, memory: list[str], worker_id
                 trace[-1]["status"] = "failed"
                 trace[-1]["error"] = type(correction_error).__name__
                 correction_text = "Корректирующий проход не завершён; замечания аудитора остаются открытыми."
+        elif team.get("partial") or failed_agents:
+            trace.append({"step":"targeted_correction","status":"blocked",
+                          "detail":"Корректировка не выполнена: для частичного результата требуется доступный аудитор."})
         else:
             trace.append({"step":"targeted_correction","status":"skipped",
-                          "detail":"Аудитор явно подтвердил результат; дополнительное исправление не требуется."})
+                          "detail":"Аудитор подтвердил результат; дополнительное исправление не требуется."})
         persist_kernel_run(run_id, "running", trace, worker_id=worker_id)
         trace.append({"step":"final_synthesis","status":"running",
-                      "detail":"Финальный синтез учитывает аудит и результат корректирующего прохода."})
+                      "detail":"Финальный синтез учитывает результат команды и независимый аудит."})
         persist_kernel_run(run_id, "running", trace, worker_id=worker_id)
         final_prompt = (
             "Подготовь окончательный ответ по исходной задаче. Используй результаты команды и аудит. "
@@ -2435,14 +2453,35 @@ async def run_closed_kernel(run_id: str, task: str, memory: list[str], worker_id
             "\n\nНЕЗАВИСИМЫЙ АУДИТ:\n" + audit +
             ("\n\nРЕЗУЛЬТАТ КОРРЕКТИРОВКИ:\n" + correction_text if correction_text else "")
         )
-        final, final_model = await route_ai_request(
-            [{"role":"user","content":final_prompt}],
-            "Ты финальный синтезатор ядра OMNIA. Выдай практический результат, отметь ограничения и источники. "
-            "Не принимай выводы агентов за факты без доказательств.",
-            MAX_OUTPUT_TOKENS, preferred_provider="gemini", request_timeout=22.0,
-        )
-        trace[-1]["status"] = "completed"
-        trace[-1]["model"] = final_model
+        try:
+            final, final_model = await route_ai_request(
+                [{"role":"user","content":final_prompt}],
+                "Ты финальный синтезатор ядра OMNIA. Выдай практический результат и ограничения. "
+                "Источники используй для внутренней проверки; не перечисляй без прямого запроса.",
+                MAX_OUTPUT_TOKENS, preferred_provider="gemini", request_timeout=22.0,
+            )
+            if not str(final or "").strip():
+                raise RuntimeError("Пустой ответ финального синтезатора")
+            trace[-1]["status"] = "completed"
+            trace[-1]["model"] = final_model
+            trace[-1]["summary"] = str(final)[:6000]
+        except Exception as final_error:
+            if not evidence.strip():
+                raise RuntimeError("Нет пригодных результатов специалистов для резервного синтеза") from final_error
+            final_model = "deterministic-partial-fallback"
+            final = (
+                "ЧАСТИЧНЫЙ РЕЗУЛЬТАТ — автоматический финальный синтез недоступен.\n\n"
+                "РЕЗУЛЬТАТЫ СПЕЦИАЛИСТОВ:\n" + evidence[:9000] +
+                "\n\nПРОВЕРКА: " + (
+                    "независимый аудит не выполнен; выводы не прошли итоговую проверку."
+                    if not audit_available else "финальный синтез не выполнен; смотри замечания аудита."
+                ) +
+                "\n\n" + team_diagnostics
+            )
+            trace[-1]["status"] = "degraded"
+            trace[-1]["error"] = type(final_error).__name__
+            trace[-1]["model"] = final_model
+            trace[-1]["summary"] = final[:6000]
         persist_kernel_run(run_id, "completed", trace, str(final or ""), worker_id=worker_id)
     except Exception as exc:
         trace.append({"step":"execution","status":"failed","error":type(exc).__name__,
@@ -2616,6 +2655,10 @@ def kernel_run_diagnostics(trace: object, run_status: str = "") -> dict[str, obj
             warnings.append("Корректирующий этап не завершён; замечания аудита остались открытыми.")
         elif name == "independent_audit" and status == "failed":
             warnings.append("Независимый аудит не завершён.")
+        elif name == "targeted_correction" and status == "blocked":
+            warnings.append("Корректировка заблокирована: аудит недоступен.")
+        elif name == "final_synthesis" and status == "degraded":
+            warnings.append("Сохранён частичный результат без автоматического финального синтеза.")
     if run_status == "failed":
         active_step = next(
             (str(step.get("step") or "") for step in reversed(steps)
