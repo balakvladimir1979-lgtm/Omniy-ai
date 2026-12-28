@@ -1479,7 +1479,7 @@ def test_scanner_prefers_temporal_mask_tracker_for_live_object_contours():
     assert "loadInteractiveSegmenter()" in app_js
     assert "failedTracker.close()" in app_js
     assert "scannerSegmentationErrors>=3&&maskTracker" in app_js
-    assert "loadMaskTracker(),12000" in app_js
+    assert "loadMaskTracker(),90000" in app_js
     assert "trackerTimeout" not in app_js
 
 
@@ -1709,7 +1709,7 @@ def test_scanner_zoom_fallback_and_sidebar_swipe_are_present():
     assert "0.82/Math.max(0.10,relative)" in javascript
     assert "Math.min(3.0" in javascript
     assert "targetScannerZoom=scanMode?2.0:1" in javascript
-    assert "targetScannerZoom=liveCameraScanMode?2.0:1" in javascript
+    assert "targetScannerZoom=1" in javascript
     assert "Центральная область · поиск" in javascript
     assert "scanNow-scannerNoDetectionSince>=650" in javascript
     assert "Реальный контур ещё не подтверждён" in javascript
@@ -1875,13 +1875,13 @@ def test_scanner_starts_segmentation_without_waiting_for_optional_classifier():
     assert "void withScannerTimeout(" in scanner
     assert "loadObjectDetector(),10000" in scanner
     assert "await withScannerTimeout(" in scanner
-    assert "loadMaskTracker(),12000" in scanner
+    assert "loadMaskTracker(),90000" in scanner
     assert "loadGrabCutEngine(),20000" in scanner
     assert "Avoid the obsolete setImage()/segment(strokes) adapter" in scanner
     assert "loadInteractiveSegmenter(),12000" not in scanner
     assert "await loadObjectDetector()" not in scanner
     assert "Увеличение работает во время наведения" in scanner
-    assert scanner.index("runObjectDetection();") < scanner.index("loadMaskTracker(),12000")
+    assert scanner.index("runObjectDetection();") < scanner.index("loadMaskTracker(),90000")
 
 
 def test_scanner_timeout_does_not_fake_contour_or_capture():
@@ -1997,7 +1997,7 @@ def test_scanner_locks_first_tracked_object_and_pauses_after_upload():
 
 def test_scanner_cache_version_refreshes_locked_contour_logic():
     worker = (main.STATIC_DIR / "sw.js").read_text(encoding="utf-8")
-    assert "omnia-mobile-shell-v116" in worker
+    assert "omnia-mobile-shell-v117" in worker
 
 
 def test_research_route_fails_closed_when_search_pages_are_unreadable(monkeypatch):
