@@ -2698,6 +2698,17 @@ def test_memory_retention_cleanup_preserves_items_with_verification_events():
     assert "v.memory_id=m.id" in source
 
 
+def test_memory_verifier_token_cannot_access_standard_creator_api(monkeypatch):
+    monkeypatch.setattr(main, "MEMORY_VERIFIER_PASSWORD", "verifier-password-123")
+    monkeypatch.setattr(main, "MEMORY_VERIFIER_ID", "independent-reviewer-1")
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    login = client.post("/v1/memory/verifier/session", json={"password": "verifier-password-123"})
+    response = client.get("/v1/tools", headers={
+        "Authorization": f"Bearer {login.json()['access_token']}"
+    })
+    assert response.status_code == 403
+
+
 def test_memory_verification_audit_history_requires_creator_session():
     response = client.get("/v1/memory/1/verification-events")
     assert response.status_code == 401
