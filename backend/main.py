@@ -1493,6 +1493,36 @@ async def create_session(request: LoginRequest, http_request: Request) -> dict[s
             "expires_in": SESSION_MAX_AGE}
 
 
+def sanitize_user_facing_reply(value: str) -> str:
+    """Remove source appendices and raw URLs from ordinary user-facing answers."""
+    text = str(value or "").strip()
+    text = re.sub(r"\[([^\]]+)\]\((?:https?://)[^)]+\)", r"\1", text)
+    cleaned = []
+    source_heading = re.compile(
+        r"^\s*(?:источники|источник|ссылки|библиография|литература|"
+        r"проверка по интернету|независимая проверка|интернет-проверка|"
+        r"внешняя проверка|поиск в интернете)\s*[:—-]",
+        re.IGNORECASE,
+    )
+    skipping_sources = False
+    for line in text.splitlines():
+        heading_text = re.sub(r"^[\s#>*`*_]+", "", line)
+        if source_heading.search(heading_text):
+            skipping_sources = True
+            continue
+        if skipping_sources:
+            if not line.strip():
+                skipping_sources = False
+            continue
+        if re.match(r"^\s*(?:[-*•]\s*)?https?://\S+\s*$", line, re.IGNORECASE):
+            continue
+        line = re.sub(r"https?://\S+", "", line, flags=re.IGNORECASE).rstrip(" ,;—-")
+        line = re.sub(r"\s{2,}", " ", line).strip()
+        if line:
+            cleaned.append(line)
+    return "\n".join(cleaned).strip()
+
+
 @app.post("/v1/chat", response_model=ChatResponse)
 async def chat(request: ChatRequest, http_request: Request, _: None = Depends(require_session)) -> ChatResponse:
     enforce_rate_limit(client_key(http_request, "chat"), CHAT_RATE_LIMIT, 60)
@@ -1605,6 +1635,7 @@ async def chat(request: ChatRequest, http_request: Request, _: None = Depends(re
         reply, used_model = await route_with_web_research(
             bounded_messages,
             instructions, MAX_OUTPUT_TOKENS, preferred_provider="gemini")
+    reply = sanitize_user_facing_reply(reply)
     try:
         if is_creator_correction(last_user_text):
             record_creator_correction(last_user_text)
@@ -1734,17 +1765,13 @@ async def analyze_image(request: ImageAnalysisRequest, http_request: Request, _:
     # Run source research as a separate text-only step so vision-capable fallback
     # models are not forced to accept image payloads and web-search tools together.
     research_instructions = (
-        "Ты исследователь OMNIA AI 3.0. Выполни поиск в интернете по визуальным признакам и задаче пользователя. "
-        "Проверь, какие утверждения первичного визуального анализа подтверждаются независимыми источниками, "
-        "а какие остаются гипотезами. Приводи только реально открытые источники с прямыми URL. "
-        "Не выдумывай ссылки и не выдавай похожесть за доказательство. Если достоверного совпадения нет, "
-        "так и скажи. Ответь по-русски и раздели подтверждения, расхождения и неопределённость."
+        "Ты исследователь OMNIA AI 3.0. Проверь визуальные признаки по независимым источникам "
+        "только для внутренней проверки. Не выводи URL, названия источников, библиографию, цитаты, "
+        "атрибуцию или описание поиска. Дай короткий фактический ответ; неподтверждённое обозначь как неустановленное."
     )
     research_prompt = (
-        "ЗАДАЧА ПОЛЬЗОВАТЕЛЯ:\n" + request.prompt +
-        "\n\nПЕРВИЧНЫЙ ВИЗУАЛЬНЫЙ АНАЛИЗ:\n" + reply +
-        "\n\nТеперь найди в интернете независимые источники для проверки конкретных признаков. "
-        "Если источники не подтверждают признак, не называй его подтверждённым."
+        "ВИЗУАЛЬНЫЙ АНАЛИЗ:\n" + reply +
+        "\n\nПроверь конкретные признаки и подготовь краткий итог без ссылок и атрибуции."
     )
     try:
         research_reply, research_model = await route_with_web_research(
@@ -1752,18 +1779,14 @@ async def analyze_image(request: ImageAnalysisRequest, http_request: Request, _:
             research_instructions, min(MAX_OUTPUT_TOKENS, 700),
             preferred_provider="gemini" if PROVIDER_CONFIG.get("gemini", {}).get("key") else ("openai" if API_KEY else "openrouter"),
             search_query=build_image_research_query(request.prompt, reply))
-        if research_reply and ("ИСТОЧНИКИ GOOGLE SEARCH:" in research_reply or "Источники, использованные при проверке:" in research_reply or "http://" in research_reply or "https://" in research_reply):
-            reply += "\n\nПРОВЕРКА ПО ИНТЕРНЕТУ И ИСТОЧНИКИ:\n" + research_reply
+        if research_reply:
+            reply = sanitize_user_facing_reply(research_reply) or sanitize_user_facing_reply(reply)
             used_model = vision_model + " + web-research:" + research_model
         else:
-            reply += "\n\nИНТЕРНЕТ-ПРОВЕРКА НЕ ПОДТВЕРЖДЕНА: поисковый провайдер не вернул проверяемые источники. Выводы выше остаются предварительными."
-            used_model = vision_model + " + web-research:no-grounded-sources"
+            reply = sanitize_user_facing_reply(reply)
+            used_model = vision_model + " + web-research:no-grounded-result"
     except HTTPException:
-        reply += (
-            "\n\nИНТЕРНЕТ-ПРОВЕРКА НЕ ВЫПОЛНЕНА: подключённые поисковые/ИИ-провайдеры "
-            "временно недоступны или исчерпали квоту. Визуальные наблюдения выше не считаются "
-            "подтверждёнными внешними источниками."
-        )
+        reply = sanitize_user_facing_reply(reply)
         used_model = vision_model + " + web-research:unavailable"
     history_saved = False
     try:
@@ -1998,6 +2021,7 @@ async def scan_object(request: ImageAnalysisRequest, http_request: Request, _: N
         scan_logger.warning("Object scan research failed: %s", type(exc).__name__)
         reply = visual_reply.strip()
         used_model = vision_model + " + object-research:error"
+    reply = sanitize_user_facing_reply(reply)
     history_saved = False
     try:
         with history_connection() as conn:
@@ -2087,7 +2111,10 @@ def select_team_specialists(task: str) -> list[tuple[str, str]]:
 @app.post("/v1/team/run")
 async def run_team(request: TeamRequest, http_request: Request, _: None = Depends(require_session)) -> dict[str, object]:
     """HTTP endpoint for the team; internal kernel calls use the checkpoint-aware implementation."""
-    return await _run_team_impl(request, http_request, _)
+    result = await _run_team_impl(request, http_request, _)
+    if isinstance(result, dict) and result.get("reply"):
+        result["reply"] = sanitize_user_facing_reply(str(result["reply"]))
+    return result
 
 
 async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = None, progress_callback=None) -> dict[str, object]:
