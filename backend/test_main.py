@@ -1375,6 +1375,11 @@ def test_chat_uses_saved_object_image_for_followup_without_reupload(monkeypatch)
     assert captured["image_data_urls"] == ["data:image/jpeg;base64,c2F2ZWQ="]
 
 
+def test_kernel_task_request_rejects_whitespace_only_task():
+    with pytest.raises(main.ValidationError):
+        main.KernelTaskRequest(task="   \n\t   ")
+
+
 def test_kernel_supervisor_cancels_model_work_when_lease_is_lost(monkeypatch):
     import asyncio
     started = asyncio.Event()
