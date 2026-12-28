@@ -1187,6 +1187,23 @@ def memory_connection():
                         "verification_status TEXT NOT NULL DEFAULT 'unverified' "
                         "CHECK (verification_status IN ('unverified','corroborated','verified'))"
                     )
+                    # ADD COLUMN IF NOT EXISTS does not retrofit a CHECK constraint
+                    # when an earlier deployment already created the column.
+                    conn.execute("""
+                        DO $
+                        BEGIN
+                            IF NOT EXISTS (
+                                SELECT 1
+                                FROM pg_constraint
+                                WHERE conname = 'omnia_memory_provenance_verification_status_check'
+                                  AND conrelid = 'omnia_memory_provenance'::regclass
+                            ) THEN
+                                ALTER TABLE omnia_memory_provenance
+                                ADD CONSTRAINT omnia_memory_provenance_verification_status_check
+                                CHECK (verification_status IN ('unverified','corroborated','verified'));
+                            END IF;
+                        END $
+                    """)
                     conn.execute(
                         "CREATE INDEX IF NOT EXISTS idx_omnia_memory_provenance_task "
                         "ON omnia_memory_provenance(task_id) WHERE task_id IS NOT NULL"
