@@ -1032,7 +1032,7 @@ def test_scanner_has_opencv_grabcut_pixel_mask_fallback():
 
 def test_service_worker_cache_version_refreshes_scanner_shell():
     service_worker = (main.STATIC_DIR / "sw.js").read_text(encoding="utf-8")
-    assert 'omnia-mobile-shell-v107' in service_worker
+    assert 'omnia-mobile-shell-v108' in service_worker
     assert '"./styles.css"' in service_worker
 
 
@@ -1666,15 +1666,32 @@ def test_object_scan_queries_are_category_aware():
     assert any("музейный каталог" in query for query in cup_queries)
 
 
-def test_scanner_zoom_fallback_and_sidebar_close_are_present():
+def test_scanner_zoom_fallback_and_sidebar_swipe_are_present():
     javascript = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
     stylesheet = (main.STATIC_DIR / "styles.css").read_text(encoding="utf-8")
     html = (main.STATIC_DIR / "index.html").read_text(encoding="utf-8")
     assert "0.82/Math.max(0.10,relative)" in javascript
     assert "Math.min(3.0" in javascript
+    assert "targetScannerZoom=scanMode?1.55:1" in javascript
     assert "Центральная область · поиск" in javascript
-    assert "width:liveVideo.videoWidth*.28,height:liveVideo.videoHeight*.40" in javascript
+    assert "scanNow-scannerNoDetectionSince>=650" in javascript
     assert "Реальный контур ещё не подтверждён" in javascript
-    assert 'id="sidebar-close"' in html
-    assert "sidebarClose?.addEventListener(\"click\",closeSidebar)" in javascript
+    assert 'id="sidebar-close"' not in html
+    assert "gesture.startedInside&&dx<0" in javascript
+    assert "gesture.startedAtEdge&&dx>0" in javascript
+    assert "event.clientX<=28" in javascript
+    assert "touch-action:pan-y" in stylesheet
     assert "@media(hover:none) and (pointer:coarse)" in stylesheet
+
+
+def test_object_scan_hides_source_attribution_and_returns_one_concise_answer():
+    source = Path(main.__file__).read_text(encoding="utf-8")
+    scan_start = source.index('@app.post("/v1/scan-object")')
+    scan_end = source.index('@app.post("/v1/', scan_start + 10)
+    scanner = source[scan_start:scan_end]
+    assert "research_reply += search_footer" not in scanner
+    assert "НЕЗАВИСИМАЯ ПРОВЕРКА:" not in scanner
+    assert "ПЕРВИЧНОЕ РАСПОЗНАВАНИЕ (предварительное):" not in scanner
+    assert "reply = research_reply.strip() or visual_reply.strip()" in scanner
+    assert "Не выводи ссылки, названия источников, цитаты" in scanner
+    assert "Подтверждение источниками (ссылки)" not in scanner
