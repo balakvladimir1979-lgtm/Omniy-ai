@@ -3466,7 +3466,7 @@ def next_kernel_poll_delay(current: float) -> float:
     return min(10.0, max(2.0, float(current) * 1.5))
 
 
-async def recover_expired_kernel_runs(conn) -> int:
+def recover_expired_kernel_runs(conn) -> int:
     """Requeue expired worker leases, or fail jobs that exhausted bounded recovery attempts."""
     result = conn.execute(
         """
@@ -3490,7 +3490,7 @@ async def recover_expired_kernel_runs(conn) -> int:
     return max(0, int(getattr(result, "rowcount", 0) or 0))
 
 
-def kernel_worker() -> None:
+async def kernel_worker() -> None:
     """Claim persisted kernel jobs from PostgreSQL; queued work survives web-process restarts."""
     import logging
     logger = logging.getLogger("omnia.kernel.worker")
