@@ -1076,7 +1076,7 @@ def get_active_object_context(query: str = "") -> dict[str, str] | None:
             """)
             conn.execute("ALTER TABLE omnia_object_context ADD COLUMN IF NOT EXISTS image_data BYTEA")
             rows = conn.execute(
-                "SELECT id,prompt,analysis,model,created_at,encode(image_data,'base64') AS image_data_base64 "
+                "SELECT id,prompt,analysis,model,created_at,replace(encode(image_data,'base64'), E'\\n', '') AS image_data_base64 "
                 "FROM omnia_object_context ORDER BY id DESC LIMIT 10"
             ).fetchall()
         selected = choose_object_context(rows, query)
