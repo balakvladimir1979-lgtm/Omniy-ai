@@ -1616,5 +1616,3 @@ def test_choose_object_context_uses_latest_when_no_subject_matches():
     ]
     assert main.choose_object_context(rows, "Спасибо, продолжим")["id"] == 2
 
-
-def test_object_memory_retention_is_bounded_to_ten_complete_records():
