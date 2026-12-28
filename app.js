@@ -1448,7 +1448,7 @@ async function runObjectDetection() {
     const nextCenterX=focusBox?(focusBox.originX+focusBox.width/2)/liveVideo.videoWidth:.5;
     const nextCenterY=focusBox?(focusBox.originY+focusBox.height/2)/liveVideo.videoHeight:.5;
     if(!scannerObjectLocked||trackedCandidateFresh){
-      const followEase=scannerObjectLocked?.14:.34;
+      const followEase=scannerObjectLocked ? 0.14 : 0.34;
       scannerDesiredCenterX+=(nextCenterX-scannerDesiredCenterX)*followEase;
       scannerDesiredCenterY+=(nextCenterY-scannerDesiredCenterY)*followEase;
     }
@@ -1515,8 +1515,10 @@ function withScannerTimeout(promise,timeoutMs,message){
 async function startObjectDetection() {
   if (!liveCameraStream) return;
   const sessionAtStart=scannerSessionId;
+  resetTrackedScannerObject();
   scannerObjectLocked=false;scannerLockedDetection=null;scannerZoomLocked=false;
   stableDetection=null;stableDetectionFrames=0;lostDetectionFrames=0;capturedCurrentObject=false;
+  scannerZoom=1;targetScannerZoom=2;scannerDesiredCenterX=.5;scannerDesiredCenterY=.5;
   try{maskTracker?.reset();}catch{}maskTrackerRegistered=false;maskTrackerLostFrames=0;
   $("scanner-phase").textContent="Запуск пиксельной сегментации";
   $("camera-state").textContent="Сначала запускаю выделение реального силуэта. Классификатор предметов загружается отдельно и не блокирует сканер.";
