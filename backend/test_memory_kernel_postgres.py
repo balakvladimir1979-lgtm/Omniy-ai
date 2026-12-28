@@ -380,7 +380,7 @@ def test_postgres_expired_kernel_lease_recovery_requeues_or_fails_at_attempt_lim
 
         rows = conn.execute(
             "SELECT id, status, result, trace, run_attempts, lease_owner, lease_expires_at, completed_at "
-            "FROM omnia_kernel_runs WHERE id = ANY(%s)",
+            "FROM omnia_kernel_runs WHERE id::text = ANY(%s)",
             ([retry_id, exhausted_id, missing_lease_id],),
         ).fetchall()
 
