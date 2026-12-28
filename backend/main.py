@@ -2402,6 +2402,7 @@ async def run_closed_kernel(run_id: str, task: str, memory: list[str], worker_id
         trace.append({"step":"memory_retrieval","status":memory_state,"detail":memory_diagnostics})
         trace.append({"step":"planning_and_specialists","status":"running",
                       "detail":"Координатор назначает специалистов; команда работает в отдельной задаче сервера."})
+        planning_step = trace[-1]
         persist_kernel_run(run_id, "running", trace, worker_id=worker_id)
         async def save_agent_checkpoint(agent_result: dict[str, object]) -> None:
             # Persist each completed specialist immediately, including failures,
@@ -2420,8 +2421,10 @@ async def run_closed_kernel(run_id: str, task: str, memory: list[str], worker_id
             TeamRequest(task=task, memory=memory[:30]), None, None,
             progress_callback=save_agent_checkpoint
         )
-        trace[-1]["status"] = "completed"
-        trace[-1]["agents"] = [item["agent"] for item in team["stages"]]
+        # Agent checkpoints may have been appended while the team ran.
+        # Update the planning stage by its stable reference, never trace[-1].
+        planning_step["status"] = "completed"
+        planning_step["agents"] = [item["agent"] for item in team["stages"]]
         evidence = "\n\n".join(
             "АГЕНТ " + item["agent"] + " (" + item["model"] + "):\n" + item["reply"][:4500]
             for item in team["stages"] if item.get("status", "completed") == "completed" and item.get("reply")
@@ -2438,8 +2441,8 @@ async def run_closed_kernel(run_id: str, task: str, memory: list[str], worker_id
                           for item in failed_agents) if failed_agents else "нет"
             )
         )
-        trace[-1]["partial"] = bool(team.get("partial") or failed_agents)
-        trace[-1]["failed_agents"] = [str(item.get("agent", "unknown")) for item in failed_agents]
+        planning_step["partial"] = bool(team.get("partial") or failed_agents)
+        planning_step["failed_agents"] = [str(item.get("agent", "unknown")) for item in failed_agents]
         persist_kernel_run(run_id, "running", trace, worker_id=worker_id)
         trace.append({"step":"independent_audit","status":"running",
                       "detail":"Отдельный проверяющий ищет противоречия, неподтверждённые выводы и незакрытые требования."})
