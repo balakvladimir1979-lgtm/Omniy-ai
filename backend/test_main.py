@@ -1718,7 +1718,7 @@ def test_object_scan_hides_source_attribution_and_returns_one_concise_answer():
     assert "research_reply += search_footer" not in scanner
     assert "НЕЗАВИСИМАЯ ПРОВЕРКА:" not in scanner
     assert "ПЕРВИЧНОЕ РАСПОЗНАВАНИЕ (предварительное):" not in scanner
-    assert "reply = research_reply.strip() or visual_reply.strip()" in scanner
+    assert "reply = research_reply.strip() if fetched_sources and research_reply.strip() else visual_reply.strip()" in scanner
     assert "Не выводи ссылки, названия источников, цитаты" in scanner
     assert "Подтверждение источниками (ссылки)" not in scanner
 
