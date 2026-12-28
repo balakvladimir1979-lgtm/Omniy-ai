@@ -1616,3 +1616,13 @@ def test_choose_object_context_uses_latest_when_no_subject_matches():
     ]
     assert main.choose_object_context(rows, "Спасибо, продолжим")["id"] == 2
 
+
+
+
+def test_scanner_mask_tracker_falls_back_from_webgpu_to_cpu():
+    scanner = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    assert 'delegate:"GPU"' in scanner
+    assert 'delegate:"CPU"' in scanner
+    assert "MaskTracker GPU unavailable; trying CPU/XNNPACK" in scanner
+    assert 'maskTrackerDelegate="CPU"' in scanner
+    assert "пиксельное сопровождение силуэта работает на CPU/XNNPACK" in scanner

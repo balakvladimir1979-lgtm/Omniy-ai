@@ -556,7 +556,7 @@ let scannerZoom=1,targetScannerZoom=1,scannerOpticalZoom=1,lastOpticalZoomAt=0,l
 let scannerTargetCenterX=.5,scannerTargetCenterY=.5,scannerDesiredCenterX=.5,scannerDesiredCenterY=.5,scannerZoomAnimationFrame=0,scannerZoomLastFrame=0;
 const scannerCropCanvas=document.createElement("canvas");
 let scannerSegmentationNotice="";
-let interactiveSegmenter=null,segmenterLoading=false,interactiveSegmenterCpuOnly=false,maskTracker=null,maskTrackerLoading=false,maskTrackerRegistered=false,maskTrackerBusy=false,maskTrackerTimestamp=0,maskTrackerLostFrames=0,lastSegmentationAt=0,latestContour=null,latestMaskCanvas=null,previousMaskCanvas=null,maskTransitionStartedAt=0,latestMaskBounds=null,latestMaskAt=0,latestMaskDetection=null,scannerViewportSync=null,scannerSegmentationFailed=false,scannerSegmentationErrors=0,centerScanCandidate=null;
+let interactiveSegmenter=null,segmenterLoading=false,interactiveSegmenterCpuOnly=false,maskTracker=null,maskTrackerLoading=false,maskTrackerDelegate="",maskTrackerRegistered=false,maskTrackerBusy=false,maskTrackerTimestamp=0,maskTrackerLostFrames=0,lastSegmentationAt=0,latestContour=null,latestMaskCanvas=null,previousMaskCanvas=null,maskTransitionStartedAt=0,latestMaskBounds=null,latestMaskAt=0,latestMaskDetection=null,scannerViewportSync=null,scannerSegmentationFailed=false,scannerSegmentationErrors=0,centerScanCandidate=null;
 function cameraErrorText(error) {
   const name = error?.name || "";
   if (!window.isSecureContext) return "Камера доступна только по защищённому HTTPS-адресу.";
@@ -838,13 +838,29 @@ async function loadMaskTracker(){
     }
     if(!fileset)throw lastError||new Error("Специализированный WASM MaskTracker недоступен.");
     const model="https://huggingface.co/litert-community/MediaPipe-MaskTracker-EdgeTAM/resolve/main/edgetam_S512_m2_fp16.task";
-    const options={baseOptions:{modelAssetPath:model,delegate:"GPU"},maskType:"OBJECT_MASKS",enableRoiTracking:true};
-    try{maskTracker=await vision.MaskTracker.createFromOptions(fileset,options);}
-    catch(gpuError){
-      console.warn("MaskTracker GPU unavailable; trying CPU:",gpuError);
+    const common={maskType:"OBJECT_MASKS",enableRoiTracking:true};
+    try{
+      // WebGPU is fastest when available; keep the exact same model and
+      // segmentation contract when falling back to CPU/XNNPACK.
       maskTracker=await vision.MaskTracker.createFromOptions(fileset,{
-        baseOptions:{modelAssetPath:model,delegate:"CPU"},maskType:"OBJECT_MASKS",enableRoiTracking:true
+        ...common,baseOptions:{modelAssetPath:model,delegate:"GPU"}
       });
+      maskTrackerDelegate="GPU";
+    }catch(gpuError){
+      console.warn("MaskTracker GPU unavailable; trying CPU/XNNPACK:",gpuError);
+      try{
+        maskTracker=await vision.MaskTracker.createFromOptions(fileset,{
+          ...common,baseOptions:{modelAssetPath:model,delegate:"CPU"}
+        });
+        maskTrackerDelegate="CPU";
+      }catch(cpuError){
+        maskTrackerDelegate="";
+        throw new Error(
+          "MaskTracker не запустился ни на GPU, ни на CPU. GPU: "+
+          String(gpuError?.message||gpuError).replace(/[\\r\\n]+/g," ").slice(0,160)+
+          "; CPU: "+String(cpuError?.message||cpuError).replace(/[\\r\\n]+/g," ").slice(0,160)
+        );
+      }
     }
     maskTrackerRegistered=false;maskTrackerTimestamp=0;maskTrackerLostFrames=0;
     return maskTracker;
@@ -1438,6 +1454,9 @@ async function startObjectDetection() {
       }
       scannerSegmentationFailed=false;
       $("scanner-phase").textContent="Поиск · непрерывное сопровождение силуэта";
+      $("camera-state").textContent=maskTrackerDelegate==="CPU"
+        ? "Пиксельное сопровождение силуэта работает на CPU/XNNPACK (резервный режим)."
+        : "Пиксельное сопровождение силуэта работает на GPU/WebGPU.";
     }catch(trackerError){
       if(sessionAtStart!==scannerSessionId||!liveCameraStream)return;
       console.warn("Live MaskTracker unavailable; falling back to still-image segmentation:",trackerError);
