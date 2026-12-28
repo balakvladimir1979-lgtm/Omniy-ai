@@ -1047,7 +1047,14 @@ async function trackMaskFrame(candidate){
       const top=Math.max(0,Math.min(.98,box.originY/liveVideo.videoHeight));
       const right=Math.max(left+.015,Math.min(1,(box.originX+box.width)/liveVideo.videoWidth));
       const bottom=Math.max(top+.015,Math.min(1,(box.originY+box.height)/liveVideo.videoHeight));
-      maskTracker.addObject(1,{box:{left,top,right,bottom}});
+      if(candidate?.categories?.[0]?.categoryName?.includes("Центральная область")){
+        // For arbitrary collectibles the COCO classifier has no reliable class.
+        // Seed EdgeTAM at the viewfinder centre instead of asking it to segment a
+        // large rectangle containing both the item and surrounding background.
+        maskTracker.addObject(1,{positivePoints:[{x:.5,y:.5}]});
+      }else{
+        maskTracker.addObject(1,{box:{left,top,right,bottom}});
+      }
       maskTrackerRegistered=true;maskTrackerLostFrames=0;
     }
     maskTrackerBusy=true;
@@ -1338,7 +1345,19 @@ async function runObjectDetection() {
       const box=item.boundingBox, score=item.categories?.[0]?.score || 0;
       const area=(box.width*box.height)/(liveVideo.videoWidth*liveVideo.videoHeight);
       return score>=0.22 && area>=0.002 && area<=0.985;
-    }).sort((a,b)=>(b.categories?.[0]?.score || 0)-(a.categories?.[0]?.score || 0));
+    }).sort((a,b)=>{
+      const centerDistance=item=>{
+        const box=item.boundingBox;
+        return Math.hypot(
+          (box.originX+box.width/2)/liveVideo.videoWidth-.5,
+          (box.originY+box.height/2)/liveVideo.videoHeight-.5
+        );
+      };
+      // Prefer the item the user is aiming at, not the highest-confidence
+      // background class. Confidence breaks ties between equally central items.
+      return centerDistance(a)-centerDistance(b) ||
+        (b.categories?.[0]?.score||0)-(a.categories?.[0]?.score||0);
+    });
     // Once a real mask has locked the object, background detections cannot steal focus.
     let candidate=scannerObjectLocked&&scannerLockedDetection?scannerLockedDetection:(scannerPendingTarget||candidates[0]||null);
     let trackedCandidateFresh=false;
@@ -1441,7 +1460,7 @@ async function runObjectDetection() {
         detectionCanvas.style.filter=liveVideo.style.filter;
       }
     } else {
-      targetScannerZoom=liveCameraScanMode?2.0:1;
+      targetScannerZoom=1;
       if(Date.now()-lastOpticalZoomAt>1300){
         lastOpticalZoomAt=Date.now();
         applyScannerOpticalZoom(liveCameraStream.getVideoTracks()[0],1).catch(()=>{});
@@ -1522,7 +1541,7 @@ async function startObjectDetection() {
   resetTrackedScannerObject();
   scannerObjectLocked=false;scannerLockedDetection=null;scannerZoomLocked=false;scannerPendingTarget=null;
   stableDetection=null;stableDetectionFrames=0;lostDetectionFrames=0;capturedCurrentObject=false;
-  scannerZoom=1;targetScannerZoom=2;scannerDesiredCenterX=.5;scannerDesiredCenterY=.5;
+  scannerZoom=1;targetScannerZoom=1;scannerDesiredCenterX=.5;scannerDesiredCenterY=.5;
   try{maskTracker?.reset();}catch{}maskTrackerRegistered=false;maskTrackerLostFrames=0;
   $("scanner-phase").textContent="Запуск пиксельной сегментации";
   $("camera-state").textContent="Сначала запускаю выделение реального силуэта. Классификатор предметов загружается отдельно и не блокирует сканер.";
@@ -1541,17 +1560,15 @@ async function startObjectDetection() {
     console.warn("Optional object classifier unavailable; continuing with segmentation:",detectorError);
   });
 
-  // Start the live loop immediately. The centre search and animated zoom run
-  // while model downloads continue; a late segmentation engine joins the loop.
-  detectorActive=true;
-  $("live-camera-auto").textContent="Ⅱ Пауза";
-  runObjectDetection();
+  // Do not run detections or move the preview while the 37 MB tracker model
+  // is still loading. The old order let background COCO detections steer the
+  // camera before the pixel tracker was ready.
 
   try {
     try{
       await withScannerTimeout(
-        loadMaskTracker(),12000,
-        "MaskTracker не запустился за 12 секунд; переключаюсь на резервную сегментацию."
+        loadMaskTracker(),90000,
+        "MaskTracker не загрузился за 90 секунд; переключаюсь на резервную сегментацию."
       );
       if(sessionAtStart!==scannerSessionId||!liveCameraStream){
         try{maskTracker?.close();}catch{}maskTracker=null;return;
@@ -1591,6 +1608,11 @@ async function startObjectDetection() {
     capturedCurrentObject=false;scannerNoDetectionSince=0;scannerFallbackCaptured=false;
     scannerFallbackAttempts=0;centerScanCandidate=null;maskTrackerRegistered=false;
     maskTrackerTimestamp=0;maskTrackerLostFrames=0;try{maskTracker?.reset();}catch{}
+    // Start the camera search only after the real segmentation engine is ready
+    // (or the explicit fallback has finished initializing).
+    detectorActive=true;
+    $("live-camera-auto").textContent="Ⅱ Пауза";
+    runObjectDetection();
     if(detectorActive&&!scannerSegmentationFailed){
       $("scanner-phase").textContent="Поиск предмета · реальный пиксельный контур";
       $("camera-state").textContent=scannerSegmentationNotice||"Ищу предмет. Увеличение работает во время наведения; снимок отправлю после получения настоящего силуэта.";
