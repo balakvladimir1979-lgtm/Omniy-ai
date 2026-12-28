@@ -1034,7 +1034,7 @@ def test_scanner_has_opencv_grabcut_pixel_mask_fallback():
 
 def test_service_worker_cache_version_refreshes_scanner_shell():
     service_worker = (main.STATIC_DIR / "sw.js").read_text(encoding="utf-8")
-    assert 'omnia-mobile-shell-v108' in service_worker
+    assert 'omnia-mobile-shell-v109' in service_worker
     assert '"./styles.css"' in service_worker
 
 
@@ -1678,6 +1678,7 @@ def test_scanner_zoom_fallback_and_sidebar_swipe_are_present():
     assert "0.82/Math.max(0.10,relative)" in javascript
     assert "Math.min(3.0" in javascript
     assert "targetScannerZoom=scanMode?1.55:1" in javascript
+    assert "targetScannerZoom=liveCameraScanMode?1.55:1" in javascript
     assert "Центральная область · поиск" in javascript
     assert "scanNow-scannerNoDetectionSince>=650" in javascript
     assert "Реальный контур ещё не подтверждён" in javascript
