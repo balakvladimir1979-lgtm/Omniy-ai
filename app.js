@@ -1075,7 +1075,7 @@ function resetTrackedScannerObject(){
   releaseScannerTemplate();
   if(maskTracker&&maskTrackerRegistered){try{maskTracker.removeObject(1);}catch{try{maskTracker.reset();}catch{}}}
   maskTrackerRegistered=false;maskTrackerLostFrames=0;
-  latestMaskCanvas=null;previousMaskCanvas=null;latestMaskBounds=null;latestMaskDetection=null;latestMaskAt=0;
+  latestMaskCanvas=null;previousMaskCanvas=null;latestMaskBounds=null;latestMaskDetection=null;latestMaskAt=0;latestMaskMethod="";
 }
 async function switchMaskTrackerToFallback(reason){
   const failedTracker=maskTracker;
@@ -1161,7 +1161,7 @@ async function trackMaskFrame(candidate){
   }finally{maskTrackerBusy=false;}
 }
 
-let grabCutCv=null,grabCutLoading=null,grabCutLastAt=0;
+let grabCutCv=null,grabCutLoading=null,grabCutLastAt=0,grabCutUnavailable=false,latestMaskMethod="";
 async function loadGrabCutEngine(){
   if(grabCutCv?.grabCut)return grabCutCv;
   if(grabCutLoading)return grabCutLoading;
@@ -1264,17 +1264,84 @@ async function updateGrabCutContour(detection){
     smoothCtx.imageSmoothingEnabled=true;smoothCtx.imageSmoothingQuality="high";smoothCtx.drawImage(edgeCanvas,0,0,vw,vh);
     previousMaskCanvas=latestMaskCanvas;maskTransitionStartedAt=Date.now();latestMaskCanvas=smooth;
     latestMaskBounds={x:minX/fw*vw,y:minY/fh*vh,width:(maxX-minX+1)/fw*vw,height:(maxY-minY+1)/fh*vh};
-    latestMaskDetection={originX:b.originX,originY:b.originY,width:b.width,height:b.height};latestMaskAt=Date.now();
-    scannerSegmentationErrors=0;scannerSegmentationFailed=false;$("scanner-phase").textContent="Резервный контур · GrabCut";
+    latestMaskDetection={originX:b.originX,originY:b.originY,width:b.width,height:b.height};latestMaskAt=Date.now();latestMaskMethod="grabcut";
+    scannerSegmentationErrors=0;scannerSegmentationFailed=false;$("scanner-phase").textContent="Пиксельный контур · GrabCut";
     $("camera-state").textContent="Силуэт выделен пиксельным алгоритмом GrabCut. Удерживайте предмет неподвижно.";return true;
   }catch(error){
     scannerSegmentationErrors=(scannerSegmentationErrors||0)+1;
     scannerSegmentationNotice="GrabCut не выделил силуэт ("+scannerSegmentationErrors+"/3): "+String(error?.message||error?.name||error||"неизвестная ошибка").replace(/[\\r\\n]+/g," ").slice(0,180);
     $("camera-state").textContent=scannerSegmentationNotice;
-    if(scannerSegmentationErrors>=3){scannerSegmentationFailed=true;$("scanner-phase").textContent="Не удалось выделить контур";
+    if(scannerSegmentationErrors>=3){scannerSegmentationFailed=true;grabCutUnavailable=true;$("scanner-phase").textContent="Не удалось выделить контур";
       $("camera-state").textContent="GrabCut не смог надёжно отделить предмет: "+String(error?.message||error).slice(0,140)+". Автосъёмка отключена; доступен ручной снимок.";}
     console.warn("GrabCut silhouette fallback failed:",error);return false;
   }finally{for(const mat of [src,rgb,mask,bgModel,fgModel])try{mat?.delete?.();}catch{}}
+}
+
+
+async function updateColorRegionContour(detection){
+  if(!detection?.boundingBox||!liveVideo?.videoWidth||!liveVideo?.videoHeight)return false;
+  if(Date.now()-grabCutLastAt<650)return Boolean(latestMaskCanvas&&Date.now()-latestMaskAt<1800);
+  grabCutLastAt=Date.now();
+  try{
+    const vw=liveVideo.videoWidth,vh=liveVideo.videoHeight;
+    const scale=Math.min(1,360/Math.max(vw,vh)),fw=Math.max(32,Math.round(vw*scale)),fh=Math.max(32,Math.round(vh*scale));
+    const frame=document.createElement("canvas");frame.width=fw;frame.height=fh;
+    const frameCtx=frame.getContext("2d",{willReadFrequently:true});if(!frameCtx)throw new Error("Не удалось подготовить кадр.");
+    frameCtx.drawImage(liveVideo,0,0,fw,fh);
+    const pixels=frameCtx.getImageData(0,0,fw,fh).data,b=detection.boundingBox;
+    const x0=Math.max(1,Math.floor((b.originX-b.width*.08)*scale)),y0=Math.max(1,Math.floor((b.originY-b.height*.08)*scale));
+    const x1=Math.min(fw-1,Math.ceil((b.originX+b.width*1.08)*scale)),y1=Math.min(fh-1,Math.ceil((b.originY+b.height*1.08)*scale));
+    const rw=x1-x0,rh=y1-y0;if(rw<8||rh<8)throw new Error("Область предмета слишком мала.");
+    const sx=Math.max(x0,Math.min(x1-1,Math.round((b.originX+b.width*.5)*scale)));
+    const sy=Math.max(y0,Math.min(y1-1,Math.round((b.originY+b.height*.5)*scale)));
+    const seedAt=(sy*fw+sx)*4,seed=[pixels[seedAt],pixels[seedAt+1],pixels[seedAt+2]];
+    const total=fw*fh,binary=new Uint8Array(total),seen=new Uint8Array(total),queue=new Int32Array(rw*rh);
+    const colorDistance=(at)=>{const dr=pixels[at]-seed[0],dg=pixels[at+1]-seed[1],db=pixels[at+2]-seed[2];return Math.sqrt(.30*dr*dr+.59*dg*dg+.11*db*db);};
+    let head=0,tail=0;queue[tail++]=sy*fw+sx;seen[sy*fw+sx]=1;
+    while(head<tail){
+      const at=queue[head++],x=at%fw,y=(at/fw)|0,p=at*4;
+      if(colorDistance(p)>58)continue;
+      binary[at]=1;
+      for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
+        if(!dx&&!dy)continue;const xx=x+dx,yy=y+dy;
+        if(xx<x0||xx>=x1||yy<y0||yy>=y1)continue;
+        const next=yy*fw+xx;if(seen[next])continue;seen[next]=1;
+        const q=next*4,dr=pixels[q]-pixels[p],dg=pixels[q+1]-pixels[p+1],db=pixels[q+2]-pixels[p+2];
+        const local=Math.sqrt(.30*dr*dr+.59*dg*dg+.11*db*db);
+        if(local<48&&colorDistance(q)<58)queue[tail++]=next;
+      }
+    }
+    let minX=fw,minY=fh,maxX=-1,maxY=-1,area=0;
+    for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++)if(binary[y*fw+x]){
+      area++;if(x<minX)minX=x;if(x>maxX)maxX=x;if(y<minY)minY=y;if(y>maxY)maxY=y;
+    }
+    const roiArea=rw*rh,boxArea=maxX>=minX&&maxY>=minY?(maxX-minX+1)*(maxY-minY+1):0;
+    if(area<Math.max(28,roiArea*.008)||area>roiArea*.78||!boxArea||boxArea>roiArea*.9)
+      throw new Error("Цвет предмета недостаточно отличается от фона для надёжного контура.");
+    const edge=document.createElement("canvas");edge.width=fw;edge.height=fh;
+    const edgeCtx=edge.getContext("2d"),out=edgeCtx.createImageData(fw,fh),px=out.data;
+    for(let y=minY;y<=maxY;y++)for(let x=minX;x<=maxX;x++){
+      const at=y*fw+x;if(!binary[at])continue;
+      if(binary[at-1]&&binary[at+1]&&binary[at-fw]&&binary[at+fw])continue;
+      const p=at*4;px[p]=44;px[p+1]=255;px[p+2]=207;px[p+3]=255;
+    }
+    edgeCtx.putImageData(out,0,0);
+    const smooth=document.createElement("canvas");smooth.width=vw;smooth.height=vh;
+    const smoothCtx=smooth.getContext("2d");smoothCtx.imageSmoothingEnabled=true;smoothCtx.imageSmoothingQuality="high";smoothCtx.drawImage(edge,0,0,vw,vh);
+    previousMaskCanvas=latestMaskCanvas;maskTransitionStartedAt=Date.now();latestMaskCanvas=smooth;
+    latestMaskBounds={x:minX/fw*vw,y:minY/fh*vh,width:(maxX-minX+1)/fw*vw,height:(maxY-minY+1)/fh*vh};
+    latestMaskDetection={originX:b.originX,originY:b.originY,width:b.width,height:b.height};
+    latestMaskAt=Date.now();latestMaskMethod="color-region";scannerSegmentationErrors=0;scannerSegmentationFailed=false;
+    $("scanner-phase").textContent="Резервный пиксельный контур";
+    $("camera-state").textContent="Построен предварительный контур по цветовым границам. Для точного выделения нужен контрастный фон.";
+    return true;
+  }catch(error){
+    scannerSegmentationErrors++;
+    scannerSegmentationNotice="Резервная сегментация: "+String(error?.message||error).slice(0,160);
+    $("camera-state").textContent=scannerSegmentationNotice;
+    if(scannerSegmentationErrors>=3)scannerSegmentationFailed=true;
+    return false;
+  }
 }
 
 async function updateObjectContour(detection){
@@ -1479,30 +1546,28 @@ async function runObjectDetection() {
         resetTrackedScannerObject();
       }
     }
-    if(!candidate&&scannerPendingTarget){
-      candidate=selectTrackedDetection(candidates,scannerPendingTarget)||scannerPendingTarget;
-    }
-    if(!candidate)candidate=candidates[0]||null;
-    let centerSearchCandidate=null;
-    if(candidate) {
+
+    // The scanner is aimed by the person, not by the COCO class list.
+    // Coins, stamps, hallmarks and antiques are commonly absent from that list.
+    // Therefore, before the first lock, always segment a small centre ROI after
+    // camera warm-up; a random person/chair/background class must never steal aim.
+    if(scannerObjectLocked&&candidate){
       scannerNoDetectionSince=0;
       centerScanCandidate=null;
-    } else if(!scannerNoDetectionSince) {
-      scannerNoDetectionSince=scanNow;
-    }
-    // Magnify the centre search area even when the detector cannot label
-    // a coin, hallmark or small antique. This is framing, not a detection.
-    if(!candidate&&!scannerObjectLocked&&!scannerPendingTarget&&liveCameraScanMode&&scannerNoDetectionSince&&scanNow-scannerNoDetectionSince>=650){
-      const vw=liveVideo.videoWidth,vh=liveVideo.videoHeight;
-      centerSearchCandidate={
-        categories:[{categoryName:"Центральная область · поиск",score:0}],
-        boundingBox:{originX:vw*.36,originY:vh*.30,width:vw*.28,height:vh*.40}
-      };
-      candidate=centerSearchCandidate;
-      centerScanCandidate=centerSearchCandidate;
-    }
-    if(!candidate&&liveCameraScanMode&&centerScanCandidate&&latestMaskBounds&&scanNow-latestMaskAt<1800){
-      candidate=centerScanCandidate;
+    }else if(!scannerObjectLocked&&liveCameraScanMode){
+      if(!scannerNoDetectionSince)scannerNoDetectionSince=scanNow;
+      if(scanNow-scannerNoDetectionSince>=180){
+        const vw=liveVideo.videoWidth,vh=liveVideo.videoHeight;
+        centerSearchCandidate={
+          categories:[{categoryName:"Центральная область · поиск",score:0}],
+          boundingBox:{originX:vw*.35,originY:vh*.30,width:vw*.30,height:vh*.40}
+        };
+        candidate=centerSearchCandidate;
+        centerScanCandidate=centerSearchCandidate;
+        scannerPendingTarget=null;
+      }
+    }else if(!candidate&&scannerPendingTarget){
+      candidate=selectTrackedDetection(candidates,scannerPendingTarget)||scannerPendingTarget;
     }
     if(maskTracker){
       const trackedCandidate=await trackMaskFrame(maskTrackerRegistered?null:candidate);
@@ -1524,9 +1589,12 @@ async function runObjectDetection() {
           const grabCutReady=await updateGrabCutContour(candidate);
           if(grabCutReady){scannerSegmentationFailed=false;lockScannerObject(candidate);}
         }
-      } else if(!maskTracker&&candidate&&grabCutCv) {
+      } else if(!maskTracker&&candidate&&grabCutCv&&!grabCutUnavailable) {
         const grabCutReady=await updateGrabCutContour(candidate);
         if(grabCutReady){scannerSegmentationFailed=false;lockScannerObject(candidate);}
+      } else if(!maskTracker&&candidate&&grabCutUnavailable) {
+        const fallbackReady=await updateColorRegionContour(candidate);
+        if(fallbackReady)lockScannerObject(candidate);
       } else if(!maskTracker && !candidate && liveCameraScanMode && (interactiveSegmenter||grabCutCv) &&
                 scanNow-scannerNoDetectionSince>=1200) {
         // COCO detectors miss coins, stamps, hallmarks and small antiques.
@@ -1599,6 +1667,7 @@ async function runObjectDetection() {
     drawDetectedObject(candidate);
     const stable=detectionIsStable(candidate);
     const contourReady=Boolean(latestMaskBounds&&Date.now()-latestMaskAt<1800&&isMaskForDetection(candidate));
+    const contourTrusted=contourReady&&latestMaskMethod==="grabcut";
     if(candidate?.categories?.[0]?.categoryName?.includes("Центральная область")&&!contourReady){
       $("scanner-phase").textContent="Увеличиваю центральную область";
       $("camera-state").textContent="Увеличиваю область поиска. Реальный контур ещё не подтверждён; автоматический снимок не выполняется.";
@@ -1608,7 +1677,7 @@ async function runObjectDetection() {
     } else if(stable&&!contourReady&&scannerSegmentationFailed){
       $("scanner-phase").textContent="Не удалось выделить контур";
       $("camera-state").textContent="Кандидат в кадре есть, но настоящий пиксельный контур не получен. Предмет не считаю найденным и автоматическую съёмку не выполняю. Измените освещение или фон; ручной снимок доступен.";
-    } else if (stable && contourReady && !capturedCurrentObject && !liveFrameBusy && Date.now()>=scannerRetryAfter) {
+    } else if (stable && contourTrusted && !capturedCurrentObject && !liveFrameBusy && Date.now()>=scannerRetryAfter) {
       capturedCurrentObject=true;
       $("live-camera-auto").textContent="Ⅱ Пауза";
       $("scanner-phase").textContent="Предмет зафиксирован · снимок";
@@ -1629,7 +1698,7 @@ async function runObjectDetection() {
         $("camera-state").textContent="Не удалось передать снимок. Проверяю соединение и повторю автоматически.";
       }
     } else if (candidate) {
-      $("camera-state").textContent=contourReady?"Пиксельный силуэт подтверждён и обведён по реальной границе. Удерживайте предмет неподвижно.":scannerSegmentationFailed?"Кандидат не подтверждён силуэтом: пиксельная сегментация недоступна. Автосъёмка запрещена; можно сделать ручной снимок.":"Проверяю область-кандидат и ищу её реальную форму. Предмет пока не считаю найденным; искусственную рамку не показываю.";
+      $("camera-state").textContent=contourTrusted?"Пиксельный силуэт подтверждён алгоритмом GrabCut. Удерживайте предмет неподвижно.":(contourReady?"Показан предварительный цветовой контур. Автоматическая съёмка отключена, чтобы не отправить неверный фрагмент.":scannerSegmentationFailed?"Кандидат не подтверждён силуэтом: пиксельная сегментация недоступна. Автосъёмка запрещена; можно сделать ручной снимок.":"Проверяю область-кандидат и ищу её реальную форму. Предмет пока не считаю найденным; искусственную рамку не показываю.");
     } else {
       $("camera-state").textContent="Ищу предмет и его настоящий силуэт. Автосъёмка начнётся только после выделения пиксельного контура; прямоугольник вместо контура не показываю.";
     }
@@ -1663,49 +1732,45 @@ async function startObjectDetection() {
   scannerObjectLocked=false;scannerLockedDetection=null;scannerZoomLocked=false;scannerPendingTarget=null;
   stableDetection=null;stableDetectionFrames=0;lostDetectionFrames=0;capturedCurrentObject=false;
   scannerZoom=1;targetScannerZoom=1;scannerDesiredCenterX=.5;scannerDesiredCenterY=.5;
-  scannerSegmentationFailed=false;scannerSegmentationNotice="";
+  scannerSegmentationFailed=false;scannerSegmentationNotice="";grabCutUnavailable=false;grabCutLastAt=0;
   try{maskTracker?.close?.();}catch{}
   maskTracker=null;maskTrackerRegistered=false;maskTrackerBusy=false;
   try{interactiveSegmenter?.close?.();}catch{}
   interactiveSegmenter=null;
 
-  $("scanner-phase").textContent="Запуск лёгкого конвейера сканирования";
-  $("camera-state").textContent="Загружаю детектор и пиксельную сегментацию. Тяжёлый экспериментальный видеотрекер отключён для совместимости с Android.";
+  $("scanner-phase").textContent="Камера активна · наведение по центру";
+  $("camera-state").textContent="Камера работает. Наведите предмет в центр: поиск и плавное увеличение запускаются сразу, независимо от загрузки моделей.";
 
-  // Object classification is a hint only. It loads in parallel and is never
-  // allowed to block camera startup or to fabricate a detection.
-  void withScannerTimeout(
-    loadObjectDetector(),15000,
-    "Классификатор не загрузился за 15 секунд; продолжу поиск по центральной области."
-  ).catch(error=>{
-    if(sessionAtStart!==scannerSessionId||!liveCameraStream)return;
-    objectDetector=null;
-    scannerSegmentationNotice="Классификатор недоступен; использую локальную сегментацию области наведения.";
-    console.warn("Optional object detector unavailable:",error);
-  });
+  // Start the live loop immediately. A slow or blocked CDN must not prevent
+  // camera framing, target lock, or the lightweight pixel fallback.
+  detectorActive=true;
+  $("live-camera-auto").textContent="Ⅱ Пауза";
+  runObjectDetection();
 
-  try{
-    await withScannerTimeout(
-      loadGrabCutEngine(),30000,
-      "OpenCV GrabCut не запустился за 30 секунд."
-    );
-    if(sessionAtStart!==scannerSessionId||!liveCameraStream)return;
-    scannerSegmentationFailed=false;
-    $("scanner-phase").textContent="Пиксельная сегментация готова";
-    $("camera-state").textContent="OpenCV GrabCut готов. Ищу предмет, сопровождаю цель и строю реальный контур по маске пикселей.";
-    stableDetection=null;stableDetectionFrames=0;lostDetectionFrames=0;
-    capturedCurrentObject=false;scannerNoDetectionSince=0;scannerFallbackCaptured=false;
-    scannerFallbackAttempts=0;centerScanCandidate=null;scannerLastTrackedAt=0;
-    detectorActive=true;
-    $("live-camera-auto").textContent="Ⅱ Пауза";
-    runObjectDetection();
-  }catch(error){
-    if(sessionAtStart!==scannerSessionId||!liveCameraStream)return;
-    scannerSegmentationFailed=true;
-    $("scanner-phase").textContent="Пиксельная сегментация не готова";
-    $("camera-state").textContent="OpenCV GrabCut не запустился: "+String(error?.message||error).slice(0,180)+". Автоматическое обнаружение не будет имитироваться; ручной снимок доступен.";
-    await runScannerFallback(error?.message||"GrabCut unavailable");
-  }
+  void withScannerTimeout(loadObjectDetector(),15000,
+    "Классификатор не загрузился за 15 секунд; наведение по центру продолжится.")
+    .catch(error=>{
+      if(sessionAtStart!==scannerSessionId||!liveCameraStream)return;
+      objectDetector=null;
+      scannerSegmentationNotice="Классификатор недоступен; работаю по центральной области.";
+      console.warn("Optional object detector unavailable:",error);
+    });
+
+  void withScannerTimeout(loadGrabCutEngine(),35000,
+    "OpenCV GrabCut не запустился за 35 секунд.")
+    .then(()=>{
+      if(sessionAtStart!==scannerSessionId||!liveCameraStream)return;
+      grabCutUnavailable=false;scannerSegmentationFailed=false;
+      $("scanner-phase").textContent="GrabCut готов · точный контур";
+      $("camera-state").textContent="Основной алгоритм сегментации готов. Наводите предмет в центр кадра.";
+    })
+    .catch(error=>{
+      if(sessionAtStart!==scannerSessionId||!liveCameraStream)return;
+      grabCutUnavailable=true;
+      $("scanner-phase").textContent="Резервная пиксельная сегментация";
+      $("camera-state").textContent="OpenCV недоступен ("+String(error?.message||error).slice(0,100)+"). Камера и увеличение продолжают работать; включён облегчённый контур по пикселям.";
+      console.warn("GrabCut unavailable; using pixel-region fallback:",error);
+    });
 }
 function resetScannerTrackingState(){
   // A new camera session must never inherit a previous object's contour or
