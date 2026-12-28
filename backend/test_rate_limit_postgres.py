@@ -35,6 +35,22 @@ def isolated_rate_limit_table():
         conn.execute("TRUNCATE TABLE omnia_rate_limits")
 
 
+
+def test_postgres_rate_limit_bootstraps_its_schema():
+    with psycopg.connect(DATABASE_URL) as conn:
+        conn.execute("DROP TABLE IF EXISTS omnia_rate_limits")
+    main._rate_limit_schema_ready = False
+
+    main.enforce_rate_limit(f"integration-schema:{uuid.uuid4()}", 2, 30)
+
+    with psycopg.connect(DATABASE_URL) as conn:
+        row = conn.execute("""
+            SELECT to_regclass('public.omnia_rate_limits')
+        """).fetchone()
+    assert row[0] == "omnia_rate_limits"
+    main._rate_limit_schema_ready = True
+
+
 def test_postgres_rate_limit_is_atomic_under_concurrent_requests():
     key = f"integration-concurrency:{uuid.uuid4()}"
     limit = 12
