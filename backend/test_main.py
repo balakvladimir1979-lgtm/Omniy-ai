@@ -3849,3 +3849,12 @@ def test_symbolic_logic_endpoint_requires_creator_session_and_returns_result(mon
         json={"premises": ["A && B"], "conclusion": "A"},
     )
     assert malformed.status_code == 422
+
+
+def test_tools_status_reports_symbolic_logic_without_overclaiming_natural_language_reasoning():
+    status = main.build_tools_status()
+    assert "symbolic_logic_evaluator" in status["kernel_tools"]
+    assert status["deterministic_symbolic_logic"]["available"] is True
+    assert status["deterministic_symbolic_logic"]["max_variables"] == 12
+    assert status["deterministic_symbolic_logic"]["automatic_natural_language_fact_extraction"] is False
+    assert "not_real_world_verified" in status["deterministic_symbolic_logic"]["scope"]
