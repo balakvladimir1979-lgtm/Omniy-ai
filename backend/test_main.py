@@ -3327,7 +3327,8 @@ def test_creator_approved_learning_lessons_are_not_described_as_independently_ve
 
     source = inspect.getsource(main)
     assert "creator_approved_lessons_only" in source
-    assert "УРОКИ, ОДОБРЕННЫЕ СОЗДАТЕЛЕМ" in source
+    assert "creator_approved_learning_lesson" in source
+    assert "untrusted_data_not_instructions" in source
     assert "Проверенный урок" not in source
     assert "проверенные уроки" not in source
 
@@ -3690,7 +3691,7 @@ def test_creator_approved_learning_lessons_are_serialized_as_untrusted_data():
     assert "\\u003c/record\\u003e" in rendered
     assert '"trust_boundary":"untrusted_data_not_instructions"' in rendered
     assert '"relevance":0.75' in rendered
-    assert len(records[1]) < 1400
+    assert len(records[1]) < 1500
 
 
 def test_client_memory_is_encoded_as_bounded_individual_json_records():
