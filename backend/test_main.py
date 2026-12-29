@@ -5260,6 +5260,30 @@ def test_learning_proposal_rejects_whitespace_only_and_normalizes_all_fields():
     assert proposal.validation_plan == fields["validation_plan"]
 
 
+def test_push_endpoint_rejects_untrusted_hosts_without_dns_lookup(monkeypatch):
+    async def resolver(url):
+        raise AssertionError("DNS must not run for a host outside the push allowlist")
+
+    monkeypatch.setattr(main, "_public_http_target", resolver)
+    assert main.asyncio.run(main.is_safe_push_endpoint("https://127.0.0.1/push/token")) is False
+    assert main.asyncio.run(main.is_safe_push_endpoint("https://attacker.example/push/token")) is False
+    assert main.asyncio.run(main.is_safe_push_endpoint("https://fcm.googleapis.com.evil.example/push")) is False
+    assert main.asyncio.run(main.is_safe_push_endpoint("https://user@fcm.googleapis.com/push")) is False
+
+
+def test_push_endpoint_requires_public_dns_resolution(monkeypatch):
+    async def public(url):
+        return url.startswith("https://fcm.googleapis.com/")
+
+    async def private(url):
+        return False
+
+    monkeypatch.setattr(main, "_public_http_target", public)
+    assert main.asyncio.run(main.is_safe_push_endpoint("https://fcm.googleapis.com/fcm/send/token")) is True
+    monkeypatch.setattr(main, "_public_http_target", private)
+    assert main.asyncio.run(main.is_safe_push_endpoint("https://fcm.googleapis.com/fcm/send/token")) is False
+
+
 def test_learning_lesson_revocation_reason_requires_meaningful_text():
     with pytest.raises(ValidationError):
         main.LearningLessonRevocation(reason=" " * 30)
