@@ -4966,6 +4966,9 @@ def test_canonical_evidence_url_normalizes_idn_and_trailing_dot_hosts():
     assert main.canonical_evidence_url(unicode_host) == expected
     assert main.canonical_evidence_url(ascii_host) == expected
     assert main.canonical_evidence_url(trailing_dot_host) == expected
+    assert main.canonical_evidence_url("https://bad host.example/catalog") == ""
+    assert main.canonical_evidence_url("https://exa_mple.example/catalog") == ""
+    assert main.canonical_evidence_url("https://-bad.example/catalog") == ""
 
 
 def test_memory_verification_rejects_duplicate_canonical_evidence_urls(monkeypatch):
