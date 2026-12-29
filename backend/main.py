@@ -1745,6 +1745,25 @@ def format_memory_for_prompt(item: dict[str, object]) -> str:
     if verification_status not in {"unverified", "corroborated", "verified"}:
         verification_status = "unverified"
     conflict_status = "possible_conflict" if item.get("conflict_status") == "possible_conflict" else "none"
+    relations = []
+    for relation in item.get("relations", [])[:8] if isinstance(item.get("relations"), list) else []:
+        if not isinstance(relation, dict):
+            continue
+        relation_type = str(relation.get("relation_type") or "")
+        if relation_type not in {"supports", "contradicts", "derived_from", "related_to", "supersedes"}:
+            continue
+        confidence_value = relation.get("confidence")
+        if not isinstance(confidence_value, (int, float)) or isinstance(confidence_value, bool) or not math.isfinite(float(confidence_value)):
+            confidence_value = None
+        relations.append({
+            "relation_type": relation_type,
+            "direction": "incoming" if relation.get("direction") == "incoming" else "outgoing",
+            "related_memory_id": int(relation.get("related_memory_id") or 0) or None,
+            "related_text": str(relation.get("related_text") or "")[:800],
+            "confidence": confidence_value,
+            "rationale": str(relation.get("rationale") or "")[:600],
+            "verification_status": "unverified_creator_assertion",
+        })
     return _encode_untrusted_memory_payload({
         "record_type": "retrieved_memory",
         "memory_kind": kind,
@@ -1753,6 +1772,8 @@ def format_memory_for_prompt(item: dict[str, object]) -> str:
         "verification_status": verification_status,
         "task_id": task_id or None,
         "conflict_status": conflict_status,
+        "relations": relations,
+        "relations_status": "degraded" if item.get("relations_status") == "degraded" else "available",
         "content": str(item.get("text") or "").strip()[:1500],
     })
 
@@ -1838,7 +1859,54 @@ def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, obj
         for score, row in ranked
     ]
     annotated = annotate_memory_conflicts(candidates)
-    return annotated[:max(1, min(limit, 20))]
+    selected = annotated[:max(1, min(limit, 20))]
+    selected_ids = [int(item["id"]) for item in selected]
+    for item in selected:
+        item["relations"] = []
+        item["relations_status"] = "available"
+    if selected_ids:
+        try:
+            with memory_connection() as conn:
+                relation_rows = conn.execute(
+                    "SELECT r.id,r.source_memory_id,r.target_memory_id,r.relation_type,"
+                    "r.confidence,r.rationale,src.text AS source_text,dst.text AS target_text "
+                    "FROM omnia_memory_relations r "
+                    "JOIN omnia_memory src ON src.id=r.source_memory_id "
+                    "JOIN omnia_memory dst ON dst.id=r.target_memory_id "
+                    "WHERE r.source_memory_id = ANY(%s) OR r.target_memory_id = ANY(%s) "
+                    "ORDER BY r.id DESC LIMIT 400",
+                    (selected_ids, selected_ids),
+                ).fetchall()
+            by_id = {int(item["id"]): item for item in selected}
+            for relation in relation_rows:
+                source_id = int(relation["source_memory_id"])
+                target_id = int(relation["target_memory_id"])
+                edge = {
+                    "relation_id": int(relation["id"]),
+                    "relation_type": str(relation["relation_type"]),
+                    "confidence": relation.get("confidence"),
+                    "rationale": str(relation.get("rationale") or "")[:600],
+                }
+                if source_id in by_id:
+                    by_id[source_id]["relations"].append({
+                        **edge, "direction": "outgoing",
+                        "related_memory_id": target_id,
+                        "related_text": str(relation.get("target_text") or "")[:800],
+                    })
+                if target_id in by_id:
+                    by_id[target_id]["relations"].append({
+                        **edge, "direction": "incoming",
+                        "related_memory_id": source_id,
+                        "related_text": str(relation.get("source_text") or "")[:800],
+                    })
+        except Exception as relation_error:
+            import logging
+            logging.getLogger("omnia.memory.graph").warning(
+                "Memory graph retrieval degraded: %s", type(relation_error).__name__
+            )
+            for item in selected:
+                item["relations_status"] = "degraded"
+    return selected
 
 
 @app.get("/v1/memory/search")
