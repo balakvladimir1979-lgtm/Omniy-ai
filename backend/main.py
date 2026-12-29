@@ -3455,9 +3455,9 @@ def refresh_kernel_lease(run_id: str, worker_id: str) -> bool:
         params: tuple[object, ...] = (run_id, worker_id)
         updated = conn.execute(query, params)
         rowcount = getattr(updated, "rowcount", None)
-        if rowcount == 0:
-            return False
-        return True
+        # Continuing model work is safe only after PostgreSQL confirms that
+        # exactly one still-live lease was renewed.
+        return rowcount == 1
 
 
 async def kernel_run_heartbeat(run_id: str, worker_id: str) -> None:
