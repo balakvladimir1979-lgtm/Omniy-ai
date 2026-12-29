@@ -21,7 +21,7 @@ _TOKEN_RE = re.compile(
 _MAX_FORMULA_LENGTH = 2000
 _MAX_VARIABLES = 12
 _MAX_RECURSIVE_OPERATORS = 100
-_MAX_TOKENS = 200
+_MAX_TOKENS = 400
 
 
 def _tokenize(expression: str) -> list[tuple[str, str]]:
