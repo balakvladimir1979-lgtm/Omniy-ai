@@ -1938,7 +1938,7 @@ def annotate_memory_conflicts(items: list[dict[str, object]]) -> list[dict[str, 
     # A negation belongs to its clause, not to the entire memory sentence.
     # Split only at strong clause boundaries; do not attempt full NLP parsing.
     clause_split_pattern = re.compile(
-        r"[.!?;]+|,\s*(?:но|однако|but|however)\s+|\s+(?:however)\s+",
+        r"[.!?;]+|,\s*|\s+(?:however)\s+",
         re.IGNORECASE,
     )
     annotated = [dict(item) for item in items]
