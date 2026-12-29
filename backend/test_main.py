@@ -4391,3 +4391,14 @@ def test_memory_graph_diagnostics_report_relation_count(monkeypatch):
     assert diagnostics["memory"]["ready"] is True
     assert diagnostics["memory"]["saved_note_count"] == 12
     assert diagnostics["memory"]["relation_count"] == 7
+
+
+def test_memory_graph_controls_are_available_in_creator_memory_ui():
+    app_js = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    styles = (main.STATIC_DIR / "styles.css").read_text(encoding="utf-8")
+    assert 'relationsButton.textContent = "Связи"' in app_js
+    assert '"/relations"' in app_js
+    assert '"/v1/memory/relations/"' in app_js
+    assert "target_memory_id:Number(target.value)" in app_js
+    assert "memory-relation-form" in styles
+    assert "Граф связей долговременной памяти" in app_js
