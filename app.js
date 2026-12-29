@@ -2062,6 +2062,119 @@ $("live-camera-stop")?.addEventListener("click",stopLiveCamera);
 $("object-scan-button")?.addEventListener("click",()=>{document.querySelector(".media-menu")?.removeAttribute("open");$("prompt").value="";startLiveCamera("",true);});
 window.addEventListener("pagehide",stopLiveCamera);
 
+async function loadMemoryRelations(item, panel) {
+  panel.replaceChildren();
+  const base = config().url?.replace(/\/$/, "");
+  if (!item?.serverId || !base || !token()) {
+    panel.textContent = "Связи доступны после синхронизации записи с сервером.";
+    return;
+  }
+  const status = document.createElement("p");
+  status.textContent = "Загружаю связи…";
+  panel.append(status);
+  try {
+    const response = await fetch(base + "/v1/memory/" + encodeURIComponent(item.serverId) + "/relations", {
+      headers: {"Authorization":"Bearer " + token()}
+    });
+    if (!response.ok) throw new Error("Не удалось загрузить связи памяти.");
+    const data = await response.json();
+    panel.replaceChildren();
+    const edges = data.items || [];
+    if (!edges.length) {
+      const empty = document.createElement("p");
+      empty.textContent = "Связей пока нет. Добавьте явную связь между двумя записями.";
+      panel.append(empty);
+    }
+    const labels = {
+      supports:"поддерживает", contradicts:"противоречит",
+      derived_from:"получено из", related_to:"связано с", supersedes:"заменяет"
+    };
+    edges.forEach(edge => {
+      const line = document.createElement("div");
+      line.className = "memory-relation-row";
+      const relatedText = edge.direction === "incoming" ? edge.source_text : edge.target_text;
+      const direction = edge.direction === "incoming" ? "←" : "→";
+      line.textContent = direction + " " + (labels[edge.relation_type] || edge.relation_type) + ": " + String(relatedText || "").slice(0, 500);
+      const removeEdge = document.createElement("button");
+      removeEdge.type = "button";
+      removeEdge.textContent = "Удалить связь";
+      removeEdge.addEventListener("click", async () => {
+        try {
+          const deleted = await fetch(base + "/v1/memory/relations/" + encodeURIComponent(edge.id), {
+            method:"DELETE", headers:{"Authorization":"Bearer " + token()}
+          });
+          if (!deleted.ok) throw new Error("Сервер не подтвердил удаление связи.");
+          await loadMemoryRelations(item, panel);
+        } catch (error) {
+          status.textContent = error.message || "Не удалось удалить связь.";
+          panel.prepend(status);
+        }
+      });
+      const row = document.createElement("div");
+      row.className = "memory-relation-entry";
+      row.append(line, removeEdge);
+      panel.append(row);
+    });
+    const form = document.createElement("form");
+    form.className = "memory-relation-form";
+    const target = document.createElement("select");
+    target.required = true;
+    const placeholder = document.createElement("option");
+    placeholder.value = ""; placeholder.textContent = "Выберите связанную запись";
+    target.append(placeholder);
+    store.read("omnia.memory", []).filter(other => other.serverId && String(other.serverId) !== String(item.serverId)).forEach(other => {
+      const option = document.createElement("option");
+      option.value = String(other.serverId);
+      option.textContent = "#" + other.serverId + " — " + String(other.text || "").slice(0, 90);
+      target.append(option);
+    });
+    const relationType = document.createElement("select");
+    relationType.required = true;
+    [
+      ["supports","Поддерживает"],["contradicts","Противоречит"],
+      ["derived_from","Получено из"],["related_to","Связано"],["supersedes","Заменяет"]
+    ].forEach(([value,label]) => {
+      const option = document.createElement("option");
+      option.value = value; option.textContent = label; relationType.append(option);
+    });
+    const rationale = document.createElement("input");
+    rationale.type = "text"; rationale.maxLength = 1200; rationale.minLength = 10;
+    rationale.required = true; rationale.placeholder = "Почему эти записи связаны? (минимум 10 символов)";
+    const submit = document.createElement("button");
+    submit.type = "submit"; submit.textContent = "Добавить связь";
+    form.append(target, relationType, rationale, submit);
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      if (!target.value) return;
+      submit.disabled = true;
+      try {
+        const saved = await fetch(base + "/v1/memory/" + encodeURIComponent(item.serverId) + "/relations", {
+          method:"POST",
+          headers:{"Content-Type":"application/json","Authorization":"Bearer " + token()},
+          body:JSON.stringify({
+            target_memory_id:Number(target.value),
+            relation_type:relationType.value,
+            rationale:rationale.value.trim()
+          })
+        });
+        const result = await saved.json().catch(() => ({}));
+        if (!saved.ok) throw new Error(result.detail || "Не удалось сохранить связь.");
+        await loadMemoryRelations(item, panel);
+      } catch (error) {
+        status.textContent = error.message || "Не удалось сохранить связь.";
+        panel.prepend(status);
+        submit.disabled = false;
+      }
+    });
+    panel.append(form);
+  } catch (error) {
+    panel.replaceChildren();
+    const message = document.createElement("p");
+    message.textContent = error.message || "Граф памяти временно недоступен.";
+    panel.append(message);
+  }
+}
+
 function renderMemory() {
   const items = store.read("omnia.memory", []);
   $("memory-list").innerHTML = "";
@@ -2088,7 +2201,17 @@ function renderMemory() {
       store.write("omnia.memory", next); renderMemory();
     });
     const content = document.createElement("span"); content.textContent = item.text;
-    el.append(remove, content); $("memory-list").append(el);
+    const relationsButton = document.createElement("button");
+    relationsButton.type = "button"; relationsButton.textContent = "Связи";
+    const relationsPanel = document.createElement("div");
+    relationsPanel.className = "memory-relations";
+    relationsPanel.hidden = true;
+    relationsButton.addEventListener("click", async () => {
+      relationsPanel.hidden = !relationsPanel.hidden;
+      if (!relationsPanel.hidden) await loadMemoryRelations(item, relationsPanel);
+    });
+    el.append(remove, content, relationsButton, relationsPanel);
+    $("memory-list").append(el);
   });
 }
 async function syncPersistentMemory() {
