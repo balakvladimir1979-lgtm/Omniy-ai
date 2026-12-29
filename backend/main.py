@@ -1956,6 +1956,7 @@ def save_memory(request: MemoryWrite, _: None = Depends(require_session)) -> dic
             "DELETE FROM omnia_memory m WHERE m.id < "
             "(SELECT id FROM omnia_memory ORDER BY id DESC OFFSET 199 LIMIT 1) "
             "AND NOT EXISTS (SELECT 1 FROM omnia_memory_verification_events v WHERE v.memory_id=m.id) "
+            "AND NOT EXISTS (SELECT 1 FROM omnia_memory_evidence e WHERE e.memory_id=m.id) "
             "AND NOT EXISTS (SELECT 1 FROM omnia_memory_relations r "
             "WHERE r.source_memory_id=m.id OR r.target_memory_id=m.id)"
         )
