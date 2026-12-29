@@ -600,15 +600,15 @@ def test_postgres_memory_relation_retrieval_is_fair_per_selected_memory():
         conn.execute(
             "INSERT INTO omnia_memory_relations "
             "(source_memory_id, target_memory_id, relation_type, rationale) "
-            "SELECT %s, target_id, 'related_to', 'High-degree anchor relation' "
-            "FROM UNNEST(%s::BIGINT[]) AS target_id",
-            (source_id, target_ids[:405]),
+            "VALUES (%s, %s, 'related_to', 'Secondary memory relation')",
+            (secondary_id, target_ids[405]),
         )
         conn.execute(
             "INSERT INTO omnia_memory_relations "
             "(source_memory_id, target_memory_id, relation_type, rationale) "
-            "VALUES (%s, %s, 'related_to', 'Secondary memory relation')",
-            (secondary_id, target_ids[405]),
+            "SELECT %s, target_id, 'related_to', 'High-degree anchor relation' "
+            "FROM UNNEST(%s::BIGINT[]) AS target_id",
+            (source_id, target_ids[:405]),
         )
 
     retrieved = main.retrieve_relevant_memories("fair relation retrieval anchor quartz", limit=2)
