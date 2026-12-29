@@ -863,6 +863,9 @@ def test_learning_lesson_and_maturity_routes_require_creator_session():
         "category":"scanner","lesson":"Сохранять видимый текст отдельно от гипотез.",
         "evidence":"Повторная проверка изображения подтвердила это правило."
     }).status_code == 401
+    assert client.post("/v1/learning/lessons/1/revoke",json={
+        "reason":"Правило устарело и больше не соответствует проверенной архитектуре."
+    }).status_code == 401
 
 
 def test_creator_corrections_are_detected_for_supervised_learning():
@@ -1263,6 +1266,8 @@ def test_memory_and_learning_schema_migrations_run_once_per_process(monkeypatch)
     assert sum("CREATE INDEX IF NOT EXISTS idx_omnia_memory_provenance_task" in q for q in statements) == 1
     assert sum("CREATE TABLE IF NOT EXISTS omnia_learning_proposals" in q for q in statements) == 1
     assert sum("CREATE TABLE IF NOT EXISTS omnia_learning_lessons" in q for q in statements) == 1
+    assert sum("ALTER TABLE omnia_learning_lessons ADD COLUMN IF NOT EXISTS revoked_at" in q for q in statements) == 1
+    assert sum("ALTER TABLE omnia_learning_lessons ADD COLUMN IF NOT EXISTS revocation_reason" in q for q in statements) == 1
     assert commits == [True, True]
 
 
@@ -5253,6 +5258,29 @@ def test_learning_proposal_rejects_whitespace_only_and_normalizes_all_fields():
     assert proposal.observed_issue == fields["observed_issue"]
     assert proposal.proposed_change == fields["proposed_change"]
     assert proposal.validation_plan == fields["validation_plan"]
+
+
+def test_learning_lesson_revocation_reason_requires_meaningful_text():
+    with pytest.raises(ValidationError):
+        main.LearningLessonRevocation(reason=" " * 30)
+    reason = "  Источник урока оказался ошибочным после повторной проверки.  "
+    assert main.LearningLessonRevocation(reason=reason).reason == reason.strip()
+
+
+def test_learning_retrieval_excludes_revoked_lessons(monkeypatch):
+    captured = {}
+    class Result:
+        def fetchall(self):
+            return []
+    class Connection:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, query, params=None):
+            captured["query"] = query
+            return Result()
+    monkeypatch.setattr(main, "learning_connection", lambda: Connection())
+    assert main.retrieve_relevant_learning_lessons("контекст проверяемый урок") == []
+    assert "WHERE revoked_at IS NULL" in captured["query"]
 
 
 def test_learning_lesson_rejects_whitespace_only_and_normalizes_fields():
