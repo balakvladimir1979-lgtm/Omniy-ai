@@ -4584,3 +4584,39 @@ def test_memory_evidence_rejects_malformed_https_urls_before_database_write(monk
 def test_canonical_evidence_url_preserves_ipv6_authority_brackets():
     assert main.canonical_evidence_url("HTTPS://[2001:DB8::1]:443/catalog/item/#section") == "https://[2001:db8::1]/catalog/item"
     assert main.canonical_evidence_url("https://[2001:db8::1]/catalog/item") == "https://[2001:db8::1]/catalog/item"
+
+
+def test_learning_proposal_rejects_whitespace_only_and_normalizes_all_fields():
+    fields = {
+        "title": "Название предложения",
+        "observed_issue": "Описание наблюдаемой проблемы",
+        "proposed_change": "Предлагаемое изменение поведения",
+        "validation_plan": "План воспроизводимой проверки",
+    }
+    for field_name in fields:
+        invalid = dict(fields)
+        invalid[field_name] = " " * max(5, len(invalid[field_name]))
+        with pytest.raises(ValidationError):
+            main.LearningProposalWrite(**invalid)
+    proposal = main.LearningProposalWrite(**{key: "  " + value + "  " for key, value in fields.items()})
+    assert proposal.title == fields["title"]
+    assert proposal.observed_issue == fields["observed_issue"]
+    assert proposal.proposed_change == fields["proposed_change"]
+    assert proposal.validation_plan == fields["validation_plan"]
+
+
+def test_learning_lesson_rejects_whitespace_only_and_normalizes_fields():
+    for field_name in ("lesson", "evidence"):
+        with pytest.raises(ValidationError):
+            main.LearningLessonWrite(
+                category="reasoning",
+                lesson=" " * 8 if field_name == "lesson" else "Полезный урок",
+                evidence=" " * 8 if field_name == "evidence" else "Проверяемое основание",
+            )
+    lesson = main.LearningLessonWrite(
+        category="reasoning",
+        lesson="  Сохранять неопределённость до проверки.  ",
+        evidence="  Подтверждено повторяемым регрессионным тестом.  ",
+    )
+    assert lesson.lesson == "Сохранять неопределённость до проверки."
+    assert lesson.evidence == "Подтверждено повторяемым регрессионным тестом."
