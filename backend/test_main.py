@@ -2146,6 +2146,63 @@ def test_team_aborts_and_cancels_sibling_agents_when_checkpoint_persistence_fail
     asyncio.run(scenario())
 
 
+def test_closed_kernel_hands_saved_checkpoints_to_team_after_recovery(monkeypatch):
+    captured = {}
+    persisted = []
+    monkeypatch.setattr(main, "retrieve_relevant_memories", lambda task, limit=6: [])
+    monkeypatch.setattr(main, "retrieve_relevant_learning_lessons", lambda task, limit=6: [])
+
+    async def fake_team(request, http_request, dependency, progress_callback=None, resume_checkpoints=None):
+        captured["checkpoints"] = resume_checkpoints
+        return {
+            "stages": [
+                {"agent": "coordinator", "status": "completed", "model": "saved-model",
+                 "reply": "Сохранённый план"},
+                {"agent": "researcher", "status": "completed", "model": "saved-research",
+                 "reply": "Сохранённое исследование"},
+            ],
+            "completed_agents": ["coordinator", "researcher"],
+            "failed_agents": [],
+            "partial": False,
+        }
+
+    async def fake_route(messages, instructions, max_tokens, **kwargs):
+        prompt = messages[0]["content"]
+        if "Проведи независимый аудит" in prompt:
+            return "СТАТУС: ПРОВЕРЕНО\nАудит пройден.", "audit-model"
+        if "Подготовь окончательный ответ" in prompt:
+            return "Восстановленный итог.", "final-model"
+        raise AssertionError("unexpected recovery model call")
+
+    monkeypatch.setattr(main, "_run_team_impl", fake_team)
+    monkeypatch.setattr(main, "route_ai_request", fake_route)
+    monkeypatch.setattr(
+        main,
+        "persist_kernel_run",
+        lambda run_id, status, trace, result="", worker_id=None:
+            persisted.append((status, trace, result, worker_id)),
+    )
+
+    saved_trace = [
+        {"step": "accepted", "status": "completed"},
+        {"step": "agent_checkpoint", "agent": "coordinator", "status": "completed",
+         "model": "saved-model", "reply": "Сохранённый план"},
+        {"step": "agent_checkpoint", "agent": "researcher", "status": "completed",
+         "model": "saved-research", "reply": "Сохранённое исследование"},
+    ]
+    main.asyncio.run(
+        main.run_closed_kernel(
+            "run-recovered", "Продолжи анализ", [], "worker-1", initial_trace=saved_trace
+        )
+    )
+
+    assert captured["checkpoints"]["coordinator"]["reply"] == "Сохранённый план"
+    assert captured["checkpoints"]["researcher"]["reply"] == "Сохранённое исследование"
+    assert any(step.get("step") == "recovery" and step.get("status") == "resumed"
+               for step in persisted[-1][1])
+    assert persisted[-1][0] == "completed"
+
+
 def test_team_reuses_completed_agent_checkpoints_without_repeating_provider_calls(monkeypatch):
     import asyncio
 
