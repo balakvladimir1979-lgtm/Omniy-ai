@@ -3168,13 +3168,33 @@ def kernel_failure_metadata(exc: Exception) -> dict[str, object]:
     return {"failure_code": "internal_error"}
 
 
-async def run_closed_kernel(run_id: str, task: str, memory: list[str], worker_id: str) -> None:
-    """Execute the closed-loop kernel outside the HTTP request lifecycle."""
+async def run_closed_kernel(
+    run_id: str,
+    task: str,
+    memory: list[str],
+    worker_id: str,
+    initial_trace: list[dict[str, object]] | None = None,
+) -> None:
+    """Execute or resume the closed-loop kernel from its last durable trace."""
     if not worker_id or not worker_id.strip():
         raise ValueError("A nonblank worker identity is required to execute a kernel run")
     trace: list[dict[str, object]] = [
-        {"step":"accepted","status":"completed","detail":"Задача принята внутренним диспетчером OMNIA."}
+        dict(item) for item in (initial_trace or [])[-500:] if isinstance(item, dict)
     ]
+    if not trace:
+        trace = [
+            {"step":"accepted","status":"completed","detail":"Задача принята внутренним диспетчером OMNIA."}
+        ]
+    resume_checkpoints: dict[str, dict[str, object]] = {}
+    for item in trace:
+        if item.get("step") == "agent_checkpoint" and item.get("agent"):
+            resume_checkpoints[str(item["agent"])] = item
+    if initial_trace:
+        trace.append({
+            "step":"recovery",
+            "status":"resumed",
+            "detail":"Продолжение задания с сохранённой истории; завершённые агенты будут переиспользованы.",
+        })
     memory_diagnostics = "Контекст долговременной памяти: извлечение завершено успешно."
     memory_state = "completed"
     try:
@@ -3207,14 +3227,19 @@ async def run_closed_kernel(run_id: str, task: str, memory: list[str], worker_id
                 "status": str(agent_result.get("status") or "failed"),
                 "model": str(agent_result.get("model") or ""),
                 "summary": str(agent_result.get("reply") or agent_result.get("error") or "")[:1800],
+                "reply": str(agent_result.get("reply") or "")[:4500],
+                "error": str(agent_result.get("error") or "")[:500],
                 "saved_at": datetime.now(timezone.utc).isoformat(),
             }
             trace.append({"step":"agent_checkpoint", **checkpoint})
             persist_kernel_run(run_id, "running", trace, worker_id=worker_id)
 
+        team_kwargs = {"progress_callback": save_agent_checkpoint}
+        if resume_checkpoints:
+            team_kwargs["resume_checkpoints"] = resume_checkpoints
         team = await _run_team_impl(
             TeamRequest(task=task, memory=memory[:30]), None, None,
-            progress_callback=save_agent_checkpoint
+            **team_kwargs
         )
         # Agent checkpoints may have been appended while the team ran.
         # Update the planning stage by its stable reference, never trace[-1].
