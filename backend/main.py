@@ -2495,9 +2495,28 @@ def canonical_evidence_url(value: str) -> str:
     """Normalize URL identity conservatively for duplicate-evidence detection."""
     try:
         parsed = urlsplit(str(value or "").strip())
-        hostname = (parsed.hostname or "").casefold()
+        hostname = parsed.hostname or ""
         if parsed.scheme.casefold() != "https" or not hostname or parsed.username or parsed.password:
             return ""
+        # Normalize internationalized DNS names and trailing-dot aliases so
+        # equivalent hostnames cannot be counted as separate evidence sources.
+        if ":" in hostname:  # IPv6 literals are already parsed without brackets.
+            hostname = hostname.casefold()
+        else:
+            try:
+                hostname = hostname.rstrip(".").encode("idna").decode("ascii").casefold()
+            except UnicodeError:
+                return ""
+            if not hostname:
+                return ""
+            labels = hostname.split(".")
+            if len(hostname) > 253 or any(
+                not label
+                or len(label) > 63
+                or not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?", label)
+                for label in labels
+            ):
+                return ""
         port = parsed.port
     except ValueError:
         return ""

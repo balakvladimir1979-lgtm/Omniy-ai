@@ -4958,6 +4958,19 @@ def test_canonical_evidence_url_collapses_fragments_and_default_ports():
     assert main.canonical_evidence_url("https://example.org:bad/item") == ""
 
 
+def test_canonical_evidence_url_normalizes_idn_and_trailing_dot_hosts():
+    unicode_host = "https://пример.рф/catalog"
+    ascii_host = "https://xn--e1afmkfd.xn--p1ai/catalog"
+    trailing_dot_host = "https://xn--e1afmkfd.xn--p1ai./catalog"
+    expected = "https://xn--e1afmkfd.xn--p1ai/catalog"
+    assert main.canonical_evidence_url(unicode_host) == expected
+    assert main.canonical_evidence_url(ascii_host) == expected
+    assert main.canonical_evidence_url(trailing_dot_host) == expected
+    assert main.canonical_evidence_url("https://bad host.example/catalog") == ""
+    assert main.canonical_evidence_url("https://exa_mple.example/catalog") == ""
+    assert main.canonical_evidence_url("https://-bad.example/catalog") == ""
+
+
 def test_memory_verification_rejects_duplicate_canonical_evidence_urls(monkeypatch):
     class FakeResult:
         def __init__(self, row=None, rows=None):
