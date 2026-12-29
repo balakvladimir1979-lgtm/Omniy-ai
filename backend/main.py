@@ -3585,11 +3585,9 @@ async def run_team(request: TeamRequest, http_request: Request, _: None = Depend
         )
     try:
         learned = retrieve_relevant_learning_lessons(request.task, limit=6)
-        memory_items.extend(
-            "[Урок, одобренный создателем; категория=" + str(item.get("category") or "other") + "] "
-            + str(item.get("lesson") or "")
-            for item in learned
-        )
+        learning_context = format_untrusted_learning_lessons(learned, max_items=6)
+        if learning_context:
+            memory_items.append(learning_context)
     except Exception as exc:
         memory_status = "degraded"
         import logging
@@ -4136,7 +4134,9 @@ async def run_closed_kernel(
             remembered = retrieve_relevant_memories(task, limit=6)
             learned = retrieve_relevant_learning_lessons(task, limit=6)
             memory.extend(format_memory_for_prompt(item) for item in remembered)
-            memory.extend("[Урок, одобренный создателем] " + item["lesson"] for item in learned)
+            learning_context = format_untrusted_learning_lessons(learned, max_items=6)
+            if learning_context:
+                memory.append(learning_context)
             memory = bound_kernel_memory(memory)
         except Exception as memory_error:
             import logging
