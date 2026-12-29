@@ -185,9 +185,10 @@ def test_postgres_kernel_closed_loop_persists_team_audit_and_final_synthesis(mon
     run_id = str(uuid.uuid4())
     with main.kernel_connection() as conn:
         conn.execute(
-            "INSERT INTO omnia_kernel_runs (id, task, status, trace, memory) "
-            "VALUES (%s, %s, 'running', '[]'::jsonb, '[]'::jsonb)",
-            (run_id, "Integration test: plan a safe memory review",),
+            "INSERT INTO omnia_kernel_runs "
+            "(id, task, status, trace, memory, lease_owner, lease_expires_at) "
+            "VALUES (%s, %s, 'running', '[]'::jsonb, '[]'::jsonb, %s, NOW() + INTERVAL '5 minutes')",
+            (run_id, "Integration test: plan a safe memory review", "integration-worker"),
         )
 
     async def fake_team(request, creator_session, http_request, progress_callback=None):
@@ -219,6 +220,7 @@ def test_postgres_kernel_closed_loop_persists_team_audit_and_final_synthesis(mon
             run_id,
             "Составь безопасный план проверки долговременной памяти OMNIA.",
             [],
+            "integration-worker",
         )
     )
 
