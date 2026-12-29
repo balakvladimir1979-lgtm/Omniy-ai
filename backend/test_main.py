@@ -5271,6 +5271,21 @@ def test_push_endpoint_rejects_untrusted_hosts_without_dns_lookup(monkeypatch):
     assert main.asyncio.run(main.is_safe_push_endpoint("https://user@fcm.googleapis.com/push")) is False
 
 
+def test_push_subscribe_rejects_untrusted_endpoint_before_storage(monkeypatch):
+    request = main.PushSubscriptionRequest(
+        endpoint="https://attacker.example/push/token",
+        keys={"p256dh": "public-key", "auth": "auth-secret"},
+    )
+    monkeypatch.setattr(main, "push_configured", lambda: True)
+    async def unsafe(endpoint):
+        return False
+    monkeypatch.setattr(main, "is_safe_push_endpoint", unsafe)
+    monkeypatch.setattr(main, "push_connection", lambda: (_ for _ in ()).throw(AssertionError("storage must not be reached")))
+    with pytest.raises(main.HTTPException) as error:
+        main.asyncio.run(main.push_subscribe(request, None))
+    assert error.value.status_code == 422
+
+
 def test_push_endpoint_requires_public_dns_resolution(monkeypatch):
     async def public(url):
         return url.startswith("https://fcm.googleapis.com/")
