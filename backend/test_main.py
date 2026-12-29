@@ -4511,3 +4511,24 @@ def test_memory_verification_rejects_whitespace_only_rationale():
         rationale="  Два независимых источника подтверждают утверждение.  ",
     )
     assert decision.rationale == "Два независимых источника подтверждают утверждение."
+
+
+def test_causal_graph_rejects_non_string_edge_endpoints_without_internal_error():
+    from omnia_causal import CausalGraphError, validate_causal_graph
+
+    malformed_edges = [
+        [[["A"], "B"]],
+        [[None, "B"]],
+        [["A", {"node": "B"}]],
+    ]
+    for edges in malformed_edges:
+        with pytest.raises(CausalGraphError, match="edge endpoint"):
+            validate_causal_graph(["A", "B"], edges, "A", "B")
+
+
+def test_causal_graph_rejects_non_string_source_and_outcome_without_internal_error():
+    from omnia_causal import CausalGraphError, validate_causal_graph
+
+    for source, outcome in ((["A"], "B"), ("A", {"node": "B"}), (None, "B")):
+        with pytest.raises(CausalGraphError, match="Source and outcome"):
+            validate_causal_graph(["A", "B"], [["A", "B"]], source, outcome)
