@@ -2000,6 +2000,22 @@ def create_memory_relation(
             "policy": "explicit_creator_assertion_not_automatically_verified"}
 
 
+@app.delete("/v1/memory/relations/{relation_id}")
+def delete_memory_relation(
+    relation_id: int,
+    _: None = Depends(require_creator_session),
+) -> dict[str, bool]:
+    """Allow the creator to remove an explicitly recorded relation."""
+    with memory_connection() as conn:
+        row = conn.execute(
+            "DELETE FROM omnia_memory_relations WHERE id=%s RETURNING id",
+            (relation_id,),
+        ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Memory relation not found")
+    return {"deleted": True}
+
+
 @app.get("/v1/memory/{memory_id}/relations")
 def list_memory_relations(
     memory_id: int,
