@@ -1958,7 +1958,7 @@ def test_kernel_audit_stage_is_marked_needs_attention_when_auditor_finds_open_is
         if "независимый аудитор" in instructions.lower():
             return (
                 "СТАТУС: ЕСТЬ ПРОБЕЛЫ\nНЕЗАКРЫТЫЕ ЗАМЕЧАНИЯ: 1\n"
-                "НЕПОДТВЕРЖДЁННЫЕ УТВЕРЖДЕНИЯ: 1\\nТребуется дополнительная проверка.",
+                "НЕПОДТВЕРЖДЁННЫЕ УТВЕРЖДЕНИЯ: 1\nТребуется дополнительная проверка.",
                 "audit",
             )
         if "корректирующий агент" in instructions.lower():
@@ -1966,7 +1966,7 @@ def test_kernel_audit_stage_is_marked_needs_attention_when_auditor_finds_open_is
         if "повторный независимый аудитор" in instructions.lower():
             return (
                 "СТАТУС: ЕСТЬ ПРОБЕЛЫ\nНЕЗАКРЫТЫЕ ЗАМЕЧАНИЯ: 1\n"
-                "НЕПОДТВЕРЖДЁННЫЕ УТВЕРЖДЕНИЯ: 1\\nДоказательств недостаточно.",
+                "НЕПОДТВЕРЖДЁННЫЕ УТВЕРЖДЕНИЯ: 1\nДоказательств недостаточно.",
                 "post-audit",
             )
         return "Частичный результат с ограничениями.", "final"
