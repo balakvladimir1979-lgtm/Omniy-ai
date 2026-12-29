@@ -4660,3 +4660,46 @@ def test_kernel_structured_reasoning_rejects_unknown_fields():
     assert unknown_causal_field["status"] == "needs_attention"
     assert unknown_causal_field["requires_attention"] is True
     assert unknown_causal_field["checks"]["causal_graph"]["status"] == "invalid"
+
+
+def test_public_fetch_rejects_hostname_with_any_non_global_dns_answer(monkeypatch):
+    import asyncio
+
+    def mixed_dns_answers(*args, **kwargs):
+        return [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 443)),
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.7", 443)),
+        ]
+
+    monkeypatch.setattr(main.socket, "getaddrinfo", mixed_dns_answers)
+    assert asyncio.run(main._public_http_target("https://research.example/source")) is False
+
+
+def test_public_fetch_rejects_hostname_when_dns_returns_no_addresses(monkeypatch):
+    import asyncio
+
+    monkeypatch.setattr(main.socket, "getaddrinfo", lambda *args, **kwargs: [])
+    assert asyncio.run(main._public_http_target("https://empty-dns.example/")) is False
+
+
+def test_public_fetch_rejects_hostname_when_dns_resolution_fails(monkeypatch):
+    import asyncio
+
+    def failed_dns(*args, **kwargs):
+        raise OSError("simulated resolver failure")
+
+    monkeypatch.setattr(main.socket, "getaddrinfo", failed_dns)
+    assert asyncio.run(main._public_http_target("https://unresolvable.example/")) is False
+
+
+@pytest.mark.parametrize("url", [
+    "file:///etc/passwd",
+    "ftp://example.com/resource",
+    "https://user:password@example.com/",
+    "https://example.com:8443/",
+    "http://example.com:444/",
+])
+def test_public_fetch_rejects_unsupported_url_shapes(url):
+    import asyncio
+
+    assert asyncio.run(main._public_http_target(url)) is False
