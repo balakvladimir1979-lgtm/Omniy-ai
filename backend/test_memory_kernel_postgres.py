@@ -144,6 +144,17 @@ def test_postgres_memory_write_list_search_and_delete_round_trip():
     assert all(item["id"] != memory_id for item in main.list_memory(None)["items"])
 
 
+def test_postgres_memory_search_matches_russian_inflected_forms():
+    with main.memory_connection() as conn:
+        saved = conn.execute(
+            "INSERT INTO omnia_memory(text) VALUES(%s) RETURNING id",
+            ("Редкая монета из старой коллекции",),
+        ).fetchone()
+
+    found = main.retrieve_relevant_memories("редкие монеты", limit=5)
+    assert any(item["id"] == saved["id"] for item in found)
+
+
 def test_postgres_memory_evidence_verification_and_immutable_audit_round_trip():
     saved = main.save_memory(
         main.MemoryWrite(
