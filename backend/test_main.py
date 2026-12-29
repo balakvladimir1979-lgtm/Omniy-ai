@@ -1296,6 +1296,27 @@ def test_kernel_schema_migration_uses_cross_process_advisory_lock():
     assert 'conn.commit()' in source
 
 
+def test_kernel_connection_uses_bounded_database_timeouts(monkeypatch):
+    captured = {}
+
+    class FakeConnection:
+        def close(self):
+            pass
+
+    def fake_connect(*args, **kwargs):
+        captured.update(kwargs)
+        return FakeConnection()
+
+    monkeypatch.setattr(main, "DATABASE_URL", "postgresql://kernel-test")
+    monkeypatch.setattr(main, "_kernel_schema_ready", True)
+    monkeypatch.setattr(main.psycopg, "connect", fake_connect)
+
+    connection = main.kernel_connection()
+    assert captured["connect_timeout"] == 5
+    assert captured["options"] == "-c statement_timeout=15000 -c lock_timeout=5000"
+    connection.close()
+
+
 def test_kernel_execution_is_persisted_for_database_worker(monkeypatch):
     monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct-password")
     monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
