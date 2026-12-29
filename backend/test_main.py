@@ -1957,7 +1957,7 @@ def test_kernel_audit_stage_is_marked_needs_attention_when_auditor_finds_open_is
     async def fake_route(messages, instructions, max_tokens, **kwargs):
         if "независимый аудитор" in instructions.lower():
             return (
-                "СТАТУС: ЕСТЬ ПРОБЕЛЫ\\nНЕЗАКРЫТЫЕ ЗАМЕЧАНИЯ: 1\\n"
+                "СТАТУС: ЕСТЬ ПРОБЕЛЫ\nНЕЗАКРЫТЫЕ ЗАМЕЧАНИЯ: 1\n"
                 "НЕПОДТВЕРЖДЁННЫЕ УТВЕРЖДЕНИЯ: 1\\nТребуется дополнительная проверка.",
                 "audit",
             )
@@ -1965,7 +1965,7 @@ def test_kernel_audit_stage_is_marked_needs_attention_when_auditor_finds_open_is
             return "Замечания перечислены, но для проверки нужны дополнительные данные.", "correction"
         if "повторный независимый аудитор" in instructions.lower():
             return (
-                "СТАТУС: ЕСТЬ ПРОБЕЛЫ\\nНЕЗАКРЫТЫЕ ЗАМЕЧАНИЯ: 1\\n"
+                "СТАТУС: ЕСТЬ ПРОБЕЛЫ\nНЕЗАКРЫТЫЕ ЗАМЕЧАНИЯ: 1\n"
                 "НЕПОДТВЕРЖДЁННЫЕ УТВЕРЖДЕНИЯ: 1\\nДоказательств недостаточно.",
                 "post-audit",
             )
