@@ -4409,3 +4409,16 @@ def test_memory_graph_policy_does_not_treat_relations_as_verified_facts():
     assert "Связи графа памяти" in policy
     assert "не являются независимым доказательством" in policy
     assert "не выводи причинность" in policy
+
+
+def test_memory_relation_rationale_rejects_whitespace_only_content():
+    with pytest.raises(Exception):
+        main.MemoryRelationWrite(
+            target_memory_id=2, relation_type="supports",
+            rationale="          "
+        )
+    valid = main.MemoryRelationWrite(
+        target_memory_id=2, relation_type="supports",
+        rationale="  Два утверждения описывают один источник.  "
+    )
+    assert valid.rationale == "Два утверждения описывают один источник."
