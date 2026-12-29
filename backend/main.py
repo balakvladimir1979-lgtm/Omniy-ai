@@ -1769,7 +1769,10 @@ def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, obj
         if score >= 0.12:
             ranked.append((score, row))
     ranked.sort(key=lambda item: (item[0], item[1]["id"]), reverse=True)
-    selected = [
+    # Detect contradictions across the complete bounded candidate set before
+    # truncating the response. Otherwise a conflicting memory just below the
+    # top-N relevance cutoff would remain invisible to the kernel.
+    candidates = [
         {
             "id": row["id"], "text": row["text"],
             "created_at": row["created_at"].isoformat(),
@@ -1782,9 +1785,10 @@ def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, obj
                 "verification_status": row.get("verification_status") or "unverified",
             },
         }
-        for score, row in ranked[:max(1, min(limit, 20))]
+        for score, row in ranked
     ]
-    return annotate_memory_conflicts(selected)
+    annotated = annotate_memory_conflicts(candidates)
+    return annotated[:max(1, min(limit, 20))]
 
 
 @app.get("/v1/memory/search")

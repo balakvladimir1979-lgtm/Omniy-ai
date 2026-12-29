@@ -4004,3 +4004,43 @@ def test_kernel_diagnostics_warns_when_deterministic_reasoning_finds_gaps():
     ])
     assert result["partial"] is True
     assert any("Формальная логическая" in warning for warning in result["warnings"])
+
+
+def test_memory_retrieval_detects_conflict_below_top_n_cutoff(monkeypatch):
+    from datetime import datetime, timezone
+
+    class FakeCursor:
+        def fetchall(self):
+            return [
+                {
+                    "id": 20, "text": "Объект найден камерой",
+                    "created_at": datetime(2026, 1, 2, tzinfo=timezone.utc),
+                    "memory_kind": "fact", "source": "user_input",
+                    "confidence": 0.7, "task_id": None,
+                    "verification_status": "unverified", "full_text_score": 0.5,
+                },
+                {
+                    "id": 19, "text": "Объект не найден камерой",
+                    "created_at": datetime(2026, 1, 1, tzinfo=timezone.utc),
+                    "memory_kind": "fact", "source": "user_input",
+                    "confidence": 0.7, "task_id": None,
+                    "verification_status": "unverified", "full_text_score": 0.5,
+                },
+            ]
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, *args, **kwargs):
+            return FakeCursor()
+
+    monkeypatch.setattr(main, "memory_connection", lambda: FakeConnection())
+    items = main.retrieve_relevant_memories("Объект найден камерой", limit=1)
+    assert len(items) == 1
+    assert items[0]["id"] == 20
+    assert items[0]["conflict_status"] == "possible_conflict"
+    assert items[0]["conflicts_with"] == [19]
