@@ -4319,7 +4319,7 @@ def test_symbolic_logic_rejects_excessive_combined_formula_budget():
     repeated_formula = " & ".join(["A"] * 200)
     assert len(repeated_formula) < 2000
     with pytest.raises(main.LogicSyntaxError, match="Combined formulas"):
-        main.evaluate_argument([repeated_formula] * 9, "A")
+        main.evaluate_argument([repeated_formula] * 11, "A")
 
 
 def test_symbolic_logic_rejects_non_string_formula_without_internal_error():
