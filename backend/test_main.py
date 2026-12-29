@@ -4667,8 +4667,8 @@ def test_public_fetch_rejects_hostname_with_any_non_global_dns_answer(monkeypatc
 
     def mixed_dns_answers(*args, **kwargs):
         return [
-            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 443)),
-            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.7", 443)),
+            (main.socket.AF_INET, main.socket.SOCK_STREAM, 6, "", ("8.8.8.8", 443)),
+            (main.socket.AF_INET, main.socket.SOCK_STREAM, 6, "", ("10.0.0.7", 443)),
         ]
 
     monkeypatch.setattr(main.socket, "getaddrinfo", mixed_dns_answers)
