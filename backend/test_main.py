@@ -1863,6 +1863,29 @@ def test_kernel_supervisor_cancels_model_work_when_lease_is_lost(monkeypatch):
     asyncio.run(scenario())
 
 
+def test_kernel_supervisor_prioritizes_lease_loss_over_simultaneous_model_error(monkeypatch):
+    import asyncio
+    started = asyncio.Event()
+
+    async def lost_heartbeat(run_id, worker_id=None):
+        await started.wait()
+        raise main.KernelLeaseLost("lease lost")
+
+    async def failing_model_work(run_id, task, memory, worker_id=None):
+        started.set()
+        await asyncio.sleep(0)
+        raise ValueError("simultaneous model failure")
+
+    monkeypatch.setattr(main, "kernel_run_heartbeat", lost_heartbeat)
+    monkeypatch.setattr(main, "run_closed_kernel", failing_model_work)
+
+    async def scenario():
+        with pytest.raises(main.KernelLeaseLost, match="lease lost"):
+            await main.run_kernel_task_with_lease("run-123", "task", [], "worker-1")
+
+    asyncio.run(scenario())
+
+
 def test_kernel_supervisor_cancels_heartbeat_after_success(monkeypatch):
     import asyncio
     cancelled = asyncio.Event()
