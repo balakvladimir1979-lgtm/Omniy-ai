@@ -3794,6 +3794,28 @@ def test_memory_conflicts_are_flagged_conservatively_and_never_discarded():
     assert items[0].get("conflict_status") is None
 
 
+
+def test_memory_conflict_polarity_is_scoped_to_matching_clause():
+    items = [
+        {"id": 20, "text": "Объект найден камерой, но нет доступа к сети"},
+        {"id": 21, "text": "Объект не найден камерой, доступ к сети есть"},
+    ]
+    result = main.annotate_memory_conflicts(items)
+    assert result[0]["conflict_status"] == "possible_conflict"
+    assert result[0]["conflicts_with"] == [21]
+    assert result[1]["conflict_status"] == "possible_conflict"
+    assert result[1]["conflicts_with"] == [20]
+
+
+def test_memory_conflict_does_not_compare_negations_from_unrelated_clauses():
+    items = [
+        {"id": 30, "text": "Объект найден камерой, но нет доступа к сети"},
+        {"id": 31, "text": "Объект найден камерой, доступ к сети есть"},
+    ]
+    result = main.annotate_memory_conflicts(items)
+    assert all(item["conflict_status"] == "none" for item in result)
+
+
 def test_memory_prompt_discloses_possible_conflict():
     rendered = main.format_memory_for_prompt({
         "text": "Объект не найден камерой",

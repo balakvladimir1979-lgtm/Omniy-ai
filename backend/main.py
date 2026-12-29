@@ -1919,10 +1919,7 @@ def get_learning_maturity(_:None=Depends(require_creator_session))->dict[str,obj
 
 
 def annotate_memory_conflicts(items: list[dict[str, object]]) -> list[dict[str, object]]:
-    """Flag only near-identical statements with opposite explicit negation; never delete either."""
-    # Recognize negation only when attached to a concrete predicate.
-    # Phrases like "not only", "not necessarily" and "не обязательно"
-    # are not assertions of the opposite polarity.
+    """Flag near-identical clauses with opposite explicit negation; never delete either memory."""
     negation_pattern = re.compile(
         r"\bне\s+(?:найден\w*|существу\w*|подтвержд\w*|работа\w*|доступ\w*|"
         r"подключ\w*|верн\w*|обнаружен\w*|выполнен\w*|сохранен\w*|создан\w*|"
@@ -1938,31 +1935,46 @@ def annotate_memory_conflicts(items: list[dict[str, object]]) -> list[dict[str, 
     )
     token_pattern = re.compile(r"[a-zа-яё0-9]{3,}")
     negation_token_pattern = re.compile(r"\b(?:не|нет|not|no)\b", re.IGNORECASE)
+    # A negation belongs to its clause, not to the entire memory sentence.
+    # Split only at strong clause boundaries; do not attempt full NLP parsing.
+    clause_split_pattern = re.compile(
+        r"[.!?;]+|,\s*|\s+(?:however)\s+",
+        re.IGNORECASE,
+    )
     annotated = [dict(item) for item in items]
-    normalized = []
-    polarities = []
+    clause_records: list[list[tuple[bool, set[str]]]] = []
     for item in annotated:
         value = str(item.get("text") or "").casefold()
-        polarities.append(bool(negation_pattern.search(value)))
-        # Remove only the negation token, preserving the predicate for comparison.
-        normalized.append(set(token_pattern.findall(negation_token_pattern.sub(" ", value))))
+        clauses = []
+        for clause in clause_split_pattern.split(value):
+            tokens = set(token_pattern.findall(negation_token_pattern.sub(" ", clause)))
+            if len(tokens) < 2:
+                continue
+            clauses.append((bool(negation_pattern.search(clause)), tokens))
+        clause_records.append(clauses)
         item["conflict_status"] = "none"
         item["conflicts_with"] = []
+
     for left in range(len(annotated)):
-        if len(normalized[left]) < 2:
-            continue
         for right in range(left + 1, len(annotated)):
-            if polarities[left] == polarities[right] or len(normalized[right]) < 2:
-                continue
-            union = normalized[left] | normalized[right]
-            similarity = len(normalized[left] & normalized[right]) / max(1, len(union))
-            if similarity >= 0.80:
+            matched = False
+            for left_negative, left_tokens in clause_records[left]:
+                for right_negative, right_tokens in clause_records[right]:
+                    if left_negative == right_negative:
+                        continue
+                    union = left_tokens | right_tokens
+                    similarity = len(left_tokens & right_tokens) / max(1, len(union))
+                    if similarity >= 0.80:
+                        matched = True
+                        break
+                if matched:
+                    break
+            if matched:
                 annotated[left]["conflict_status"] = "possible_conflict"
                 annotated[right]["conflict_status"] = "possible_conflict"
                 annotated[left]["conflicts_with"].append(annotated[right].get("id"))
                 annotated[right]["conflicts_with"].append(annotated[left].get("id"))
     return annotated
-
 
 def _encode_untrusted_memory_payload(payload: dict[str, object]) -> str:
     """Serialize memory as bounded JSON data; labels are advisory, never a security boundary."""
