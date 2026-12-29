@@ -4402,3 +4402,10 @@ def test_memory_graph_controls_are_available_in_creator_memory_ui():
     assert "target_memory_id:Number(target.value)" in app_js
     assert "memory-relation-form" in styles
     assert "Граф связей долговременной памяти" in app_js
+
+
+def test_memory_graph_policy_does_not_treat_relations_as_verified_facts():
+    policy = main.MEMORY_CONTEXT_POLICY
+    assert "Связи графа памяти" in policy
+    assert "не являются независимым доказательством" in policy
+    assert "не выводи причинность" in policy
