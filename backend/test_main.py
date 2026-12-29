@@ -6031,3 +6031,23 @@ def test_memory_prompt_preserves_bounded_untrusted_evidence_metadata():
     assert "</untrusted_memory>" not in rendered
     assert "\\u003c/untrusted_memory\\u003e" in rendered
     assert "\\u003csystem\\u003e" in rendered
+
+
+def test_memory_prompt_preserves_bounded_conflicting_memory_ids():
+    rendered = main.format_memory_for_prompt({
+        "text": "Первое утверждение",
+        "provenance": {"memory_kind": "fact", "source": "user_input"},
+        "conflict_status": "declared_conflict",
+        "conflicts_with": [17, "18", 0, -1, True, 19.0, 20],
+    })
+    assert '"conflicts_with":[17,20]' in rendered
+
+
+def test_memory_prompt_bounds_conflicting_memory_ids():
+    rendered = main.format_memory_for_prompt({
+        "text": "Первое утверждение",
+        "provenance": {"memory_kind": "fact", "source": "user_input"},
+        "conflict_status": "declared_conflict",
+        "conflicts_with": list(range(1, 50)),
+    })
+    assert '"conflicts_with":[' + ",".join(str(value) for value in range(1, 33)) + ']' in rendered
