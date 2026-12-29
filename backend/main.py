@@ -3733,6 +3733,8 @@ def kernel_run_diagnostics(trace: object, run_status: str = "") -> dict[str, obj
             warnings.append("Корректирующий этап не завершён; замечания аудита остались открытыми.")
         elif name == "independent_audit" and status == "failed":
             warnings.append("Независимый аудит не завершён.")
+        elif name == "post_correction_audit" and status in {"needs_attention", "failed"}:
+            warnings.append("Повторный аудит не подтвердил полное устранение замечаний; результат остаётся частично проверенным.")
         elif name == "targeted_correction" and status == "blocked":
             warnings.append("Корректировка заблокирована: аудит недоступен.")
         elif name == "final_synthesis" and status == "degraded":
