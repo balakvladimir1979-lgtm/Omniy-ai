@@ -1678,7 +1678,47 @@ def test_chat_uses_saved_object_image_for_followup_without_reupload(monkeypatch)
     request = main.ChatRequest(messages=[main.ChatMessage(role="user", content="Опиши детали на этом предмете")])
     response = main.asyncio.run(main.chat(request, SimpleNamespace(client=SimpleNamespace(host="test")), None))
     assert response.reply == "На сохранённом фото видна синяя роспись."
+    assert response.memory_context_status == "completed"
     assert captured["image_data_urls"] == ["data:image/jpeg;base64,c2F2ZWQ="]
+
+
+def test_chat_reports_degraded_status_when_persistent_memory_retrieval_fails(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(main, "enforce_rate_limit", lambda *args, **kwargs: None)
+    monkeypatch.setattr(main, "available_providers", lambda: [{"id": "gemini", "model": "chat-test"}])
+    monkeypatch.setattr(main, "get_active_object_context", lambda query="": None)
+
+    def unavailable_memory(*args, **kwargs):
+        raise RuntimeError("database unavailable")
+
+    monkeypatch.setattr(main, "retrieve_relevant_memories", unavailable_memory)
+    monkeypatch.setattr(main, "retrieve_relevant_learning_lessons", lambda *args, **kwargs: [])
+
+    async def fake_research(messages, instructions, max_tokens, **kwargs):
+        return "Ответ без долговременной памяти.", "chat-test"
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            return self
+
+    monkeypatch.setattr(main, "route_with_web_research", fake_research)
+    monkeypatch.setattr(main, "history_connection", lambda: FakeConnection())
+
+    request = main.ChatRequest(messages=[
+        main.ChatMessage(role="user", content="Продолжим задачу")
+    ])
+    response = main.asyncio.run(
+        main.chat(request, SimpleNamespace(client=SimpleNamespace(host="test")), None)
+    )
+
+    assert response.reply == "Ответ без долговременной памяти."
+    assert response.memory_context_status == "degraded"
+    assert response.history_saved is True
 
 
 def test_kernel_task_request_rejects_whitespace_only_task():
