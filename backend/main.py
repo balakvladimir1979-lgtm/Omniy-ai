@@ -4359,7 +4359,8 @@ async def run_kernel_task_with_lease(
         for background in (heartbeat, execution):
             try:
                 await background
-            except (asyncio.CancelledError, KernelLeaseLost):
+            except (asyncio.CancelledError, Exception):
+                # Cleanup must not replace the primary execution/lease outcome.
                 pass
 
 
