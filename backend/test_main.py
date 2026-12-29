@@ -2540,7 +2540,7 @@ def test_team_fallback_does_not_prefix_search_attribution_to_user_reply():
     team = source[team_start:team_end]
     assert "ПРЕДУПРЕЖДЕНИЕ: поисковые провайдеры сейчас недоступны" not in team
     assert "ФОРМАТ ПОЛЬЗОВАТЕЛЬСКОГО ОТВЕТА" in team
-    assert "reply = str(reply).strip()" in team
+    assert '"reply": str(reply).strip()' in team
 
 
 def test_global_chat_answers_do_not_append_source_attribution_unless_requested():
