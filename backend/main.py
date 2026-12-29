@@ -2427,10 +2427,17 @@ async def readiness():
         "reminders_storage": health_state["reminders_storage_ready"],
         "kernel_queue_storage": health_state["kernel_queue_storage_ready"],
     }
+    required_checks = {}
+    if DATABASE_URL:
+        required_checks.update({
+            name: checks[name]
+            for name in (
+                "persistent_memory", "persistent_history",
+                "reminders_storage", "kernel_queue_storage",
+            )
+        })
     if push_configured():
-        checks["push_storage"] = health_state["push_storage_ready"]
-
-    required_checks = checks if DATABASE_URL else {}
+        required_checks["push_storage"] = checks["push_storage"]
     unavailable = [name for name, ready in required_checks.items() if not ready]
     is_ready = not unavailable
     payload = {
