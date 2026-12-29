@@ -32,6 +32,7 @@ from openai import AsyncOpenAI
 from pywebpush import webpush, WebPushException
 import psycopg
 import httpx
+import httpcore
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field, model_validator
 from omnia_logic import LogicSyntaxError, evaluate_argument
@@ -405,78 +406,172 @@ class _SearchPageParser(HTMLParser):
         elif not self.skip_depth: self.text_parts.append(value)
 
 
-async def _public_http_target(url: str) -> bool:
+async def _resolve_public_http_target(url: str) -> list[str] | None:
+    """Resolve once, reject mixed/private answers, and return the exact public IPs to pin."""
     try:
         parsed = urlsplit(url)
-        if parsed.scheme not in {"http","https"} or not parsed.hostname or parsed.username or parsed.password:
-            return False
-        if parsed.port not in (None,80,443): return False
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
+            return None
+        if parsed.port not in (None, 80, 443):
+            return None
         host = parsed.hostname
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
         try:
             addresses = [ipaddress.ip_address(host)]
         except ValueError:
-            records = await asyncio.to_thread(socket.getaddrinfo, host, parsed.port or (443 if parsed.scheme=="https" else 80), type=socket.SOCK_STREAM)
+            records = await asyncio.to_thread(
+                socket.getaddrinfo, host, port, type=socket.SOCK_STREAM
+            )
             addresses = [ipaddress.ip_address(record[4][0]) for record in records]
-        return bool(addresses) and all(address.is_global for address in addresses)
+        if not addresses or not all(address.is_global for address in addresses):
+            return None
+        return list(dict.fromkeys(address.compressed for address in addresses))[:4]
     except Exception:
-        return False
+        return None
+
+
+async def _public_http_target(url: str) -> bool:
+    return await _resolve_public_http_target(url) is not None
+
+
+def _normalize_network_host(host: str) -> str:
+    try:
+        return ipaddress.ip_address(host).compressed.casefold()
+    except ValueError:
+        return host.encode("idna").decode("ascii").rstrip(".").casefold()
+
+
+class _PinnedAsyncNetworkBackend(httpcore.AsyncNetworkBackend):
+    """Connect only to the IPs already validated for the original request hostname."""
+
+    def __init__(self, hostname: str, addresses: list[str], backend=None):
+        import httpcore
+
+        if not addresses:
+            raise ValueError("validated_address_list_required")
+        self._expected_host = _normalize_network_host(hostname)
+        self._addresses = tuple(addresses[:4])
+        self._backend = backend or httpcore.AnyIOBackend()
+
+    async def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
+        import httpcore
+
+        if _normalize_network_host(str(host)) != self._expected_host:
+            raise httpcore.ConnectError("connection_host_does_not_match_validated_hostname")
+        last_error = None
+        for address in self._addresses:
+            try:
+                return await self._backend.connect_tcp(
+                    address, port, timeout=timeout, local_address=local_address,
+                    socket_options=socket_options,
+                )
+            except (httpcore.ConnectError, httpcore.ConnectTimeout) as exc:
+                last_error = exc
+        if last_error is not None:
+            raise last_error
+        raise httpcore.ConnectError("no_validated_address_available")
+
+    async def connect_unix_socket(self, path, timeout=None, socket_options=None):
+        return await self._backend.connect_unix_socket(
+            path, timeout=timeout, socket_options=socket_options
+        )
+
+    async def sleep(self, seconds):
+        return await self._backend.sleep(seconds)
+
+
+class _PinnedAsyncHTTPTransport(httpx.AsyncHTTPTransport):
+    """HTTPX transport that pins TCP to validated IPs while preserving URL host and TLS SNI."""
+
+    def __init__(self, hostname: str, addresses: list[str]):
+        import httpcore
+
+        super().__init__(
+            trust_env=False,
+            http2=False,
+            limits=httpx.Limits(max_connections=1, max_keepalive_connections=0, keepalive_expiry=0.0),
+        )
+        self._pool = httpcore.AsyncConnectionPool(
+            ssl_context=httpcore.default_ssl_context(),
+            max_connections=1,
+            max_keepalive_connections=0,
+            keepalive_expiry=0.0,
+            http1=True,
+            http2=False,
+            retries=0,
+            network_backend=_PinnedAsyncNetworkBackend(hostname, addresses),
+        )
 
 
 async def fetch_search_page(item: dict[str,str], query: str, max_bytes: int = 650_000) -> dict[str,object]:
     current_url = item.get("url","")
     headers = {"User-Agent":"OMNIA-AI-Research/1.0","Accept":"text/html,text/plain;q=0.9"}
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(8.0,connect=4.0),follow_redirects=False,trust_env=False,headers=headers) as client:
-            response = None
-            raw = bytearray()
-            content_type = ""
-            encoding = "utf-8"
-            status_code = 0
-            for _ in range(4):
-                if not await _public_http_target(current_url):
-                    raise ValueError("unsafe_or_private_target")
-                async with client.stream("GET",current_url) as response:
+        raw = bytearray()
+        content_type = ""
+        encoding = "utf-8"
+        status_code = 0
+        for _ in range(4):
+            validated_addresses = await _resolve_public_http_target(current_url)
+            if not validated_addresses:
+                raise ValueError("unsafe_or_private_target")
+            hostname = urlsplit(current_url).hostname
+            if not hostname:
+                raise ValueError("missing_request_hostname")
+            transport = _PinnedAsyncHTTPTransport(hostname, validated_addresses)
+            async with httpx.AsyncClient(
+                transport=transport,
+                timeout=httpx.Timeout(8.0, connect=4.0),
+                follow_redirects=False,
+                trust_env=False,
+                headers=headers,
+            ) as client:
+                async with client.stream("GET", current_url) as response:
                     status_code = response.status_code
-                    if status_code in {301,302,303,307,308}:
+                    if status_code in {301, 302, 303, 307, 308}:
                         location = response.headers.get("location")
-                        if not location: break
-                        current_url = urljoin(current_url,location)
+                        if not location:
+                            break
+                        current_url = urljoin(current_url, location)
                         continue
-                    content_type = response.headers.get("content-type","").lower()
+                    content_type = response.headers.get("content-type", "").lower()
                     encoding = response.encoding or "utf-8"
-                    if status_code == 200 and any(kind in content_type for kind in ("text/html","text/plain","application/xhtml","application/pdf","application/json")):
+                    if status_code == 200 and any(kind in content_type for kind in ("text/html", "text/plain", "application/xhtml", "application/pdf", "application/json")):
                         async for chunk in response.aiter_bytes():
-                            remaining = max_bytes-len(raw)
-                            if remaining <= 0: break
+                            remaining = max_bytes - len(raw)
+                            if remaining <= 0:
+                                break
                             raw.extend(chunk[:remaining])
                     break
-            if status_code != 200:
-                return {**item,"page_status":"http_error","http_status":status_code,"page_text":""}
-            if not any(kind in content_type for kind in ("text/html","text/plain","application/xhtml","application/pdf","application/json")):
-                return {**item,"page_status":"unsupported_content_type","http_status":200,"page_text":""}
-            if "application/pdf" in content_type or bytes(raw[:5]) == b"%PDF-":
-                from pypdf import PdfReader
-                pdf = PdfReader(BytesIO(bytes(raw)))
-                body = " ".join((page.extract_text() or "") for page in pdf.pages[:6])
-                title, description = item.get("title",""), "Текст извлечён из PDF, первые 6 страниц."
+        if status_code != 200:
+            return {**item, "page_status": "http_error", "http_status": status_code, "page_text": ""}
+        if not any(kind in content_type for kind in ("text/html", "text/plain", "application/xhtml", "application/pdf", "application/json")):
+            return {**item, "page_status": "unsupported_content_type", "http_status": 200, "page_text": ""}
+        if "application/pdf" in content_type or bytes(raw[:5]) == b"%PDF-":
+            from pypdf import PdfReader
+            pdf = PdfReader(BytesIO(bytes(raw)))
+            body = " ".join((page.extract_text() or "") for page in pdf.pages[:6])
+            title, description = item.get("title", ""), "Текст извлечён из PDF, первые 6 страниц."
+        else:
+            source_text = bytes(raw).decode(encoding, errors="replace")
+            parser = _SearchPageParser()
+            if "html" in content_type or "xhtml" in content_type:
+                parser.feed(source_text)
+                title = " ".join(parser.title_parts)[:240] or item.get("title", "")
+                description = parser.description
+                body = " ".join(parser.text_parts)
             else:
-                source_text = bytes(raw).decode(encoding,errors="replace")
-                parser = _SearchPageParser()
-                if "html" in content_type or "xhtml" in content_type:
-                    parser.feed(source_text)
-                    title = " ".join(parser.title_parts)[:240] or item.get("title","")
-                    description = parser.description
-                    body = " ".join(parser.text_parts)
-                else:
-                    title, description, body = item.get("title",""), "", source_text
-            body = re.sub(r"\s+"," ",body).strip()[:9000]
-            terms = [term for term in re.findall(r"[a-zа-яё0-9]{4,}",query.casefold())]
-            matched = sorted({term for term in terms if term in (title+" "+description+" "+body).casefold()})
-            return {**item,"url":current_url,"page_title":title,"page_description":description,
-                    "page_status":"page_readable" if body else "empty_page","http_status":200,
-                    "page_text":body,"matched_query_terms":matched,"content_chars":len(body)}
+                title, description, body = item.get("title", ""), "", source_text
+        body = re.sub(r"\s+", " ", body).strip()[:9000]
+        terms = [term for term in re.findall(r"[a-zа-яё0-9]{4,}", query.casefold())]
+        matched = sorted({term for term in terms if term in (title + " " + description + " " + body).casefold()})
+        return {
+            **item, "url": current_url, "page_title": title, "page_description": description,
+            "page_status": "page_readable" if body else "empty_page", "http_status": 200,
+            "page_text": body, "matched_query_terms": matched, "content_chars": len(body),
+        }
     except Exception as exc:
-        return {**item,"page_status":"fetch_failed","fetch_error":type(exc).__name__,"page_text":""}
+        return {**item, "page_status": "fetch_failed", "fetch_error": type(exc).__name__, "page_text": ""}
 
 
 async def fetch_search_sources(results: list[dict[str,str]], query: str, max_pages: int = 6) -> list[dict[str,object]]:

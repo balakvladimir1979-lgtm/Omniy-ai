@@ -5070,6 +5070,77 @@ def test_public_fetch_rejects_hostname_with_any_non_global_dns_answer(monkeypatc
     assert asyncio.run(main._public_http_target("https://research.example/source")) is False
 
 
+def test_public_http_target_returns_the_exact_public_addresses_to_pin(monkeypatch):
+    import asyncio
+
+    def public_dns_answers(*args, **kwargs):
+        return [
+            (main.socket.AF_INET, main.socket.SOCK_STREAM, 6, "", ("8.8.8.8", 443)),
+            (main.socket.AF_INET, main.socket.SOCK_STREAM, 6, "", ("1.1.1.1", 443)),
+        ]
+
+    monkeypatch.setattr(main.socket, "getaddrinfo", public_dns_answers)
+    assert asyncio.run(main._resolve_public_http_target("https://research.example/source")) == [
+        "8.8.8.8", "1.1.1.1"
+    ]
+
+
+def test_pinned_network_backend_uses_only_prevalidated_addresses_and_retries(monkeypatch):
+    import asyncio
+    import httpcore
+
+    calls = []
+
+    class FakeBackend:
+        async def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
+            calls.append((host, port))
+            if host == "8.8.8.8":
+                raise httpcore.ConnectError("first validated address unavailable")
+            return "connected-stream"
+
+        async def connect_unix_socket(self, *args, **kwargs):
+            raise AssertionError("Unix sockets are not used for HTTP research")
+
+        async def sleep(self, seconds):
+            return None
+
+    backend = main._PinnedAsyncNetworkBackend(
+        "research.example", ["8.8.8.8", "1.1.1.1"], backend=FakeBackend()
+    )
+    stream = asyncio.run(backend.connect_tcp("research.example", 443, timeout=2.0))
+    assert stream == "connected-stream"
+    assert calls == [("8.8.8.8", 443), ("1.1.1.1", 443)]
+
+
+def test_pinned_network_backend_rejects_a_different_connection_hostname():
+    import asyncio
+    import httpcore
+
+    calls = []
+
+    class FakeBackend:
+        async def connect_tcp(self, host, port, **kwargs):
+            calls.append((host, port))
+            return "connected-stream"
+
+    backend = main._PinnedAsyncNetworkBackend(
+        "research.example", ["8.8.8.8"], backend=FakeBackend()
+    )
+    with pytest.raises(httpcore.ConnectError, match="does_not_match"):
+        asyncio.run(backend.connect_tcp("metadata.google.internal", 443))
+    assert calls == []
+
+
+def test_search_fetch_pins_each_redirect_hop_without_rewriting_the_url():
+    import inspect
+
+    source = inspect.getsource(main.fetch_search_page)
+    assert "validated_addresses = await _resolve_public_http_target(current_url)" in source
+    assert "_PinnedAsyncHTTPTransport(hostname, validated_addresses)" in source
+    assert 'client.stream("GET", current_url)' in source
+    assert "for _ in range(4)" in source
+
+
 def test_public_fetch_rejects_hostname_when_dns_returns_no_addresses(monkeypatch):
     import asyncio
 
