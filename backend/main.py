@@ -4390,7 +4390,7 @@ def recover_expired_kernel_runs(conn) -> int:
                         'detail','Достигнут лимит в 3 попытки; задача завершена без бесконечного перезапуска.'
                     )) ELSE trace END,
                 lease_owner=NULL,lease_expires_at=NULL
-            WHERE status='running' AND (lease_expires_at IS NULL OR lease_expires_at < NOW())
+            WHERE status='running' AND (lease_expires_at IS NULL OR lease_expires_at <= NOW())
         """
     )
     return max(0, int(getattr(result, "rowcount", 0) or 0))
