@@ -4064,6 +4064,7 @@ async def run_closed_kernel(
                 "summary": str(agent_result.get("reply") or agent_result.get("error") or "")[:1800],
                 "reply": str(agent_result.get("reply") or "")[:4500],
                 "error": str(agent_result.get("error") or "")[:500],
+                "checkpoint_fingerprint": str(agent_result.get("checkpoint_fingerprint") or ""),
                 "saved_at": datetime.now(timezone.utc).isoformat(),
             }
             trace.append({"step":"agent_checkpoint", **checkpoint})
