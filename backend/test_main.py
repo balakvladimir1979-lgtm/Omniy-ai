@@ -4532,3 +4532,16 @@ def test_causal_graph_rejects_non_string_source_and_outcome_without_internal_err
     for source, outcome in ((["A"], "B"), ("A", {"node": "B"}), (None, "B")):
         with pytest.raises(CausalGraphError, match="Source and outcome"):
             validate_causal_graph(["A", "B"], [["A", "B"]], source, outcome)
+
+
+def test_logic_parser_rejects_deep_recursive_formula_with_domain_error():
+    from omnia_logic import LogicSyntaxError, evaluate_argument
+
+    formulas = [
+        "!" * 150 + "A",
+        "(" * 150 + "A" + ")" * 150,
+        " -> ".join(["A"] * 150),
+    ]
+    for formula in formulas:
+        with pytest.raises(LogicSyntaxError, match="nesting depth"):
+            evaluate_argument([], formula)
