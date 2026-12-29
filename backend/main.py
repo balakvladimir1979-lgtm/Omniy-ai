@@ -2087,6 +2087,21 @@ def format_memory_for_prompt(item: dict[str, object]) -> str:
             "rationale": str(relation.get("rationale") or "")[:600],
             "verification_status": "unverified_creator_assertion",
         })
+    evidence = []
+    for record in item.get("evidence", [])[:5] if isinstance(item.get("evidence"), list) else []:
+        if not isinstance(record, dict):
+            continue
+        evidence_status = str(record.get("evidence_status") or "submitted")
+        if evidence_status not in {"submitted", "reviewed", "rejected"}:
+            evidence_status = "submitted"
+        evidence.append({
+            "source_name": " ".join(str(record.get("source_name") or "").split())[:160],
+            "evidence_url": str(record.get("evidence_url") or "")[:1000],
+            "evidence_summary": str(record.get("evidence_summary") or "").strip()[:1200],
+            "evidence_status": evidence_status,
+            "submitted_by": str(record.get("submitted_by") or "unknown")[:80],
+            "trust_boundary": "submitted_source_metadata_not_independent_proof",
+        })
     return _encode_untrusted_memory_payload({
         "record_type": "retrieved_memory",
         "memory_kind": kind,
@@ -2097,6 +2112,8 @@ def format_memory_for_prompt(item: dict[str, object]) -> str:
         "conflict_status": conflict_status,
         "relations": relations,
         "relations_status": "degraded" if item.get("relations_status") == "degraded" else "available",
+        "evidence": evidence,
+        "evidence_status": "degraded" if item.get("evidence_status") == "degraded" else "available",
         "content": str(item.get("text") or "").strip()[:1500],
     })
 
@@ -2187,7 +2204,40 @@ def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, obj
     for item in selected:
         item["relations"] = []
         item["relations_status"] = "available"
+        item["evidence"] = []
+        item["evidence_status"] = "available"
     if selected_ids:
+        try:
+            with memory_connection() as conn:
+                evidence_rows = conn.execute(
+                    "WITH selected_ids AS ("
+                    "SELECT UNNEST(%s::BIGINT[]) AS memory_id"
+                    "), ranked_evidence AS ("
+                    "SELECT e.*, ROW_NUMBER() OVER (PARTITION BY e.memory_id ORDER BY e.id DESC) AS evidence_rank "
+                    "FROM omnia_memory_evidence e JOIN selected_ids s ON s.memory_id=e.memory_id"
+                    ") "
+                    "SELECT id,memory_id,source_name,evidence_url,evidence_summary,submitted_by,evidence_status "
+                    "FROM ranked_evidence WHERE evidence_rank <= 5 ORDER BY memory_id,id DESC",
+                    (selected_ids,),
+                ).fetchall()
+            evidence_by_id = {int(item["id"]): item for item in selected}
+            for evidence_row in evidence_rows:
+                memory_item = evidence_by_id.get(int(evidence_row["memory_id"]))
+                if memory_item is not None:
+                    memory_item["evidence"].append({
+                        "source_name": str(evidence_row.get("source_name") or "")[:160],
+                        "evidence_url": str(evidence_row.get("evidence_url") or "")[:1000],
+                        "evidence_summary": str(evidence_row.get("evidence_summary") or "")[:1200],
+                        "submitted_by": str(evidence_row.get("submitted_by") or "unknown")[:80],
+                        "evidence_status": str(evidence_row.get("evidence_status") or "submitted"),
+                    })
+        except Exception as evidence_error:
+            import logging
+            logging.getLogger("omnia.memory.evidence").warning(
+                "Memory evidence retrieval degraded: %s", type(evidence_error).__name__
+            )
+            for item in selected:
+                item["evidence_status"] = "degraded"
         try:
             with memory_connection() as conn:
                 relation_rows = conn.execute(

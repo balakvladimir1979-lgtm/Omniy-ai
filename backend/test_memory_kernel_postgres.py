@@ -619,3 +619,41 @@ def test_postgres_memory_relation_retrieval_is_fair_per_selected_memory():
         relation["related_memory_id"] == target_ids[405]
         for relation in by_id[secondary_id]["relations"]
     )
+
+
+
+def test_postgres_memory_retrieval_includes_bounded_evidence_metadata():
+    saved = main.save_memory(
+        main.MemoryWrite(
+            text="evidence context integration amethyst lighthouse catalog record",
+            memory_kind="fact",
+            confidence=0.8,
+            task_id="evidence-context-integration",
+        ),
+        None,
+    )
+    memory_id = saved["item"]["id"]
+    with main.memory_connection() as conn:
+        conn.execute(
+            "INSERT INTO omnia_memory_evidence "
+            "(memory_id,source_name,evidence_url,evidence_summary,submitted_by,evidence_status) "
+            "VALUES (%s,%s,%s,%s,%s,%s)",
+            (
+                memory_id,
+                "Integration catalog",
+                "https://example.org/amethyst-record",
+                "Catalog entry supplied for later review",
+                "creator",
+                "submitted",
+            ),
+        )
+
+    retrieved = main.retrieve_relevant_memories(
+        "evidence context integration amethyst lighthouse", limit=1
+    )
+    assert retrieved
+    item = next(item for item in retrieved if item["id"] == memory_id)
+    assert item["evidence_status"] == "available"
+    assert len(item["evidence"]) == 1
+    assert item["evidence"][0]["source_name"] == "Integration catalog"
+    assert item["evidence"][0]["evidence_status"] == "submitted"
