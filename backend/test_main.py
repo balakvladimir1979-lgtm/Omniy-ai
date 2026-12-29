@@ -20,6 +20,51 @@ def isolate_rate_limits_between_tests():
 
 
 
+def test_responses_image_input_preserves_conversation_history(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    captured = {}
+
+    class FakeResponses:
+        async def create(self, **kwargs):
+            captured.update(kwargs)
+            return SimpleNamespace(output_text="Контекст сохранён.",)
+
+    class FakeClient:
+        responses = SimpleNamespace(create=FakeResponses().create)
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            return False
+
+    monkeypatch.setattr(main, "available_providers", lambda: [{"id": "openai", "model": "gpt-6-luna"}])
+    monkeypatch.setitem(main.PROVIDER_CONFIG, "openai", {
+        "key": "test-key", "model": "gpt-6-luna", "kind": "responses"
+    })
+    monkeypatch.setattr(main, "AsyncOpenAI", lambda **kwargs: FakeClient())
+
+    result = asyncio.run(main.route_ai_request(
+        [
+            {"role": "user", "content": "Ранее мы обсуждали старинные часы."},
+            {"role": "assistant", "content": "Мы установили, что это карманные часы."},
+            {"role": "user", "content": "Сравни с этим изображением."},
+        ],
+        "Отвечай по контексту.",
+        300,
+        image_data_url="data:image/jpeg;base64,ZmFrZQ==",
+    ))
+
+    assert result[0] == "Контекст сохранён."
+    assert len(captured["input"]) == 3
+    assert captured["input"][0]["content"] == "Ранее мы обсуждали старинные часы."
+    assert captured["input"][1]["content"] == "Мы установили, что это карманные часы."
+    assert captured["input"][2]["content"][0] == {
+        "type": "input_text", "text": "Сравни с этим изображением."
+    }
+    assert captured["input"][2]["content"][1]["type"] == "input_image"
+
+
 def test_openrouter_default_fallbacks_do_not_select_paid_models():
     assert main.OPENROUTER_MODELS
     assert all(model == "openrouter/free" or model.endswith(":free") for model in main.OPENROUTER_MODELS)

@@ -754,12 +754,24 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
         model = config["model"]
         try:
             if config.get("kind") == "responses":
-                provider_input = messages
+                provider_input = [dict(message) for message in messages]
                 if image_urls:
-                    provider_input = [{"role": "user", "content": [
-                        {"type": "input_text", "text": str(messages[-1].get("content", ""))},
+                    if not provider_input:
+                        raise ValueError("Image requests require a user message")
+                    last_message = dict(provider_input[-1])
+                    last_content = last_message.get("content", "")
+                    if isinstance(last_content, list):
+                        text_parts = [
+                            str(part.get("text", "")) if isinstance(part, dict) else str(part)
+                            for part in last_content
+                            if isinstance(part, (str, dict))
+                        ]
+                        last_content = "\\n".join(part for part in text_parts if part)
+                    last_message["content"] = [
+                        {"type": "input_text", "text": str(last_content)},
                         *[{"type": "input_image", "image_url": url, "detail": "high"} for url in image_urls]
-                    ]}]
+                    ]
+                    provider_input[-1] = last_message
                 async with AsyncOpenAI(api_key=config["key"], timeout=request_timeout, max_retries=0) as client:
                     result = await client.responses.create(
                         model=model, instructions=instructions, max_output_tokens=max_output_tokens,
