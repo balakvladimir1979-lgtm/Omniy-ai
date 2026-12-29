@@ -766,7 +766,7 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
                             for part in last_content
                             if isinstance(part, (str, dict))
                         ]
-                        last_content = "\\n".join(part for part in text_parts if part)
+                        last_content = "\n".join(part for part in text_parts if part)
                     last_message["content"] = [
                         {"type": "input_text", "text": str(last_content)},
                         *[{"type": "input_image", "image_url": url, "detail": "high"} for url in image_urls]
@@ -1485,7 +1485,7 @@ def get_active_object_context(query: str = "") -> dict[str, str] | None:
             """)
             conn.execute("ALTER TABLE omnia_object_context ADD COLUMN IF NOT EXISTS image_data BYTEA")
             rows = conn.execute(
-                "SELECT id,prompt,analysis,model,created_at,replace(encode(image_data,'base64'), E'\\n', '') AS image_data_base64 "
+                "SELECT id,prompt,analysis,model,created_at,replace(encode(image_data,'base64'), E'\n', '') AS image_data_base64 "
                 "FROM omnia_object_context ORDER BY id DESC LIMIT 10"
             ).fetchall()
         selected = choose_object_context(rows, query)
@@ -3541,10 +3541,10 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
         provider_index: int,
         allow_cached: bool = True,
     ):
-        prompt = "Исходная задача пользователя:\\n" + request.task + memory_text
-        prompt += "\\n\\nТекущий этап: " + role_task
+        prompt = "Исходная задача пользователя:\n" + request.task + memory_text
+        prompt += "\n\nТекущий этап: " + role_task
         if context:
-            prompt += "\\n\\nКонтекст предыдущих этапов (проверяй, не принимай на веру):\\n" + context[:7000]
+            prompt += "\n\nКонтекст предыдущих этапов (проверяй, не принимай на веру):\n" + context[:7000]
         instructions = base_instructions + AGENT_INSTRUCTIONS[agent_name]
         preferred = provider_pool[provider_index % len(provider_pool)]["id"]
         fingerprint_payload = {
