@@ -1285,6 +1285,45 @@ def test_kernel_schema_migrations_run_once_per_process(monkeypatch):
     second.close()
 
 
+def test_history_and_push_migrations_use_cross_process_advisory_locks():
+    import inspect
+
+    history_source = inspect.getsource(main.history_connection)
+    push_source = inspect.getsource(main.push_connection)
+    history_lock = 'pg_advisory_xact_lock(1330790734, 5)'
+    push_lock = 'pg_advisory_xact_lock(1330790734, 6)'
+    assert history_lock in history_source
+    assert history_source.index(history_lock) < history_source.index('CREATE TABLE IF NOT EXISTS omnia_chat_messages')
+    assert push_lock in push_source
+    assert push_source.index(push_lock) < push_source.index('CREATE TABLE IF NOT EXISTS omnia_push_subscriptions')
+    assert 'conn.commit()' in history_source
+    assert 'conn.commit()' in push_source
+
+
+def test_history_and_push_connections_use_bounded_database_timeouts(monkeypatch):
+    captured = []
+
+    class FakeConnection:
+        def close(self):
+            pass
+
+    def fake_connect(*args, **kwargs):
+        captured.append(kwargs)
+        return FakeConnection()
+
+    monkeypatch.setattr(main, "DATABASE_URL", "postgresql://data-test")
+    monkeypatch.setattr(main, "_history_schema_ready", True)
+    monkeypatch.setattr(main, "_push_schema_ready", True)
+    monkeypatch.setattr(main.psycopg, "connect", fake_connect)
+
+    main.history_connection().close()
+    main.push_connection().close()
+
+    assert len(captured) == 2
+    assert all(item["connect_timeout"] == 5 for item in captured)
+    assert all(item["options"] == "-c statement_timeout=15000 -c lock_timeout=5000" for item in captured)
+
+
 def test_memory_and_learning_migrations_use_cross_process_advisory_locks():
     import inspect
 
