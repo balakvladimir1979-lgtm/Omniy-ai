@@ -5261,11 +5261,13 @@ def memory_verifier_configured() -> bool:
 
 def build_tools_status() -> dict[str, object]:
     worker = getattr(app.state, "reminder_worker_task", None)
+    providers = available_providers()
+    image_providers = [item for item in providers if is_image_capable_provider(item)]
     return {
-        "chat": bool(available_providers()),
+        "chat": bool(providers),
         "model_router": True,
-        "model_providers": available_providers(),
-        "image_capable_providers": [item["id"] for item in available_providers() if is_image_capable_provider(item)],
+        "model_providers": providers,
+        "image_capable_providers": [item["id"] for item in image_providers],
         "web_search": bool(WEB_SEARCH_ENABLED),
         "web_search_provider": (
             "DDGS metasearch (no API key) + OpenAI/Gemini/OpenRouter native-search fallback"
@@ -5273,10 +5275,10 @@ def build_tools_status() -> dict[str, object]:
         ),
         "creator_context": True,
         "device_memory_context": True,
-        "specialist_agents": list(AGENT_INSTRUCTIONS.keys()) if available_providers() else [],
-        "team_orchestration": bool(available_providers()),
-        "closed_agent_kernel": bool(available_providers() and DATABASE_URL),
-        "closed_agent_kernel_mode": "plan → specialist team → independent audit → correction → final" if available_providers() and DATABASE_URL else "unavailable",
+        "specialist_agents": list(AGENT_INSTRUCTIONS.keys()) if providers else [],
+        "team_orchestration": bool(providers),
+        "closed_agent_kernel": bool(providers and DATABASE_URL),
+        "closed_agent_kernel_mode": "plan → specialist team → independent audit → correction → final" if providers and DATABASE_URL else "unavailable",
         "kernel_tools": ["relevant_memory","memory_relation_graph","verified_web_research","specialist_agents","independent_audit","symbolic_logic_evaluator","causal_graph_validator"],
         "deterministic_symbolic_logic": {
             "available": True,
@@ -5294,9 +5296,9 @@ def build_tools_status() -> dict[str, object]:
             "scope": "graph_structure_only_causal_edges_are_user_assumptions_no_effect_estimation",
         },
         "kernel_external_side_effects": "disabled_creator_confirmation_required",
-        "agent_execution_mode": "coordinator → parallel specialists (2 concurrent) → analyst" if available_providers() else "unavailable",
-        "image_analysis": bool(available_providers()),
-        "object_scanner": bool(available_providers()),
+        "agent_execution_mode": "coordinator → parallel specialists (2 concurrent) → analyst" if providers else "unavailable",
+        "image_analysis": bool(image_providers),
+        "object_scanner": bool(image_providers),
         "supported_image_formats": sorted(SUPPORTED_IMAGE_MIME_TYPES),
         "telegram": bool(TELEGRAM_BOT_TOKEN and len(TELEGRAM_WEBHOOK_SECRET) >= 16 and TELEGRAM_ALLOWED_USER_IDS),
         "push_notifications": push_configured(),
