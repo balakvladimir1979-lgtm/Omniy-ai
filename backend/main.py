@@ -2901,8 +2901,14 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
     )
     if request.memory:
         base_instructions += "\n\n" + MEMORY_CONTEXT_POLICY
-    async def ask_agent(agent_name: str, role_task: str, context: str, provider_index: int):
-        cached = (resume_checkpoints or {}).get(agent_name)
+    async def ask_agent(
+        agent_name: str,
+        role_task: str,
+        context: str,
+        provider_index: int,
+        allow_cached: bool = True,
+    ):
+        cached = (resume_checkpoints or {}).get(agent_name) if allow_cached else None
         if cached and cached.get("status") == "completed" and str(cached.get("reply") or "").strip():
             return {
                 "agent": agent_name,
@@ -2965,6 +2971,7 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
 
     coordinator = await ask_agent(
         "coordinator", "Составь план, выбери нужных специалистов и критерии проверки.", "", 0)
+    coordinator_resumed = bool(coordinator.get("resumed"))
     specialist_specs = select_team_specialists(
         request.task,
         coordinator_plan=coordinator["reply"] if coordinator["status"] == "completed" else "",
@@ -2972,7 +2979,9 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
     coordinator_context = coordinator["reply"] if coordinator["status"] == "completed" else (
         "Координатор недоступен; самостоятельно выполни назначенную проверку. Ошибка координатора: " + coordinator["error"])
     specialist_tasks = [
-        asyncio.create_task(ask_agent(name, role_task, coordinator_context, index + 1))
+        asyncio.create_task(
+            ask_agent(name, role_task, coordinator_context, index + 1, allow_cached=coordinator_resumed)
+        )
         for index, (name, role_task) in enumerate(specialist_specs)
     ]
     try:
@@ -2990,10 +2999,14 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
         f"СПЕЦИАЛИСТ {item['agent']} ({item['model']}):\n{item['reply']}"
         for item in successful)
     if successful:
+        all_specialists_resumed = all(item.get("resumed") for item in specialist_results)
         analyst = await ask_agent(
             "analyst",
             "Сверь результаты, найди противоречия и пробелы, проверь доказательства и выдай единый вывод.",
-            combined or coordinator_context, len(specialist_specs) + 1)
+            combined or coordinator_context,
+            len(specialist_specs) + 1,
+            allow_cached=coordinator_resumed and all_specialists_resumed,
+        )
     else:
         analyst = {"agent": "analyst", "reply": "", "model": "", "status": "failed",
                    "error": "Все запросы провайдеров завершились ошибкой; см. диагностику каждого агента."}
