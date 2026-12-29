@@ -209,7 +209,7 @@ def test_postgres_kernel_closed_loop_persists_team_audit_and_final_synthesis(mon
 
     async def fake_route(messages, instructions, max_output_tokens, **kwargs):
         if "аудитор" in instructions.casefold():
-            return "СТАТУС: ПРОВЕРЕНО\nКритерии выполнены; неподтверждённых фактов нет.", "test-auditor"
+            return "СТАТУС: ПРОВЕРЕНО\nНЕЗАКРЫТЫЕ ЗАМЕЧАНИЯ: 0\nНЕПОДТВЕРЖДЁННЫЕ УТВЕРЖДЕНИЯ: 0\nКритерии выполнены; неподтверждённых фактов нет.", "test-auditor"
         return "Итог интеграционного испытания: цикл завершён и сохранён.", "test-synthesizer"
 
     monkeypatch.setattr(main, "_run_team_impl", fake_team)
