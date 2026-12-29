@@ -1047,6 +1047,7 @@ def enforce_rate_limit(key: str, limit: int, window_seconds: int) -> None:
             if not _rate_limit_schema_ready:
                 with _rate_limit_schema_lock:
                     if not _rate_limit_schema_ready:
+                        conn.execute("SELECT pg_advisory_xact_lock(1330790734, 7)")
                         conn.execute("""
                             CREATE TABLE IF NOT EXISTS omnia_rate_limits (
                                 bucket_key TEXT PRIMARY KEY,
