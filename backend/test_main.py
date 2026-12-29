@@ -5891,3 +5891,63 @@ def test_search_fetch_stops_before_requesting_redirect_to_private_target(monkeyp
     assert requested == ["https://public.example/start"]
     assert result["page_status"] == "fetch_failed"
     assert result["fetch_error"] == "ValueError"
+
+
+def test_explicit_creator_contradiction_relation_is_propagated_to_retrieved_memory():
+    from datetime import datetime, timezone
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, query, params=None):
+            class Result:
+                def __init__(self, rows):
+                    self.rows = rows
+
+                def fetchall(self):
+                    return self.rows
+
+            if "FROM omnia_memory m LEFT JOIN" in query:
+                return Result([{
+                    "id": 10,
+                    "text": "Объект найден камерой",
+                    "created_at": datetime(2026, 12, 29, tzinfo=timezone.utc),
+                    "full_text_score": 0.9,
+                    "memory_kind": "note",
+                    "source": "user_input",
+                    "confidence": None,
+                    "task_id": None,
+                    "verification_status": "unverified",
+                }])
+            if "FROM omnia_memory_relations r" in query:
+                assert "r.created_by" in query
+                return Result([{
+                    "id": 77,
+                    "source_memory_id": 10,
+                    "target_memory_id": 11,
+                    "relation_type": "contradicts",
+                    "confidence": 0.8,
+                    "rationale": "The two records state opposite outcomes.",
+                    "created_by": "creator",
+                    "source_text": "Объект найден камерой",
+                    "target_text": "Объект не найден камерой",
+                }])
+            raise AssertionError("Unexpected memory query")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(main, "memory_connection", lambda: FakeConnection())
+    try:
+        items = main.retrieve_relevant_memories("объект найден камерой", limit=1)
+    finally:
+        monkeypatch.undo()
+
+    assert len(items) == 1
+    assert items[0]["conflict_status"] == "declared_conflict"
+    assert items[0]["conflicts_with"] == [11]
+    assert items[0]["relations"][0]["relation_type"] == "contradicts"
+    assert items[0]["relations"][0]["declared_by"] == "creator"
+
