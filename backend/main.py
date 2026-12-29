@@ -3806,6 +3806,8 @@ def recover_expired_kernel_runs(conn) -> int:
 
 def claim_kernel_run(conn, worker_id: str):
     """Atomically claim one queued run; concurrent workers cannot receive the same job."""
+    if not isinstance(worker_id, str) or not worker_id.strip():
+        raise ValueError("A nonblank worker identity is required to claim a kernel run")
     return conn.execute(
         "WITH candidate AS ("
         " SELECT id FROM omnia_kernel_runs WHERE status='queued' AND run_attempts < 3 "
