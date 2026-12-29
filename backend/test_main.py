@@ -957,6 +957,15 @@ def test_creator_corrections_are_detected_for_supervised_learning():
     assert not main.is_creator_correction("Доброе утро, как дела?")
 
 
+
+def test_memory_search_reports_exact_lexical_and_russian_fts_method(monkeypatch):
+    monkeypatch.setattr(main, "retrieve_relevant_memories", lambda query, limit=8: [])
+    result = main.search_memory("редкие монеты", limit=5, _=None)
+    assert result["method"] == "postgres_simple_and_russian_full_text_plus_keyword_ranking"
+    assert result["items"] == []
+
+
+
 def test_memory_retrieval_uses_postgres_fulltext_and_keyword_ranking(monkeypatch):
     from datetime import datetime, timezone
 
