@@ -3541,22 +3541,43 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
         provider_index: int,
         allow_cached: bool = True,
     ):
+        prompt = "Исходная задача пользователя:\\n" + request.task + memory_text
+        prompt += "\\n\\nТекущий этап: " + role_task
+        if context:
+            prompt += "\\n\\nКонтекст предыдущих этапов (проверяй, не принимай на веру):\\n" + context[:7000]
+        instructions = base_instructions + AGENT_INSTRUCTIONS[agent_name]
+        preferred = provider_pool[provider_index % len(provider_pool)]["id"]
+        fingerprint_payload = {
+            "version": 1,
+            "agent": agent_name,
+            "task": request.task,
+            "memory": memory_text,
+            "role_task": role_task,
+            "context": context[:7000],
+            "prompt": prompt,
+            "instructions": instructions,
+            "preferred_provider": preferred,
+        }
+        checkpoint_fingerprint = hashlib.sha256(
+            json.dumps(fingerprint_payload, ensure_ascii=False, sort_keys=True,
+                       separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
         cached = (resume_checkpoints or {}).get(agent_name) if allow_cached else None
-        if cached and cached.get("status") == "completed" and str(cached.get("reply") or "").strip():
+        if (cached and cached.get("status") == "completed"
+                and str(cached.get("reply") or "").strip()
+                and hmac.compare_digest(
+                    str(cached.get("checkpoint_fingerprint") or ""),
+                    checkpoint_fingerprint,
+                )):
             return {
                 "agent": agent_name,
                 "reply": str(cached["reply"])[:4500],
                 "model": str(cached.get("model") or "resumed-checkpoint"),
                 "status": "completed",
                 "error": "",
+                "checkpoint_fingerprint": checkpoint_fingerprint,
                 "resumed": True,
             }
-        prompt = "Исходная задача пользователя:\n" + request.task + memory_text
-        prompt += "\n\nТекущий этап: " + role_task
-        if context:
-            prompt += "\n\nКонтекст предыдущих этапов (проверяй, не принимай на веру):\n" + context[:7000]
-        instructions = base_instructions + AGENT_INSTRUCTIONS[agent_name]
-        preferred = provider_pool[provider_index % len(provider_pool)]["id"]
         try:
             async with semaphore:
                 if agent_name in {"researcher", "archaeology_historian", "antiquarian", "financier", "lawyer"}:
@@ -3592,6 +3613,7 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
             reason = str(getattr(exc, "detail", "") or str(exc) or type(exc).__name__)[:500]
             result = {"agent": agent_name, "reply": "", "model": "",
                       "status": "failed", "error": reason}
+        result["checkpoint_fingerprint"] = checkpoint_fingerprint
         if progress_callback is not None:
             # In the durable kernel, a checkpoint failure must stop the run:
             # otherwise the final result could claim success while losing an
