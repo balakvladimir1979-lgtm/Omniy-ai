@@ -1304,10 +1304,16 @@ def history_connection():
         raise HTTPException(status_code=503, detail="Persistent history database is not configured")
     conn = None
     try:
-        conn = psycopg.connect(DATABASE_URL, connect_timeout=5, row_factory=dict_row)
+        conn = psycopg.connect(
+            DATABASE_URL,
+            connect_timeout=5,
+            options="-c statement_timeout=15000 -c lock_timeout=5000",
+            row_factory=dict_row,
+        )
         if not _history_schema_ready:
             with _history_schema_lock:
                 if not _history_schema_ready:
+                    conn.execute("SELECT pg_advisory_xact_lock(1330790734, 5)")
                     conn.execute("""
                         CREATE TABLE IF NOT EXISTS omnia_chat_messages (
                             id BIGSERIAL PRIMARY KEY,
@@ -4777,10 +4783,16 @@ def push_connection():
         raise HTTPException(status_code=503, detail="Push storage is not configured")
     conn = None
     try:
-        conn = psycopg.connect(DATABASE_URL, connect_timeout=5, row_factory=dict_row)
+        conn = psycopg.connect(
+            DATABASE_URL,
+            connect_timeout=5,
+            options="-c statement_timeout=15000 -c lock_timeout=5000",
+            row_factory=dict_row,
+        )
         if not _push_schema_ready:
             with _push_schema_lock:
                 if not _push_schema_ready:
+                    conn.execute("SELECT pg_advisory_xact_lock(1330790734, 6)")
                     conn.execute("""
                         CREATE TABLE IF NOT EXISTS omnia_push_subscriptions (
                             endpoint TEXT PRIMARY KEY,
