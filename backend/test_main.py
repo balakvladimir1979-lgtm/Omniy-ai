@@ -6159,3 +6159,92 @@ def test_closed_kernel_preserves_learning_lesson_metadata_as_untrusted_data(monk
     assert len(lesson_context) <= 1500
     assert "</memory_data>" not in lesson_context
     assert "\\u003c/memory_data\\u003e" in lesson_context
+
+
+def test_learning_lesson_retrieval_excludes_revoked_rows_and_bounds_limit(monkeypatch):
+    from datetime import datetime, timezone
+
+    captured = {}
+
+    class Result:
+        def fetchall(self):
+            return [{
+                "id": 41,
+                "category": "memory",
+                "lesson": "Memory retrieval safeguards",
+                "evidence": "Regression test evidence",
+                "created_at": datetime(2026, 12, 29, tzinfo=timezone.utc),
+                "full_text_score": 0.2,
+            }]
+
+    class Connection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            captured["query"] = query
+            captured["params"] = params
+            return Result()
+
+    monkeypatch.setattr(main, "learning_connection", lambda: Connection())
+    items = main.retrieve_relevant_learning_lessons("memory retrieval", limit=999)
+
+    assert "WHERE revoked_at IS NULL" in captured["query"]
+    assert items[0]["id"] == 41
+    assert len(items) == 1
+    assert captured["params"][0] == captured["params"][1]
+
+
+def test_revoke_learning_lesson_records_reason_and_is_idempotent(monkeypatch):
+    from datetime import datetime, timezone
+
+    now = datetime(2026, 12, 29, tzinfo=timezone.utc)
+    captured = {"revoked": False, "queries": []}
+
+    class Result:
+        def __init__(self, row=None):
+            self.row = row
+        def fetchone(self):
+            return self.row
+
+    class Connection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            captured["queries"].append((query, params))
+            if "UPDATE omnia_learning_lessons" in query:
+                if captured["revoked"]:
+                    return Result()
+                captured["revoked"] = True
+                return Result({
+                    "id": 7,
+                    "category": "memory",
+                    "lesson": "Retire stale retrieval rule",
+                    "revoked_at": now,
+                    "revocation_reason": params[0],
+                })
+            if "SELECT id FROM omnia_learning_lessons" in query:
+                return Result({"id": 7})
+            raise AssertionError("Unexpected learning lesson query")
+
+    monkeypatch.setattr(main, "learning_connection", lambda: Connection())
+    reason = "Правило устарело и больше не соответствует актуальной архитектуре."
+    response = main.revoke_learning_lesson(
+        7, main.LearningLessonRevocation(reason=reason), None
+    )
+
+    assert response["item"]["revocation_reason"] == reason
+    assert response["item"]["revoked_at"] == now.isoformat()
+    update_query, update_params = captured["queries"][0]
+    assert "revoked_at=NOW()" in update_query
+    assert "revoked_at IS NULL" in update_query
+    assert update_params == (reason, 7)
+
+    with pytest.raises(main.HTTPException) as exc:
+        main.revoke_learning_lesson(
+            7, main.LearningLessonRevocation(reason=reason), None
+        )
+    assert exc.value.status_code == 409
