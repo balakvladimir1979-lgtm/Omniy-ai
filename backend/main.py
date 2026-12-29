@@ -4637,7 +4637,7 @@ def build_tools_status() -> dict[str, object]:
         "team_orchestration": bool(available_providers()),
         "closed_agent_kernel": bool(available_providers() and DATABASE_URL),
         "closed_agent_kernel_mode": "plan → specialist team → independent audit → correction → final" if available_providers() and DATABASE_URL else "unavailable",
-        "kernel_tools": ["relevant_memory","verified_web_research","specialist_agents","independent_audit","symbolic_logic_evaluator","causal_graph_validator"],
+        "kernel_tools": ["relevant_memory","memory_relation_graph","verified_web_research","specialist_agents","independent_audit","symbolic_logic_evaluator","causal_graph_validator"],
         "deterministic_symbolic_logic": {
             "available": True,
             "endpoint": "/v1/logic/evaluate",
@@ -4663,7 +4663,14 @@ def build_tools_status() -> dict[str, object]:
         "scheduled_automation": bool(DATABASE_URL and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY and VAPID_SUBJECT and worker and not worker.done()),
         "persistent_server_memory": bool(DATABASE_URL),
         "memory_verification": memory_verifier_configured(),
-        "memory_retrieval": "PostgreSQL full-text (Cyrillic/Latin) plus keyword relevance over explicitly saved memories; no embeddings" if DATABASE_URL else "unavailable",
+        "memory_retrieval": "PostgreSQL full-text (Cyrillic/Latin) plus keyword relevance and explicit creator-authored graph relations; no embeddings or automatic relation inference" if DATABASE_URL else "unavailable",
+        "memory_graph": {
+            "available": bool(DATABASE_URL),
+            "relation_types": ["supports", "contradicts", "derived_from", "related_to", "supersedes"],
+            "automatic_inference": False,
+            "verification": "creator_assertions_require_separate_evidence_review",
+            "endpoints": ["/v1/memory/{memory_id}/relations", "/v1/memory/relations/{relation_id}"],
+        },
         "controlled_self_improvement": bool(DATABASE_URL),
         "learning_change_control": "creator_approval_required; versioned_tested_deployment_only",
         "persistent_chat_history": bool(DATABASE_URL),
@@ -4715,13 +4722,17 @@ def system_diagnostics(_: None = Depends(require_session)) -> dict[str, object]:
             "state": "cooldown" if remaining else "configured_not_live_probed",
             "cooldown_remaining_seconds": remaining,
         })
-    memory_status = {"configured": bool(DATABASE_URL), "ready": False, "saved_note_count": None}
+    memory_status = {"configured": bool(DATABASE_URL), "ready": False, "saved_note_count": None, "relation_count": None}
     if DATABASE_URL:
         try:
             with memory_connection() as conn:
                 row = conn.execute("SELECT COUNT(*) AS count FROM omnia_memory").fetchone()
+                relation_row = conn.execute(
+                    "SELECT COUNT(*) AS count FROM omnia_memory_relations"
+                ).fetchone()
                 memory_status["ready"] = True
                 memory_status["saved_note_count"] = row["count"]
+                memory_status["relation_count"] = relation_row["count"]
         except Exception:
             memory_status["ready"] = False
     telegram_missing = [

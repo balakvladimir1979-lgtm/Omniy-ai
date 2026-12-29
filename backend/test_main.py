@@ -3585,6 +3585,9 @@ def test_memory_verifier_readiness_is_reported_without_exposing_credentials(monk
     tools_status = main.build_tools_status()
     diagnostics = main.system_diagnostics(None)
     assert tools_status["memory_verification"] is False
+    assert tools_status["memory_graph"]["available"] is False
+    assert "memory_relation_graph" in tools_status["kernel_tools"]
+    assert diagnostics["memory"]["relation_count"] is None
     assert diagnostics["memory_verification"] == {
         "configured": False,
         "separate_role": True,
@@ -4363,3 +4366,28 @@ def test_delete_missing_memory_relation_returns_404(monkeypatch):
     with pytest.raises(main.HTTPException) as exc:
         main.delete_memory_relation(999, None)
     assert exc.value.status_code == 404
+
+
+def test_memory_graph_diagnostics_report_relation_count(monkeypatch):
+    monkeypatch.setattr(main, "DATABASE_URL", "postgresql://diagnostics-test")
+    monkeypatch.setattr(main, "available_providers", lambda: [])
+    class Result:
+        def __init__(self, count): self.row = {"count": count}
+        def fetchone(self): return self.row
+    class Connection:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, query, params=None):
+            if "FROM omnia_memory_relations" in query:
+                return Result(7)
+            if "FROM omnia_memory" in query:
+                return Result(12)
+            raise AssertionError("Unexpected diagnostics query")
+    monkeypatch.setattr(main, "memory_connection", lambda: Connection())
+    tools_status = main.build_tools_status()
+    diagnostics = main.system_diagnostics(None)
+    assert tools_status["memory_graph"]["available"] is True
+    assert tools_status["memory_graph"]["automatic_inference"] is False
+    assert diagnostics["memory"]["ready"] is True
+    assert diagnostics["memory"]["saved_note_count"] == 12
+    assert diagnostics["memory"]["relation_count"] == 7
