@@ -1943,6 +1943,46 @@ def test_kernel_run_diagnostics_reports_partial_agents_and_degraded_memory():
     assert any("Повторный аудит" in warning for warning in result["warnings"])
 
 
+def test_kernel_audit_stage_is_marked_needs_attention_when_auditor_finds_open_issues(monkeypatch):
+    persisted = []
+
+    async def fake_team(*args, **kwargs):
+        return {
+            "stages": [{"agent": "coordinator", "status": "completed", "model": "test", "reply": "План"}],
+            "completed_agents": ["coordinator"],
+            "failed_agents": [],
+            "partial": False,
+        }
+
+    async def fake_route(messages, instructions, max_tokens, **kwargs):
+        if "независимый аудитор" in instructions.lower():
+            return (
+                "СТАТУС: ЕСТЬ ПРОБЕЛЫ\\nНЕЗАКРЫТЫЕ ЗАМЕЧАНИЯ: 1\\n"
+                "НЕПОДТВЕРЖДЁННЫЕ УТВЕРЖДЕНИЯ: 1\\nТребуется дополнительная проверка.",
+                "audit",
+            )
+        if "корректирующий агент" in instructions.lower():
+            return "Замечания перечислены, но для проверки нужны дополнительные данные.", "correction"
+        if "повторный независимый аудитор" in instructions.lower():
+            return (
+                "СТАТУС: ЕСТЬ ПРОБЕЛЫ\\nНЕЗАКРЫТЫЕ ЗАМЕЧАНИЯ: 1\\n"
+                "НЕПОДТВЕРЖДЁННЫЕ УТВЕРЖДЕНИЯ: 1\\nДоказательств недостаточно.",
+                "post-audit",
+            )
+        return "Частичный результат с ограничениями.", "final"
+
+    monkeypatch.setattr(main, "_run_team_impl", fake_team)
+    monkeypatch.setattr(main, "route_ai_request", fake_route)
+    monkeypatch.setattr(main, "persist_kernel_run", lambda *args, **kwargs: persisted.append(args))
+    main.asyncio.run(main.run_closed_kernel("run-audit-attention", "Проверь утверждение", [], "worker-1"))
+
+    audit_steps = [step for step in persisted[-1][2] if step["step"] == "independent_audit"]
+    assert audit_steps[-1]["status"] == "needs_attention"
+    diagnostics = main.kernel_run_diagnostics(persisted[-1][2], "completed")
+    assert diagnostics["partial"] is True
+    assert any("Независимый аудит выявил" in warning for warning in diagnostics["warnings"])
+
+
 def test_kernel_run_diagnostics_reports_failed_correction_and_audit():
     result = main.kernel_run_diagnostics([
         {"step": "independent_audit", "status": "failed"},
