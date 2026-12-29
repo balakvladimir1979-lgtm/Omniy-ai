@@ -5425,6 +5425,18 @@ def test_logic_parser_rejects_deep_recursive_formula_with_domain_error():
             evaluate_argument([], formula)
 
 
+def test_logic_parser_allows_many_independent_negations_within_token_budget():
+    from omnia_logic import evaluate_argument
+
+    formula = " & ".join(["!A"] * 101)
+    result = evaluate_argument([], formula)
+
+    assert result["status"] == "not_entailed"
+    assert result["variables"] == ["A"]
+    assert result["assignments_checked"] == 2
+    assert result["counterexample"] == {"A": True}
+
+
 def test_logic_parser_bounds_left_associative_formula_depth():
     from omnia_logic import LogicSyntaxError, evaluate_argument
 
