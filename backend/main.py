@@ -2874,7 +2874,8 @@ async def run_team(request: TeamRequest, http_request: Request, _: None = Depend
     return result
 
 
-async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = None, progress_callback=None) -> dict[str, object]:
+async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = None, progress_callback=None,
+                        resume_checkpoints: dict[str, dict[str, object]] | None = None) -> dict[str, object]:
     """Run the full team resiliently: one provider/agent failure must not cancel other specialists."""
     if http_request is not None:
         enforce_rate_limit(client_key(http_request, "team"), TEAM_RATE_LIMIT, 600)
@@ -2901,6 +2902,16 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
     if request.memory:
         base_instructions += "\n\n" + MEMORY_CONTEXT_POLICY
     async def ask_agent(agent_name: str, role_task: str, context: str, provider_index: int):
+        cached = (resume_checkpoints or {}).get(agent_name)
+        if cached and cached.get("status") == "completed" and str(cached.get("reply") or "").strip():
+            return {
+                "agent": agent_name,
+                "reply": str(cached["reply"])[:4500],
+                "model": str(cached.get("model") or "resumed-checkpoint"),
+                "status": "completed",
+                "error": "",
+                "resumed": True,
+            }
         prompt = "Исходная задача пользователя:\n" + request.task + memory_text
         prompt += "\n\nТекущий этап: " + role_task
         if context:
@@ -3157,13 +3168,33 @@ def kernel_failure_metadata(exc: Exception) -> dict[str, object]:
     return {"failure_code": "internal_error"}
 
 
-async def run_closed_kernel(run_id: str, task: str, memory: list[str], worker_id: str) -> None:
-    """Execute the closed-loop kernel outside the HTTP request lifecycle."""
+async def run_closed_kernel(
+    run_id: str,
+    task: str,
+    memory: list[str],
+    worker_id: str,
+    initial_trace: list[dict[str, object]] | None = None,
+) -> None:
+    """Execute or resume the closed-loop kernel from its last durable trace."""
     if not worker_id or not worker_id.strip():
         raise ValueError("A nonblank worker identity is required to execute a kernel run")
     trace: list[dict[str, object]] = [
-        {"step":"accepted","status":"completed","detail":"Задача принята внутренним диспетчером OMNIA."}
+        dict(item) for item in (initial_trace or [])[-500:] if isinstance(item, dict)
     ]
+    if not trace:
+        trace = [
+            {"step":"accepted","status":"completed","detail":"Задача принята внутренним диспетчером OMNIA."}
+        ]
+    resume_checkpoints: dict[str, dict[str, object]] = {}
+    for item in trace:
+        if item.get("step") == "agent_checkpoint" and item.get("agent"):
+            resume_checkpoints[str(item["agent"])] = item
+    if resume_checkpoints:
+        trace.append({
+            "step":"recovery",
+            "status":"resumed",
+            "detail":"Продолжение задания с сохранённой истории; завершённые агенты будут переиспользованы.",
+        })
     memory_diagnostics = "Контекст долговременной памяти: извлечение завершено успешно."
     memory_state = "completed"
     try:
@@ -3196,14 +3227,19 @@ async def run_closed_kernel(run_id: str, task: str, memory: list[str], worker_id
                 "status": str(agent_result.get("status") or "failed"),
                 "model": str(agent_result.get("model") or ""),
                 "summary": str(agent_result.get("reply") or agent_result.get("error") or "")[:1800],
+                "reply": str(agent_result.get("reply") or "")[:4500],
+                "error": str(agent_result.get("error") or "")[:500],
                 "saved_at": datetime.now(timezone.utc).isoformat(),
             }
             trace.append({"step":"agent_checkpoint", **checkpoint})
             persist_kernel_run(run_id, "running", trace, worker_id=worker_id)
 
+        team_kwargs = {"progress_callback": save_agent_checkpoint}
+        if resume_checkpoints:
+            team_kwargs["resume_checkpoints"] = resume_checkpoints
         team = await _run_team_impl(
             TeamRequest(task=task, memory=memory[:30]), None, None,
-            progress_callback=save_agent_checkpoint
+            **team_kwargs
         )
         # Agent checkpoints may have been appended while the team ran.
         # Update the planning stage by its stable reference, never trace[-1].
@@ -3495,10 +3531,21 @@ async def kernel_run_heartbeat(run_id: str, worker_id: str, lease_safety_window:
             retry_delay = min(5, max(0.1, lease_safety_window - elapsed))
 
 
-async def run_kernel_task_with_lease(run_id: str, task: str, memory: list[str], worker_id: str) -> None:
-    """Run model work only while this replica continues to own the database lease."""
+async def run_kernel_task_with_lease(
+    run_id: str,
+    task: str,
+    memory: list[str],
+    worker_id: str,
+    initial_trace: list[dict[str, object]] | None = None,
+) -> None:
+    """Run or resume model work only while this replica owns the database lease."""
     heartbeat = asyncio.create_task(kernel_run_heartbeat(run_id, worker_id))
-    execution = asyncio.create_task(run_closed_kernel(run_id, task, memory, worker_id))
+    if initial_trace is None:
+        execution = asyncio.create_task(run_closed_kernel(run_id, task, memory, worker_id))
+    else:
+        execution = asyncio.create_task(
+            run_closed_kernel(run_id, task, memory, worker_id, initial_trace=initial_trace)
+        )
     try:
         done, _ = await asyncio.wait({heartbeat, execution}, return_when=asyncio.FIRST_COMPLETED)
         if heartbeat in done:
@@ -3562,7 +3609,7 @@ def claim_kernel_run(conn, worker_id: str):
         "SET status='running',updated_at=NOW(),run_attempts=run_attempts+1,lease_owner=%s,"
         "lease_expires_at=NOW() + INTERVAL '90 seconds' "
         "FROM candidate WHERE jobs.id=candidate.id "
-        "RETURNING jobs.id,jobs.task,jobs.memory,jobs.lease_owner",
+        "RETURNING jobs.id,jobs.task,jobs.memory,jobs.lease_owner,jobs.trace",
         (worker_id,),
     ).fetchone()
 
@@ -3582,7 +3629,8 @@ async def kernel_worker() -> None:
                 idle_delay = 2.0
                 run_id = str(row["id"])
                 await run_kernel_task_with_lease(
-                    run_id, row["task"], list(row.get("memory") or []), worker_id
+                    run_id, row["task"], list(row.get("memory") or []), worker_id,
+                    list(row.get("trace") or []),
                 )
             else:
                 await asyncio.sleep(idle_delay)

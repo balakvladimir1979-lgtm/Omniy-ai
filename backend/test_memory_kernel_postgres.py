@@ -411,7 +411,9 @@ def test_postgres_kernel_workers_atomically_claim_distinct_queued_runs():
         for run_id, task in zip(run_ids, ("Concurrent claim A", "Concurrent claim B")):
             conn.execute(
                 "INSERT INTO omnia_kernel_runs (id, task, status, trace, memory) "
-                "VALUES (%s, %s, 'queued', '[]'::jsonb, '[]'::jsonb)",
+                "VALUES (%s, %s, 'queued', "
+                """'[{"step":"agent_checkpoint","agent":"cached-agent","status":"completed","reply":"saved reply"}]'::jsonb, """
+                "'[]'::jsonb)",
                 (run_id, task),
             )
 
@@ -430,6 +432,8 @@ def test_postgres_kernel_workers_atomically_claim_distinct_queued_runs():
     assert len(set(claimed_ids)) == 2
     assert set(claimed_ids) == set(run_ids)
     assert {row["lease_owner"] for row in rows} == set(worker_ids)
+    assert all(row["trace"][0]["agent"] == "cached-agent" for row in rows)
+    assert all(row["trace"][0]["reply"] == "saved reply" for row in rows)
     with main.kernel_connection() as conn:
         persisted = conn.execute(
             "SELECT id::text AS id, status, run_attempts, lease_owner "
