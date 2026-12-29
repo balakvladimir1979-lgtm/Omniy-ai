@@ -364,6 +364,30 @@ def test_memory_delete_serializes_with_concurrent_verification_audit():
 
 
 
+def test_postgres_learning_retrieval_finds_old_relevant_lesson_beyond_recent_300():
+    with main.learning_connection() as conn:
+        old = conn.execute(
+            "INSERT INTO omnia_learning_lessons(category, lesson, evidence) "
+            "VALUES (%s, %s, %s) RETURNING id",
+            (
+                "reasoning",
+                "quartz telescope calibration must be cross-checked",
+                "A historical integration lesson about calibration evidence.",
+            ),
+        ).fetchone()
+        conn.execute(
+            "INSERT INTO omnia_learning_lessons(category, lesson, evidence) "
+            "SELECT 'other', 'irrelevant recent entry ' || n::text, "
+            "'Nothing connected to this topic.' "
+            "FROM generate_series(1, 350) AS n"
+        )
+
+    relevant = main.retrieve_relevant_learning_lessons(
+        "quartz telescope calibration", limit=6
+    )
+    assert any(item["id"] == old["id"] for item in relevant)
+
+
 def test_postgres_revoked_learning_lessons_are_preserved_but_not_retrieved():
     lesson = main.create_learning_lesson(
         main.LearningLessonWrite(

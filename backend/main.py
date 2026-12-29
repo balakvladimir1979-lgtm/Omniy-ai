@@ -1742,6 +1742,12 @@ def learning_connection():
                     conn.execute("ALTER TABLE omnia_learning_lessons ADD COLUMN IF NOT EXISTS revoked_at TIMESTAMPTZ")
                     conn.execute("ALTER TABLE omnia_learning_lessons ADD COLUMN IF NOT EXISTS revocation_reason TEXT")
                     conn.execute("CREATE INDEX IF NOT EXISTS idx_omnia_learning_lessons_active ON omnia_learning_lessons (id DESC) WHERE revoked_at IS NULL")
+                    conn.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_omnia_learning_lessons_fts "
+                        "ON omnia_learning_lessons USING GIN "
+                        "(to_tsvector('simple', lesson || ' ' || evidence)) "
+                        "WHERE revoked_at IS NULL"
+                    )
                     conn.commit()
                     _learning_schema_ready = True
         return conn
@@ -1828,14 +1834,26 @@ def retrieve_relevant_learning_lessons(query: str, limit: int = 6) -> list[dict[
     terms={t for t in re.findall(r"[a-zа-яё0-9]{3,}",query.casefold()) if t not in stop}
     if not terms:
         return []
+    tsquery = " | ".join(sorted(terms))
     with learning_connection() as conn:
-        rows=conn.execute("SELECT id,category,lesson,evidence,created_at FROM omnia_learning_lessons WHERE revoked_at IS NULL ORDER BY id DESC LIMIT 300").fetchall()
+        rows = conn.execute(
+            "SELECT id,category,lesson,evidence,created_at, "
+            "ts_rank_cd(to_tsvector('simple', lesson || ' ' || evidence), to_tsquery('simple', %s)) AS full_text_score "
+            "FROM omnia_learning_lessons "
+            "WHERE revoked_at IS NULL "
+            "AND to_tsvector('simple', lesson || ' ' || evidence) @@ to_tsquery('simple', %s) "
+            "ORDER BY full_text_score DESC, id DESC LIMIT 300",
+            (tsquery, tsquery),
+        ).fetchall()
     ranked=[]
     for row in rows:
         words={t for t in re.findall(r"[a-zа-яё0-9]{3,}",(row["lesson"]+" "+row["evidence"]).casefold()) if t not in stop}
         overlap=terms & words
         if overlap:
-            score=len(overlap)/max(1,len(terms))*.7+len(overlap)/max(1,len(words))*.3
+            coverage = len(overlap) / max(1, len(terms))
+            density = len(overlap) / max(1, len(words))
+            full_text_score = float(row.get("full_text_score") or 0.0)
+            score = coverage * .55 + density * .20 + min(.25, full_text_score * .25)
             if score>=.12: ranked.append((score,row))
     ranked.sort(key=lambda x:(x[0],x[1]["id"]),reverse=True)
     return [{"id":r["id"],"category":r["category"],"lesson":r["lesson"],"evidence":r["evidence"],"relevance":round(s,3)} for s,r in ranked[:max(1,min(limit,12))]]
