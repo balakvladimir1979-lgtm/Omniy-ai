@@ -1051,6 +1051,9 @@ def test_memory_and_learning_schema_migrations_run_once_per_process(monkeypatch)
     assert sum("CREATE TABLE IF NOT EXISTS omnia_memory (" in q for q in statements) == 1
     assert sum("CREATE INDEX IF NOT EXISTS idx_omnia_memory_fulltext" in q for q in statements) == 1
     assert sum("CREATE TABLE IF NOT EXISTS omnia_memory_provenance" in q for q in statements) == 1
+    assert sum("CREATE TABLE IF NOT EXISTS omnia_memory_relations" in q for q in statements) == 1
+    assert sum("CREATE INDEX IF NOT EXISTS idx_omnia_memory_relations_source" in q for q in statements) == 1
+    assert sum("CREATE INDEX IF NOT EXISTS idx_omnia_memory_relations_target" in q for q in statements) == 1
     assert sum("CREATE INDEX IF NOT EXISTS idx_omnia_memory_provenance_task" in q for q in statements) == 1
     assert sum("CREATE TABLE IF NOT EXISTS omnia_learning_proposals" in q for q in statements) == 1
     assert sum("CREATE TABLE IF NOT EXISTS omnia_learning_lessons" in q for q in statements) == 1
