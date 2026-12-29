@@ -3320,6 +3320,7 @@ async def run_closed_kernel(
             trace[-1]["summary"] = audit
         persist_kernel_run(run_id, "running", trace, worker_id=worker_id)
         correction_text = ""
+        correction_completed = False
         if not audit_available:
             trace.append({"step":"targeted_correction","status":"blocked",
                           "detail":"Исправление заблокировано: независимый аудит не завершён."})
@@ -3348,6 +3349,7 @@ async def run_closed_kernel(
                 trace[-1]["status"] = "completed"
                 trace[-1]["model"] = correction_model
                 trace[-1]["summary"] = str(correction_text)[:6000]
+                correction_completed = True
             except Exception as correction_error:
                 trace[-1]["status"] = "failed"
                 trace[-1]["error"] = type(correction_error).__name__
@@ -3359,19 +3361,66 @@ async def run_closed_kernel(
             trace.append({"step":"targeted_correction","status":"skipped",
                           "detail":"Аудитор подтвердил результат; дополнительное исправление не требуется."})
         persist_kernel_run(run_id, "running", trace, worker_id=worker_id)
+        post_correction_audit = ""
+        post_correction_audit_clear = False
+        if correction_completed:
+            trace.append({
+                "step":"post_correction_audit",
+                "status":"running",
+                "detail":"Повторная проверка сверяет исправленный результат с исходной задачей и замечаниями.",
+            })
+            persist_kernel_run(run_id, "running", trace, worker_id=worker_id)
+            post_audit_prompt = (
+                "Проведи независимый аудит исправленного результата OMNIA после корректировки. "
+                "Проверь каждое исходное замечание и новые утверждения; не считай исправление доказанным только потому, "
+                "что корректирующий агент сообщил об успехе. Исходная задача:\n" + task +
+                "\n\nРЕЗУЛЬТАТЫ СПЕЦИАЛИСТОВ:\n" + evidence +
+                "\n\nПЕРВОНАЧАЛЬНЫЕ ЗАМЕЧАНИЯ:\n" + audit +
+                "\n\nРЕЗУЛЬТАТ КОРРЕКТИРОВКИ:\n" + correction_text +
+                "\n\nНачни ответ ровно с трёх машинно-проверяемых строк: "
+                "СТАТУС: ПРОВЕРЕНО или СТАТУС: ЕСТЬ ПРОБЕЛЫ; "
+                "НЕЗАКРЫТЫЕ ЗАМЕЧАНИЯ: N; НЕПОДТВЕРЖДЁННЫЕ УТВЕРЖДЕНИЯ: N. "
+                "Нули разрешены только если все замечания действительно устранены и все утверждения подтверждены. "
+                "При любой неопределённости укажи ЕСТЬ ПРОБЕЛЫ и ненулевое число. "
+                "После заголовков перечисли оставшиеся замечания."
+            )
+            try:
+                post_correction_audit, post_audit_model = await route_ai_request(
+                    [{"role":"user","content":post_audit_prompt}],
+                    "Ты повторный независимый аудитор OMNIA. Проверяй исправления скептически, не доверяй самоотчёту корректирующего агента. "
+                    "Требуй подтверждения каждого исправленного замечания. Кратко и по-русски.",
+                    min(MAX_OUTPUT_TOKENS,650), preferred_provider="gemini", request_timeout=20.0,
+                )
+                if not str(post_correction_audit or "").strip():
+                    raise RuntimeError("Пустой ответ повторного аудитора")
+                post_correction_audit_clear = not kernel_audit_requires_correction(post_correction_audit)
+                trace[-1]["status"] = "completed" if post_correction_audit_clear else "needs_attention"
+                trace[-1]["model"] = post_audit_model
+                trace[-1]["summary"] = str(post_correction_audit)[:6000]
+            except Exception as post_audit_error:
+                trace[-1]["status"] = "failed"
+                trace[-1]["error"] = type(post_audit_error).__name__
+                post_correction_audit = (
+                    "Повторная независимая проверка не завершена; исправленный результат нельзя считать полностью подтверждённым."
+                )
+            persist_kernel_run(run_id, "running", trace, worker_id=worker_id)
         trace.append({"step":"final_synthesis","status":"running",
-                      "detail":"Финальный синтез учитывает результат команды и независимый аудит."})
+                      "detail":"Финальный синтез учитывает команду, аудит, исправления и повторную проверку."})
         persist_kernel_run(run_id, "running", trace, worker_id=worker_id)
         final_prompt = (
             "Подготовь окончательный ответ по исходной задаче. Используй результаты команды и аудит. "
             "Исправь найденные ошибки, не скрывай неустранённые пробелы. "
             "Если корректирующий проход не завершён, прямо обозначь открытые замечания. "
+            "Если повторный аудит после исправления не дал явного статуса ПРОВЕРЕНО с двумя нулевыми счётчиками, "
+            "обозначь результат как частично проверенный и перечисли оставшиеся ограничения. "
             "Разделяй подтверждённое, выводы и гипотезы. Не заявляй, что действие выполнено, если его не было.\n\n"
             "ЗАДАЧА:\n" + task + "\n\nРЕЗУЛЬТАТЫ КОМАНДЫ:\n" + evidence +
             "\n\nДИАГНОСТИКА КОМАНДЫ (обязательно отрази частичные сбои):\n" + team_diagnostics +
             "\n\nДИАГНОСТИКА ПАМЯТИ:\n" + memory_diagnostics +
             "\n\nНЕЗАВИСИМЫЙ АУДИТ:\n" + audit +
-            ("\n\nРЕЗУЛЬТАТ КОРРЕКТИРОВКИ:\n" + correction_text if correction_text else "")
+            ("\n\nРЕЗУЛЬТАТ КОРРЕКТИРОВКИ:\n" + correction_text if correction_text else "") +
+            ("\n\nПОВТОРНЫЙ АУДИТ ПОСЛЕ КОРРЕКТИРОВКИ:\n" + post_correction_audit
+             if post_correction_audit else "")
         )
         try:
             final, final_model = await route_ai_request(
