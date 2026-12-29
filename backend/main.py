@@ -3473,12 +3473,28 @@ def evaluate_kernel_structured_checks(audit: str) -> dict[str, object]:
         return {"status": "not_provided", "checks": {}, "requires_attention": False,
                 "scope": "model_formalization_unverified"}
     raw = str(audit)[position + len(marker):].lstrip()
+
+    class DuplicateStructuredJSONKey(ValueError):
+        pass
+
+    def reject_duplicate_object_keys(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise DuplicateStructuredJSONKey("duplicate_json_object_key")
+            result[key] = value
+        return result
+
     try:
-        payload, end = json.JSONDecoder().raw_decode(raw)
+        decoder = json.JSONDecoder(object_pairs_hook=reject_duplicate_object_keys)
+        payload, end = decoder.raw_decode(raw)
         if raw[end:].strip():
             return {"status": "invalid", "checks": {}, "requires_attention": True,
                     "error": "trailing_content_after_structured_json",
                     "scope": "model_formalization_unverified"}
+    except DuplicateStructuredJSONKey:
+        return {"status": "invalid", "checks": {}, "requires_attention": True,
+                "error": "duplicate_json_object_key", "scope": "model_formalization_unverified"}
     except (json.JSONDecodeError, TypeError):
         return {"status": "invalid", "checks": {}, "requires_attention": True,
                 "error": "malformed_structured_json", "scope": "model_formalization_unverified"}
