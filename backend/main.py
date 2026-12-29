@@ -2191,14 +2191,23 @@ def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, obj
         try:
             with memory_connection() as conn:
                 relation_rows = conn.execute(
+                    "WITH selected_ids AS ("
+                    "SELECT UNNEST(%s::BIGINT[]) AS memory_id"
+                    "), ranked_relations AS ("
+                    "SELECT r.id, ROW_NUMBER() OVER (PARTITION BY s.memory_id ORDER BY r.id DESC) AS memory_rank "
+                    "FROM selected_ids s JOIN omnia_memory_relations r "
+                    "ON r.source_memory_id = s.memory_id OR r.target_memory_id = s.memory_id"
+                    "), bounded_relations AS ("
+                    "SELECT DISTINCT id FROM ranked_relations WHERE memory_rank <= 50"
+                    ") "
                     "SELECT r.id,r.source_memory_id,r.target_memory_id,r.relation_type,"
                     "r.confidence,r.rationale,r.created_by,src.text AS source_text,dst.text AS target_text "
                     "FROM omnia_memory_relations r "
+                    "JOIN bounded_relations b ON b.id=r.id "
                     "JOIN omnia_memory src ON src.id=r.source_memory_id "
                     "JOIN omnia_memory dst ON dst.id=r.target_memory_id "
-                    "WHERE r.source_memory_id = ANY(%s) OR r.target_memory_id = ANY(%s) "
-                    "ORDER BY r.id DESC LIMIT 400",
-                    (selected_ids, selected_ids),
+                    "ORDER BY r.id DESC",
+                    (selected_ids,),
                 ).fetchall()
             by_id = {int(item["id"]): item for item in selected}
             for relation in relation_rows:
