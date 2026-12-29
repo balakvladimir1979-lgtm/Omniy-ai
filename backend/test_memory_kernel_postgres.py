@@ -27,6 +27,7 @@ def isolated_omnia_data_stores():
     main._memory_schema_ready = False
     main._kernel_schema_ready = False
     main._learning_schema_ready = False
+    main._reminder_schema_ready = False
 
     with main.memory_connection() as conn:
         conn.execute(
@@ -37,6 +38,8 @@ def isolated_omnia_data_stores():
         conn.execute("TRUNCATE omnia_kernel_runs")
     with main.learning_connection() as conn:
         conn.execute("TRUNCATE omnia_learning_proposals, omnia_learning_lessons RESTART IDENTITY")
+    with main.reminder_connection() as conn:
+        conn.execute("TRUNCATE omnia_reminders RESTART IDENTITY")
 
     yield
 
@@ -49,6 +52,8 @@ def isolated_omnia_data_stores():
         conn.execute("TRUNCATE omnia_kernel_runs")
     with main.learning_connection() as conn:
         conn.execute("TRUNCATE omnia_learning_proposals, omnia_learning_lessons RESTART IDENTITY")
+    with main.reminder_connection() as conn:
+        conn.execute("TRUNCATE omnia_reminders RESTART IDENTITY")
 
 
 @pytest.mark.parametrize("connection_factory", [main.history_connection, main.memory_connection, main.learning_connection, main.reminder_connection, main.push_connection])
