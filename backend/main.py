@@ -1158,10 +1158,25 @@ class MemoryVerificationDecision(BaseModel):
         return self
 
 class LearningProposalWrite(BaseModel):
-    title: str = Field(min_length=3,max_length=160)
-    observed_issue: str = Field(min_length=5,max_length=3000)
-    proposed_change: str = Field(min_length=5,max_length=4000)
-    validation_plan: str = Field(min_length=5,max_length=2000)
+    title: str = Field(min_length=3, max_length=160)
+    observed_issue: str = Field(min_length=5, max_length=3000)
+    proposed_change: str = Field(min_length=5, max_length=4000)
+    validation_plan: str = Field(min_length=5, max_length=2000)
+
+    @model_validator(mode="after")
+    def normalize_nonblank_proposal_fields(self):
+        limits = {
+            "title": 3,
+            "observed_issue": 5,
+            "proposed_change": 5,
+            "validation_plan": 5,
+        }
+        for field_name, minimum in limits.items():
+            value = getattr(self, field_name).strip()
+            if len(value) < minimum:
+                raise ValueError(f"{field_name} must contain at least {minimum} non-whitespace characters")
+            setattr(self, field_name, value)
+        return self
 
 
 class LearningDecision(BaseModel):
@@ -1169,9 +1184,18 @@ class LearningDecision(BaseModel):
 
 
 class LearningLessonWrite(BaseModel):
-    category: Literal["scanner","reasoning","memory","research","agents","other"] = "other"
-    lesson: str = Field(min_length=5,max_length=3000)
-    evidence: str = Field(min_length=5,max_length=2000)
+    category: Literal["scanner", "reasoning", "memory", "research", "agents", "other"] = "other"
+    lesson: str = Field(min_length=5, max_length=3000)
+    evidence: str = Field(min_length=5, max_length=2000)
+
+    @model_validator(mode="after")
+    def normalize_nonblank_lesson_fields(self):
+        for field_name in ("lesson", "evidence"):
+            value = getattr(self, field_name).strip()
+            if len(value) < 5:
+                raise ValueError(f"{field_name} must contain at least 5 non-whitespace characters")
+            setattr(self, field_name, value)
+        return self
 
 
 _history_schema_ready = False
