@@ -1887,6 +1887,31 @@ def test_kernel_supervisor_prioritizes_lease_loss_over_simultaneous_model_error(
     asyncio.run(scenario())
 
 
+def test_kernel_supervisor_fails_closed_if_heartbeat_is_cancelled(monkeypatch):
+    import asyncio
+    cancelled = asyncio.Event()
+
+    async def cancelled_heartbeat(run_id, worker_id=None):
+        raise asyncio.CancelledError()
+
+    async def long_model_work(run_id, task, memory, worker_id=None):
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    monkeypatch.setattr(main, "kernel_run_heartbeat", cancelled_heartbeat)
+    monkeypatch.setattr(main, "run_closed_kernel", long_model_work)
+
+    async def scenario():
+        with pytest.raises(main.KernelLeaseLost, match="cancelled unexpectedly"):
+            await main.run_kernel_task_with_lease("run-123", "task", [], "worker-1")
+        assert cancelled.is_set()
+
+    asyncio.run(scenario())
+
+
 def test_kernel_supervisor_fails_closed_if_heartbeat_returns_normally(monkeypatch):
     import asyncio
     cancelled = asyncio.Event()
