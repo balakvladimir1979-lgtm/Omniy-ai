@@ -1485,7 +1485,7 @@ def get_active_object_context(query: str = "") -> dict[str, str] | None:
             """)
             conn.execute("ALTER TABLE omnia_object_context ADD COLUMN IF NOT EXISTS image_data BYTEA")
             rows = conn.execute(
-                "SELECT id,prompt,analysis,model,created_at,replace(encode(image_data,'base64'), E'\n', '') AS image_data_base64 "
+                "SELECT id,prompt,analysis,model,created_at,replace(encode(image_data,'base64'), E'\\n', '') AS image_data_base64 "
                 "FROM omnia_object_context ORDER BY id DESC LIMIT 10"
             ).fetchall()
         selected = choose_object_context(rows, query)
@@ -4064,6 +4064,7 @@ async def run_closed_kernel(
                 "summary": str(agent_result.get("reply") or agent_result.get("error") or "")[:1800],
                 "reply": str(agent_result.get("reply") or "")[:4500],
                 "error": str(agent_result.get("error") or "")[:500],
+                "checkpoint_fingerprint": str(agent_result.get("checkpoint_fingerprint") or ""),
                 "saved_at": datetime.now(timezone.utc).isoformat(),
             }
             trace.append({"step":"agent_checkpoint", **checkpoint})
