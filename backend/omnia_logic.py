@@ -33,6 +33,7 @@ def _tokenize(expression: str) -> list[tuple[str, str]]:
     tokens: list[tuple[str, str]] = []
     position = 0
     recursive_operators = 0
+    operator_count = 0
     while position < len(expression):
         match = _TOKEN_RE.match(expression, position)
         if not match:
@@ -56,9 +57,13 @@ def _tokenize(expression: str) -> list[tuple[str, str]]:
         # parentheses, and right-associative implication. Bound their combined
         # count well below Python's recursion limit so hostile formulas fail
         # deterministically with LogicSyntaxError instead of RecursionError.
-        if kind in {"not", "lparen", "implies", "and", "or", "iff"}:
+        if kind in {"not", "lparen", "implies"}:
             recursive_operators += 1
             if recursive_operators > _MAX_RECURSIVE_OPERATORS:
+                raise LogicSyntaxError("Formula nesting exceeds the safe evaluation depth (maximum nesting depth)")
+        if kind in {"not", "implies", "and", "or", "iff"}:
+            operator_count += 1
+            if operator_count > _MAX_RECURSIVE_OPERATORS:
                 raise LogicSyntaxError("Formula complexity exceeds the safe evaluation depth (maximum operator count)")
         position = match.end()
     return tokens
