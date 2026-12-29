@@ -2950,6 +2950,10 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
                     reply, model = await route_ai_request(
                         [{"role": "user", "content": prompt}], instructions, MAX_OUTPUT_TOKENS,
                         enable_web_search=False, preferred_provider=preferred)
+            if str(model or "").startswith("verification-"):
+                raise RuntimeError(
+                    "Внешние источники не удалось проверить; исследовательский этап не засчитан как завершённый."
+                )
             if not str(reply or "").strip():
                 raise RuntimeError("Провайдер вернул пустой ответ")
             result = {"agent": agent_name, "reply": str(reply).strip(), "model": model,
