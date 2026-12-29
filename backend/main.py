@@ -3485,6 +3485,11 @@ def evaluate_kernel_structured_checks(audit: str) -> dict[str, object]:
     if not isinstance(payload, dict):
         return {"status": "invalid", "checks": {}, "requires_attention": True,
                 "error": "structured_payload_must_be_object", "scope": "model_formalization_unverified"}
+    unknown_checks = set(payload) - {"logic", "causal_graph"}
+    if unknown_checks:
+        return {"status": "invalid", "checks": {}, "requires_attention": True,
+                "error": "unsupported_structured_check_fields",
+                "scope": "model_formalization_unverified"}
 
     checks: dict[str, object] = {}
     requires_attention = False
@@ -3493,7 +3498,9 @@ def evaluate_kernel_structured_checks(audit: str) -> dict[str, object]:
         try:
             if not isinstance(item, dict):
                 raise LogicSyntaxError("logic must be an object")
-            result = evaluate_argument(item.get("premises"), item.get("conclusion"))
+            if set(item) != {"premises", "conclusion"}:
+                raise LogicSyntaxError("logic must contain exactly premises and conclusion")
+            result = evaluate_argument(item["premises"], item["conclusion"])
             checks["logic"] = result
             if result["status"] != "entailed":
                 requires_attention = True
@@ -3510,8 +3517,10 @@ def evaluate_kernel_structured_checks(audit: str) -> dict[str, object]:
         try:
             if not isinstance(item, dict):
                 raise CausalGraphError("causal_graph must be an object")
+            if set(item) != {"nodes", "edges", "source", "outcome"}:
+                raise CausalGraphError("causal_graph must contain exactly nodes, edges, source, and outcome")
             result = validate_causal_graph(
-                item.get("nodes"), item.get("edges"), item.get("source"), item.get("outcome")
+                item["nodes"], item["edges"], item["source"], item["outcome"]
             )
             checks["causal_graph"] = result
             if not result["directed_path_exists"]:
