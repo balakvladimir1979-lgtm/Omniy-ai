@@ -173,6 +173,51 @@ def test_readiness_requires_push_storage_when_push_is_configured(monkeypatch):
     assert response.json()["unavailable_components"] == ["push_storage"]
 
 
+def test_approving_learning_proposal_does_not_claim_validation_plan_was_executed(monkeypatch):
+    from datetime import datetime, timezone
+
+    proposal = {
+        "id": 12,
+        "title": "Уточнить правило",
+        "observed_issue": "Наблюдаемая ошибка при обработке запроса",
+        "proposed_change": "Сохранять статус неопределённости при сбое памяти",
+        "validation_plan": "Отключить базу и проверить диагностический статус",
+        "status": "approved",
+        "decided_at": datetime(2026, 12, 29, tzinfo=timezone.utc),
+    }
+    captured = {}
+
+    class Result:
+        def fetchone(self):
+            return proposal
+
+    class Connection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            if "UPDATE omnia_learning_proposals" in query:
+                return Result()
+            if "INSERT INTO omnia_learning_lessons" in query:
+                captured["lesson_params"] = params
+                return Result()
+            raise AssertionError("Unexpected learning query")
+
+    monkeypatch.setattr(main, "learning_connection", lambda: Connection())
+    response = main.decide_learning_proposal(
+        12, main.LearningDecision(decision="approved"), None
+    )
+
+    evidence = captured["lesson_params"][2]
+    assert "Одобрение создателя" in evidence
+    assert "План проверки (ещё не результат проверки)" in evidence
+    assert "Отключить базу и проверить диагностический статус" in evidence
+    assert "Проверка: Отключить базу" not in evidence
+    assert "не считается выполненной проверкой" in response["message"]
+    assert "изменение кода" in response["message"]
+
+
 def test_learning_proposals_require_creator_session():
     assert client.get("/v1/learning/proposals").status_code == 401
     assert client.post("/v1/learning/proposals", json={
