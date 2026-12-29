@@ -224,9 +224,10 @@ def is_image_capable_provider(item: dict[str, str]) -> bool:
             "gemini-1.5", "gemini-2", "gemini-3", "vision"
         ))
     if provider_id == "anthropic":
-        return any(token in model for token in (
-            "claude-3", "claude-4", "claude-5", "vision"
-        ))
+        return (
+            any(token in model for token in ("claude-3", "claude-4", "vision"))
+            or bool(re.search(r"claude-(?:sonnet|opus|haiku)-5(?:[.-]|$)", model))
+        )
     if provider_id == "groq":
         return any(token in model for token in (
             "qwen", "vision", "llama-4", "llama4"
