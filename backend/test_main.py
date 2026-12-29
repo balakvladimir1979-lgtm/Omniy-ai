@@ -153,6 +153,26 @@ def test_readiness_succeeds_when_configured_core_storage_is_healthy(monkeypatch)
     assert response.json()["storage_mode"] == "persistent"
 
 
+def test_readiness_requires_push_storage_when_push_is_configured(monkeypatch):
+    monkeypatch.setattr(main, "DATABASE_URL", "")
+    monkeypatch.setattr(main, "push_configured", lambda: True)
+
+    async def fake_health():
+        return {
+            "persistent_memory_ready": False,
+            "persistent_history_ready": False,
+            "reminders_storage_ready": False,
+            "kernel_queue_storage_ready": False,
+            "push_storage_ready": False,
+        }
+
+    monkeypatch.setattr(main, "health", fake_health)
+    response = client.get("/ready")
+    assert response.status_code == 503
+    assert response.json()["storage_mode"] == "ephemeral"
+    assert response.json()["unavailable_components"] == ["push_storage"]
+
+
 def test_learning_proposals_require_creator_session():
     assert client.get("/v1/learning/proposals").status_code == 401
     assert client.post("/v1/learning/proposals", json={
