@@ -4579,3 +4579,8 @@ def test_memory_evidence_rejects_malformed_https_urls_before_database_write(monk
         )
     assert exc.value.status_code == 422
     assert "valid HTTPS URL" in exc.value.detail
+
+
+def test_canonical_evidence_url_preserves_ipv6_authority_brackets():
+    assert main.canonical_evidence_url("HTTPS://[2001:DB8::1]:443/catalog/item/#section") == "https://[2001:db8::1]/catalog/item"
+    assert main.canonical_evidence_url("https://[2001:db8::1]/catalog/item") == "https://[2001:db8::1]/catalog/item"
