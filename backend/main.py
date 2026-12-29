@@ -3662,6 +3662,22 @@ def evaluate_kernel_structured_checks(audit: str) -> dict[str, object]:
     }
 
 
+def evaluate_post_correction_structured_checks(
+    audit: str, previous_checks: dict[str, object],
+) -> dict[str, object]:
+    """Require fresh deterministic evidence when the first audit found a formal-check failure."""
+    result = evaluate_kernel_structured_checks(audit)
+    if previous_checks.get("requires_attention") and result.get("status") == "not_provided":
+        return {
+            "status": "needs_attention",
+            "checks": {},
+            "requires_attention": True,
+            "error": "required_structured_revalidation_missing",
+            "scope": "model_formalization_unverified",
+        }
+    return result
+
+
 def persist_kernel_run(run_id: str, status: str, trace: list[dict[str, object]], result: str = "",
                        *, worker_id: str) -> None:
     """Persist progress only while this worker still owns the live run lease."""
@@ -3915,6 +3931,10 @@ async def run_closed_kernel(
         persist_kernel_run(run_id, "running", trace, worker_id=worker_id)
         post_correction_audit = ""
         post_correction_audit_clear = False
+        post_correction_structured_reasoning: dict[str, object] = {
+            "status": "not_run", "checks": {}, "requires_attention": True,
+            "scope": "model_formalization_unverified",
+        }
         if correction_completed:
             trace.append({
                 "step":"post_correction_audit",
@@ -3937,6 +3957,12 @@ async def run_closed_kernel(
                 "Нули разрешены только если все замечания действительно устранены и все утверждения подтверждены. "
                 "При любой неопределённости укажи ЕСТЬ ПРОБЕЛЫ и ненулевое число. "
                 "После заголовков перечисли оставшиеся замечания."
+                + (
+                    " Поскольку первая детерминированная проверка выявила проблему, обязательно повтори формальную "
+                    "проверку исправленных посылок и/или причинного графа. Добавь OMNIA_STRUCTURED_CHECKS_JSON "
+                    "с обновлённой формализацией; не опускай её и не объявляй результат проверенным без успешной проверки."
+                    if structured_reasoning.get("requires_attention") else ""
+                )
             )
             try:
                 post_correction_audit, post_audit_model = await route_ai_request(
@@ -3947,10 +3973,17 @@ async def run_closed_kernel(
                 )
                 if not str(post_correction_audit or "").strip():
                     raise RuntimeError("Пустой ответ повторного аудитора")
-                post_correction_audit_clear = not kernel_audit_requires_correction(post_correction_audit)
+                post_correction_structured_reasoning = evaluate_post_correction_structured_checks(
+                    post_correction_audit, structured_reasoning
+                )
+                post_correction_audit_clear = (
+                    not kernel_audit_requires_correction(post_correction_audit)
+                    and not bool(post_correction_structured_reasoning.get("requires_attention"))
+                )
                 trace[-1]["status"] = "completed" if post_correction_audit_clear else "needs_attention"
                 trace[-1]["model"] = post_audit_model
                 trace[-1]["summary"] = str(post_correction_audit)[:6000]
+                trace[-1]["structured_checks"] = post_correction_structured_reasoning
             except Exception as post_audit_error:
                 trace[-1]["status"] = "failed"
                 trace[-1]["error"] = type(post_audit_error).__name__
@@ -3977,7 +4010,10 @@ async def run_closed_kernel(
             json.dumps(structured_reasoning, ensure_ascii=False) +
             ("\n\nРЕЗУЛЬТАТ КОРРЕКТИРОВКИ:\n" + correction_text if correction_text else "") +
             ("\n\nПОВТОРНЫЙ АУДИТ ПОСЛЕ КОРРЕКТИРОВКИ:\n" + post_correction_audit
-             if post_correction_audit else "")
+             if post_correction_audit else "") +
+            ("\n\nПОВТОРНЫЕ ДЕТЕРМИНИРОВАННЫЕ ПРОВЕРКИ:\n"
+             + json.dumps(post_correction_structured_reasoning, ensure_ascii=False)
+             if correction_completed else "")
         )
         try:
             final, final_model = await route_ai_request(

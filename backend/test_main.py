@@ -1102,6 +1102,67 @@ def test_closed_kernel_runs_correction_when_audit_is_not_explicitly_clear(monkey
     assert post_audit["status"] == "needs_attention"
 
 
+def test_kernel_does_not_clear_failed_structured_check_without_revalidation(monkeypatch):
+    persisted = []
+    prompts = []
+    monkeypatch.setattr(main, "retrieve_relevant_memories", lambda task, limit=6: [])
+    monkeypatch.setattr(main, "retrieve_relevant_learning_lessons", lambda task, limit=6: [])
+
+    async def fake_team(request, http_request, dependency, progress_callback=None):
+        return {
+            "stages": [{"agent": "researcher", "status": "completed",
+                        "model": "test-model", "reply": "Черновой результат"}],
+            "completed_agents": ["researcher"],
+            "failed_agents": [],
+            "partial": False,
+        }
+
+    async def fake_route(messages, instructions, max_tokens, **kwargs):
+        prompt = messages[0]["content"]
+        prompts.append(prompt)
+        if "Проведи независимый аудит результата" in prompt:
+            return (
+                "СТАТУС: ЕСТЬ ПРОБЕЛЫ\n"
+                "НЕЗАКРЫТЫЕ ЗАМЕЧАНИЯ: 1\n"
+                "НЕПОДТВЕРЖДЁННЫЕ УТВЕРЖДЕНИЯ: 1\n"
+                "Формальная проверка не пройдена.\n"
+                'OMNIA_STRUCTURED_CHECKS_JSON: {"logic":{"premises":["A -> B"],"conclusion":"A"}}',
+                "audit-model",
+            )
+        if "Исправь результат команды" in prompt:
+            return "Исправление выполнено.", "correction-model"
+        if "Проведи независимый аудит исправленного результата" in prompt:
+            assert "обязательно повтори формальную" in prompt
+            return (
+                "СТАТУС: ПРОВЕРЕНО\n"
+                "НЕЗАКРЫТЫЕ ЗАМЕЧАНИЯ: 0\n"
+                "НЕПОДТВЕРЖДЁННЫЕ УТВЕРЖДЕНИЯ: 0\n"
+                "Текстовые замечания закрыты, формальная схема не приведена.",
+                "post-audit-model",
+            )
+        if "Подготовь окончательный ответ" in prompt:
+            assert "required_structured_revalidation_missing" in prompt
+            return "Частично проверенный итог.", "final-model"
+        raise AssertionError("Unexpected kernel model call")
+
+    monkeypatch.setattr(main, "_run_team_impl", fake_team)
+    monkeypatch.setattr(main, "route_ai_request", fake_route)
+    monkeypatch.setattr(
+        main, "persist_kernel_run",
+        lambda run_id, status, trace, result="", worker_id=None:
+            persisted.append((status, trace, result, worker_id)),
+    )
+
+    main.asyncio.run(main.run_closed_kernel(
+        "run-structured-revalidation", "Проверь формальную логику", [], "worker-1"
+    ))
+    trace = persisted[-1][1]
+    post_audit = next(item for item in trace if item["step"] == "post_correction_audit")
+    assert post_audit["status"] == "needs_attention"
+    assert post_audit["structured_checks"]["error"] == "required_structured_revalidation_missing"
+    assert any("повтори формальную" in prompt for prompt in prompts)
+
+
 def test_kernel_agent_checkpoints_do_not_corrupt_planning_stage(monkeypatch):
     persisted = []
     monkeypatch.setattr(main, "retrieve_relevant_memories", lambda task, limit=6: [])
@@ -4192,6 +4253,31 @@ def test_tools_status_reports_causal_graph_scope_without_claiming_effect_estimat
     assert status["causal_graph_validation"]["available"] is True
     assert status["causal_graph_validation"]["max_nodes"] == 64
     assert "no_effect_estimation" in status["causal_graph_validation"]["scope"]
+
+
+def test_post_correction_requires_fresh_structured_checks_when_initial_check_failed():
+    previous = {
+        "status": "needs_attention",
+        "requires_attention": True,
+        "checks": {"logic": {"status": "not_entailed"}},
+    }
+
+    missing = main.evaluate_post_correction_structured_checks(
+        "СТАТУС: ПРОВЕРЕНО\nНЕЗАКРЫТЫЕ ЗАМЕЧАНИЯ: 0\nНЕПОДТВЕРЖДЁННЫЕ УТВЕРЖДЕНИЯ: 0",
+        previous,
+    )
+    assert missing["status"] == "needs_attention"
+    assert missing["requires_attention"] is True
+    assert missing["error"] == "required_structured_revalidation_missing"
+
+    revalidated = main.evaluate_post_correction_structured_checks(
+        "СТАТУС: ПРОВЕРЕНО\nНЕЗАКРЫТЫЕ ЗАМЕЧАНИЯ: 0\nНЕПОДТВЕРЖДЁННЫЕ УТВЕРЖДЕНИЯ: 0\n"
+        "OMNIA_STRUCTURED_CHECKS_JSON: "
+        '{"logic":{"premises":["A","A -> B"],"conclusion":"B"}}',
+        previous,
+    )
+    assert revalidated["status"] == "completed"
+    assert revalidated["requires_attention"] is False
 
 
 def test_kernel_structured_reasoning_checks_are_deterministic_and_fail_closed():
