@@ -3578,6 +3578,10 @@ def evaluate_kernel_structured_checks(audit: str) -> dict[str, object]:
         return {"status": "not_provided", "checks": {}, "requires_attention": False,
                 "scope": "model_formalization_unverified"}
     raw = str(audit)[position + len(marker):].lstrip()
+    if len(raw) > 24000:
+        return { "status": "invalid", "checks": {}, "requires_attention": True,
+                 "error": "structured_payload_too_large",
+                 "scope": "model_formalization_unverified" }
 
     class DuplicateStructuredJSONKey(ValueError):
         pass
@@ -3600,6 +3604,10 @@ def evaluate_kernel_structured_checks(audit: str) -> dict[str, object]:
     except DuplicateStructuredJSONKey:
         return {"status": "invalid", "checks": {}, "requires_attention": True,
                 "error": "duplicate_json_object_key", "scope": "model_formalization_unverified"}
+    except RecursionError:
+        return {"status": "invalid", "checks": {}, "requires_attention": True,
+                "error": "structured_json_nesting_exceeded",
+                "scope": "model_formalization_unverified"}
     except (json.JSONDecodeError, TypeError):
         return {"status": "invalid", "checks": {}, "requires_attention": True,
                 "error": "malformed_structured_json", "scope": "model_formalization_unverified"}
