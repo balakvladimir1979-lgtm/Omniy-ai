@@ -3474,7 +3474,11 @@ def evaluate_kernel_structured_checks(audit: str) -> dict[str, object]:
                 "scope": "model_formalization_unverified"}
     raw = str(audit)[position + len(marker):].lstrip()
     try:
-        payload, _ = json.JSONDecoder().raw_decode(raw)
+        payload, end = json.JSONDecoder().raw_decode(raw)
+        if raw[end:].strip():
+            return {"status": "invalid", "checks": {}, "requires_attention": True,
+                    "error": "trailing_content_after_structured_json",
+                    "scope": "model_formalization_unverified"}
     except (json.JSONDecodeError, TypeError):
         return {"status": "invalid", "checks": {}, "requires_attention": True,
                 "error": "malformed_structured_json", "scope": "model_formalization_unverified"}
