@@ -4839,6 +4839,9 @@ async def reminder_worker():
                             for row in subscriptions:
                                 subscription = {"endpoint": row["endpoint"], "keys": {"p256dh": row["p256dh"], "auth": row["auth"]}}
                                 try:
+                                    if not await is_safe_push_endpoint(row["endpoint"]):
+                                        stale.append(row["endpoint"])
+                                        continue
                                     await asyncio.to_thread(
                                         webpush, subscription_info=subscription, data=payload,
                                         vapid_private_key=VAPID_PRIVATE_KEY, vapid_claims={"sub": VAPID_SUBJECT}
@@ -4919,6 +4922,33 @@ def push_connection():
         raise HTTPException(status_code=503, detail="Push storage is unavailable") from exc
 
 
+_TRUSTED_PUSH_ENDPOINT_HOSTS = {
+    "fcm.googleapis.com",
+    "updates.push.services.mozilla.com",
+    "push.services.mozilla.com",
+    "web.push.apple.com",
+}
+
+
+async def is_safe_push_endpoint(endpoint: str) -> bool:
+    """Allow only known browser push services and reject private/mixed DNS answers."""
+    try:
+        parsed = urlsplit(endpoint)
+        host = _normalize_network_host(parsed.hostname or "")
+        if (
+            parsed.scheme != "https"
+            or not parsed.hostname
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.port not in (None, 443)
+            or host not in _TRUSTED_PUSH_ENDPOINT_HOSTS
+        ):
+            return False
+        return await _public_http_target(endpoint)
+    except Exception:
+        return False
+
+
 def push_configured() -> bool:
     return bool(VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY and VAPID_SUBJECT and DATABASE_URL)
 
@@ -4940,9 +4970,11 @@ def push_status(_: None = Depends(require_session)) -> dict[str, object]:
 
 
 @app.post("/v1/push/subscribe")
-def push_subscribe(request: PushSubscriptionRequest, _: None = Depends(require_session)) -> dict[str, bool]:
+async def push_subscribe(request: PushSubscriptionRequest, _: None = Depends(require_session)) -> dict[str, bool]:
     if not push_configured():
         raise HTTPException(status_code=503, detail="Web push is not configured")
+    if not await is_safe_push_endpoint(request.endpoint):
+        raise HTTPException(status_code=422, detail="Push endpoint host is not an approved public push service")
     with push_connection() as conn:
         conn.execute(
             """INSERT INTO omnia_push_subscriptions (endpoint, p256dh, auth)
@@ -4973,6 +5005,9 @@ async def push_test(_: None = Depends(require_session)) -> dict[str, int]:
     for row in rows:
         subscription = {"endpoint": row["endpoint"], "keys": {"p256dh": row["p256dh"], "auth": row["auth"]}}
         try:
+            if not await is_safe_push_endpoint(row["endpoint"]):
+                stale.append(row["endpoint"])
+                continue
             await asyncio.to_thread(
                 webpush,
                 subscription_info=subscription,
