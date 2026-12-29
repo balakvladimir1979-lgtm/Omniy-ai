@@ -55,9 +55,9 @@ Never place these values in HTML, JavaScript, the manifest, or Git. Do not send 
 
 - Password login uses a signed, expiring bearer session.
 - The app does not send the OpenAI key to the phone.
-- Per-process rate limits are applied to login, chat, agents, team runs, image analysis and model diagnostics.
-- Team runs are limited to 3 per 10 minutes by default because each run makes three sequential model calls.
-- The in-memory rate limiter resets on restart and is not shared across replicas. The production app currently runs one replica. Before scaling, replace it with a shared limiter such as Redis.
+- Rate limits for login, chat, agents, team runs, image analysis and model diagnostics use an atomic PostgreSQL fixed-window counter when `DATABASE_URL` is configured. The counter is shared across application replicas and survives process restarts.
+- Without `DATABASE_URL`, the in-memory limiter is retained only for local development/tests. Production requests fail closed if the shared PostgreSQL limiter is unavailable.
+- Team runs are limited to 3 per 10 minutes by default because each run makes multiple model calls.
 - Telegram updates are restricted to configured numeric user IDs.
 - Web Push subscriptions are stored in PostgreSQL; expired subscriptions (HTTP 404/410) are removed.
 - The background reminder worker sends due reminders when at least one push subscription exists. Delivery still depends on browser/OS permission, network availability and push provider acceptance.
