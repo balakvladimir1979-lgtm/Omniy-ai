@@ -51,6 +51,17 @@ def isolated_omnia_data_stores():
         conn.execute("TRUNCATE omnia_learning_proposals, omnia_learning_lessons RESTART IDENTITY")
 
 
+def test_postgres_kernel_connection_applies_query_and_lock_timeouts():
+    with main.kernel_connection() as conn:
+        settings = conn.execute(
+            "SELECT current_setting('statement_timeout') AS statement_timeout, "
+            "current_setting('lock_timeout') AS lock_timeout"
+        ).fetchone()
+
+    assert settings["statement_timeout"] == "15s"
+    assert settings["lock_timeout"] == "5s"
+
+
 def test_postgres_memory_write_list_search_and_delete_round_trip():
     saved = main.save_memory(
         main.MemoryWrite(
