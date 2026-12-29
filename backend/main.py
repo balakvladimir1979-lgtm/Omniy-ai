@@ -35,6 +35,7 @@ import httpx
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field, model_validator
 from omnia_logic import LogicSyntaxError, evaluate_argument
+from omnia_causal import CausalGraphError, validate_causal_graph
 from PIL import Image, ImageEnhance, ImageFilter, ImageOps
 try:
     from pillow_heif import register_heif_opener
@@ -1074,6 +1075,13 @@ async def require_memory_verifier_session(authorization: str | None = Header(def
             or not MEMORY_VERIFIER_ID):
         raise HTTPException(status_code=403, detail="Dedicated memory verifier role required")
     return MEMORY_VERIFIER_ID
+
+
+class CausalGraphRequest(BaseModel):
+    nodes: list[str] = Field(min_length=1, max_length=64)
+    edges: list[tuple[str, str]] = Field(default_factory=list, max_length=256)
+    source: str = Field(min_length=1, max_length=64)
+    outcome: str = Field(min_length=1, max_length=64)
 
 
 class LogicEvaluationRequest(BaseModel):
@@ -4302,6 +4310,13 @@ def build_tools_status() -> dict[str, object]:
             "scope": "symbolic_only_premises_are_not_real_world_verified",
             "automatic_natural_language_fact_extraction": False,
         },
+        "causal_graph_validation": {
+            "available": True,
+            "endpoint": "/v1/causal/validate",
+            "max_nodes": 64,
+            "max_edges": 256,
+            "scope": "graph_structure_only_causal_edges_are_user_assumptions_no_effect_estimation",
+        },
         "kernel_external_side_effects": "disabled_creator_confirmation_required",
         "agent_execution_mode": "coordinator → parallel specialists (2 concurrent) → analyst" if available_providers() else "unavailable",
         "image_analysis": bool(available_providers()),
@@ -4333,6 +4348,18 @@ async def evaluate_symbolic_logic(
     try:
         return evaluate_argument(request.premises, request.conclusion)
     except LogicSyntaxError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/v1/causal/validate")
+async def validate_causal_structure(
+    request: CausalGraphRequest,
+    _: None = Depends(require_session),
+):
+    """Validate an asserted causal DAG; does not infer or prove causal relationships."""
+    try:
+        return validate_causal_graph(request.nodes, request.edges, request.source, request.outcome)
+    except CausalGraphError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
