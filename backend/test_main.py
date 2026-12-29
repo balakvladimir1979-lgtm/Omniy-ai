@@ -2352,6 +2352,53 @@ def test_team_marks_unverified_research_route_as_failed_not_completed(monkeypatc
     asyncio.run(scenario())
 
 
+def test_team_does_not_fall_back_to_unverified_text_when_research_route_raises(monkeypatch):
+    import asyncio
+
+    monkeypatch.setattr(main, "available_providers", lambda: [{"id": "test-provider"}])
+    monkeypatch.setattr(
+        main,
+        "select_team_specialists",
+        lambda task, coordinator_plan="": [("researcher", "researcher-task")],
+    )
+    text_only_prompts = []
+    checkpoints = []
+
+    async def fake_route(messages, instructions, max_tokens, **kwargs):
+        prompt = messages[0]["content"]
+        text_only_prompts.append(prompt)
+        if "Текущий этап: Составь план" in prompt:
+            return "План", "test-model"
+        if "Текущий этап: Сверь результаты" in prompt:
+            return "Анализ с указанием отсутствия исследования", "test-model"
+        raise AssertionError("unexpected text-only provider call")
+
+    async def failed_research(messages, instructions, max_tokens, preferred_provider=None):
+        raise RuntimeError("search provider unavailable")
+
+    async def save_checkpoint(result):
+        checkpoints.append(result)
+
+    async def scenario():
+        result = await main._run_team_impl(
+            main.TeamRequest(task="Найди подтверждённые сведения"),
+            None,
+            None,
+            progress_callback=save_checkpoint,
+        )
+        researcher = next(item for item in result["stages"] if item["agent"] == "researcher")
+        assert researcher["status"] == "failed"
+        assert "независимая проверка источников не завершена" in researcher["error"].casefold()
+        assert result["partial"] is True
+        assert [item["agent"] for item in result["failed_agents"]] == ["researcher"]
+        assert len(text_only_prompts) == 2
+        assert [item["agent"] for item in checkpoints] == ["coordinator", "researcher", "analyst"]
+
+    monkeypatch.setattr(main, "route_ai_request", fake_route)
+    monkeypatch.setattr(main, "route_with_web_research", failed_research)
+    asyncio.run(scenario())
+
+
 def test_kernel_persists_each_agent_checkpoint_without_changing_http_team_contract():
     source = main.Path(main.__file__).read_text(encoding="utf-8")
     assert 'async def run_team(request: TeamRequest, http_request: Request, _: None = Depends(require_session))' in source
