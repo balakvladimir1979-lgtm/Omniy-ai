@@ -4044,3 +4044,48 @@ def test_memory_retrieval_detects_conflict_below_top_n_cutoff(monkeypatch):
     assert items[0]["id"] == 20
     assert items[0]["conflict_status"] == "possible_conflict"
     assert items[0]["conflicts_with"] == [19]
+
+
+def test_canonical_evidence_url_collapses_fragments_and_default_ports():
+    assert main.canonical_evidence_url("HTTPS://Example.org:443/catalog/item/#section") == "https://example.org/catalog/item"
+    assert main.canonical_evidence_url("https://example.org/catalog/item") == "https://example.org/catalog/item"
+    assert main.canonical_evidence_url("http://example.org/item") == ""
+    assert main.canonical_evidence_url("https://user:pass@example.org/item") == ""
+    assert main.canonical_evidence_url("https://example.org:bad/item") == ""
+
+
+def test_memory_verification_rejects_duplicate_canonical_evidence_urls(monkeypatch):
+    class FakeResult:
+        def __init__(self, row=None, rows=None):
+            self.row, self.rows = row, rows or []
+        def fetchone(self):
+            return self.row
+        def fetchall(self):
+            return self.rows
+
+    class FakeConnection:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, query, params=None):
+            if "SELECT id FROM omnia_memory WHERE" in query:
+                return FakeResult(row={"id": 7})
+            if "SELECT id,evidence_url,evidence_status FROM omnia_memory_evidence" in query:
+                return FakeResult(rows=[
+                    {"id": 11, "evidence_url": "https://Example.org/source#first", "evidence_status": "submitted"},
+                    {"id": 12, "evidence_url": "https://example.org:443/source/", "evidence_status": "submitted"},
+                ])
+            raise AssertionError("Duplicate evidence must be rejected before any write")
+
+    monkeypatch.setattr(main, "memory_connection", lambda: FakeConnection())
+    with pytest.raises(main.HTTPException) as exc:
+        main.record_memory_verification(
+            7,
+            main.MemoryVerificationDecision(
+                verification_status="corroborated",
+                evidence_ids=[11, 12],
+                rationale="Проверены две записи, но URL указывают на один и тот же ресурс."
+            ),
+            "reviewer-1",
+        )
+    assert exc.value.status_code == 422
+    assert "Duplicate evidence URLs" in exc.value.detail
