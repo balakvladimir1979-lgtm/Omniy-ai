@@ -4639,6 +4639,22 @@ def test_kernel_structured_reasoning_rejects_non_whitespace_after_json():
     assert whitespace_only["requires_attention"] is False
 
 
+def test_kernel_structured_reasoning_rejects_duplicate_json_object_keys():
+    duplicate_top_level = main.evaluate_kernel_structured_checks(
+        'OMNIA_STRUCTURED_CHECKS_JSON: {"logic":{"premises":["A"],"conclusion":"A"},"logic":{"premises":["A"],"conclusion":"B"}}'
+    )
+    assert duplicate_top_level["status"] == "invalid"
+    assert duplicate_top_level["requires_attention"] is True
+    assert duplicate_top_level["error"] == "duplicate_json_object_key"
+
+    duplicate_nested = main.evaluate_kernel_structured_checks(
+        'OMNIA_STRUCTURED_CHECKS_JSON: {"logic":{"premises":["A"],"premises":["B"],"conclusion":"A"}}'
+    )
+    assert duplicate_nested["status"] == "invalid"
+    assert duplicate_nested["requires_attention"] is True
+    assert duplicate_nested["error"] == "duplicate_json_object_key"
+
+
 def test_kernel_structured_reasoning_rejects_unknown_fields():
     unknown_top_level = main.evaluate_kernel_structured_checks(
         'OMNIA_STRUCTURED_CHECKS_JSON: {"logic":{"premises":["A"],"conclusion":"A"},"confidence":1}'
