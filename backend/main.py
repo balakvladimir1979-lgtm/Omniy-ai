@@ -3675,7 +3675,9 @@ async def run_closed_kernel(
             )
             if not str(audit or "").strip():
                 raise RuntimeError("Пустой ответ независимого аудитора")
-            trace[-1]["status"] = "completed"
+            trace[-1]["status"] = (
+                "needs_attention" if kernel_audit_requires_correction(audit) else "completed"
+            )
             trace[-1]["model"] = audit_model
             trace[-1]["summary"] = str(audit or "")[:6000]
         except Exception as audit_error:
@@ -4124,6 +4126,8 @@ def kernel_run_diagnostics(trace: object, run_status: str = "") -> dict[str, obj
             warnings.append("Корректирующий этап не завершён; замечания аудита остались открытыми.")
         elif name == "independent_audit" and status == "failed":
             warnings.append("Независимый аудит не завершён.")
+        elif name == "independent_audit" and status == "needs_attention":
+            warnings.append("Независимый аудит выявил незакрытые замечания или неподтверждённые утверждения.")
         elif name == "post_correction_audit" and status in {"needs_attention", "failed"}:
             warnings.append("Повторный аудит не подтвердил полное устранение замечаний; результат остаётся частично проверенным.")
         elif name == "deterministic_reasoning_checks" and status in {"needs_attention", "invalid"}:
