@@ -3099,7 +3099,7 @@ def kernel_audit_requires_correction(audit: str) -> bool:
 
 
 def persist_kernel_run(run_id: str, status: str, trace: list[dict[str, object]], result: str = "",
-                       worker_id: str) -> None:
+                       *, worker_id: str) -> None:
     """Persist progress only while this worker still owns the live run lease."""
     if not worker_id or not worker_id.strip():
         raise ValueError("A nonblank worker identity is required to persist a kernel run")
