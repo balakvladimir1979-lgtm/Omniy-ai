@@ -341,6 +341,17 @@ def test_login_rate_limit(monkeypatch):
 
 
 
+def test_rate_limit_schema_migration_uses_cross_process_advisory_lock():
+    import inspect
+
+    source = inspect.getsource(main.enforce_rate_limit)
+    lock = 'pg_advisory_xact_lock(1330790734, 7)'
+    migration = 'CREATE TABLE IF NOT EXISTS omnia_rate_limits'
+    assert lock in source
+    assert source.index(lock) < source.index(migration)
+    assert 'conn.commit()' in source
+
+
 def test_postgres_rate_limit_uses_atomic_shared_counter(monkeypatch):
     import hashlib
     import time
