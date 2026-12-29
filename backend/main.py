@@ -1114,6 +1114,13 @@ class MemoryRelationWrite(BaseModel):
     confidence: float | None = Field(default=None, ge=0.0, le=1.0)
     rationale: str = Field(min_length=10, max_length=1200)
 
+    @model_validator(mode="after")
+    def require_nonblank_rationale(self):
+        if len(self.rationale.strip()) < 10:
+            raise ValueError("Relation rationale must contain at least 10 non-whitespace characters")
+        self.rationale = self.rationale.strip()
+        return self
+
 
 class MemoryVerificationDecision(BaseModel):
     verification_status: Literal["corroborated", "verified"]
