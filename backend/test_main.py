@@ -4089,3 +4089,13 @@ def test_memory_verification_rejects_duplicate_canonical_evidence_urls(monkeypat
         )
     assert exc.value.status_code == 422
     assert "Duplicate evidence URLs" in exc.value.detail
+
+
+def test_kernel_claim_requires_nonblank_worker_identity_before_database_access():
+    class NoDatabase:
+        def execute(self, *args, **kwargs):
+            raise AssertionError("database must not be touched without a worker identity")
+
+    for worker_id in (None, "", "   "):
+        with pytest.raises(ValueError, match="worker identity"):
+            main.claim_kernel_run(NoDatabase(), worker_id)
