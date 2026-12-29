@@ -3578,6 +3578,32 @@ def evaluate_kernel_structured_checks(audit: str) -> dict[str, object]:
         return {"status": "not_provided", "checks": {}, "requires_attention": False,
                 "scope": "model_formalization_unverified"}
     raw = str(audit)[position + len(marker):].lstrip()
+    if len(raw) > 24000:
+        return { "status": "invalid", "checks": {}, "requires_attention": True,
+                 "error": "structured_payload_too_large",
+                 "scope": "model_formalization_unverified" }
+    nesting_depth = 0
+    inside_string = False
+    escaped_character = False
+    for character in raw:
+        if inside_string:
+            if escaped_character:
+                escaped_character = False
+            elif character == "\\":
+                escaped_character = True
+            elif character == '"':
+                inside_string = False
+            continue
+        if character == '"':
+            inside_string = True
+        elif character in "{[":
+            nesting_depth += 1
+            if nesting_depth > 64:
+                return {"status": "invalid", "checks": {}, "requires_attention": True,
+                        "error": "structured_json_nesting_exceeded",
+                        "scope": "model_formalization_unverified"}
+        elif character in "}]":
+            nesting_depth = max(0, nesting_depth - 1)
 
     class DuplicateStructuredJSONKey(ValueError):
         pass
@@ -3600,6 +3626,10 @@ def evaluate_kernel_structured_checks(audit: str) -> dict[str, object]:
     except DuplicateStructuredJSONKey:
         return {"status": "invalid", "checks": {}, "requires_attention": True,
                 "error": "duplicate_json_object_key", "scope": "model_formalization_unverified"}
+    except RecursionError:
+        return {"status": "invalid", "checks": {}, "requires_attention": True,
+                "error": "structured_json_nesting_exceeded",
+                "scope": "model_formalization_unverified"}
     except (json.JSONDecodeError, TypeError):
         return {"status": "invalid", "checks": {}, "requires_attention": True,
                 "error": "malformed_structured_json", "scope": "model_formalization_unverified"}
