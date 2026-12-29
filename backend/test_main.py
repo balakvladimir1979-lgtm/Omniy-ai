@@ -4160,6 +4160,7 @@ def test_memory_relation_schema_is_persistent_and_protects_linked_records():
 
 
 def test_create_memory_relation_requires_two_existing_distinct_memories(monkeypatch):
+    from datetime import datetime, timezone
     class Result:
         def fetchall(self):
             return [{"id": 1}, {"id": 2}]
@@ -4224,6 +4225,7 @@ def test_create_memory_relation_rejects_duplicate_edge(monkeypatch):
 
 
 def test_list_memory_relations_returns_bounded_incoming_and_outgoing_edges(monkeypatch):
+    from datetime import datetime, timezone
     class Result:
         def __init__(self, row=None, rows=None): self.row, self.rows = row, rows or []
         def fetchone(self): return self.row
