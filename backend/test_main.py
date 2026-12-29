@@ -5951,3 +5951,22 @@ def test_explicit_creator_contradiction_relation_is_propagated_to_retrieved_memo
     assert items[0]["relations"][0]["relation_type"] == "contradicts"
     assert items[0]["relations"][0]["declared_by"] == "creator"
 
+
+
+def test_memory_prompt_preserves_creator_declared_conflict():
+    rendered = main.format_memory_for_prompt({
+        "text": "Запись о состоянии системы",
+        "provenance": {"memory_kind": "fact", "source": "user_input"},
+        "conflict_status": "declared_conflict",
+        "conflicts_with": [17, "18", -1, "invalid"],
+        "relations": [{
+            "relation_type": "contradicts",
+            "direction": "outgoing",
+            "related_memory_id": 17,
+            "related_text": "Противоречащая запись",
+            "rationale": "Автор явно отметил несовместимость этих утверждений.",
+        }],
+    })
+    assert '"conflict_status":"declared_conflict"' in rendered
+    assert '"relation_type":"contradicts"' in rendered
+    assert '"related_memory_id":17' in rendered

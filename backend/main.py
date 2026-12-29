@@ -2061,7 +2061,9 @@ def format_memory_for_prompt(item: dict[str, object]) -> str:
     verification_status = str(provenance.get("verification_status") or "unverified")
     if verification_status not in {"unverified", "corroborated", "verified"}:
         verification_status = "unverified"
-    conflict_status = "possible_conflict" if item.get("conflict_status") == "possible_conflict" else "none"
+    conflict_status = str(item.get("conflict_status") or "none")
+    if conflict_status not in {"none", "possible_conflict", "declared_conflict"}:
+        conflict_status = "none"
     relations = []
     for relation in item.get("relations", [])[:8] if isinstance(item.get("relations"), list) else []:
         if not isinstance(relation, dict):
