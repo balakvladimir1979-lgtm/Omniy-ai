@@ -4756,6 +4756,22 @@ def complete_reminder_delivery(conn, reminder_id: int, worker_id: str) -> bool:
     return row is not None
 
 
+def release_reminder_claims(conn, worker_id: str, reminder_ids: list[int]) -> int:
+    """Release claims when there are no push subscribers, without touching other workers' jobs."""
+    if not isinstance(worker_id, str) or not worker_id.strip():
+        raise ValueError("Reminder worker identity is required")
+    ids = [int(item) for item in reminder_ids]
+    if not ids:
+        return 0
+    rows = conn.execute("""
+        UPDATE omnia_reminders
+        SET delivery_lease_owner = NULL, delivery_lease_expires_at = NULL
+        WHERE id = ANY(%s) AND sent_at IS NULL AND delivery_lease_owner = %s
+        RETURNING id
+    """, (ids, worker_id)).fetchall()
+    return len(rows)
+
+
 async def reminder_worker():
     while True:
         try:
@@ -4766,6 +4782,9 @@ async def reminder_worker():
                 if pending:
                     with push_connection() as conn:
                         subscriptions = conn.execute("SELECT endpoint, p256dh, auth FROM omnia_push_subscriptions").fetchall()
+                    if not subscriptions:
+                        with reminder_connection() as conn:
+                            release_reminder_claims(conn, REMINDER_WORKER_ID, [item["id"] for item in pending])
                     if subscriptions:
                         for reminder in pending:
                             delivered = 0
