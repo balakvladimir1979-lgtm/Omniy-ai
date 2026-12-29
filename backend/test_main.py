@@ -1296,6 +1296,61 @@ def test_kernel_schema_migrations_run_once_per_process(monkeypatch):
     second.close()
 
 
+def test_reminder_claim_uses_atomic_skip_locked_and_bounded_lease():
+    statements = []
+    params_seen = []
+
+    class FakeConnection:
+        def execute(self, query, params=None):
+            statements.append(query)
+            params_seen.append(params)
+            return self
+        def fetchall(self):
+            return [{"id": 7, "title": "Due reminder"}]
+
+    rows = main.claim_due_reminders(FakeConnection(), "worker-a", limit=500, lease_seconds=5000)
+
+    assert rows == [{"id": 7, "title": "Due reminder"}]
+    assert "FOR UPDATE SKIP LOCKED" in statements[0]
+    assert "delivery_lease_owner = %s" in statements[0]
+    assert "delivery_attempts = delivery_attempts + 1" in statements[0]
+    assert params_seen[0] == (10, "worker-a", 900)
+
+
+def test_reminder_claim_requires_worker_identity():
+    with pytest.raises(ValueError, match="identity"):
+        main.claim_due_reminders(object(), "   ")
+
+
+def test_reminder_claim_release_is_scoped_to_worker_and_ids():
+    statements = []
+    class FakeConnection:
+        def execute(self, query, params=None):
+            statements.append((query, params))
+            return self
+        def fetchall(self):
+            return [{"id": 7}, {"id": 8}]
+
+    released = main.release_reminder_claims(FakeConnection(), "worker-a", [7, 8])
+    assert released == 2
+    assert statements[0][1] == ([7, 8], "worker-a")
+    assert "delivery_lease_owner = %s" in statements[0][0]
+
+
+def test_reminder_delivery_completion_is_scoped_to_claim_owner():
+    statements = []
+    class FakeConnection:
+        def execute(self, query, params=None):
+            statements.append((query, params))
+            return self
+        def fetchone(self):
+            return {"id": 7}
+
+    assert main.complete_reminder_delivery(FakeConnection(), 7, "worker-a") is True
+    assert statements[0][1] == (7, "worker-a")
+    assert "delivery_lease_owner = %s" in statements[0][0]
+
+
 def test_history_and_push_migrations_use_cross_process_advisory_locks():
     import inspect
 
@@ -4248,7 +4303,7 @@ def test_history_reminder_and_push_schema_ddl_runs_once_per_process(monkeypatch)
 
     cases = [
         (main.history_connection, "CREATE TABLE IF NOT EXISTS omnia_chat_messages", 2),
-        (main.reminder_connection, "CREATE TABLE IF NOT EXISTS omnia_reminders", 3),
+        (main.reminder_connection, "CREATE TABLE IF NOT EXISTS omnia_reminders", 7),
         (main.push_connection, "CREATE TABLE IF NOT EXISTS omnia_push_subscriptions", 2),
     ]
     for connect, expected_ddl, expected_statements in cases:

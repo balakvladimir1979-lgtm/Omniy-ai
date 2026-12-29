@@ -27,6 +27,7 @@ def isolated_omnia_data_stores():
     main._memory_schema_ready = False
     main._kernel_schema_ready = False
     main._learning_schema_ready = False
+    main._reminder_schema_ready = False
 
     with main.memory_connection() as conn:
         conn.execute(
@@ -37,6 +38,8 @@ def isolated_omnia_data_stores():
         conn.execute("TRUNCATE omnia_kernel_runs")
     with main.learning_connection() as conn:
         conn.execute("TRUNCATE omnia_learning_proposals, omnia_learning_lessons RESTART IDENTITY")
+    with main.reminder_connection() as conn:
+        conn.execute("TRUNCATE omnia_reminders RESTART IDENTITY")
 
     yield
 
@@ -49,6 +52,8 @@ def isolated_omnia_data_stores():
         conn.execute("TRUNCATE omnia_kernel_runs")
     with main.learning_connection() as conn:
         conn.execute("TRUNCATE omnia_learning_proposals, omnia_learning_lessons RESTART IDENTITY")
+    with main.reminder_connection() as conn:
+        conn.execute("TRUNCATE omnia_reminders RESTART IDENTITY")
 
 
 @pytest.mark.parametrize("connection_factory", [main.history_connection, main.memory_connection, main.learning_connection, main.reminder_connection, main.push_connection])
@@ -72,6 +77,45 @@ def test_postgres_kernel_connection_applies_query_and_lock_timeouts():
 
     assert settings["statement_timeout"] == "15s"
     assert settings["lock_timeout"] == "5s"
+
+
+def test_postgres_reminder_claims_are_exclusive_and_expired_claims_recover():
+    with main.reminder_connection() as conn:
+        conn.execute(
+            "INSERT INTO omnia_reminders(title, due_at) "
+            "SELECT 'claim-test-' || n::text, NOW() - INTERVAL '1 minute' "
+            "FROM generate_series(1, 4) AS n"
+        )
+
+    barrier = Barrier(2)
+
+    def claim(worker_id):
+        with main.reminder_connection() as conn:
+            barrier.wait(timeout=5)
+            return main.claim_due_reminders(conn, worker_id, limit=2)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(claim, "worker-a")
+        second = pool.submit(claim, "worker-b")
+        first_rows = first.result(timeout=10)
+        second_rows = second.result(timeout=10)
+
+    first_ids = {row["id"] for row in first_rows}
+    second_ids = {row["id"] for row in second_rows}
+    assert len(first_ids) == 2
+    assert len(second_ids) == 2
+    assert first_ids.isdisjoint(second_ids)
+
+    reclaimed_id = next(iter(first_ids))
+    with main.reminder_connection() as conn:
+        conn.execute(
+            "UPDATE omnia_reminders SET delivery_lease_expires_at = NOW() - INTERVAL '1 second' "
+            "WHERE id = %s",
+            (reclaimed_id,),
+        )
+    with main.reminder_connection() as conn:
+        reclaimed = main.claim_due_reminders(conn, "worker-c", limit=1)
+    assert [row["id"] for row in reclaimed] == [reclaimed_id]
 
 
 def test_postgres_memory_write_list_search_and_delete_round_trip():

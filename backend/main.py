@@ -4669,6 +4669,10 @@ def reminder_connection():
                             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
                         )
                     """)
+                    conn.execute("ALTER TABLE omnia_reminders ADD COLUMN IF NOT EXISTS delivery_lease_owner TEXT")
+                    conn.execute("ALTER TABLE omnia_reminders ADD COLUMN IF NOT EXISTS delivery_lease_expires_at TIMESTAMPTZ")
+                    conn.execute("ALTER TABLE omnia_reminders ADD COLUMN IF NOT EXISTS delivery_attempts INTEGER NOT NULL DEFAULT 0")
+                    conn.execute("CREATE INDEX IF NOT EXISTS idx_omnia_reminders_claimable ON omnia_reminders (due_at, delivery_lease_expires_at) WHERE sent_at IS NULL")
                     conn.execute("CREATE INDEX IF NOT EXISTS idx_omnia_reminders_pending_due ON omnia_reminders (due_at) WHERE sent_at IS NULL")
                     conn.commit()
                     _reminder_schema_ready = True
@@ -4709,18 +4713,78 @@ def delete_reminder(reminder_id: int, _: None = Depends(require_session)) -> dic
     return {"deleted": True}
 
 
+REMINDER_WORKER_ID = uuid.uuid4().hex
+
+
+def claim_due_reminders(conn, worker_id: str, limit: int = 10, lease_seconds: int = 300) -> list[dict[str, object]]:
+    """Atomically claim due reminders so concurrent application replicas do not send them twice."""
+    if not isinstance(worker_id, str) or not worker_id.strip():
+        raise ValueError("Reminder worker identity is required")
+    bounded_limit = max(1, min(int(limit), 10))
+    bounded_lease = max(30, min(int(lease_seconds), 900))
+    return conn.execute("""
+        WITH candidates AS (
+            SELECT id
+            FROM omnia_reminders
+            WHERE sent_at IS NULL
+              AND due_at <= NOW()
+              AND (delivery_lease_expires_at IS NULL OR delivery_lease_expires_at <= NOW())
+            ORDER BY due_at, id
+            FOR UPDATE SKIP LOCKED
+            LIMIT %s
+        )
+        UPDATE omnia_reminders AS reminder
+        SET delivery_lease_owner = %s,
+            delivery_lease_expires_at = NOW() + (%s * INTERVAL '1 second'),
+            delivery_attempts = delivery_attempts + 1
+        FROM candidates
+        WHERE reminder.id = candidates.id
+        RETURNING reminder.id, reminder.title
+    """, (bounded_limit, worker_id, bounded_lease)).fetchall()
+
+
+def complete_reminder_delivery(conn, reminder_id: int, worker_id: str) -> bool:
+    """Mark delivery only while this worker still owns the reminder claim."""
+    if not isinstance(worker_id, str) or not worker_id.strip():
+        raise ValueError("Reminder worker identity is required")
+    row = conn.execute("""
+        UPDATE omnia_reminders
+        SET sent_at = NOW(), delivery_lease_owner = NULL, delivery_lease_expires_at = NULL
+        WHERE id = %s AND sent_at IS NULL AND delivery_lease_owner = %s
+        RETURNING id
+    """, (reminder_id, worker_id)).fetchone()
+    return row is not None
+
+
+def release_reminder_claims(conn, worker_id: str, reminder_ids: list[int]) -> int:
+    """Release claims when there are no push subscribers, without touching other workers' jobs."""
+    if not isinstance(worker_id, str) or not worker_id.strip():
+        raise ValueError("Reminder worker identity is required")
+    ids = [int(item) for item in reminder_ids]
+    if not ids:
+        return 0
+    rows = conn.execute("""
+        UPDATE omnia_reminders
+        SET delivery_lease_owner = NULL, delivery_lease_expires_at = NULL
+        WHERE id = ANY(%s) AND sent_at IS NULL AND delivery_lease_owner = %s
+        RETURNING id
+    """, (ids, worker_id)).fetchall()
+    return len(rows)
+
+
 async def reminder_worker():
     while True:
         try:
             if push_configured():
                 with reminder_connection() as conn:
                     conn.execute("DELETE FROM omnia_reminders WHERE sent_at < NOW() - INTERVAL '30 days'")
-                    pending = conn.execute(
-                        "SELECT id, title FROM omnia_reminders WHERE sent_at IS NULL AND due_at <= NOW() ORDER BY due_at LIMIT 10"
-                    ).fetchall()
+                    pending = claim_due_reminders(conn, REMINDER_WORKER_ID)
                 if pending:
                     with push_connection() as conn:
                         subscriptions = conn.execute("SELECT endpoint, p256dh, auth FROM omnia_push_subscriptions").fetchall()
+                    if not subscriptions:
+                        with reminder_connection() as conn:
+                            release_reminder_claims(conn, REMINDER_WORKER_ID, [item["id"] for item in pending])
                     if subscriptions:
                         for reminder in pending:
                             delivered = 0
@@ -4749,7 +4813,7 @@ async def reminder_worker():
                                     conn.executemany("DELETE FROM omnia_push_subscriptions WHERE endpoint = %s", [(endpoint,) for endpoint in stale])
                             if delivered:
                                 with reminder_connection() as conn:
-                                    conn.execute("UPDATE omnia_reminders SET sent_at=NOW() WHERE id=%s AND sent_at IS NULL", (reminder["id"],))
+                                    complete_reminder_delivery(conn, reminder["id"], REMINDER_WORKER_ID)
         except Exception:
             pass
         await asyncio.sleep(20)
