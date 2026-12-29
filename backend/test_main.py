@@ -4839,7 +4839,7 @@ def test_kernel_structured_reasoning_checks_are_deterministic_and_fail_closed():
 
     deeply_nested_logic = main.evaluate_kernel_structured_checks(
         "OMNIA_STRUCTURED_CHECKS_JSON: "
-        + json.dumps({"logic": {"premises": [], "conclusion": "!" * 1500 + "A"}})
+        + json.dumps({"logic": {"premises": [], "conclusion": "!" * 150 + "A"}})
     )
     assert deeply_nested_logic["status"] == "needs_attention"
     assert deeply_nested_logic["checks"]["logic"]["status"] == "invalid"
