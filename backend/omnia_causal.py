@@ -39,8 +39,13 @@ def validate_causal_graph(
     if len(set(nodes)) != len(nodes):
         raise CausalGraphError("Node identifiers must be unique")
     node_set = set(nodes)
-    if source not in node_set or outcome not in node_set:
-        raise CausalGraphError("Source and outcome must both exist in nodes")
+    if (
+        not isinstance(source, str)
+        or not isinstance(outcome, str)
+        or source not in node_set
+        or outcome not in node_set
+    ):
+        raise CausalGraphError("Source and outcome must both be declared node identifiers")
 
     adjacency: dict[str, list[str]] = {node: [] for node in nodes}
     reverse: dict[str, list[str]] = {node: [] for node in nodes}
@@ -49,6 +54,8 @@ def validate_causal_graph(
         if not isinstance(edge, (tuple, list)) or len(edge) != 2:
             raise CausalGraphError("Every edge must be a two-item [cause, effect] pair")
         cause, effect = edge
+        if not isinstance(cause, str) or not isinstance(effect, str):
+            raise CausalGraphError("Every edge endpoint must be a string node identifier")
         if cause not in node_set or effect not in node_set:
             raise CausalGraphError("Every edge endpoint must be declared in nodes")
         if cause == effect:
