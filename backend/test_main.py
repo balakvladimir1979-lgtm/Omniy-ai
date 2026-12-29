@@ -4637,3 +4637,26 @@ def test_kernel_structured_reasoning_rejects_non_whitespace_after_json():
     )
     assert whitespace_only["status"] == "completed"
     assert whitespace_only["requires_attention"] is False
+
+
+def test_kernel_structured_reasoning_rejects_unknown_fields():
+    unknown_top_level = main.evaluate_kernel_structured_checks(
+        'OMNIA_STRUCTURED_CHECKS_JSON: {"logic":{"premises":["A"],"conclusion":"A"},"confidence":1}'
+    )
+    assert unknown_top_level["status"] == "invalid"
+    assert unknown_top_level["requires_attention"] is True
+    assert unknown_top_level["error"] == "unsupported_structured_check_fields"
+
+    unknown_logic_field = main.evaluate_kernel_structured_checks(
+        'OMNIA_STRUCTURED_CHECKS_JSON: {"logic":{"premises":["A"],"conclusion":"A","verified":true}}'
+    )
+    assert unknown_logic_field["status"] == "needs_attention"
+    assert unknown_logic_field["requires_attention"] is True
+    assert unknown_logic_field["checks"]["logic"]["status"] == "invalid"
+
+    unknown_causal_field = main.evaluate_kernel_structured_checks(
+        'OMNIA_STRUCTURED_CHECKS_JSON: {"causal_graph":{"nodes":["A"],"edges":[],"source":"A","outcome":"A","effect_size":0.9}}'
+    )
+    assert unknown_causal_field["status"] == "needs_attention"
+    assert unknown_causal_field["requires_attention"] is True
+    assert unknown_causal_field["checks"]["causal_graph"]["status"] == "invalid"
