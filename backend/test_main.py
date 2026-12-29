@@ -4146,3 +4146,133 @@ def test_kernel_audit_accepts_zero_headers_with_explicit_no_issue_body():
         "Критических пробелов не найдено; противоречий нет.\n"
     )
     assert main.kernel_audit_requires_correction(audit) is False
+
+
+def test_memory_relation_schema_is_persistent_and_protects_linked_records():
+    import inspect
+    source = inspect.getsource(main.memory_connection)
+    assert "CREATE TABLE IF NOT EXISTS omnia_memory_relations" in source
+    assert "source_memory_id BIGINT NOT NULL REFERENCES omnia_memory(id) ON DELETE RESTRICT" in source
+    assert "target_memory_id BIGINT NOT NULL REFERENCES omnia_memory(id) ON DELETE RESTRICT" in source
+    assert "UNIQUE (source_memory_id, target_memory_id, relation_type)" in source
+    assert "idx_omnia_memory_relations_source" in source
+    assert "idx_omnia_memory_relations_target" in source
+
+
+def test_create_memory_relation_requires_two_existing_distinct_memories(monkeypatch):
+    class Result:
+        def fetchall(self):
+            return [{"id": 1}, {"id": 2}]
+        def fetchone(self):
+            return None
+    class Connection:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, query, params=None):
+            if "SELECT id FROM omnia_memory WHERE id = ANY" in query:
+                assert params == ([1, 2],)
+                return Result()
+            if "INSERT INTO omnia_memory_relations" in query:
+                return type("Inserted", (), {"fetchone": lambda self: {
+                    "id": 9, "source_memory_id": 1, "target_memory_id": 2,
+                    "relation_type": "supports", "confidence": 0.8,
+                    "rationale": "Обе записи описывают один документ.",
+                    "created_by": "creator",
+                    "created_at": datetime(2026, 12, 29, tzinfo=timezone.utc),
+                }})()
+            raise AssertionError("Unexpected query")
+    monkeypatch.setattr(main, "memory_connection", lambda: Connection())
+    result = main.create_memory_relation(
+        1, main.MemoryRelationWrite(
+            target_memory_id=2, relation_type="supports",
+            confidence=0.8, rationale="Обе записи описывают один документ."
+        ), None
+    )
+    assert result["item"]["id"] == 9
+    assert result["policy"] == "explicit_creator_assertion_not_automatically_verified"
+
+
+def test_create_memory_relation_rejects_self_link_before_database_access():
+    with pytest.raises(main.HTTPException) as exc:
+        main.create_memory_relation(
+            1, main.MemoryRelationWrite(
+                target_memory_id=1, relation_type="related_to",
+                rationale="Эта запись не должна ссылаться сама на себя."
+            ), None
+        )
+    assert exc.value.status_code == 422
+
+
+def test_create_memory_relation_rejects_duplicate_edge(monkeypatch):
+    class Result:
+        def fetchall(self): return [{"id": 1}, {"id": 2}]
+        def fetchone(self): return None
+    class Connection:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, query, params=None):
+            return Result()
+    monkeypatch.setattr(main, "memory_connection", lambda: Connection())
+    with pytest.raises(main.HTTPException) as exc:
+        main.create_memory_relation(
+            1, main.MemoryRelationWrite(
+                target_memory_id=2, relation_type="contradicts",
+                rationale="Записи содержат несовместимые утверждения."
+            ), None
+        )
+    assert exc.value.status_code == 409
+
+
+def test_list_memory_relations_returns_bounded_incoming_and_outgoing_edges(monkeypatch):
+    class Result:
+        def __init__(self, row=None, rows=None): self.row, self.rows = row, rows or []
+        def fetchone(self): return self.row
+        def fetchall(self): return self.rows
+    class Connection:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, query, params=None):
+            if "SELECT id FROM omnia_memory WHERE id=" in query:
+                return Result(row={"id": 1})
+            if "FROM omnia_memory_relations r" in query:
+                assert "r.source_memory_id=%s OR r.target_memory_id=%s" in query
+                assert "LIMIT 200" in query
+                return Result(rows=[{
+                    "id": 9, "source_memory_id": 1, "target_memory_id": 2,
+                    "relation_type": "supports", "confidence": 0.8,
+                    "rationale": "Связь указана создателем.", "created_by": "creator",
+                    "created_at": datetime(2026, 12, 29, tzinfo=timezone.utc),
+                    "source_text": "Утверждение A", "target_text": "Утверждение B",
+                }])
+            raise AssertionError("Unexpected query")
+    monkeypatch.setattr(main, "memory_connection", lambda: Connection())
+    result = main.list_memory_relations(1, None)
+    assert result["count"] == 1
+    assert result["items"][0]["target_text"] == "Утверждение B"
+    assert result["policy"] == "explicit_relations_only_not_automatically_inferred_or_verified"
+
+
+def test_memory_with_graph_relations_cannot_be_deleted(monkeypatch):
+    class Result:
+        def __init__(self, row=None): self.row = row
+        def fetchone(self): return self.row
+    class Connection:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, query, params=None):
+            if "SELECT id FROM omnia_memory WHERE" in query: return Result({"id": 7})
+            if "SELECT id FROM omnia_memory_verification_events" in query: return Result()
+            if "SELECT id FROM omnia_memory_relations" in query: return Result({"id": 22})
+            raise AssertionError("Linked memory must not be deleted")
+    monkeypatch.setattr(main, "memory_connection", lambda: Connection())
+    with pytest.raises(main.HTTPException) as exc:
+        main.delete_memory(7, None)
+    assert exc.value.status_code == 409
+    assert "knowledge graph" in exc.value.detail
+
+
+def test_memory_retention_cleanup_preserves_items_with_graph_relations():
+    import inspect
+    source = inspect.getsource(main.save_memory)
+    assert "omnia_memory_relations" in source
+    assert "r.source_memory_id=m.id OR r.target_memory_id=m.id" in source
