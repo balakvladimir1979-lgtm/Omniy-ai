@@ -5970,3 +5970,23 @@ def test_memory_prompt_preserves_creator_declared_conflict():
     assert '"conflict_status":"declared_conflict"' in rendered
     assert '"relation_type":"contradicts"' in rendered
     assert '"related_memory_id":17' in rendered
+
+
+def test_memory_prompt_preserves_bounded_conflicting_memory_ids():
+    rendered = main.format_memory_for_prompt({
+        "text": "Первое утверждение",
+        "provenance": {"memory_kind": "fact", "source": "user_input"},
+        "conflict_status": "declared_conflict",
+        "conflicts_with": [17, "18", 0, -1, True, 19.0, 20],
+    })
+    assert '"conflicts_with":[17,20]' in rendered
+
+
+def test_memory_prompt_bounds_conflicting_memory_ids():
+    rendered = main.format_memory_for_prompt({
+        "text": "Первое утверждение",
+        "provenance": {"memory_kind": "fact", "source": "user_input"},
+        "conflict_status": "declared_conflict",
+        "conflicts_with": list(range(1, 50)),
+    })
+    assert '"conflicts_with":[' + ",".join(str(value) for value in range(1, 33)) + ']' in rendered
