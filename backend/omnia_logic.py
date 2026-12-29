@@ -58,7 +58,7 @@ def _tokenize(expression: str) -> list[tuple[str, str]]:
         if kind in {"not", "lparen", "implies"}:
             recursive_operators += 1
             if recursive_operators > _MAX_RECURSIVE_OPERATORS:
-                raise LogicSyntaxError("Formula exceeds the maximum nesting depth")
+                raise LogicSyntaxError("Formula nesting exceeds the safe evaluation depth (maximum nesting depth)")
         position = match.end()
     return tokens
 
