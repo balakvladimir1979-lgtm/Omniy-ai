@@ -5261,7 +5261,7 @@ def memory_verifier_configured() -> bool:
 
 def build_tools_status() -> dict[str, object]:
     worker = getattr(app.state, "reminder_worker_task", None)
-    providers = providers
+    providers = available_providers()
     image_providers = [item for item in providers if is_image_capable_provider(item)]
     return {
         "chat": bool(providers),
