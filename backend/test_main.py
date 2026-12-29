@@ -1645,6 +1645,26 @@ def test_kernel_heartbeat_stops_when_worker_loses_lease(monkeypatch):
         asyncio.run(main.kernel_run_heartbeat("run-123", "old-worker"))
 
 
+def test_kernel_heartbeat_stops_before_unconfirmed_lease_safety_deadline(monkeypatch):
+    import asyncio
+    refresh_calls = []
+
+    def unavailable_refresh(run_id, worker_id):
+        refresh_calls.append((run_id, worker_id))
+        raise RuntimeError("database unavailable")
+
+    async def immediate_sleep(seconds):
+        return None
+
+    monkeypatch.setattr(main, "refresh_kernel_lease", unavailable_refresh)
+    monkeypatch.setattr(main.asyncio, "sleep", immediate_sleep)
+
+    with pytest.raises(main.KernelLeaseLost, match="could not confirm lease"):
+        asyncio.run(main.kernel_run_heartbeat("run-123", "worker-1", lease_safety_window=0))
+
+    assert refresh_calls == [("run-123", "worker-1")]
+
+
 def test_kernel_lease_refresh_fails_closed_when_rowcount_is_unknown(monkeypatch):
     class FakeConnection:
         def __enter__(self):
