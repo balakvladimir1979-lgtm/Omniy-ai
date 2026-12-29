@@ -2241,7 +2241,7 @@ def test_kernel_run_diagnostics_does_not_trust_legacy_post_audit_without_structu
     ])
     assert result["partial"] is True
     assert any("Формальная логическая" in warning for warning in result["warnings"])
-    assert any("Повторный аудит" not in warning for warning in result["warnings"])
+    assert any("Независимый аудит выявил" in warning for warning in result["warnings"])
 
 
 def test_kernel_run_diagnostics_reports_failed_correction_and_audit():
