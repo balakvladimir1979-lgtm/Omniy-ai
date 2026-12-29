@@ -534,7 +534,7 @@ class _PinnedAsyncHTTPTransport(httpx.AsyncHTTPTransport):
         )
 
 
-async def fetch_search_page(item: dict[str,str], query: str, max_bytes: int = 650_000) -> dict[str,object]:
+async def fetch_search_page(item: dict[str,str], query: str, max_bytes: int = 650_000, require_https: bool = False) -> dict[str,object]:
     current_url = item.get("url","")
     headers = {"User-Agent":"OMNIA-AI-Research/1.0","Accept":"text/html,text/plain;q=0.9"}
     try:
@@ -543,6 +543,8 @@ async def fetch_search_page(item: dict[str,str], query: str, max_bytes: int = 65
         encoding = "utf-8"
         status_code = 0
         for _ in range(4):
+            if require_https and urlsplit(current_url).scheme.casefold() != "https":
+                raise ValueError("https_required")
             validated_addresses = await _resolve_public_http_target(current_url)
             if not validated_addresses:
                 raise ValueError("unsafe_or_private_target")
@@ -2544,6 +2546,54 @@ def list_memory_evidence(
         ).fetchall()
     return {"items":[{**row,"created_at":row["created_at"].isoformat()} for row in rows],
             "policy":"submitted_evidence_is_not_verification"}
+
+@app.get("/v1/memory/{memory_id}/evidence/{evidence_id}/inspect")
+async def inspect_memory_evidence_source(
+    memory_id: int,
+    evidence_id: int,
+    _: None = Depends(require_creator_session),
+) -> dict[str, object]:
+    """Read a submitted HTTPS source safely; page content remains untrusted and is not verification."""
+    with memory_connection() as conn:
+        evidence = conn.execute(
+            "SELECT id,memory_id,source_name,evidence_url,evidence_summary,evidence_status "
+            "FROM omnia_memory_evidence WHERE memory_id=%s AND id=%s",
+            (memory_id, evidence_id),
+        ).fetchone()
+    if not evidence:
+        raise HTTPException(status_code=404, detail="Memory evidence not found")
+    normalized_url = canonical_evidence_url(evidence["evidence_url"])
+    if not normalized_url:
+        raise HTTPException(status_code=422, detail="Evidence URL is not a valid HTTPS source")
+    page = await fetch_search_page(
+        {
+            "title": evidence["source_name"],
+            "url": normalized_url,
+            "snippet": evidence["evidence_summary"],
+        },
+        query="",
+        require_https=True,
+    )
+    return {
+        "memory_id": memory_id,
+        "evidence_id": evidence_id,
+        "source_name": evidence["source_name"],
+        "evidence_status": evidence["evidence_status"],
+        "inspection": {
+            "status": page.get("page_status", "fetch_failed"),
+            "http_status": page.get("http_status"),
+            "final_url": page.get("url", normalized_url),
+            "title": page.get("page_title") or evidence["source_name"],
+            "description": page.get("page_description", ""),
+            "text": page.get("page_text", ""),
+            "content_chars": page.get("content_chars", 0),
+            "fetch_error": page.get("fetch_error"),
+        },
+        "content_trust": "untrusted_external_source",
+        "verification_status_changed": False,
+        "message": "Страница прочитана только для ознакомления. Её содержимое не считается доказательством автоматически и не меняет статус проверки памяти.",
+    }
+
 
 def canonical_evidence_url(value: str) -> str:
     """Normalize URL identity conservatively for duplicate-evidence detection."""
