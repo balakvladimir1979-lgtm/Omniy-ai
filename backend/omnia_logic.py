@@ -32,7 +32,6 @@ def _tokenize(expression: str) -> list[tuple[str, str]]:
         raise LogicSyntaxError("Formula exceeds the maximum length")
     tokens: list[tuple[str, str]] = []
     position = 0
-    recursive_operators = 0
     while position < len(expression):
         match = _TOKEN_RE.match(expression, position)
         if not match:
@@ -52,14 +51,6 @@ def _tokenize(expression: str) -> list[tuple[str, str]]:
         tokens.append((kind, value))
         if len(tokens) > _MAX_TOKENS:
             raise LogicSyntaxError("Formula exceeds the maximum token count")
-        # The recursive-descent grammar recurses for unary negation, nested
-        # parentheses, and right-associative implication. Bound their combined
-        # count well below Python's recursion limit so hostile formulas fail
-        # deterministically with LogicSyntaxError instead of RecursionError.
-        if kind in {"not", "lparen", "implies"}:
-            recursive_operators += 1
-            if recursive_operators > _MAX_RECURSIVE_OPERATORS:
-                raise LogicSyntaxError("Formula nesting exceeds the safe evaluation depth (maximum nesting depth)")
         position = match.end()
     return tokens
 
@@ -68,6 +59,17 @@ class _Parser:
     def __init__(self, tokens: list[tuple[str, str]]):
         self.tokens = tokens
         self.index = 0
+        self.recursive_depth = 0
+
+    def _parse_nested(self, parser):
+        self.recursive_depth += 1
+        if self.recursive_depth > _MAX_RECURSIVE_OPERATORS:
+            self.recursive_depth -= 1
+            raise LogicSyntaxError("Formula nesting exceeds the safe evaluation depth (maximum nesting depth)")
+        try:
+            return parser()
+        finally:
+            self.recursive_depth -= 1
 
     def _peek(self) -> str | None:
         return self.tokens[self.index][0] if self.index < len(self.tokens) else None
@@ -98,7 +100,7 @@ class _Parser:
         left = self._parse_or()
         if self._peek() == "implies":
             self._take()
-            return ("implies", left, self._parse_implies())
+            return ("implies", left, self._parse_nested(self._parse_implies))
         return left
 
     def _parse_or(self) -> Any:
@@ -119,10 +121,10 @@ class _Parser:
         token = self._peek()
         if token == "not":
             self._take()
-            return ("not", self._parse_unary())
+            return ("not", self._parse_nested(self._parse_unary))
         if token == "lparen":
             self._take()
-            node = self._parse_iff()
+            node = self._parse_nested(self._parse_iff)
             self._take("rparen")
             return node
         if token == "identifier":

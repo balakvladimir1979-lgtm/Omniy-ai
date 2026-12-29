@@ -4839,7 +4839,7 @@ def test_kernel_structured_reasoning_checks_are_deterministic_and_fail_closed():
 
     deeply_nested_logic = main.evaluate_kernel_structured_checks(
         "OMNIA_STRUCTURED_CHECKS_JSON: "
-        + json.dumps({"logic": {"premises": [], "conclusion": "!" * 1500 + "A"}})
+        + json.dumps({"logic": {"premises": [], "conclusion": "!" * 150 + "A"}})
     )
     assert deeply_nested_logic["status"] == "needs_attention"
     assert deeply_nested_logic["checks"]["logic"]["status"] == "invalid"
@@ -5423,6 +5423,18 @@ def test_logic_parser_rejects_deep_recursive_formula_with_domain_error():
     for formula in formulas:
         with pytest.raises(LogicSyntaxError, match="nesting depth"):
             evaluate_argument([], formula)
+
+
+def test_logic_parser_allows_many_independent_negations_within_token_budget():
+    from omnia_logic import evaluate_argument
+
+    formula = " & ".join(["!A"] * 101)
+    result = evaluate_argument([], formula)
+
+    assert result["status"] == "not_entailed"
+    assert result["variables"] == ["A"]
+    assert result["assignments_checked"] == 2
+    assert result["counterexample"] == {"A": True}
 
 
 def test_logic_parser_bounds_left_associative_formula_depth():
