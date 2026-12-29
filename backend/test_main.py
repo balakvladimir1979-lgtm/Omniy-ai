@@ -2454,7 +2454,7 @@ def test_kernel_queue_snapshot_reports_counts_without_task_content(monkeypatch):
             return False
         def execute(self, query, params=None):
             self.query = query
-            if "GROUP BY status" in query or "lease_expires_at IS NOT NULL" in query or "GROUP BY 1,2" in query:
+            if "GROUP BY status" in query or "lease_expires_at IS NULL OR lease_expires_at <= NOW()" in query or "GROUP BY 1,2" in query:
                 return self
             raise AssertionError("Unexpected queue health query")
         def fetchall(self):
@@ -6051,3 +6051,39 @@ def test_memory_prompt_bounds_conflicting_memory_ids():
         "conflicts_with": list(range(1, 50)),
     })
     assert '"conflicts_with":[' + ",".join(str(value) for value in range(1, 33)) + ']' in rendered
+
+
+def test_kernel_queue_snapshot_counts_null_and_expired_leases(monkeypatch):
+    captured = []
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            captured.append(query)
+            if "GROUP BY status" in query or "lease_expires_at IS NULL OR lease_expires_at <= NOW()" in query or "GROUP BY 1,2" in query:
+                self.query = query
+                return self
+            raise AssertionError("Unexpected queue health query")
+        def fetchall(self):
+            return []
+        def fetchone(self):
+            return {"count": 2}
+
+    monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
+    snapshot = main.kernel_queue_snapshot()
+    assert snapshot["expired_leases"] == 2
+    assert any("lease_expires_at IS NULL OR lease_expires_at <= NOW()" in q for q in captured)
+
+
+def test_kernel_lease_schema_has_expiry_lookup_index():
+    source = Path(main.__file__).read_text(encoding="utf-8")
+    assert "idx_omnia_kernel_runs_lease" in source
+    assert "ON omnia_kernel_runs(status, lease_expires_at)" in source
+
+
+def test_security_specialist_router_detects_passwords_and_tokens():
+    roles = [name for name, _ in main.select_team_specialists("Проверь пароль, токен и настройки доступа")]
+    assert "security" in roles
