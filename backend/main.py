@@ -1649,7 +1649,12 @@ def learning_connection():
         raise HTTPException(status_code=503,detail="Persistent learning database is not configured")
     conn = None
     try:
-        conn = psycopg.connect(DATABASE_URL,connect_timeout=5,row_factory=dict_row)
+        conn = psycopg.connect(
+            DATABASE_URL,
+            connect_timeout=5,
+            options="-c statement_timeout=15000 -c lock_timeout=5000",
+            row_factory=dict_row,
+        )
         if not _learning_schema_ready:
             with _data_schema_lock:
                 if not _learning_schema_ready:
@@ -4647,6 +4652,7 @@ def reminder_connection():
         if not _reminder_schema_ready:
             with _reminder_schema_lock:
                 if not _reminder_schema_ready:
+                    conn.execute("SELECT pg_advisory_xact_lock(1330790734, 4)")
                     conn.execute("""
                         CREATE TABLE IF NOT EXISTS omnia_reminders (
                             id BIGSERIAL PRIMARY KEY,
