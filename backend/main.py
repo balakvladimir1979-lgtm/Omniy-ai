@@ -2670,7 +2670,7 @@ def kernel_queue_snapshot() -> dict[str, int]:
         ).fetchall()
         expired = conn.execute(
             "SELECT COUNT(*) AS count FROM omnia_kernel_runs "
-            "WHERE status='running' AND lease_expires_at IS NOT NULL AND lease_expires_at < NOW()"
+            "WHERE status='running' AND (lease_expires_at IS NULL OR lease_expires_at <= NOW())"
         ).fetchone()
         failure_rows = conn.execute(
             "SELECT COALESCE(trace->-1->>'step','unknown') AS step, "
@@ -3564,7 +3564,7 @@ def select_team_specialists(task: str, coordinator_plan: str = "") -> list[tuple
         specs.append(("medical", "Дай медицинскую справочную оценку, обозначь красные флаги и необходимость врача; не ставь диагноз."))
     if re.search(r"код|программ|разработ|сервер|деплой|разверт|развертыв|api\b|база данных|баг|ошибк|архитектур|интеграц|модул|приложен|приложени|сканер|камера|ядр|инженер|\bengineer\b", task_lower):
         specs.append(("engineer", "Проверь архитектуру и техническую реализацию, укажи проверяемые изменения и тесты."))
-    if re.search(r"безопас|уязвим|защит|авторизац|аутентификац|доступ|секрет|ключ api|персональн.*дан|взлом|шифрован|приватност|\bsecurity\b|специалист по безопасности", task_lower):
+    if re.search(r"безопас|уязвим|защит|авторизац|аутентификац|доступ|секрет|ключ api|парол|токен|персональн.*дан|взлом|шифрован|приватност|\bsecurity\b|специалист по безопасности", task_lower):
         specs.append(("security", "Проведи проверку безопасности, границ доступа и защиты данных."))
     return specs
 
@@ -3868,6 +3868,7 @@ def kernel_connection():
                     conn.execute("ALTER TABLE omnia_kernel_runs ADD COLUMN IF NOT EXISTS lease_expires_at TIMESTAMPTZ")
                     conn.execute("CREATE INDEX IF NOT EXISTS idx_omnia_kernel_runs_created ON omnia_kernel_runs(created_at DESC)")
                     conn.execute("CREATE INDEX IF NOT EXISTS idx_omnia_kernel_runs_queue ON omnia_kernel_runs(status, created_at)")
+                    conn.execute("CREATE INDEX IF NOT EXISTS idx_omnia_kernel_runs_lease ON omnia_kernel_runs(status, lease_expires_at)")
                     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_omnia_kernel_runs_request_key ON omnia_kernel_runs(request_key)")
                     conn.commit()
                     _kernel_schema_ready = True
