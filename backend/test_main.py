@@ -2121,11 +2121,15 @@ def test_team_aborts_and_cancels_sibling_agents_when_checkpoint_persistence_fail
                     raise
             raise AssertionError("unexpected agent prompt")
 
+        async def fake_research(messages, instructions, max_tokens, preferred_provider=None):
+            return "Исследование", "test-model"
+
         async def failing_checkpoint(result):
             if result["agent"] == "researcher":
                 raise RuntimeError("durable checkpoint write failed")
 
         monkeypatch.setattr(main, "route_ai_request", fake_route)
+        monkeypatch.setattr(main, "route_with_web_research", fake_research)
         with pytest.raises(RuntimeError, match="durable checkpoint write failed"):
             await main._run_team_impl(
                 main.TeamRequest(task="Проверь устойчивость ядра"),
