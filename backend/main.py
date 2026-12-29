@@ -1572,6 +1572,10 @@ def memory_connection():
                         "CREATE INDEX IF NOT EXISTS idx_omnia_memory_fulltext "
                         "ON omnia_memory USING GIN (to_tsvector('simple', text))"
                     )
+                    conn.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_omnia_memory_russian_fulltext "
+                        "ON omnia_memory USING GIN (to_tsvector('russian', text))"
+                    )
                     conn.execute("""
                         CREATE TABLE IF NOT EXISTS omnia_memory_provenance (
                             memory_id BIGINT PRIMARY KEY REFERENCES omnia_memory(id) ON DELETE CASCADE,
@@ -2191,11 +2195,17 @@ def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, obj
     with memory_connection() as conn:
         rows = conn.execute(
             "SELECT m.id, m.text, m.created_at, p.memory_kind, p.source, p.confidence, p.task_id, "
-            "p.verification_status, ts_rank_cd(to_tsvector('simple', m.text), to_tsquery('simple', %s)) AS full_text_score "
+            "p.verification_status, "
+            "ts_rank_cd(to_tsvector('simple', m.text), to_tsquery('simple', %s)) AS simple_full_text_score, "
+            "ts_rank_cd(to_tsvector('russian', m.text), to_tsquery('russian', %s)) AS russian_full_text_score "
             "FROM omnia_memory m LEFT JOIN omnia_memory_provenance p ON p.memory_id = m.id "
             "WHERE to_tsvector('simple', m.text) @@ to_tsquery('simple', %s) "
-            "ORDER BY full_text_score DESC, id DESC LIMIT 200",
-            (tsquery, tsquery),
+            "OR to_tsvector('russian', m.text) @@ to_tsquery('russian', %s) "
+            "ORDER BY GREATEST("
+            "ts_rank_cd(to_tsvector('simple', m.text), to_tsquery('simple', %s)), "
+            "ts_rank_cd(to_tsvector('russian', m.text), to_tsquery('russian', %s))"
+            ") DESC, id DESC LIMIT 200",
+            (tsquery, tsquery, tsquery, tsquery, tsquery, tsquery),
         ).fetchall()
     ranked = []
     for row in rows:
@@ -2205,13 +2215,22 @@ def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, obj
             if token not in stop_words
         }
         overlap = query_terms & memory_terms
+        simple_full_text_score = float(
+            row.get("simple_full_text_score") or row.get("full_text_score") or 0.0
+        )
+        russian_full_text_score = float(row.get("russian_full_text_score") or 0.0)
+        full_text_score = max(simple_full_text_score, russian_full_text_score)
         if not overlap:
-            continue
-        coverage = len(overlap) / max(1, len(query_terms))
-        density = len(overlap) / max(1, len(memory_terms))
-        phrase_bonus = 0.35 if query.casefold() in text_value.casefold() else 0.0
-        full_text_score = float(row.get("full_text_score") or 0.0)
-        score = coverage * 0.55 + density * 0.20 + phrase_bonus + min(0.25, full_text_score * 0.25)
+            # Russian stemming can match inflected forms even when raw tokens differ.
+            # Keep FTS-only hits, but rank them below records with direct token overlap.
+            if russian_full_text_score <= 0.0:
+                continue
+            score = min(0.35, 0.12 + russian_full_text_score * 0.5)
+        else:
+            coverage = len(overlap) / max(1, len(query_terms))
+            density = len(overlap) / max(1, len(memory_terms))
+            phrase_bonus = 0.35 if query.casefold() in text_value.casefold() else 0.0
+            score = coverage * 0.55 + density * 0.20 + phrase_bonus + min(0.25, full_text_score * 0.25)
         if score >= 0.12:
             ranked.append((score, row))
     ranked.sort(key=lambda item: (item[0], item[1]["id"]), reverse=True)
