@@ -2253,7 +2253,7 @@ def test_kernel_persists_each_agent_checkpoint_without_changing_http_team_contra
     assert 'async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = None, progress_callback=None,' in source
     assert 'resume_checkpoints: dict[str, dict[str, object]] | None = None' in source
     assert 'await progress_callback(dict(result))' in source
-    assert 'progress_callback=save_agent_checkpoint' in source
+    assert 'team_kwargs = {"progress_callback": save_agent_checkpoint}' in source
     assert '"step":"agent_checkpoint"' in source
     assert 'persist_kernel_run(run_id, "running", trace, worker_id=worker_id)' in source
 
