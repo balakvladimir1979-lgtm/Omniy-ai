@@ -19,6 +19,7 @@ _TOKEN_RE = re.compile(
     r"(?P<and>&)|(?P<or>\|)|(?P<not>!|~)|(?P<word>[A-Za-z_][A-Za-z0-9_]*))"
 )
 _MAX_FORMULA_LENGTH = 2000
+_MAX_TOTAL_FORMULA_LENGTH = 8000
 _MAX_VARIABLES = 12
 _MAX_RECURSIVE_OPERATORS = 100
 _MAX_TOKENS = 400
@@ -179,6 +180,11 @@ def evaluate_argument(premises: list[str], conclusion: str) -> dict[str, Any]:
     """
     if not isinstance(premises, list) or len(premises) > 50:
         raise LogicSyntaxError("Premises must be a list containing at most 50 formulas")
+    formulas = [*premises, conclusion]
+    if any(not isinstance(formula, str) for formula in formulas):
+        raise LogicSyntaxError("Every premise and the conclusion must be a string")
+    if sum(len(formula) for formula in formulas) > _MAX_TOTAL_FORMULA_LENGTH:
+        raise LogicSyntaxError("Combined formulas exceed the maximum total length")
     conclusion_tree, variables = _compile(conclusion)
     premise_trees = []
     for premise in premises:
