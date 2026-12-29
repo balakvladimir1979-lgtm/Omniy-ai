@@ -2509,6 +2509,14 @@ def canonical_evidence_url(value: str) -> str:
                 return ""
             if not hostname:
                 return ""
+            labels = hostname.split(".")
+            if len(hostname) > 253 or any(
+                not label
+                or len(label) > 63
+                or not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?", label)
+                for label in labels
+            ):
+                return ""
         port = parsed.port
     except ValueError:
         return ""
