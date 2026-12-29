@@ -791,6 +791,8 @@ def test_kernel_worker_bounds_crash_recovery_and_records_attempts():
     assert "ADD COLUMN IF NOT EXISTS run_attempts INTEGER NOT NULL DEFAULT 0" in connection_source
     assert "run_attempts >= 3 THEN 'failed' ELSE 'queued'" in recovery_source
     assert "claim_kernel_run(conn, worker_id)" in worker_source
+    assert "row.get(\"trace\")" in worker_source
+    assert "jobs.trace" in claim_source
     assert "run_attempts < 3" in claim_source
     assert "run_attempts=run_attempts+1" in claim_source
     assert "исчерпан лимит восстановлений" in recovery_source
@@ -1012,6 +1014,8 @@ def test_kernel_agent_checkpoints_do_not_corrupt_planning_stage(monkeypatch):
     assert planning["partial"] is True
     assert planning["failed_agents"] == ["researcher"]
     assert [item["agent"] for item in checkpoints] == ["coordinator", "researcher"]
+    assert checkpoints[0]["reply"] == "План"
+    assert checkpoints[1]["error"] == "timeout"
     diagnostics = main.kernel_run_diagnostics(trace, "completed")
     assert diagnostics["partial"] is True
     assert any("researcher" in warning for warning in diagnostics["warnings"])
@@ -2142,10 +2146,55 @@ def test_team_aborts_and_cancels_sibling_agents_when_checkpoint_persistence_fail
     asyncio.run(scenario())
 
 
+def test_team_reuses_completed_agent_checkpoints_without_repeating_provider_calls(monkeypatch):
+    import asyncio
+
+    monkeypatch.setattr(main, "available_providers", lambda: [{"id": "test-provider"}])
+    monkeypatch.setattr(
+        main,
+        "select_team_specialists",
+        lambda task, coordinator_plan="": [
+            ("researcher", "researcher-task"),
+            ("engineer", "engineer-task"),
+        ],
+    )
+
+    checkpoints = {
+        "coordinator": {"status": "completed", "reply": "План из сохранённой контрольной точки", "model": "saved-model"},
+        "researcher": {"status": "completed", "reply": "Сохранённое исследование", "model": "saved-research"},
+        "engineer": {"status": "completed", "reply": "Сохранённая инженерная проверка", "model": "saved-engineer"},
+        "analyst": {"status": "completed", "reply": "Сохранённая проверка аналитика", "model": "saved-analyst"},
+    }
+    callback_calls = []
+
+    async def unexpected_route(*args, **kwargs):
+        raise AssertionError("completed checkpoint must not trigger a provider call")
+
+    async def scenario():
+        result = await main._run_team_impl(
+            main.TeamRequest(task="Продолжи проверку ядра"),
+            None,
+            None,
+            progress_callback=lambda item: callback_calls.append(item),
+            resume_checkpoints=checkpoints,
+        )
+        assert [item["agent"] for item in result["stages"]] == [
+            "coordinator", "researcher", "engineer", "analyst"
+        ]
+        assert all(item["status"] == "completed" and item.get("resumed") for item in result["stages"])
+        assert result["stages"][1]["reply"] == "Сохранённое исследование"
+        assert callback_calls == []
+
+    monkeypatch.setattr(main, "route_ai_request", unexpected_route)
+    monkeypatch.setattr(main, "route_with_web_research", unexpected_route)
+    asyncio.run(scenario())
+
+
 def test_kernel_persists_each_agent_checkpoint_without_changing_http_team_contract():
     source = main.Path(main.__file__).read_text(encoding="utf-8")
     assert 'async def run_team(request: TeamRequest, http_request: Request, _: None = Depends(require_session))' in source
-    assert 'async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = None, progress_callback=None)' in source
+    assert 'async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = None, progress_callback=None,' in source
+    assert 'resume_checkpoints: dict[str, dict[str, object]] | None = None' in source
     assert 'await progress_callback(dict(result))' in source
     assert 'progress_callback=save_agent_checkpoint' in source
     assert '"step":"agent_checkpoint"' in source
