@@ -743,17 +743,21 @@ def test_memory_retrieval_uses_postgres_fulltext_and_keyword_ranking(monkeypatch
         def __exit__(self, *args):
             return False
         def execute(self, query, params=None):
-            captured["query"] = query
-            captured["params"] = params
             class Result:
-                def fetchall(self):
-                    return [
-                        {"id": 12, "text": "Каталог редкие монеты и история коллекции",
-                         "created_at": datetime(2026, 1, 1, tzinfo=timezone.utc), "full_text_score": 0.8},
-                        {"id": 3, "text": "Монеты для коллекционера",
-                         "created_at": datetime(2025, 1, 1, tzinfo=timezone.utc), "full_text_score": 0.4},
-                    ]
-            return Result()
+                def __init__(self, rows): self.rows = rows
+                def fetchall(self): return self.rows
+            if "FROM omnia_memory m LEFT JOIN" in query:
+                captured["query"] = query
+                captured["params"] = params
+                return Result([
+                    {"id": 12, "text": "Каталог редкие монеты и история коллекции",
+                     "created_at": datetime(2026, 1, 1, tzinfo=timezone.utc), "full_text_score": 0.8},
+                    {"id": 3, "text": "Монеты для коллекционера",
+                     "created_at": datetime(2025, 1, 1, tzinfo=timezone.utc), "full_text_score": 0.4},
+                ])
+            if "FROM omnia_memory_relations r" in query:
+                return Result([])
+            raise AssertionError("Unexpected query")
 
     monkeypatch.setattr(main, "memory_connection", lambda: FakeConnection())
     items = main.retrieve_relevant_memories("редкие монеты", limit=5)
