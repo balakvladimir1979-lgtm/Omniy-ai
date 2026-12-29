@@ -1108,6 +1108,13 @@ class MemoryEvidenceWrite(BaseModel):
     evidence_summary: str = Field(min_length=10, max_length=2000)
 
 
+class MemoryRelationWrite(BaseModel):
+    target_memory_id: int = Field(gt=0)
+    relation_type: Literal["supports", "contradicts", "derived_from", "related_to", "supersedes"]
+    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    rationale: str = Field(min_length=10, max_length=1200)
+
+
 class MemoryVerificationDecision(BaseModel):
     verification_status: Literal["corroborated", "verified"]
     evidence_ids: list[int] = Field(min_length=2, max_length=20)
@@ -1397,6 +1404,32 @@ def memory_connection():
                     conn.execute(
                         "CREATE INDEX IF NOT EXISTS idx_omnia_memory_verification_events_memory "
                         "ON omnia_memory_verification_events(memory_id, id DESC)"
+                    )
+                    conn.execute("""
+                        CREATE TABLE IF NOT EXISTS omnia_memory_relations (
+                            id BIGSERIAL PRIMARY KEY,
+                            source_memory_id BIGINT NOT NULL REFERENCES omnia_memory(id) ON DELETE RESTRICT,
+                            target_memory_id BIGINT NOT NULL REFERENCES omnia_memory(id) ON DELETE RESTRICT,
+                            relation_type TEXT NOT NULL CHECK (
+                                relation_type IN ('supports','contradicts','derived_from','related_to','supersedes')
+                            ),
+                            confidence DOUBLE PRECISION CHECK (
+                                confidence IS NULL OR (confidence >= 0 AND confidence <= 1)
+                            ),
+                            rationale TEXT NOT NULL,
+                            created_by TEXT NOT NULL DEFAULT 'creator',
+                            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                            CHECK (source_memory_id <> target_memory_id),
+                            UNIQUE (source_memory_id, target_memory_id, relation_type)
+                        )
+                    """)
+                    conn.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_omnia_memory_relations_source "
+                        "ON omnia_memory_relations(source_memory_id, id DESC)"
+                    )
+                    conn.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_omnia_memory_relations_target "
+                        "ON omnia_memory_relations(target_memory_id, id DESC)"
                     )
                     # Keep audit records immutable: deleting a parent memory with
                     # verification history must be rejected, not cascade-delete the audit.
@@ -1712,6 +1745,25 @@ def format_memory_for_prompt(item: dict[str, object]) -> str:
     if verification_status not in {"unverified", "corroborated", "verified"}:
         verification_status = "unverified"
     conflict_status = "possible_conflict" if item.get("conflict_status") == "possible_conflict" else "none"
+    relations = []
+    for relation in item.get("relations", [])[:8] if isinstance(item.get("relations"), list) else []:
+        if not isinstance(relation, dict):
+            continue
+        relation_type = str(relation.get("relation_type") or "")
+        if relation_type not in {"supports", "contradicts", "derived_from", "related_to", "supersedes"}:
+            continue
+        confidence_value = relation.get("confidence")
+        if not isinstance(confidence_value, (int, float)) or isinstance(confidence_value, bool) or not math.isfinite(float(confidence_value)):
+            confidence_value = None
+        relations.append({
+            "relation_type": relation_type,
+            "direction": "incoming" if relation.get("direction") == "incoming" else "outgoing",
+            "related_memory_id": int(relation.get("related_memory_id") or 0) or None,
+            "related_text": str(relation.get("related_text") or "")[:800],
+            "confidence": confidence_value,
+            "rationale": str(relation.get("rationale") or "")[:600],
+            "verification_status": "unverified_creator_assertion",
+        })
     return _encode_untrusted_memory_payload({
         "record_type": "retrieved_memory",
         "memory_kind": kind,
@@ -1720,6 +1772,8 @@ def format_memory_for_prompt(item: dict[str, object]) -> str:
         "verification_status": verification_status,
         "task_id": task_id or None,
         "conflict_status": conflict_status,
+        "relations": relations,
+        "relations_status": "degraded" if item.get("relations_status") == "degraded" else "available",
         "content": str(item.get("text") or "").strip()[:1500],
     })
 
@@ -1805,7 +1859,54 @@ def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, obj
         for score, row in ranked
     ]
     annotated = annotate_memory_conflicts(candidates)
-    return annotated[:max(1, min(limit, 20))]
+    selected = annotated[:max(1, min(limit, 20))]
+    selected_ids = [int(item["id"]) for item in selected]
+    for item in selected:
+        item["relations"] = []
+        item["relations_status"] = "available"
+    if selected_ids:
+        try:
+            with memory_connection() as conn:
+                relation_rows = conn.execute(
+                    "SELECT r.id,r.source_memory_id,r.target_memory_id,r.relation_type,"
+                    "r.confidence,r.rationale,src.text AS source_text,dst.text AS target_text "
+                    "FROM omnia_memory_relations r "
+                    "JOIN omnia_memory src ON src.id=r.source_memory_id "
+                    "JOIN omnia_memory dst ON dst.id=r.target_memory_id "
+                    "WHERE r.source_memory_id = ANY(%s) OR r.target_memory_id = ANY(%s) "
+                    "ORDER BY r.id DESC LIMIT 400",
+                    (selected_ids, selected_ids),
+                ).fetchall()
+            by_id = {int(item["id"]): item for item in selected}
+            for relation in relation_rows:
+                source_id = int(relation["source_memory_id"])
+                target_id = int(relation["target_memory_id"])
+                edge = {
+                    "relation_id": int(relation["id"]),
+                    "relation_type": str(relation["relation_type"]),
+                    "confidence": relation.get("confidence"),
+                    "rationale": str(relation.get("rationale") or "")[:600],
+                }
+                if source_id in by_id:
+                    by_id[source_id]["relations"].append({
+                        **edge, "direction": "outgoing",
+                        "related_memory_id": target_id,
+                        "related_text": str(relation.get("target_text") or "")[:800],
+                    })
+                if target_id in by_id:
+                    by_id[target_id]["relations"].append({
+                        **edge, "direction": "incoming",
+                        "related_memory_id": source_id,
+                        "related_text": str(relation.get("source_text") or "")[:800],
+                    })
+        except Exception as relation_error:
+            import logging
+            logging.getLogger("omnia.memory.graph").warning(
+                "Memory graph retrieval degraded: %s", type(relation_error).__name__
+            )
+            for item in selected:
+                item["relations_status"] = "degraded"
+    return selected
 
 
 @app.get("/v1/memory/search")
@@ -1854,7 +1955,10 @@ def save_memory(request: MemoryWrite, _: None = Depends(require_session)) -> dic
         conn.execute(
             "DELETE FROM omnia_memory m WHERE m.id < "
             "(SELECT id FROM omnia_memory ORDER BY id DESC OFFSET 199 LIMIT 1) "
-            "AND NOT EXISTS (SELECT 1 FROM omnia_memory_verification_events v WHERE v.memory_id=m.id)"
+            "AND NOT EXISTS (SELECT 1 FROM omnia_memory_verification_events v WHERE v.memory_id=m.id) "
+            "AND NOT EXISTS (SELECT 1 FROM omnia_memory_evidence e WHERE e.memory_id=m.id) "
+            "AND NOT EXISTS (SELECT 1 FROM omnia_memory_relations r "
+            "WHERE r.source_memory_id=m.id OR r.target_memory_id=m.id)"
         )
     return {"item": {
         "id": row["id"], "text": row["text"], "created_at": row["created_at"].isoformat(),
@@ -1864,6 +1968,80 @@ def save_memory(request: MemoryWrite, _: None = Depends(require_session)) -> dic
             "verification_status": "unverified",
         },
     }}
+
+
+@app.post("/v1/memory/{memory_id}/relations")
+def create_memory_relation(
+    memory_id: int,
+    request: MemoryRelationWrite,
+    _: None = Depends(require_creator_session),
+) -> dict[str, object]:
+    """Record an explicit creator-supplied relation; the system does not infer it."""
+    if memory_id == request.target_memory_id:
+        raise HTTPException(status_code=422, detail="A memory item cannot be related to itself")
+    with memory_connection() as conn:
+        rows = conn.execute(
+            "SELECT id FROM omnia_memory WHERE id = ANY(%s) ORDER BY id FOR KEY SHARE",
+            ([memory_id, request.target_memory_id],),
+        ).fetchall()
+        if {int(row["id"]) for row in rows} != {memory_id, request.target_memory_id}:
+            raise HTTPException(status_code=404, detail="Source or target memory item not found")
+        row = conn.execute(
+            "INSERT INTO omnia_memory_relations "
+            "(source_memory_id,target_memory_id,relation_type,confidence,rationale,created_by) "
+            "VALUES(%s,%s,%s,%s,%s,'creator') "
+            "ON CONFLICT(source_memory_id,target_memory_id,relation_type) DO NOTHING "
+            "RETURNING id,source_memory_id,target_memory_id,relation_type,confidence,rationale,created_by,created_at",
+            (memory_id, request.target_memory_id, request.relation_type,
+             request.confidence, request.rationale.strip()),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=409, detail="This memory relation already exists")
+    return {"item": {**row, "created_at": row["created_at"].isoformat()},
+            "policy": "explicit_creator_assertion_not_automatically_verified"}
+
+
+@app.delete("/v1/memory/relations/{relation_id}")
+def delete_memory_relation(
+    relation_id: int,
+    _: None = Depends(require_creator_session),
+) -> dict[str, bool]:
+    """Allow the creator to remove an explicitly recorded relation."""
+    with memory_connection() as conn:
+        row = conn.execute(
+            "DELETE FROM omnia_memory_relations WHERE id=%s RETURNING id",
+            (relation_id,),
+        ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Memory relation not found")
+    return {"deleted": True}
+
+
+@app.get("/v1/memory/{memory_id}/relations")
+def list_memory_relations(
+    memory_id: int,
+    _: None = Depends(require_creator_session),
+) -> dict[str, object]:
+    """Return bounded incoming and outgoing knowledge-graph edges with both memory texts."""
+    with memory_connection() as conn:
+        exists = conn.execute("SELECT id FROM omnia_memory WHERE id=%s", (memory_id,)).fetchone()
+        if not exists:
+            raise HTTPException(status_code=404, detail="Memory item not found")
+        rows = conn.execute(
+            "SELECT r.id,r.source_memory_id,r.target_memory_id,r.relation_type,r.confidence,"
+            "r.rationale,r.created_by,r.created_at,src.text AS source_text,dst.text AS target_text "
+            "FROM omnia_memory_relations r "
+            "JOIN omnia_memory src ON src.id=r.source_memory_id "
+            "JOIN omnia_memory dst ON dst.id=r.target_memory_id "
+            "WHERE r.source_memory_id=%s OR r.target_memory_id=%s "
+            "ORDER BY r.id DESC LIMIT 200",
+            (memory_id, memory_id),
+        ).fetchall()
+    return {
+        "items": [{**row, "created_at": row["created_at"].isoformat()} for row in rows],
+        "count": len(rows),
+        "policy": "explicit_relations_only_not_automatically_inferred_or_verified",
+    }
 
 
 @app.post("/v1/memory/{memory_id}/evidence")
@@ -2045,6 +2223,16 @@ def delete_memory(memory_id: int, _: None = Depends(require_creator_session)) ->
             raise HTTPException(
                 status_code=409,
                 detail="Memory item has verification audit history and cannot be deleted",
+            )
+        relation = conn.execute(
+            "SELECT id FROM omnia_memory_relations "
+            "WHERE source_memory_id=%s OR target_memory_id=%s LIMIT 1",
+            (memory_id, memory_id),
+        ).fetchone()
+        if relation:
+            raise HTTPException(
+                status_code=409,
+                detail="Memory item is part of the knowledge graph; remove or reassign its relations first",
             )
         conn.execute("DELETE FROM omnia_memory WHERE id = %s", (memory_id,))
     return {"deleted": True}
