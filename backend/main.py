@@ -3154,6 +3154,69 @@ def kernel_audit_requires_correction(audit: str) -> bool:
     return False
 
 
+def evaluate_kernel_structured_checks(audit: str) -> dict[str, object]:
+    """Run deterministic checks only on an auditor's explicitly marked formalization.
+
+    Formalization remains model-authored and unverified; the checker validates only
+    the supplied symbolic structure and never treats it as proof of real-world facts.
+    """
+    marker = "OMNIA_STRUCTURED_CHECKS_JSON:"
+    position = str(audit or "").find(marker)
+    if position < 0:
+        return {"status": "not_provided", "checks": {}, "requires_attention": False,
+                "scope": "model_formalization_unverified"}
+    raw = str(audit)[position + len(marker):].lstrip()
+    try:
+        payload, _ = json.JSONDecoder().raw_decode(raw)
+    except (json.JSONDecodeError, TypeError):
+        return {"status": "invalid", "checks": {}, "requires_attention": True,
+                "error": "malformed_structured_json", "scope": "model_formalization_unverified"}
+    if not isinstance(payload, dict):
+        return {"status": "invalid", "checks": {}, "requires_attention": True,
+                "error": "structured_payload_must_be_object", "scope": "model_formalization_unverified"}
+
+    checks: dict[str, object] = {}
+    requires_attention = False
+    if "logic" in payload:
+        item = payload["logic"]
+        try:
+            if not isinstance(item, dict):
+                raise LogicSyntaxError("logic must be an object")
+            result = evaluate_argument(item.get("premises"), item.get("conclusion"))
+            checks["logic"] = result
+            if result["status"] != "entailed":
+                requires_attention = True
+        except (LogicSyntaxError, TypeError) as exc:
+            checks["logic"] = {"status": "invalid", "error": str(exc)[:240]}
+            requires_attention = True
+
+    if "causal_graph" in payload:
+        item = payload["causal_graph"]
+        try:
+            if not isinstance(item, dict):
+                raise CausalGraphError("causal_graph must be an object")
+            result = validate_causal_graph(
+                item.get("nodes"), item.get("edges"), item.get("source"), item.get("outcome")
+            )
+            checks["causal_graph"] = result
+            if not result["directed_path_exists"]:
+                requires_attention = True
+        except (CausalGraphError, TypeError) as exc:
+            checks["causal_graph"] = {"status": "invalid", "error": str(exc)[:240]}
+            requires_attention = True
+
+    if not checks:
+        return {"status": "invalid", "checks": {}, "requires_attention": True,
+                "error": "no_supported_checks_in_structured_payload",
+                "scope": "model_formalization_unverified"}
+    return {
+        "status": "needs_attention" if requires_attention else "completed",
+        "checks": checks,
+        "requires_attention": requires_attention,
+        "scope": "model_formalization_unverified",
+    }
+
+
 def persist_kernel_run(run_id: str, status: str, trace: list[dict[str, object]], result: str = "",
                        *, worker_id: str) -> None:
     """Persist progress only while this worker still owns the live run lease."""
