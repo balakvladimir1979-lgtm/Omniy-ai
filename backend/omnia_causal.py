@@ -83,8 +83,40 @@ def validate_causal_graph(
             if indegree[child] == 0:
                 ready.append(child)
     if len(topological) != len(nodes):
-        cycle_nodes = sorted(node for node, degree in indegree.items() if degree > 0)
-        raise CausalGraphError("Causal cycle detected involving: " + ", ".join(cycle_nodes))
+        # Kahn's residual set also contains acyclic nodes downstream of a cycle.
+        # Find one concrete cycle instead of incorrectly labeling every residual
+        # node as a cycle participant.
+        residual = {node for node, degree in indegree.items() if degree > 0}
+        color = {node: 0 for node in residual}
+        stack: list[str] = []
+        stack_positions: dict[str, int] = {}
+        cycle_witness: list[str] | None = None
+
+        def find_cycle(node: str) -> bool:
+            nonlocal cycle_witness
+            color[node] = 1
+            stack_positions[node] = len(stack)
+            stack.append(node)
+            for child in adjacency[node]:
+                if child not in residual:
+                    continue
+                if color[child] == 0:
+                    if find_cycle(child):
+                        return True
+                elif color[child] == 1:
+                    cycle_witness = stack[stack_positions[child]:] + [child]
+                    return True
+            stack.pop()
+            stack_positions.pop(node, None)
+            color[node] = 2
+            return False
+
+        for node in sorted(residual):
+            if color[node] == 0 and find_cycle(node):
+                break
+        if cycle_witness is None:
+            raise CausalGraphError("Causal cycle detected; cycle witness unavailable")
+        raise CausalGraphError("Causal cycle detected: " + " -> ".join(cycle_witness))
 
     def reachable(start: str, graph: dict[str, list[str]]) -> set[str]:
         found: set[str] = set()
