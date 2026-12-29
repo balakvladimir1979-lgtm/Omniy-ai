@@ -1901,6 +1901,64 @@ def save_memory(request: MemoryWrite, _: None = Depends(require_session)) -> dic
     }}
 
 
+@app.post("/v1/memory/{memory_id}/relations")
+def create_memory_relation(
+    memory_id: int,
+    request: MemoryRelationWrite,
+    _: None = Depends(require_creator_session),
+) -> dict[str, object]:
+    """Record an explicit creator-supplied relation; the system does not infer it."""
+    if memory_id == request.target_memory_id:
+        raise HTTPException(status_code=422, detail="A memory item cannot be related to itself")
+    with memory_connection() as conn:
+        rows = conn.execute(
+            "SELECT id FROM omnia_memory WHERE id = ANY(%s) ORDER BY id FOR KEY SHARE",
+            ([memory_id, request.target_memory_id],),
+        ).fetchall()
+        if {int(row["id"]) for row in rows} != {memory_id, request.target_memory_id}:
+            raise HTTPException(status_code=404, detail="Source or target memory item not found")
+        row = conn.execute(
+            "INSERT INTO omnia_memory_relations "
+            "(source_memory_id,target_memory_id,relation_type,confidence,rationale,created_by) "
+            "VALUES(%s,%s,%s,%s,%s,'creator') "
+            "ON CONFLICT(source_memory_id,target_memory_id,relation_type) DO NOTHING "
+            "RETURNING id,source_memory_id,target_memory_id,relation_type,confidence,rationale,created_by,created_at",
+            (memory_id, request.target_memory_id, request.relation_type,
+             request.confidence, request.rationale.strip()),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=409, detail="This memory relation already exists")
+    return {"item": {**row, "created_at": row["created_at"].isoformat()},
+            "policy": "explicit_creator_assertion_not_automatically_verified"}
+
+
+@app.get("/v1/memory/{memory_id}/relations")
+def list_memory_relations(
+    memory_id: int,
+    _: None = Depends(require_creator_session),
+) -> dict[str, object]:
+    """Return bounded incoming and outgoing knowledge-graph edges with both memory texts."""
+    with memory_connection() as conn:
+        exists = conn.execute("SELECT id FROM omnia_memory WHERE id=%s", (memory_id,)).fetchone()
+        if not exists:
+            raise HTTPException(status_code=404, detail="Memory item not found")
+        rows = conn.execute(
+            "SELECT r.id,r.source_memory_id,r.target_memory_id,r.relation_type,r.confidence,"
+            "r.rationale,r.created_by,r.created_at,src.text AS source_text,dst.text AS target_text "
+            "FROM omnia_memory_relations r "
+            "JOIN omnia_memory src ON src.id=r.source_memory_id "
+            "JOIN omnia_memory dst ON dst.id=r.target_memory_id "
+            "WHERE r.source_memory_id=%s OR r.target_memory_id=%s "
+            "ORDER BY r.id DESC LIMIT 200",
+            (memory_id, memory_id),
+        ).fetchall()
+    return {
+        "items": [{**row, "created_at": row["created_at"].isoformat()} for row in rows],
+        "count": len(rows),
+        "policy": "explicit_relations_only_not_automatically_inferred_or_verified",
+    }
+
+
 @app.post("/v1/memory/{memory_id}/evidence")
 def submit_memory_evidence(
     memory_id: int,
