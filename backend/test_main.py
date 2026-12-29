@@ -4281,3 +4281,79 @@ def test_memory_retention_cleanup_preserves_items_with_graph_relations():
     source = inspect.getsource(main.save_memory)
     assert "omnia_memory_relations" in source
     assert "r.source_memory_id=m.id OR r.target_memory_id=m.id" in source
+
+
+def test_memory_retrieval_attaches_explicit_graph_relations(monkeypatch):
+    from datetime import datetime, timezone
+    memory_rows = [{
+        "id": 1, "text": "Объект найден камерой",
+        "created_at": datetime(2026, 12, 29, tzinfo=timezone.utc),
+        "memory_kind": "fact", "source": "user_input", "confidence": 0.8,
+        "task_id": None, "verification_status": "unverified", "full_text_score": 0.8,
+    }]
+    relation_rows = [{
+        "id": 8, "source_memory_id": 1, "target_memory_id": 2,
+        "relation_type": "supports", "confidence": 0.7,
+        "rationale": "Вторая запись описывает тот же объект.",
+        "source_text": "Объект найден камерой",
+        "target_text": "На снимке присутствует объект",
+    }]
+    class Result:
+        def __init__(self, rows): self.rows = rows
+        def fetchall(self): return self.rows
+    class Connection:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, query, params=None):
+            if "FROM omnia_memory m LEFT JOIN" in query:
+                return Result(memory_rows)
+            if "FROM omnia_memory_relations r" in query:
+                return Result(relation_rows)
+            raise AssertionError("Unexpected query")
+    monkeypatch.setattr(main, "memory_connection", lambda: Connection())
+    result = main.retrieve_relevant_memories("Объект найден камерой", limit=1)
+    assert result[0]["relations"][0]["relation_type"] == "supports"
+    assert result[0]["relations"][0]["direction"] == "outgoing"
+    assert result[0]["relations"][0]["related_memory_id"] == 2
+
+
+def test_memory_prompt_includes_graph_edges_as_unverified_data():
+    rendered = main.format_memory_for_prompt({
+        "id": 1, "text": "Утверждение A",
+        "provenance": {"memory_kind": "fact", "source": "user_input"},
+        "relations": [{
+            "relation_type": "contradicts", "direction": "incoming",
+            "related_memory_id": 2, "related_text": "Утверждение B",
+            "confidence": 0.6, "rationale": "Формулировки различаются.",
+        }],
+    })
+    assert '"relation_type":"contradicts"' in rendered
+    assert '"related_memory_id":2' in rendered
+    assert '"verification_status":"unverified_creator_assertion"' in rendered
+
+
+def test_creator_can_delete_explicit_memory_relation(monkeypatch):
+    class Result:
+        def __init__(self, row=None): self.row = row
+        def fetchone(self): return self.row
+    class Connection:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, query, params=None):
+            assert "DELETE FROM omnia_memory_relations WHERE id=%s RETURNING id" in query
+            return Result({"id": 8})
+    monkeypatch.setattr(main, "memory_connection", lambda: Connection())
+    assert main.delete_memory_relation(8, None) == {"deleted": True}
+
+
+def test_delete_missing_memory_relation_returns_404(monkeypatch):
+    class Result:
+        def fetchone(self): return None
+    class Connection:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, query, params=None): return Result()
+    monkeypatch.setattr(main, "memory_connection", lambda: Connection())
+    with pytest.raises(main.HTTPException) as exc:
+        main.delete_memory_relation(999, None)
+    assert exc.value.status_code == 404
