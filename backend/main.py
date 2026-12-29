@@ -1611,7 +1611,22 @@ def get_learning_maturity(_:None=Depends(require_creator_session))->dict[str,obj
 
 def annotate_memory_conflicts(items: list[dict[str, object]]) -> list[dict[str, object]]:
     """Flag only near-identical statements with opposite explicit negation; never delete either."""
-    negation_pattern = re.compile(r"\b(?:не|нет|not|no)\b", re.IGNORECASE)
+    # Only recognize negation attached to a concrete predicate. Bare words
+    # such as "not" or "не" are too broad: "not only" and "не обязательно"
+    # do not assert the opposite of a positive statement.
+    negation_pattern = re.compile(
+        r"\bне\s+(?:найден\w*|существу\w*|подтвержд\w*|работа\w*|доступ\w*|"
+        r"подключ\w*|верн\w*|обнаружен\w*|выполнен\w*|сохранен\w*|создан\w*|"
+        r"активен|активна|активно|включен\w*|открыт\w*|закрыт\w*)"
+        r"|\b(?:нет|отсутству\w*)\b"
+        r"|\b(?:is|are|was|were|does|do|did|has|have)\s+not\s+"
+        r"(?:found|exist\w*|verified|work\w*|available|connected|valid|enabled|present|"
+        r"saved|created|active|open|closed)\b"
+        r"|\bnot\s+(?:found|exist\w*|verified|working|available|connected|valid|enabled|"
+        r"present|saved|created|active|open|closed)\b"
+        r"|\bno\s+(?:evidence|record|result|connection|access)\b",
+        re.IGNORECASE,
+    )
     token_pattern = re.compile(r"[a-zа-яё0-9]{3,}")
     annotated = [dict(item) for item in items]
     normalized = []
