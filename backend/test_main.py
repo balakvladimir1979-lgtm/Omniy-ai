@@ -92,6 +92,67 @@ def test_health_does_not_expose_secrets():
     assert "kernel_worker_running" in body
 
 
+def test_readiness_is_ready_in_ephemeral_storage_mode(monkeypatch):
+    monkeypatch.setattr(main, "DATABASE_URL", "")
+    monkeypatch.setattr(main, "push_configured", lambda: False)
+
+    async def fake_health():
+        return {
+            "persistent_memory_ready": False,
+            "persistent_history_ready": False,
+            "reminders_storage_ready": False,
+            "kernel_queue_storage_ready": False,
+            "push_storage_ready": False,
+        }
+
+    monkeypatch.setattr(main, "health", fake_health)
+    response = client.get("/ready")
+    assert response.status_code == 200
+    assert response.json()["ready"] is True
+    assert response.json()["storage_mode"] == "ephemeral"
+    assert response.json()["unavailable_components"] == []
+
+
+def test_readiness_fails_closed_when_configured_storage_is_unavailable(monkeypatch):
+    monkeypatch.setattr(main, "DATABASE_URL", "postgresql://configured")
+    monkeypatch.setattr(main, "push_configured", lambda: False)
+
+    async def fake_health():
+        return {
+            "persistent_memory_ready": True,
+            "persistent_history_ready": False,
+            "reminders_storage_ready": True,
+            "kernel_queue_storage_ready": True,
+            "push_storage_ready": False,
+        }
+
+    monkeypatch.setattr(main, "health", fake_health)
+    response = client.get("/ready")
+    assert response.status_code == 503
+    assert response.json()["ready"] is False
+    assert response.json()["unavailable_components"] == ["persistent_history"]
+
+
+def test_readiness_succeeds_when_configured_core_storage_is_healthy(monkeypatch):
+    monkeypatch.setattr(main, "DATABASE_URL", "postgresql://configured")
+    monkeypatch.setattr(main, "push_configured", lambda: False)
+
+    async def fake_health():
+        return {
+            "persistent_memory_ready": True,
+            "persistent_history_ready": True,
+            "reminders_storage_ready": True,
+            "kernel_queue_storage_ready": True,
+            "push_storage_ready": False,
+        }
+
+    monkeypatch.setattr(main, "health", fake_health)
+    response = client.get("/ready")
+    assert response.status_code == 200
+    assert response.json()["ready"] is True
+    assert response.json()["storage_mode"] == "persistent"
+
+
 def test_learning_proposals_require_creator_session():
     assert client.get("/v1/learning/proposals").status_code == 401
     assert client.post("/v1/learning/proposals", json={
