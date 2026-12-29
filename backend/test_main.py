@@ -1645,6 +1645,39 @@ def test_kernel_heartbeat_stops_when_worker_loses_lease(monkeypatch):
         asyncio.run(main.kernel_run_heartbeat("run-123", "old-worker"))
 
 
+def test_kernel_heartbeat_stops_before_unconfirmed_lease_safety_deadline(monkeypatch):
+    import asyncio
+    refresh_calls = []
+
+    def unavailable_refresh(run_id, worker_id):
+        refresh_calls.append((run_id, worker_id))
+        raise RuntimeError("database unavailable")
+
+    async def immediate_sleep(seconds):
+        return None
+
+    monkeypatch.setattr(main, "refresh_kernel_lease", unavailable_refresh)
+    monkeypatch.setattr(main.asyncio, "sleep", immediate_sleep)
+
+    with pytest.raises(main.KernelLeaseLost, match="could not confirm lease"):
+        asyncio.run(main.kernel_run_heartbeat("run-123", "worker-1", lease_safety_window=0))
+
+    assert refresh_calls == [("run-123", "worker-1")]
+
+
+def test_kernel_lease_refresh_fails_closed_when_rowcount_is_unknown(monkeypatch):
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            return None
+
+    monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
+    assert main.refresh_kernel_lease("run-123", "worker-1") is False
+
+
 def test_kernel_lease_refresh_reports_missing_owned_run(monkeypatch):
     class FakeCursor:
         rowcount = 0
@@ -2056,6 +2089,57 @@ def test_object_scan_keeps_successful_search_batch_when_another_batch_fails(monk
     assert "круглый циферблат" in response.json()["reply"]
     assert "не подтверждены" in response.json()["reply"]
 
+
+
+def test_team_aborts_and_cancels_sibling_agents_when_checkpoint_persistence_fails(monkeypatch):
+    import asyncio
+
+    monkeypatch.setattr(main, "available_providers", lambda: [{"id": "test-provider"}])
+    monkeypatch.setattr(
+        main,
+        "select_team_specialists",
+        lambda task, coordinator_plan="": [
+            ("researcher", "researcher-task"),
+            ("engineer", "engineer-task"),
+        ],
+    )
+
+    async def scenario():
+        engineer_cancelled = asyncio.Event()
+
+        async def fake_route(messages, instructions, max_tokens, **kwargs):
+            prompt = messages[0]["content"]
+            if "Текущий этап: Составь план" in prompt:
+                return "План", "test-model"
+            if "Текущий этап: researcher-task" in prompt:
+                return "Исследование", "test-model"
+            if "Текущий этап: engineer-task" in prompt:
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    engineer_cancelled.set()
+                    raise
+            raise AssertionError("unexpected agent prompt")
+
+        async def fake_research(messages, instructions, max_tokens, preferred_provider=None):
+            return "Исследование", "test-model"
+
+        async def failing_checkpoint(result):
+            if result["agent"] == "researcher":
+                raise RuntimeError("durable checkpoint write failed")
+
+        monkeypatch.setattr(main, "route_ai_request", fake_route)
+        monkeypatch.setattr(main, "route_with_web_research", fake_research)
+        with pytest.raises(RuntimeError, match="durable checkpoint write failed"):
+            await main._run_team_impl(
+                main.TeamRequest(task="Проверь устойчивость ядра"),
+                None,
+                None,
+                progress_callback=failing_checkpoint,
+            )
+        assert engineer_cancelled.is_set()
+
+    asyncio.run(scenario())
 
 
 def test_kernel_persists_each_agent_checkpoint_without_changing_http_team_contract():

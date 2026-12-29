@@ -2946,12 +2946,10 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
             result = {"agent": agent_name, "reply": "", "model": "",
                       "status": "failed", "error": reason}
         if progress_callback is not None:
-            try:
-                await progress_callback(dict(result))
-            except Exception:
-                import logging
-                logging.getLogger("omnia.kernel.checkpoint").exception(
-                    "Could not persist checkpoint for agent %s", agent_name)
+            # In the durable kernel, a checkpoint failure must stop the run:
+            # otherwise the final result could claim success while losing an
+            # agent's completed output from the execution history.
+            await progress_callback(dict(result))
         return result
 
     coordinator = await ask_agent(
@@ -2962,9 +2960,20 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
     )
     coordinator_context = coordinator["reply"] if coordinator["status"] == "completed" else (
         "Координатор недоступен; самостоятельно выполни назначенную проверку. Ошибка координатора: " + coordinator["error"])
-    specialist_results = await asyncio.gather(*[
-        ask_agent(name, role_task, coordinator_context, index + 1)
-        for index, (name, role_task) in enumerate(specialist_specs)])
+    specialist_tasks = [
+        asyncio.create_task(ask_agent(name, role_task, coordinator_context, index + 1))
+        for index, (name, role_task) in enumerate(specialist_specs)
+    ]
+    try:
+        specialist_results = await asyncio.gather(*specialist_tasks)
+    except BaseException:
+        # A failed durable checkpoint or caller cancellation must not leave
+        # sibling specialist calls running after the kernel has aborted.
+        for specialist_task in specialist_tasks:
+            if not specialist_task.done():
+                specialist_task.cancel()
+        await asyncio.gather(*specialist_tasks, return_exceptions=True)
+        raise
     successful = [item for item in [coordinator, *specialist_results] if item["status"] == "completed"]
     combined = "\n\n".join(
         f"СПЕЦИАЛИСТ {item['agent']} ({item['model']}):\n{item['reply']}"
@@ -3446,21 +3455,24 @@ def refresh_kernel_lease(run_id: str, worker_id: str) -> bool:
         params: tuple[object, ...] = (run_id, worker_id)
         updated = conn.execute(query, params)
         rowcount = getattr(updated, "rowcount", None)
-        if rowcount == 0:
-            return False
-        return True
+        # Continuing model work is safe only after PostgreSQL confirms that
+        # exactly one still-live lease was renewed.
+        return rowcount == 1
 
 
-async def kernel_run_heartbeat(run_id: str, worker_id: str) -> None:
-    """Keep a live long-running kernel job leased; stop immediately on ownership loss."""
+async def kernel_run_heartbeat(run_id: str, worker_id: str, lease_safety_window: float = 75.0) -> None:
+    """Keep a live lease; stop before expiry if PostgreSQL cannot confirm renewal."""
     import logging
     logger = logging.getLogger("omnia.kernel.heartbeat")
+    loop = asyncio.get_running_loop()
+    last_confirmed_at = loop.time()
     retry_delay = 30
     while True:
         await asyncio.sleep(retry_delay)
         try:
             if not refresh_kernel_lease(run_id, worker_id):
                 raise KernelLeaseLost(f"Kernel worker lease lost for run {run_id}")
+            last_confirmed_at = loop.time()
             retry_delay = 30
         except asyncio.CancelledError:
             raise
@@ -3468,10 +3480,19 @@ async def kernel_run_heartbeat(run_id: str, worker_id: str) -> None:
             logger.error("Kernel worker lost lease for run %s; heartbeat stopped", run_id)
             raise
         except Exception:
+            elapsed = loop.time() - last_confirmed_at
+            if elapsed >= lease_safety_window:
+                logger.exception(
+                    "Kernel lease could not be confirmed within the safety window for run %s; stopping work",
+                    run_id,
+                )
+                raise KernelLeaseLost(
+                    f"Kernel worker could not confirm lease before safety deadline for run {run_id}"
+                )
             logger.exception("Kernel lease heartbeat failed for run %s; retrying in 5 seconds", run_id)
-            # Retry the database lease directly after a short delay instead of
-            # adding another full 30-second heartbeat interval.
-            retry_delay = 5
+            # Retry quickly, but never continue model work beyond the locally
+            # tracked safe window without a database-confirmed lease renewal.
+            retry_delay = min(5, max(0.1, lease_safety_window - elapsed))
 
 
 async def run_kernel_task_with_lease(run_id: str, task: str, memory: list[str], worker_id: str) -> None:
