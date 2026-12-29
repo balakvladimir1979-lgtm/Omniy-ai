@@ -1921,24 +1921,24 @@ def get_learning_maturity(_:None=Depends(require_creator_session))->dict[str,obj
 def annotate_memory_conflicts(items: list[dict[str, object]]) -> list[dict[str, object]]:
     """Flag near-identical clauses with opposite explicit negation; never delete either memory."""
     negation_pattern = re.compile(
-        r"\\bне\\s+(?:найден\\w*|существу\\w*|подтвержд\\w*|работа\\w*|доступ\\w*|"
-        r"подключ\\w*|верн\\w*|обнаружен\\w*|выполнен\\w*|сохранен\\w*|создан\\w*|"
-        r"активен|активна|активно|включен\\w*|открыт\\w*|закрыт\\w*)"
-        r"|\\b(?:нет|отсутству\\w*)\\b"
-        r"|\\b(?:is|are|was|were|does|do|did|has|have)\\s+not\\s+"
-        r"(?:found|exist\\w*|verified|work\\w*|available|connected|valid|enabled|present|"
-        r"saved|created|active|open|closed)\\b"
-        r"|\\bnot\\s+(?:found|exist\\w*|verified|working|available|connected|valid|enabled|"
-        r"present|saved|created|active|open|closed)\\b"
-        r"|\\bno\\s+(?:evidence|record|result|connection|access)\\b",
+        r"\bне\s+(?:найден\w*|существу\w*|подтвержд\w*|работа\w*|доступ\w*|"
+        r"подключ\w*|верн\w*|обнаружен\w*|выполнен\w*|сохранен\w*|создан\w*|"
+        r"активен|активна|активно|включен\w*|открыт\w*|закрыт\w*)"
+        r"|\b(?:нет|отсутству\w*)\b"
+        r"|\b(?:is|are|was|were|does|do|did|has|have)\s+not\s+"
+        r"(?:found|exist\w*|verified|work\w*|available|connected|valid|enabled|present|"
+        r"saved|created|active|open|closed)\b"
+        r"|\bnot\s+(?:found|exist\w*|verified|working|available|connected|valid|enabled|"
+        r"present|saved|created|active|open|closed)\b"
+        r"|\bno\s+(?:evidence|record|result|connection|access)\b",
         re.IGNORECASE,
     )
     token_pattern = re.compile(r"[a-zа-яё0-9]{3,}")
-    negation_token_pattern = re.compile(r"\\b(?:не|нет|not|no)\\b", re.IGNORECASE)
+    negation_token_pattern = re.compile(r"\b(?:не|нет|not|no)\b", re.IGNORECASE)
     # A negation belongs to its clause, not to the entire memory sentence.
     # Split only at strong clause boundaries; do not attempt full NLP parsing.
     clause_split_pattern = re.compile(
-        r"[.!?;]+|,\\s*(?:но|однако|but|however)\\s+|\\s+(?:however)\\s+",
+        r"[.!?;]+|,\s*(?:но|однако|but|however)\s+|\s+(?:however)\s+",
         re.IGNORECASE,
     )
     annotated = [dict(item) for item in items]
