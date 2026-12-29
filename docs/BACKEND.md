@@ -32,7 +32,18 @@ Never place these values in HTML, JavaScript, the manifest, or Git. Do not send 
 | `GET /health` | Service, database CRUD probe, push and scheduler readiness | No |
 | `POST /v1/session` | Create a signed bearer session | Password |
 | `POST /v1/chat` | Cloud chat with creator context and device memory | Bearer |
-| `GET/POST/DELETE /v1/memory` | PostgreSQL-backed long-term notes | Bearer |
+| `GET/POST/DELETE /v1/memory` | PostgreSQL-backed long-term notes | Bearer / creator for deletion |
+| `GET /v1/memory/search` | Lexical memory retrieval (`simple` + Russian full-text search and keyword ranking) | Bearer |
+| `POST /v1/memory/{memory_id}/relations` | Add an explicit creator-supplied memory relation | Creator bearer |
+| `GET /v1/memory/{memory_id}/relations` | Read explicit memory relations | Creator bearer |
+| `DELETE /v1/memory/relations/{relation_id}` | Remove an explicit memory relation | Creator bearer |
+| `POST /v1/memory/{memory_id}/evidence` | Submit an HTTPS evidence reference; does not verify the claim | Creator bearer |
+| `GET /v1/memory/{memory_id}/evidence` | List submitted evidence | Creator bearer |
+| `GET /v1/memory/{memory_id}/evidence/{evidence_id}/inspect` | Safely read a source page; content remains untrusted and status is unchanged | Creator bearer |
+| `POST /v1/memory/verifier/session` | Create a separate memory-verifier session | Verifier password |
+| `POST /v1/memory/{memory_id}/verification` | Record a human verifier decision and immutable audit event | Dedicated verifier bearer |
+| `GET /v1/memory/{memory_id}/verification-events` | Read the verification audit trail | Creator bearer |
+| `DELETE /v1/memory/{memory_id}` | Delete unverified memory only; verified/audited items are protected | Creator bearer |
 | `GET/DELETE /v1/history` | Persistent chat history | Bearer |
 | `GET /v1/export` | Export notes, history and reminders as a backup | Bearer |
 | `POST /v1/agents` | One specialist agent | Bearer |
@@ -62,6 +73,13 @@ Never place these values in HTML, JavaScript, the manifest, or Git. Do not send 
 - Web Push subscriptions are stored in PostgreSQL; expired subscriptions (HTTP 404/410) are removed.
 - The background reminder worker sends due reminders when at least one push subscription exists. Delivery still depends on browser/OS permission, network availability and push provider acceptance.
 
+## Memory evidence and verification
+
+- Evidence submission stores a creator-supplied HTTPS URL and summary; it does not establish that the claim is true.
+- The evidence inspection route reads a page through the bounded DNS-pinned fetcher, blocks HTTPS-to-HTTP redirect downgrades, and labels returned page content as untrusted external data. It never changes the memory verification status.
+- A separate verifier signs in through `POST /v1/memory/verifier/session`. Only that verifier role can record `corroborated` or `verified` decisions. Distinct URLs or hostnames alone do not prove source independence; the verifier remains responsible for evaluating the sources and rationale.
+- Configure `OMNIA_MEMORY_VERIFIER_ID` and `OMNIA_MEMORY_VERIFIER_PASSWORD` before the verifier flow can be used.
+
 ## Known limitations
 
 - No local on-device language model is implemented.
@@ -69,5 +87,5 @@ Never place these values in HTML, JavaScript, the manifest, or Git. Do not send 
 - Image analysis and model inference require API access and may incur OpenAI API charges.
 - The health check performs temporary insert/read/delete probes for notes, chat history and reminders, and verifies the push-subscription table; it does not prove that a specific user's authenticated UI workflow works.
 - Server-side chat history is capped at 500 messages; memory notes are capped at 200; sent reminders older than 30 days are pruned.
-- Automated Railway database backups/PITR are not configured. Use the authenticated `/v1/export` endpoint for manual user-held backups until a backup plan is approved.
+- A separate one-shot Railway cron backup service is described in `backup/README.md`. It creates a PostgreSQL custom-format `pg_dump`, validates the archive, uploads it to the S3-compatible object bucket, and checks the uploaded size and SHA-256 metadata. The daily schedule is documented as `17 2 * * *` UTC; old objects are not automatically deleted. A successful upload/checksum does not prove recoverability: restoring an actual production backup object into a separate disposable database is still a required restore drill. Railway managed PITR is not enabled on the current tariff. The authenticated `/v1/export` endpoint is a user-level JSON export, not a full PostgreSQL backup.
 - Push readiness on the server does not mean a phone has subscribed. The user must grant notification permission in the PWA.
