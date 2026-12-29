@@ -1296,6 +1296,46 @@ def test_kernel_schema_migrations_run_once_per_process(monkeypatch):
     second.close()
 
 
+def test_reminder_claim_uses_atomic_skip_locked_and_bounded_lease():
+    statements = []
+    params_seen = []
+
+    class FakeConnection:
+        def execute(self, query, params=None):
+            statements.append(query)
+            params_seen.append(params)
+            return self
+        def fetchall(self):
+            return [{"id": 7, "title": "Due reminder"}]
+
+    rows = main.claim_due_reminders(FakeConnection(), "worker-a", limit=500, lease_seconds=5000)
+
+    assert rows == [{"id": 7, "title": "Due reminder"}]
+    assert "FOR UPDATE SKIP LOCKED" in statements[0]
+    assert "delivery_lease_owner = %s" in statements[0]
+    assert "delivery_attempts = delivery_attempts + 1" in statements[0]
+    assert params_seen[0] == (10, "worker-a", 900)
+
+
+def test_reminder_claim_requires_worker_identity():
+    with pytest.raises(ValueError, match="identity"):
+        main.claim_due_reminders(object(), "   ")
+
+
+def test_reminder_delivery_completion_is_scoped_to_claim_owner():
+    statements = []
+    class FakeConnection:
+        def execute(self, query, params=None):
+            statements.append((query, params))
+            return self
+        def fetchone(self):
+            return {"id": 7}
+
+    assert main.complete_reminder_delivery(FakeConnection(), 7, "worker-a") is True
+    assert statements[0][1] == (7, "worker-a")
+    assert "delivery_lease_owner = %s" in statements[0][0]
+
+
 def test_history_and_push_migrations_use_cross_process_advisory_locks():
     import inspect
 
