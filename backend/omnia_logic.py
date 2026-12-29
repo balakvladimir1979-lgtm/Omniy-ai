@@ -21,6 +21,7 @@ _TOKEN_RE = re.compile(
 _MAX_FORMULA_LENGTH = 2000
 _MAX_VARIABLES = 12
 _MAX_RECURSIVE_OPERATORS = 100
+_MAX_TOKENS = 200
 
 
 def _tokenize(expression: str) -> list[tuple[str, str]]:
@@ -48,6 +49,8 @@ def _tokenize(expression: str) -> list[tuple[str, str]]:
             else:
                 kind = "identifier"
         tokens.append((kind, value))
+        if len(tokens) > _MAX_TOKENS:
+            raise LogicSyntaxError("Formula exceeds the maximum token count")
         # The recursive-descent grammar recurses for unary negation, nested
         # parentheses, and right-associative implication. Bound their combined
         # count well below Python's recursion limit so hostile formulas fail
