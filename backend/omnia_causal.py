@@ -93,9 +93,7 @@ def validate_causal_graph(
     descendants = reachable(source, adjacency)
     ancestors = reachable(outcome, reverse)
     path: list[str] | None = None
-    if source == outcome:
-        path = [source]
-    elif outcome in descendants:
+    if source != outcome and outcome in descendants:
         queue = deque([(source, [source])])
         visited = {source}
         while queue and path is None:
