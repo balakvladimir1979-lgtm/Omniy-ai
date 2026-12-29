@@ -4743,6 +4743,17 @@ def test_causal_graph_validator_detects_no_path_and_reflexive_zero_length():
     assert reflexive["directed_path_exists"] is False
 
 
+def test_causal_graph_validator_reports_only_nodes_in_a_concrete_cycle():
+    # D is downstream of the A-B-C cycle, but is not itself part of that cycle.
+    with pytest.raises(main.CausalGraphError, match=r"A -> B -> C -> A|B -> C -> A -> B|C -> A -> B -> C"):
+        main.validate_causal_graph(
+            ["A", "B", "C", "D"],
+            [("A", "B"), ("B", "C"), ("C", "A"), ("C", "D")],
+            "A",
+            "D",
+        )
+
+
 def test_causal_graph_validator_rejects_cycles_unknown_nodes_and_duplicate_edges():
     with pytest.raises(main.CausalGraphError, match="cycle"):
         main.validate_causal_graph(["A", "B", "C"], [("A", "B"), ("B", "C"), ("C", "A")], "A", "C")
