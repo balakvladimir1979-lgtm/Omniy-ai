@@ -1102,10 +1102,31 @@ class MemoryWrite(BaseModel):
     confidence: float | None = Field(default=None, ge=0.0, le=1.0)
     task_id: str | None = Field(default=None, max_length=120)
 
+    @model_validator(mode="after")
+    def require_nonblank_memory_text(self):
+        self.text = self.text.strip()
+        if not self.text:
+            raise ValueError("Memory text must contain non-whitespace characters")
+        return self
+
+
 class MemoryEvidenceWrite(BaseModel):
     source_name: str = Field(min_length=2, max_length=200)
     evidence_url: str = Field(min_length=12, max_length=2048)
     evidence_summary: str = Field(min_length=10, max_length=2000)
+
+    @model_validator(mode="after")
+    def require_nonblank_evidence_fields(self):
+        self.source_name = self.source_name.strip()
+        self.evidence_url = self.evidence_url.strip()
+        self.evidence_summary = self.evidence_summary.strip()
+        if len(self.source_name) < 2:
+            raise ValueError("Evidence source name must contain at least 2 non-whitespace characters")
+        if not self.evidence_url:
+            raise ValueError("Evidence URL must not be blank")
+        if len(self.evidence_summary) < 10:
+            raise ValueError("Evidence summary must contain at least 10 non-whitespace characters")
+        return self
 
 
 class MemoryRelationWrite(BaseModel):
@@ -1131,6 +1152,9 @@ class MemoryVerificationDecision(BaseModel):
     def require_unique_evidence_ids(self):
         if len(set(self.evidence_ids)) != len(self.evidence_ids):
             raise ValueError("Evidence IDs must be unique")
+        self.rationale = self.rationale.strip()
+        if len(self.rationale) < 20:
+            raise ValueError("Verification rationale must contain at least 20 non-whitespace characters")
         return self
 
 class LearningProposalWrite(BaseModel):
