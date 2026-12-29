@@ -2874,7 +2874,8 @@ async def run_team(request: TeamRequest, http_request: Request, _: None = Depend
     return result
 
 
-async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = None, progress_callback=None) -> dict[str, object]:
+async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = None, progress_callback=None,
+                        resume_checkpoints: dict[str, dict[str, object]] | None = None) -> dict[str, object]:
     """Run the full team resiliently: one provider/agent failure must not cancel other specialists."""
     if http_request is not None:
         enforce_rate_limit(client_key(http_request, "team"), TEAM_RATE_LIMIT, 600)
@@ -2901,6 +2902,16 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
     if request.memory:
         base_instructions += "\n\n" + MEMORY_CONTEXT_POLICY
     async def ask_agent(agent_name: str, role_task: str, context: str, provider_index: int):
+        cached = (resume_checkpoints or {}).get(agent_name)
+        if cached and cached.get("status") == "completed" and str(cached.get("reply") or "").strip():
+            return {
+                "agent": agent_name,
+                "reply": str(cached["reply"])[:4500],
+                "model": str(cached.get("model") or "resumed-checkpoint"),
+                "status": "completed",
+                "error": "",
+                "resumed": True,
+            }
         prompt = "Исходная задача пользователя:\n" + request.task + memory_text
         prompt += "\n\nТекущий этап: " + role_task
         if context:
