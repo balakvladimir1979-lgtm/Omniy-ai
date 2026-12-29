@@ -4473,6 +4473,30 @@ def test_memory_prompt_includes_graph_edges_as_unverified_data():
     assert '"verification_status":"unverified_creator_assertion"' in rendered
 
 
+def test_memory_prompt_keeps_record_confidence_separate_from_relation_confidence():
+    rendered = main.format_memory_for_prompt({
+        "id": 1,
+        "text": "Основное утверждение с собственной уверенностью",
+        "provenance": {
+            "memory_kind": "hypothesis",
+            "source": "user_input",
+            "confidence": 0.85,
+        },
+        "relations": [{
+            "relation_type": "supports",
+            "direction": "outgoing",
+            "related_memory_id": 2,
+            "related_text": "Связанное утверждение",
+            "confidence": 0.2,
+            "rationale": "Связь указана создателем.",
+        }],
+    })
+
+    assert '"confidence":0.85' in rendered
+    assert '"confidence":0.2' in rendered
+    assert rendered.index('"confidence":0.85') < rendered.index('"relations":')
+
+
 def test_creator_can_delete_explicit_memory_relation(monkeypatch):
     class Result:
         def __init__(self, row=None): self.row = row
