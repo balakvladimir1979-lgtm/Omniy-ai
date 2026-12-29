@@ -868,6 +868,29 @@ def test_kernel_persistence_always_scopes_updates_to_live_worker_lease(monkeypat
     assert captured["params"][-2:] == ("run-123", "worker-1")
 
 
+def test_kernel_persistence_fails_closed_on_unknown_or_missing_update(monkeypatch):
+    class FakeCursor:
+        def __init__(self, rowcount):
+            self.rowcount = rowcount
+    class FakeConnection:
+        def __init__(self, rowcount):
+            self.rowcount = rowcount
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            return FakeCursor(self.rowcount)
+
+    for rowcount, message in [
+        (0, "lease lost"),
+        (None, "outcome is unknown"),
+    ]:
+        monkeypatch.setattr(main, "kernel_connection", lambda count=rowcount: FakeConnection(count))
+        with pytest.raises(RuntimeError, match=message):
+            main.persist_kernel_run("run-123", "running", [], worker_id="worker-1")
+
+
 def test_kernel_lease_refresh_only_updates_running_jobs(monkeypatch):
     captured = {}
     class FakeConnection:
