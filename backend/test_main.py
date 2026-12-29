@@ -835,6 +835,39 @@ def test_kernel_heartbeat_retries_transient_database_errors_quickly(monkeypatch)
     assert delays == [30, 5, 30]
 
 
+def test_kernel_persistence_requires_worker_identity_before_database_access(monkeypatch):
+    def unexpected_connection():
+        raise AssertionError("database must not be touched without a worker identity")
+    monkeypatch.setattr(main, "kernel_connection", unexpected_connection)
+    with pytest.raises(TypeError):
+        main.persist_kernel_run("run-123", "running", [])
+    with pytest.raises(ValueError, match="worker identity"):
+        main.persist_kernel_run("run-123", "running", [], worker_id=" ")
+    with pytest.raises(TypeError):
+        main.run_closed_kernel("run-123", "task", [])
+    with pytest.raises(ValueError, match="worker identity"):
+        main.asyncio.run(main.run_closed_kernel("run-123", "task", [], " "))
+
+
+def test_kernel_persistence_always_scopes_updates_to_live_worker_lease(monkeypatch):
+    captured = {}
+    class FakeCursor:
+        rowcount = 1
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            captured["query"] = query
+            captured["params"] = params
+            return FakeCursor()
+    monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
+    main.persist_kernel_run("run-123", "running", [], worker_id="worker-1")
+    assert "WHERE id=%s AND lease_owner=%s AND lease_expires_at > NOW()" in captured["query"]
+    assert captured["params"][-2:] == ("run-123", "worker-1")
+
+
 def test_kernel_lease_refresh_only_updates_running_jobs(monkeypatch):
     captured = {}
     class FakeConnection:
