@@ -1918,6 +1918,9 @@ def get_learning_maturity(_:None=Depends(require_creator_session))->dict[str,obj
             "rule":"Возрастной эквивалент не присваивается без повторяемых стандартизированных тестов и журналов результатов."}
 
 
+_MAX_MEMORY_CONFLICT_CLAUSES = 16
+
+
 def annotate_memory_conflicts(items: list[dict[str, object]]) -> list[dict[str, object]]:
     """Flag near-identical clauses with opposite explicit negation; never delete either memory."""
     negation_pattern = re.compile(
@@ -1951,9 +1954,19 @@ def annotate_memory_conflicts(items: list[dict[str, object]]) -> list[dict[str, 
             if len(tokens) < 2:
                 continue
             clauses.append((bool(negation_pattern.search(clause)), tokens))
+        truncated = len(clauses) > _MAX_MEMORY_CONFLICT_CLAUSES
+        if truncated:
+            # Sample evenly across the complete note so a long tail cannot
+            # monopolize the bounded comparison or hide all earlier clauses.
+            last_index = len(clauses) - 1
+            clauses = [
+                clauses[round(index * last_index / (_MAX_MEMORY_CONFLICT_CLAUSES - 1))]
+                for index in range(_MAX_MEMORY_CONFLICT_CLAUSES)
+            ]
         clause_records.append(clauses)
         item["conflict_status"] = "none"
         item["conflicts_with"] = []
+        item["conflict_analysis_truncated"] = truncated
 
     for left in range(len(annotated)):
         for right in range(left + 1, len(annotated)):
@@ -2131,6 +2144,7 @@ def format_memory_for_prompt(item: dict[str, object]) -> str:
         "task_id": task_id or None,
         "conflict_status": conflict_status,
         "conflicts_with": conflict_ids,
+        "conflict_analysis_truncated": item.get("conflict_analysis_truncated") is True,
         "relations": relations,
         "relations_status": "degraded" if item.get("relations_status") == "degraded" else "available",
         "evidence": evidence,
