@@ -1490,10 +1490,16 @@ def memory_connection():
         raise HTTPException(status_code=503, detail="Persistent memory database is not configured")
     conn = None
     try:
-        conn = psycopg.connect(DATABASE_URL, connect_timeout=5, row_factory=dict_row)
+        conn = psycopg.connect(
+            DATABASE_URL,
+            connect_timeout=5,
+            options="-c statement_timeout=15000 -c lock_timeout=5000",
+            row_factory=dict_row,
+        )
         if not _memory_schema_ready:
             with _data_schema_lock:
                 if not _memory_schema_ready:
+                    conn.execute("SELECT pg_advisory_xact_lock(1330790734, 2)")
                     conn.execute("""
                         CREATE TABLE IF NOT EXISTS omnia_memory (
                             id BIGSERIAL PRIMARY KEY,
@@ -1643,10 +1649,16 @@ def learning_connection():
         raise HTTPException(status_code=503,detail="Persistent learning database is not configured")
     conn = None
     try:
-        conn = psycopg.connect(DATABASE_URL,connect_timeout=5,row_factory=dict_row)
+        conn = psycopg.connect(
+            DATABASE_URL,
+            connect_timeout=5,
+            options="-c statement_timeout=15000 -c lock_timeout=5000",
+            row_factory=dict_row,
+        )
         if not _learning_schema_ready:
             with _data_schema_lock:
                 if not _learning_schema_ready:
+                    conn.execute("SELECT pg_advisory_xact_lock(1330790734, 3)")
                     conn.execute("""
                         CREATE TABLE IF NOT EXISTS omnia_learning_proposals(
                             id BIGSERIAL PRIMARY KEY,
@@ -4631,10 +4643,16 @@ def reminder_connection():
         raise HTTPException(status_code=503, detail="Reminder storage is not configured")
     conn = None
     try:
-        conn = psycopg.connect(DATABASE_URL, connect_timeout=5, row_factory=dict_row)
+        conn = psycopg.connect(
+            DATABASE_URL,
+            connect_timeout=5,
+            options="-c statement_timeout=15000 -c lock_timeout=5000",
+            row_factory=dict_row,
+        )
         if not _reminder_schema_ready:
             with _reminder_schema_lock:
                 if not _reminder_schema_ready:
+                    conn.execute("SELECT pg_advisory_xact_lock(1330790734, 4)")
                     conn.execute("""
                         CREATE TABLE IF NOT EXISTS omnia_reminders (
                             id BIGSERIAL PRIMARY KEY,
