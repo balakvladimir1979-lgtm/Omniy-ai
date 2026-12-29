@@ -3115,8 +3115,11 @@ def persist_kernel_run(run_id: str, status: str, trace: list[dict[str, object]],
             status, json.dumps(trace, ensure_ascii=False), result, status, status, status, run_id, worker_id
         )
         updated = conn.execute(query, params)
-        if updated is not None and getattr(updated, "rowcount", None) == 0:
-            raise RuntimeError("Kernel worker lease lost; refusing to overwrite another worker's result")
+        rowcount = getattr(updated, "rowcount", None)
+        if rowcount != 1:
+            if rowcount == 0:
+                raise RuntimeError("Kernel worker lease lost; refusing to overwrite another worker's result")
+            raise RuntimeError("Kernel result persistence outcome is unknown; refusing to assume the write succeeded")
 
 
 def kernel_failure_metadata(exc: Exception) -> dict[str, object]:
