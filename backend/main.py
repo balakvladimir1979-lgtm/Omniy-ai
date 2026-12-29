@@ -4310,10 +4310,24 @@ async def kernel_worker() -> None:
 def kernel_run_diagnostics(trace: object, run_status: str = "") -> dict[str, object]:
     """Summarize partial execution and degraded subsystems for the history UI."""
     steps = trace if isinstance(trace, list) else []
+    initial_structured_check_failed = any(
+        isinstance(step, dict)
+        and step.get("step") == "deterministic_reasoning_checks"
+        and step.get("status") in {"needs_attention", "invalid"}
+        for step in steps
+    )
     post_correction_audit_clear = any(
         isinstance(step, dict)
         and step.get("step") == "post_correction_audit"
         and step.get("status") == "completed"
+        and (
+            not initial_structured_check_failed
+            or (
+                isinstance(step.get("structured_checks"), dict)
+                and step["structured_checks"].get("status") == "completed"
+                and not step["structured_checks"].get("requires_attention")
+            )
+        )
         for step in steps
     )
     warnings: list[str] = []
