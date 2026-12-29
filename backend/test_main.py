@@ -471,6 +471,34 @@ def test_provider_registry_lists_only_configured_provider_names(monkeypatch):
 
 
 
+def test_openrouter_route_cooldown_is_cleared_when_model_slot_changes(monkeypatch):
+    monkeypatch.setattr(main, "API_KEY", "")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "cooldown-test-key")
+    monkeypatch.setenv("OPENROUTER_MODELS", "vendor/model-a")
+    main.available_providers()
+    monkeypatch.setattr(main.time, "monotonic", lambda: 100.0)
+    monkeypatch.setitem(main._provider_cooldowns, "openrouter_1", 500.0)
+
+    monkeypatch.setenv("OPENROUTER_MODELS", "vendor/model-b")
+    providers = main.available_providers()
+
+    assert providers[0]["model"] == "vendor/model-b"
+    assert main.provider_cooldown_until("openrouter_1") == 0.0
+
+
+def test_openrouter_route_cooldown_is_preserved_for_unchanged_configuration(monkeypatch):
+    monkeypatch.setattr(main, "API_KEY", "")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "cooldown-test-key")
+    monkeypatch.setenv("OPENROUTER_MODELS", "vendor/model-stable")
+    main.available_providers()
+    monkeypatch.setattr(main.time, "monotonic", lambda: 100.0)
+    monkeypatch.setitem(main._provider_cooldowns, "openrouter_1", 500.0)
+
+    main.available_providers()
+
+    assert main.provider_cooldown_until("openrouter_1") == 500.0
+
+
 def test_openrouter_model_pool_uses_one_server_key(monkeypatch):
     monkeypatch.setattr(main, "API_KEY", "")
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-openrouter-key")

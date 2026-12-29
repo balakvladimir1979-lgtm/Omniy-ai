@@ -158,7 +158,12 @@ def available_providers() -> list[dict[str, str]]:
             # Keep it as a final fallback after the explicitly preferred models.
             if "openrouter/free" not in configured_models:
                 configured_models.append("openrouter/free")
-            for old_id in [key for key in PROVIDER_CONFIG if key.startswith("openrouter_")]:
+            previous_openrouter_configs = {
+                key: dict(value)
+                for key, value in PROVIDER_CONFIG.items()
+                if key.startswith("openrouter_")
+            }
+            for old_id in previous_openrouter_configs:
                 PROVIDER_CONFIG.pop(old_id, None)
             for model_index, model_name in enumerate(configured_models, start=1):
                 provider_id = f"openrouter_{model_index}"
@@ -182,6 +187,17 @@ def available_providers() -> list[dict[str, str]]:
                     "id": provider_id, "name": f"OpenRouter model {model_index}",
                     "model": model_name,
                 })
+            for old_id, old_config in previous_openrouter_configs.items():
+                current_config = PROVIDER_CONFIG.get(old_id)
+                # A cooldown belongs to the exact route configuration, not its
+                # transient ordinal slot in OPENROUTER_MODELS.
+                if (
+                    current_config is None
+                    or current_config.get("model") != old_config.get("model")
+                    or current_config.get("key") != old_config.get("key")
+                    or current_config.get("account_group") != old_config.get("account_group")
+                ):
+                    _provider_cooldowns.pop(old_id, None)
             continue
         config = PROVIDER_CONFIG.get(name)
         if config and config.get("key"):
