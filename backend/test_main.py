@@ -6248,3 +6248,27 @@ def test_revoke_learning_lesson_records_reason_and_is_idempotent(monkeypatch):
             7, main.LearningLessonRevocation(reason=reason), None
         )
     assert exc.value.status_code == 409
+
+
+def test_ordinary_provider_selection_honors_openrouter_family_preference():
+    providers = [
+        {"id": "groq", "model": "text-model"},
+        {"id": "openai", "model": "gpt-model"},
+        {"id": "openrouter_1", "model": "router-model-a"},
+        {"id": "openrouter_2", "model": "router-model-b"},
+    ]
+
+    selected = main.select_request_providers(
+        providers, preferred_provider="openrouter"
+    )
+    assert [item["id"] for item in selected] == [
+        "openrouter_1", "openrouter_2", "groq", "openai"
+    ]
+
+    explicitly_selected = main.select_request_providers(
+        providers, preferred_provider="openai"
+    )
+    assert explicitly_selected[0]["id"] == "openai"
+
+    default_order = main.select_request_providers(providers)
+    assert default_order[0]["id"] == "groq"
