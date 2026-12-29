@@ -2908,35 +2908,52 @@ def test_team_reuses_completed_agent_checkpoints_without_repeating_provider_call
             ("engineer", "engineer-task"),
         ],
     )
-
-    checkpoints = {
-        "coordinator": {"status": "completed", "reply": "План из сохранённой контрольной точки", "model": "saved-model"},
-        "researcher": {"status": "completed", "reply": "Сохранённое исследование", "model": "saved-research"},
-        "engineer": {"status": "completed", "reply": "Сохранённая инженерная проверка", "model": "saved-engineer"},
-        "analyst": {"status": "completed", "reply": "Сохранённая проверка аналитика", "model": "saved-analyst"},
-    }
+    checkpoints = {}
     callback_calls = []
 
+    async def first_route(messages, instructions, max_tokens, **kwargs):
+        prompt = messages[0]["content"]
+        if "Текущий этап: Составь план" in prompt:
+            return "План", "test-model"
+        if "Текущий этап: engineer-task" in prompt:
+            return "Инженерная проверка", "test-model"
+        if "Текущий этап: Сверь результаты" in prompt:
+            return "Итоговый анализ", "test-model"
+        raise AssertionError("unexpected provider prompt")
+
+    async def first_research(messages, instructions, max_tokens, preferred_provider=None):
+        return "Исследование", "test-model"
+
+    async def save_checkpoint(item):
+        checkpoints[item["agent"]] = dict(item)
+        callback_calls.append(item["agent"])
+
     async def unexpected_route(*args, **kwargs):
-        raise AssertionError("completed checkpoint must not trigger a provider call")
+        raise AssertionError("matching checkpoint must not trigger a provider call")
 
     async def scenario():
-        result = await main._run_team_impl(
-            main.TeamRequest(task="Продолжи проверку ядра"),
-            None,
-            None,
-            progress_callback=lambda item: callback_calls.append(item),
-            resume_checkpoints=checkpoints,
+        request = main.TeamRequest(task="Продолжи проверку ядра")
+        initial = await main._run_team_impl(
+            request, None, None, progress_callback=save_checkpoint
         )
-        assert [item["agent"] for item in result["stages"]] == [
+        assert initial["partial"] is False
+        assert set(checkpoints) == {"coordinator", "researcher", "engineer", "analyst"}
+        assert all(item.get("checkpoint_fingerprint") for item in checkpoints.values())
+
+        monkeypatch.setattr(main, "route_ai_request", unexpected_route)
+        monkeypatch.setattr(main, "route_with_web_research", unexpected_route)
+        resumed = await main._run_team_impl(
+            request, None, None, resume_checkpoints=checkpoints
+        )
+        assert [item["agent"] for item in resumed["stages"]] == [
             "coordinator", "researcher", "engineer", "analyst"
         ]
-        assert all(item["status"] == "completed" and item.get("resumed") for item in result["stages"])
-        assert result["stages"][1]["reply"] == "Сохранённое исследование"
-        assert callback_calls == []
+        assert all(item["status"] == "completed" and item.get("resumed") for item in resumed["stages"])
+        assert resumed["stages"][1]["reply"] == "Исследование"
+        assert callback_calls == ["coordinator", "researcher", "engineer", "analyst"]
 
-    monkeypatch.setattr(main, "route_ai_request", unexpected_route)
-    monkeypatch.setattr(main, "route_with_web_research", unexpected_route)
+    monkeypatch.setattr(main, "route_ai_request", first_route)
+    monkeypatch.setattr(main, "route_with_web_research", first_research)
     asyncio.run(scenario())
 
 
@@ -2952,32 +2969,49 @@ def test_team_recomputes_analyst_when_any_specialist_checkpoint_is_missing(monke
             ("engineer", "engineer-task"),
         ],
     )
-    checkpoints = {
-        "coordinator": {"status": "completed", "reply": "Сохранённый план", "model": "saved-coordinator"},
-        "researcher": {"status": "completed", "reply": "Сохранённое исследование", "model": "saved-researcher"},
-        "analyst": {"status": "completed", "reply": "Устаревший итог аналитика", "model": "stale-analyst"},
-    }
-    provider_prompts = []
-    saved = []
+    checkpoints = {}
 
-    async def fake_route(messages, instructions, max_tokens, **kwargs):
+    async def first_route(messages, instructions, max_tokens, **kwargs):
         prompt = messages[0]["content"]
-        provider_prompts.append(prompt)
+        if "Текущий этап: Составь план" in prompt:
+            return "Сохранённый план", "test-model"
+        if "Текущий этап: engineer-task" in prompt:
+            return "Сохранённая инженерная проверка", "test-model"
+        if "Текущий этап: Сверь результаты" in prompt:
+            return "Сохранённый анализ", "test-model"
+        raise AssertionError("unexpected initial provider prompt")
+
+    async def first_research(messages, instructions, max_tokens, preferred_provider=None):
+        return "Сохранённое исследование", "test-model"
+
+    async def save_checkpoint(item):
+        checkpoints[item["agent"]] = dict(item)
+
+    async def fresh_route(messages, instructions, max_tokens, **kwargs):
+        prompt = messages[0]["content"]
         if "Текущий этап: engineer-task" in prompt:
             return "Новая инженерная проверка", "fresh-engineer"
         if "Текущий этап: Сверь результаты" in prompt:
             return "Новый анализ с учётом свежей проверки", "fresh-analyst"
-        raise AssertionError("unexpected provider call")
+        raise AssertionError("unexpected recomputation prompt")
 
-    async def fake_checkpoint(result):
-        saved.append(result)
+    async def unexpected_research(*args, **kwargs):
+        raise AssertionError("research checkpoint should be reused")
 
     async def scenario():
+        request = main.TeamRequest(task="Продолжи проверку ядра")
+        await main._run_team_impl(request, None, None, progress_callback=save_checkpoint)
+        checkpoints.pop("engineer")
+
+        monkeypatch.setattr(main, "route_ai_request", fresh_route)
+        monkeypatch.setattr(main, "route_with_web_research", unexpected_research)
+        saved = []
+
+        async def save_fresh(item):
+            saved.append(dict(item))
+
         result = await main._run_team_impl(
-            main.TeamRequest(task="Продолжи проверку ядра"),
-            None,
-            None,
-            progress_callback=fake_checkpoint,
+            request, None, None, progress_callback=save_fresh,
             resume_checkpoints=checkpoints,
         )
         assert result["stages"][0].get("resumed") is True
@@ -2986,12 +3020,11 @@ def test_team_recomputes_analyst_when_any_specialist_checkpoint_is_missing(monke
         assert result["stages"][2].get("resumed") is not True
         assert result["stages"][3]["reply"] == "Новый анализ с учётом свежей проверки"
         assert result["stages"][3].get("resumed") is not True
-        assert len(provider_prompts) == 2
         assert [item["agent"] for item in saved] == ["engineer", "analyst"]
 
-    monkeypatch.setattr(main, "route_ai_request", fake_route)
+    monkeypatch.setattr(main, "route_ai_request", first_route)
+    monkeypatch.setattr(main, "route_with_web_research", first_research)
     asyncio.run(scenario())
-
 
 def test_team_marks_unverified_research_route_as_failed_not_completed(monkeypatch):
     import asyncio
