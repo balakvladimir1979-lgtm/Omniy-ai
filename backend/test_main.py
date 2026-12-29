@@ -1994,7 +1994,7 @@ def test_kernel_persist_refuses_to_overwrite_after_lease_is_lost(monkeypatch):
             assert params[-1] == "old-worker"
             return FakeCursor()
     monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
-    with pytest.raises(RuntimeError, match="lease lost"):
+    with pytest.raises(main.KernelLeaseLost, match="lease lost"):
         main.persist_kernel_run("run-123", "completed", [], "stale result", worker_id="old-worker")
 
 
