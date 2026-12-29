@@ -4,6 +4,7 @@ WORKDIR /app
 COPY backend/requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 COPY backend/main.py ./main.py
+COPY backend/omnia_logic.py ./omnia_logic.py
 COPY index.html app.js styles.css manifest.webmanifest sw.js ./public/
 COPY icons ./public/icons
 EXPOSE 8000

@@ -34,6 +34,7 @@ import psycopg
 import httpx
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field, model_validator
+from omnia_logic import LogicSyntaxError, evaluate_argument
 from PIL import Image, ImageEnhance, ImageFilter, ImageOps
 try:
     from pillow_heif import register_heif_opener
@@ -1073,6 +1074,17 @@ async def require_memory_verifier_session(authorization: str | None = Header(def
             or not MEMORY_VERIFIER_ID):
         raise HTTPException(status_code=403, detail="Dedicated memory verifier role required")
     return MEMORY_VERIFIER_ID
+
+
+class LogicEvaluationRequest(BaseModel):
+    premises: list[str] = Field(default_factory=list, max_length=50)
+    conclusion: str = Field(min_length=1, max_length=2000)
+
+    @model_validator(mode="after")
+    def limit_total_formula_input(self):
+        if sum(len(item) for item in self.premises) + len(self.conclusion) > 12000:
+            raise ValueError("Combined formula input exceeds 12,000 characters")
+        return self
 
 
 class MemoryWrite(BaseModel):
@@ -4281,7 +4293,15 @@ def build_tools_status() -> dict[str, object]:
         "team_orchestration": bool(available_providers()),
         "closed_agent_kernel": bool(available_providers() and DATABASE_URL),
         "closed_agent_kernel_mode": "plan → specialist team → independent audit → correction → final" if available_providers() and DATABASE_URL else "unavailable",
-        "kernel_tools": ["relevant_memory","verified_web_research","specialist_agents","independent_audit"],
+        "kernel_tools": ["relevant_memory","verified_web_research","specialist_agents","independent_audit","symbolic_logic_evaluator"],
+        "deterministic_symbolic_logic": {
+            "available": True,
+            "endpoint": "/v1/logic/evaluate",
+            "operators": ["NOT", "AND", "OR", "IMPLIES", "IFF"],
+            "max_variables": 12,
+            "scope": "symbolic_only_premises_are_not_real_world_verified",
+            "automatic_natural_language_fact_extraction": False,
+        },
         "kernel_external_side_effects": "disabled_creator_confirmation_required",
         "agent_execution_mode": "coordinator → parallel specialists (2 concurrent) → analyst" if available_providers() else "unavailable",
         "image_analysis": bool(available_providers()),
@@ -4303,6 +4323,18 @@ def build_tools_status() -> dict[str, object]:
 @app.get("/v1/tools")
 async def tools_status(_: None = Depends(require_session)) -> dict[str, object]:
     return build_tools_status()
+
+@app.post("/v1/logic/evaluate")
+async def evaluate_symbolic_logic(
+    request: LogicEvaluationRequest,
+    _: None = Depends(require_session),
+):
+    """Evaluate explicit propositional premises; this does not verify real-world facts."""
+    try:
+        return evaluate_argument(request.premises, request.conclusion)
+    except LogicSyntaxError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
 
 @app.get("/v1/diagnostics")
 def system_diagnostics(_: None = Depends(require_session)) -> dict[str, object]:

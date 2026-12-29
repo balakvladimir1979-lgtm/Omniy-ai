@@ -3788,3 +3788,73 @@ def test_kernel_heartbeat_requires_explicit_worker_identity():
 
     with pytest.raises(TypeError):
         asyncio.run(main.kernel_run_heartbeat("run-123"))
+
+
+def test_symbolic_logic_entails_conclusion_and_returns_no_counterexample():
+    result = main.evaluate_argument(["A", "A -> B"], "B")
+    assert result["status"] == "entailed"
+    assert result["premises_consistent"] is True
+    assert result["conclusion_entailed"] is True
+    assert result["counterexample"] is None
+    assert result["scope"] == "symbolic_only_premises_are_not_real_world_verified"
+
+
+def test_symbolic_logic_returns_counterexample_when_conclusion_does_not_follow():
+    result = main.evaluate_argument(["A -> B"], "A")
+    assert result["status"] == "not_entailed"
+    assert result["conclusion_entailed"] is False
+    assert result["counterexample"] == {"A": False, "B": False}
+
+
+def test_symbolic_logic_detects_inconsistent_premises_without_explosion():
+    result = main.evaluate_argument(["A", "!A"], "B")
+    assert result["status"] == "inconsistent_premises"
+    assert result["premises_consistent"] is False
+    assert result["conclusion_entailed"] is False
+    assert result["counterexample"] is None
+
+
+def test_symbolic_logic_respects_precedence_and_equivalence():
+    assert main.evaluate_argument(["A & B"], "B & A")["status"] == "entailed"
+    assert main.evaluate_argument(["A <-> B", "A"], "B")["status"] == "entailed"
+    assert main.evaluate_argument(["A | B", "!A"], "B")["status"] == "entailed"
+    assert main.evaluate_argument(["A => B"], "!B => !A")["status"] == "entailed"
+
+
+def test_symbolic_logic_rejects_malformed_and_excessive_formulas():
+    with pytest.raises(main.LogicSyntaxError):
+        main.evaluate_argument(["A && B"], "A")
+    with pytest.raises(main.LogicSyntaxError):
+        main.evaluate_argument(["A"], "A B")
+    too_many = [f"P{i}" for i in range(13)]
+    with pytest.raises(main.LogicSyntaxError):
+        main.evaluate_argument(too_many, "P0")
+
+
+def test_symbolic_logic_endpoint_requires_creator_session_and_returns_result(monkeypatch):
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    response = client.post("/v1/logic/evaluate", json={"premises": ["A", "A -> B"], "conclusion": "B"})
+    assert response.status_code == 401
+    token = main.serializer().dumps({"scope": "mobile-chat"})
+    response = client.post(
+        "/v1/logic/evaluate",
+        headers={"Authorization": "Bearer " + token},
+        json={"premises": ["A", "A -> B"], "conclusion": "B"},
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "entailed"
+    malformed = client.post(
+        "/v1/logic/evaluate",
+        headers={"Authorization": "Bearer " + token},
+        json={"premises": ["A && B"], "conclusion": "A"},
+    )
+    assert malformed.status_code == 422
+
+
+def test_tools_status_reports_symbolic_logic_without_overclaiming_natural_language_reasoning():
+    status = main.build_tools_status()
+    assert "symbolic_logic_evaluator" in status["kernel_tools"]
+    assert status["deterministic_symbolic_logic"]["available"] is True
+    assert status["deterministic_symbolic_logic"]["max_variables"] == 12
+    assert status["deterministic_symbolic_logic"]["automatic_natural_language_fact_extraction"] is False
+    assert "not_real_world_verified" in status["deterministic_symbolic_logic"]["scope"]
