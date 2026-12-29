@@ -1285,6 +1285,17 @@ def test_kernel_schema_migrations_run_once_per_process(monkeypatch):
     second.close()
 
 
+def test_kernel_schema_migration_uses_cross_process_advisory_lock():
+    import inspect
+
+    source = inspect.getsource(main.kernel_connection)
+    lock = 'pg_advisory_xact_lock(1330790734, 1)'
+    migration = 'CREATE TABLE IF NOT EXISTS omnia_kernel_runs'
+    assert lock in source
+    assert source.index(lock) < source.index(migration)
+    assert 'conn.commit()' in source
+
+
 def test_kernel_execution_is_persisted_for_database_worker(monkeypatch):
     monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct-password")
     monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
