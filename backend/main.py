@@ -1900,6 +1900,20 @@ def list_memory_evidence(
     return {"items":[{**row,"created_at":row["created_at"].isoformat()} for row in rows],
             "policy":"submitted_evidence_is_not_verification"}
 
+def canonical_evidence_url(value: str) -> str:
+    """Normalize URL identity conservatively for duplicate-evidence detection."""
+    parsed = urlsplit(str(value or "").strip())
+    hostname = (parsed.hostname or "").casefold()
+    if not hostname:
+        return ""
+    port = parsed.port
+    netloc = hostname if port in (None, 443) else f"{hostname}:{port}"
+    path = parsed.path.rstrip("/") or "/"
+    # Query strings may identify distinct records, so retain them; fragments
+    # never identify a distinct server-side evidence resource.
+    return parsed._replace(scheme="https", netloc=netloc, path=path, fragment="").geturl()
+
+
 @app.post("/v1/memory/{memory_id}/verification")
 def record_memory_verification(
     memory_id: int,
@@ -1922,6 +1936,12 @@ def record_memory_verification(
             raise HTTPException(status_code=422, detail="Every evidence ID must belong to this memory item")
         if any(row["evidence_status"] == "rejected" for row in evidence_rows):
             raise HTTPException(status_code=422, detail="Rejected evidence cannot support verification")
+        canonical_urls = [canonical_evidence_url(row["evidence_url"]) for row in evidence_rows]
+        if not all(canonical_urls) or len(set(canonical_urls)) != len(canonical_urls):
+            raise HTTPException(
+                status_code=422,
+                detail="Duplicate evidence URLs cannot be counted as separate corroborating records",
+            )
         conn.execute(
             "INSERT INTO omnia_memory_provenance (memory_id,verification_status) "
             "VALUES(%s,'unverified') ON CONFLICT (memory_id) DO NOTHING",
