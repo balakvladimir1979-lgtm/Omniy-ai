@@ -315,10 +315,12 @@ def select_request_providers(providers, *, enable_web_search=False, web_search_e
                 or (preferred_provider == "openrouter" and item["id"].startswith("openrouter_"))
             ))
         return selected
-    # Prefer the currently healthy low-latency Groq route for ordinary chat.
-    # Explicit user preference still takes precedence; web research and image
-    # requests are filtered above by actual capability before this ordering.
-    if preferred_provider:
+    # Groq is the default preference for ordinary chat; failures still fall
+    # through to the remaining configured providers in this deterministic order.
+    # An explicit provider preference takes precedence over the default.
+    if preferred_provider == "openrouter":
+        selected.sort(key=lambda item: not item["id"].startswith("openrouter_"))
+    elif preferred_provider:
         selected.sort(key=lambda item: item["id"] != preferred_provider)
     else:
         selected.sort(key=lambda item: item["id"] != "groq")
