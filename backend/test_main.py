@@ -1270,9 +1270,11 @@ def test_kernel_agent_checkpoints_do_not_corrupt_planning_stage(monkeypatch):
 
     async def fake_team(request, http_request, dependency, progress_callback=None):
         await progress_callback({"agent": "coordinator", "status": "completed",
-                                 "model": "test-model", "reply": "План"})
+                                 "model": "test-model", "reply": "План",
+                                 "checkpoint_fingerprint": "coordinator-fingerprint"})
         await progress_callback({"agent": "researcher", "status": "failed",
-                                 "model": "test-model", "error": "timeout"})
+                                 "model": "test-model", "error": "timeout",
+                                 "checkpoint_fingerprint": "researcher-fingerprint"})
         return {
             "stages": [
                 {"agent": "coordinator", "status": "completed", "model": "test-model", "reply": "План"},
@@ -1311,7 +1313,9 @@ def test_kernel_agent_checkpoints_do_not_corrupt_planning_stage(monkeypatch):
     assert planning["failed_agents"] == ["researcher"]
     assert [item["agent"] for item in checkpoints] == ["coordinator", "researcher"]
     assert checkpoints[0]["reply"] == "План"
+    assert checkpoints[0]["checkpoint_fingerprint"] == "coordinator-fingerprint"
     assert checkpoints[1]["error"] == "timeout"
+    assert checkpoints[1]["checkpoint_fingerprint"] == "researcher-fingerprint"
     diagnostics = main.kernel_run_diagnostics(trace, "completed")
     assert diagnostics["partial"] is True
     assert any("researcher" in warning for warning in diagnostics["warnings"])
