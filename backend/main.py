@@ -2190,7 +2190,7 @@ def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, obj
             with memory_connection() as conn:
                 relation_rows = conn.execute(
                     "SELECT r.id,r.source_memory_id,r.target_memory_id,r.relation_type,"
-                    "r.confidence,r.rationale,src.text AS source_text,dst.text AS target_text "
+                    "r.confidence,r.rationale,r.created_by,src.text AS source_text,dst.text AS target_text "
                     "FROM omnia_memory_relations r "
                     "JOIN omnia_memory src ON src.id=r.source_memory_id "
                     "JOIN omnia_memory dst ON dst.id=r.target_memory_id "
@@ -2207,19 +2207,30 @@ def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, obj
                     "relation_type": str(relation["relation_type"]),
                     "confidence": relation.get("confidence"),
                     "rationale": str(relation.get("rationale") or "")[:600],
+                    "declared_by": str(relation.get("created_by") or "unknown"),
                 }
                 if source_id in by_id:
-                    by_id[source_id]["relations"].append({
+                    source_item = by_id[source_id]
+                    source_item["relations"].append({
                         **edge, "direction": "outgoing",
                         "related_memory_id": target_id,
                         "related_text": str(relation.get("target_text") or "")[:800],
                     })
+                    if edge["relation_type"] == "contradicts":
+                        source_item["conflict_status"] = "declared_conflict"
+                        if target_id not in source_item["conflicts_with"]:
+                            source_item["conflicts_with"].append(target_id)
                 if target_id in by_id:
-                    by_id[target_id]["relations"].append({
+                    target_item = by_id[target_id]
+                    target_item["relations"].append({
                         **edge, "direction": "incoming",
                         "related_memory_id": source_id,
                         "related_text": str(relation.get("source_text") or "")[:800],
                     })
+                    if edge["relation_type"] == "contradicts":
+                        target_item["conflict_status"] = "declared_conflict"
+                        if source_id not in target_item["conflicts_with"]:
+                            target_item["conflicts_with"].append(source_id)
         except Exception as relation_error:
             import logging
             logging.getLogger("omnia.memory.graph").warning(
