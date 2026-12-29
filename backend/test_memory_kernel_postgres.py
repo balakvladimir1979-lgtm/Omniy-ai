@@ -364,6 +364,50 @@ def test_memory_delete_serializes_with_concurrent_verification_audit():
 
 
 
+def test_postgres_revoked_learning_lessons_are_preserved_but_not_retrieved():
+    lesson = main.create_learning_lesson(
+        main.LearningLessonWrite(
+            category="reasoning",
+            lesson="Использовать подтверждённые основания для выводов.",
+            evidence="Регрессионные проверки и независимый разбор.",
+        ),
+        None,
+    )["item"]
+    lesson_id = lesson["id"]
+    before = main.list_learning_lessons(None)["items"]
+    assert any(item["id"] == lesson_id and item["revoked_at"] is None for item in before)
+
+    revoked = main.revoke_learning_lesson(
+        lesson_id,
+        main.LearningLessonRevocation(
+            reason="Повторная проверка выявила, что исходное правило вводит в заблуждение."
+        ),
+        None,
+    )
+    assert revoked["item"]["id"] == lesson_id
+    assert revoked["item"]["revoked_at"]
+
+    after = main.list_learning_lessons(None)["items"]
+    retained = next(item for item in after if item["id"] == lesson_id)
+    assert retained["revoked_at"] is not None
+    assert retained["revocation_reason"].startswith("Повторная проверка")
+    with main.learning_connection() as conn:
+        active = conn.execute(
+            "SELECT id FROM omnia_learning_lessons WHERE id=%s AND revoked_at IS NULL",
+            (lesson_id,),
+        ).fetchone()
+    assert active is None
+    with pytest.raises(main.HTTPException) as error:
+        main.revoke_learning_lesson(
+            lesson_id,
+            main.LearningLessonRevocation(
+                reason="Повторная проверка подтвердила необходимость отзыва."
+            ),
+            None,
+        )
+    assert error.value.status_code == 409
+
+
 def test_postgres_controlled_learning_requires_approval_and_is_idempotent():
     baseline_lessons = main.list_learning_lessons(None)["items"]
 
