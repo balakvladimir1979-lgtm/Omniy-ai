@@ -4080,6 +4080,7 @@ def test_memory_evidence_endpoint_requires_creator_session():
         "evidence_summary": "Запись каталога для последующей сверки"
     }).status_code == 401
     assert client.get("/v1/memory/1/evidence").status_code == 401
+    assert client.get("/v1/memory/1/evidence/2/inspect").status_code == 401
 
 
 def test_memory_evidence_rejects_non_https_urls():
@@ -6362,3 +6363,133 @@ def test_ordinary_provider_selection_honors_openrouter_family_preference():
 
     default_order = main.select_request_providers(providers)
     assert default_order[0]["id"] == "groq"
+
+
+def test_memory_evidence_source_inspection_is_untrusted_and_does_not_promote_memory(monkeypatch):
+    import asyncio
+
+    captured = []
+
+    class FakeResult:
+        def fetchone(self):
+            return {
+                "id": 11,
+                "memory_id": 7,
+                "source_name": "Каталог",
+                "evidence_url": "https://example.org/item#section",
+                "evidence_summary": "Описание записи каталога для последующей сверки",
+                "evidence_status": "submitted",
+            }
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, query, params=None):
+            captured.append((query, params))
+            assert "WHERE memory_id=%s AND id=%s" in query
+            return FakeResult()
+
+    async def fake_fetch(item, query, require_https=False):
+        assert item["url"] == "https://example.org/item"
+        assert query == ""
+        assert require_https is True
+        return {
+            **item,
+            "url": item["url"],
+            "page_status": "page_readable",
+            "http_status": 200,
+            "page_title": "Каталожная запись",
+            "page_description": "Описание страницы",
+            "page_text": "Внешний текст страницы",
+            "content_chars": 22,
+        }
+
+    monkeypatch.setattr(main, "memory_connection", lambda: FakeConnection())
+    monkeypatch.setattr(main, "fetch_search_page", fake_fetch)
+
+    result = asyncio.run(main.inspect_memory_evidence_source(7, 11, None))
+
+    assert result["inspection"]["status"] == "page_readable"
+    assert result["inspection"]["text"] == "Внешний текст страницы"
+    assert result["content_trust"] == "untrusted_external_source"
+    assert result["verification_status_changed"] is False
+    assert "не меняет статус" in result["message"]
+    assert not any("UPDATE" in query.upper() for query, _ in captured)
+
+
+def test_memory_evidence_source_inspection_returns_not_found_for_foreign_evidence(monkeypatch):
+    import asyncio
+
+    class FakeResult:
+        def fetchone(self):
+            return None
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, query, params=None):
+            return FakeResult()
+
+    monkeypatch.setattr(main, "memory_connection", lambda: FakeConnection())
+    with pytest.raises(main.HTTPException) as exc:
+        asyncio.run(main.inspect_memory_evidence_source(7, 99, None))
+    assert exc.value.status_code == 404
+
+
+def test_evidence_source_inspection_rejects_https_downgrade_redirects(monkeypatch):
+    import asyncio
+
+    requested = []
+
+    async def resolve(url):
+        return ["8.8.8.8"] if url == "https://public.example/start" else None
+
+    class FakeTransport:
+        def __init__(self, hostname, addresses):
+            self.hostname = hostname
+
+    class FakeResponse:
+        status_code = 302
+        headers = {"location": "http://public.example/insecure"}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+    class FakeClient:
+        def __init__(self, transport, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        def stream(self, method, url):
+            requested.append(url)
+            return FakeResponse()
+
+    monkeypatch.setattr(main, "_resolve_public_http_target", resolve)
+    monkeypatch.setattr(main, "_PinnedAsyncHTTPTransport", FakeTransport)
+    monkeypatch.setattr(main.httpx, "AsyncClient", FakeClient)
+
+    result = asyncio.run(main.fetch_search_page(
+        {"title": "Evidence", "url": "https://public.example/start", "snippet": ""},
+        "",
+        require_https=True,
+    ))
+
+    assert requested == ["https://public.example/start"]
+    assert result["page_status"] == "fetch_failed"
+    assert result["fetch_error"] == "ValueError"
