@@ -1322,6 +1322,21 @@ def test_reminder_claim_requires_worker_identity():
         main.claim_due_reminders(object(), "   ")
 
 
+def test_reminder_claim_release_is_scoped_to_worker_and_ids():
+    statements = []
+    class FakeConnection:
+        def execute(self, query, params=None):
+            statements.append((query, params))
+            return self
+        def fetchall(self):
+            return [{"id": 7}, {"id": 8}]
+
+    released = main.release_reminder_claims(FakeConnection(), "worker-a", [7, 8])
+    assert released == 2
+    assert statements[0][1] == ([7, 8], "worker-a")
+    assert "delivery_lease_owner = %s" in statements[0][0]
+
+
 def test_reminder_delivery_completion_is_scoped_to_claim_owner():
     statements = []
     class FakeConnection:
