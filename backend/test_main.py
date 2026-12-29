@@ -4620,3 +4620,20 @@ def test_learning_lesson_rejects_whitespace_only_and_normalizes_fields():
     )
     assert lesson.lesson == "Сохранять неопределённость до проверки."
     assert lesson.evidence == "Подтверждено повторяемым регрессионным тестом."
+
+
+def test_kernel_structured_reasoning_rejects_non_whitespace_after_json():
+    valid_payload = '{"logic":{"premises":["A"],"conclusion":"A"}}'
+    for suffix in ("unexpected text", '{"causal_graph":{}}', " # trailing comment"):
+        result = main.evaluate_kernel_structured_checks(
+            "OMNIA_STRUCTURED_CHECKS_JSON: " + valid_payload + suffix
+        )
+        assert result["status"] == "invalid"
+        assert result["requires_attention"] is True
+        assert result["error"] == "trailing_content_after_structured_json"
+
+    whitespace_only = main.evaluate_kernel_structured_checks(
+        "OMNIA_STRUCTURED_CHECKS_JSON: " + valid_payload + " \n\t"
+    )
+    assert whitespace_only["status"] == "completed"
+    assert whitespace_only["requires_attention"] is False
