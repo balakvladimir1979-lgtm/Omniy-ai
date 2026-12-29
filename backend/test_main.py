@@ -1956,19 +1956,21 @@ def test_kernel_audit_stage_is_marked_needs_attention_when_auditor_finds_open_is
 
     async def fake_route(messages, instructions, max_tokens, **kwargs):
         if "независимый аудитор" in instructions.lower():
-            return (
-                "СТАТУС: ЕСТЬ ПРОБЕЛЫ\nНЕЗАКРЫТЫЕ ЗАМЕЧАНИЯ: 1\n"
-                "НЕПОДТВЕРЖДЁННЫЕ УТВЕРЖДЕНИЯ: 1\nТребуется дополнительная проверка.",
-                "audit",
-            )
+            return chr(10).join((
+                "СТАТУС: ЕСТЬ ПРОБЕЛЫ",
+                "НЕЗАКРЫТЫЕ ЗАМЕЧАНИЯ: 1",
+                "НЕПОДТВЕРЖДЁННЫЕ УТВЕРЖДЕНИЯ: 1",
+                "Требуется дополнительная проверка.",
+            )), "audit"
         if "корректирующий агент" in instructions.lower():
             return "Замечания перечислены, но для проверки нужны дополнительные данные.", "correction"
         if "повторный независимый аудитор" in instructions.lower():
-            return (
-                "СТАТУС: ЕСТЬ ПРОБЕЛЫ\nНЕЗАКРЫТЫЕ ЗАМЕЧАНИЯ: 1\n"
-                "НЕПОДТВЕРЖДЁННЫЕ УТВЕРЖДЕНИЯ: 1\nДоказательств недостаточно.",
-                "post-audit",
-            )
+            return chr(10).join((
+                "СТАТУС: ЕСТЬ ПРОБЕЛЫ",
+                "НЕЗАКРЫТЫЕ ЗАМЕЧАНИЯ: 1",
+                "НЕПОДТВЕРЖДЁННЫЕ УТВЕРЖДЕНИЯ: 1",
+                "Доказательств недостаточно.",
+            )), "post-audit"
         return "Частичный результат с ограничениями.", "final"
 
     monkeypatch.setattr(main, "_run_team_impl", fake_team)
