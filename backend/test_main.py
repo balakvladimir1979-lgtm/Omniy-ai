@@ -4550,6 +4550,6 @@ def test_logic_parser_rejects_deep_recursive_formula_with_domain_error():
 def test_logic_parser_bounds_left_associative_formula_depth():
     from omnia_logic import LogicSyntaxError, evaluate_argument
 
-    formula = " & ".join(["A"] * 120)
+    formula = " & ".join(["A"] * 250)
     with pytest.raises(LogicSyntaxError, match="maximum token count"):
         evaluate_argument([], formula)
