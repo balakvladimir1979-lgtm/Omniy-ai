@@ -2175,7 +2175,7 @@ def insert_untrusted_context_before_latest_user(messages: list[dict[str, object]
 
 
 def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, object]]:
-    """Retrieve explicitly saved memories by lexical relevance and recency; no embeddings are claimed."""
+    """Retrieve explicitly saved memories using exact lexical and Russian morphological FTS; no embeddings are claimed."""
     if not query.strip():
         return []
     stop_words = {
@@ -2190,7 +2190,7 @@ def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, obj
         return []
     # Build a safe OR query from already-tokenized alphanumeric terms. This
     # lets PostgreSQL's GIN index retrieve older matching notes, not only the
-    # latest 200 notes; the Python score still combines coverage and density.
+    # latest 200 notes; Python ranking combines exact overlap and FTS relevance.
     tsquery = " | ".join(sorted(query_terms))
     with memory_connection() as conn:
         rows = conn.execute(
