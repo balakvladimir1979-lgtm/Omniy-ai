@@ -3460,16 +3460,19 @@ def refresh_kernel_lease(run_id: str, worker_id: str) -> bool:
         return rowcount == 1
 
 
-async def kernel_run_heartbeat(run_id: str, worker_id: str) -> None:
-    """Keep a live long-running kernel job leased; stop immediately on ownership loss."""
+async def kernel_run_heartbeat(run_id: str, worker_id: str, lease_safety_window: float = 75.0) -> None:
+    """Keep a live lease; stop before expiry if PostgreSQL cannot confirm renewal."""
     import logging
     logger = logging.getLogger("omnia.kernel.heartbeat")
+    loop = asyncio.get_running_loop()
+    last_confirmed_at = loop.time()
     retry_delay = 30
     while True:
         await asyncio.sleep(retry_delay)
         try:
             if not refresh_kernel_lease(run_id, worker_id):
                 raise KernelLeaseLost(f"Kernel worker lease lost for run {run_id}")
+            last_confirmed_at = loop.time()
             retry_delay = 30
         except asyncio.CancelledError:
             raise
@@ -3477,10 +3480,19 @@ async def kernel_run_heartbeat(run_id: str, worker_id: str) -> None:
             logger.error("Kernel worker lost lease for run %s; heartbeat stopped", run_id)
             raise
         except Exception:
+            elapsed = loop.time() - last_confirmed_at
+            if elapsed >= lease_safety_window:
+                logger.exception(
+                    "Kernel lease could not be confirmed within the safety window for run %s; stopping work",
+                    run_id,
+                )
+                raise KernelLeaseLost(
+                    f"Kernel worker could not confirm lease before safety deadline for run {run_id}"
+                )
             logger.exception("Kernel lease heartbeat failed for run %s; retrying in 5 seconds", run_id)
-            # Retry the database lease directly after a short delay instead of
-            # adding another full 30-second heartbeat interval.
-            retry_delay = 5
+            # Retry quickly, but never continue model work beyond the locally
+            # tracked safe window without a database-confirmed lease renewal.
+            retry_delay = min(5, max(0.1, lease_safety_window - elapsed))
 
 
 async def run_kernel_task_with_lease(run_id: str, task: str, memory: list[str], worker_id: str) -> None:
