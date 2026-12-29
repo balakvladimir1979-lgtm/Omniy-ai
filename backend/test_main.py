@@ -4099,3 +4099,30 @@ def test_kernel_claim_requires_nonblank_worker_identity_before_database_access()
     for worker_id in (None, "", "   "):
         with pytest.raises(ValueError, match="worker identity"):
             main.claim_kernel_run(NoDatabase(), worker_id)
+
+
+def test_memory_conflict_detection_ignores_non_oppositional_negation_phrases():
+    items = [
+        {"id": 1, "text": "Не только камера, но и микрофон подключены"},
+        {"id": 2, "text": "Камера и микрофон подключены"},
+        {"id": 3, "text": "The service is not necessarily available"},
+        {"id": 4, "text": "The service is available"},
+        {"id": 5, "text": "Это не обязательно означает ошибку"},
+        {"id": 6, "text": "Это означает ошибку"},
+    ]
+    result = main.annotate_memory_conflicts(items)
+    assert all(item["conflict_status"] == "none" for item in result)
+
+
+def test_memory_conflict_detection_still_flags_explicit_predicate_negation():
+    items = [
+        {"id": 1, "text": "Объект найден камерой"},
+        {"id": 2, "text": "Объект не найден камерой"},
+        {"id": 3, "text": "The service is available"},
+        {"id": 4, "text": "The service is not available"},
+    ]
+    result = main.annotate_memory_conflicts(items)
+    assert result[0]["conflicts_with"] == [2]
+    assert result[1]["conflicts_with"] == [1]
+    assert result[2]["conflicts_with"] == [4]
+    assert result[3]["conflicts_with"] == [3]

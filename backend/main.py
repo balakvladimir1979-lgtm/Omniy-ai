@@ -1611,15 +1611,32 @@ def get_learning_maturity(_:None=Depends(require_creator_session))->dict[str,obj
 
 def annotate_memory_conflicts(items: list[dict[str, object]]) -> list[dict[str, object]]:
     """Flag only near-identical statements with opposite explicit negation; never delete either."""
-    negation_pattern = re.compile(r"\b(?:не|нет|not|no)\b", re.IGNORECASE)
+    # Recognize negation only when attached to a concrete predicate.
+    # Phrases like "not only", "not necessarily" and "не обязательно"
+    # are not assertions of the opposite polarity.
+    negation_pattern = re.compile(
+        r"\bне\s+(?:найден\w*|существу\w*|подтвержд\w*|работа\w*|доступ\w*|"
+        r"подключ\w*|верн\w*|обнаружен\w*|выполнен\w*|сохранен\w*|создан\w*|"
+        r"активен|активна|активно|включен\w*|открыт\w*|закрыт\w*)"
+        r"|\b(?:нет|отсутству\w*)\b"
+        r"|\b(?:is|are|was|were|does|do|did|has|have)\s+not\s+"
+        r"(?:found|exist\w*|verified|work\w*|available|connected|valid|enabled|present|"
+        r"saved|created|active|open|closed)\b"
+        r"|\bnot\s+(?:found|exist\w*|verified|working|available|connected|valid|enabled|"
+        r"present|saved|created|active|open|closed)\b"
+        r"|\bno\s+(?:evidence|record|result|connection|access)\b",
+        re.IGNORECASE,
+    )
     token_pattern = re.compile(r"[a-zа-яё0-9]{3,}")
+    negation_token_pattern = re.compile(r"\b(?:не|нет|not|no)\b", re.IGNORECASE)
     annotated = [dict(item) for item in items]
     normalized = []
     polarities = []
     for item in annotated:
         value = str(item.get("text") or "").casefold()
         polarities.append(bool(negation_pattern.search(value)))
-        normalized.append(set(token_pattern.findall(negation_pattern.sub(" ", value))))
+        # Remove only the negation token, preserving the predicate for comparison.
+        normalized.append(set(token_pattern.findall(negation_token_pattern.sub(" ", value))))
         item["conflict_status"] = "none"
         item["conflicts_with"] = []
     for left in range(len(annotated)):
