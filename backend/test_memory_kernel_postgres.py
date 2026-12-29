@@ -377,8 +377,8 @@ def test_postgres_learning_retrieval_finds_old_relevant_lesson_beyond_recent_300
         ).fetchone()
         conn.execute(
             "INSERT INTO omnia_learning_lessons(category, lesson, evidence) "
-            "SELECT 'other', 'unrelated recent lesson ' || n::text, "
-            "'No shared terms with the old calibration lesson.' "
+            "SELECT 'other', 'irrelevant recent entry ' || n::text, "
+            "'Nothing connected to this topic.' "
             "FROM generate_series(1, 350) AS n"
         )
 
