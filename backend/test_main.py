@@ -920,7 +920,7 @@ def test_closed_kernel_persists_all_stages_and_final_result(monkeypatch):
     async def fake_route(messages, instructions, max_tokens, **kwargs):
         prompt = messages[0]["content"]
         if "Проведи независимый аудит" in prompt:
-            return "СТАТУС: ПРОВЕРЕНО\nКритических пробелов нет.", "audit-model"
+            return "СТАТУС: ПРОВЕРЕНО\nНЕЗАКРЫТЫЕ ЗАМЕЧАНИЯ: 0\nНЕПОДТВЕРЖДЁННЫЕ УТВЕРЖДЕНИЯ: 0\nКритических пробелов нет.", "audit-model"
         if "Подготовь окончательный ответ" in prompt:
             return "Итоговый проверенный ответ.", "final-model"
         raise AssertionError("Unexpected kernel model call")
@@ -990,7 +990,7 @@ def test_kernel_agent_checkpoints_do_not_corrupt_planning_stage(monkeypatch):
     async def fake_route(messages, instructions, max_tokens, **kwargs):
         prompt = messages[0]["content"]
         if "Проведи независимый аудит" in prompt:
-            return "СТАТУС: ПРОВЕРЕНО\\nАудит выполнен.", "audit-model"
+            return "СТАТУС: ПРОВЕРЕНО\nНЕЗАКРЫТЫЕ ЗАМЕЧАНИЯ: 0\nНЕПОДТВЕРЖДЁННЫЕ УТВЕРЖДЕНИЯ: 0\nАудит выполнен.", "audit-model"
         if "Исправь результат команды" in prompt:
             return "Частичный результат исправлен.", "correction-model"
         if "Подготовь окончательный ответ" in prompt:
@@ -1304,12 +1304,19 @@ def test_kernel_requires_correction_when_auditor_reports_gaps():
 
 
 def test_kernel_skips_correction_only_after_explicit_audit_clearance():
-    assert main.kernel_audit_requires_correction("СТАТУС: ПРОВЕРЕНО\nКритических пробелов не найдено.") is False
+    assert main.kernel_audit_requires_correction("СТАТУС: ПРОВЕРЕНО\nНЕЗАКРЫТЫЕ ЗАМЕЧАНИЯ: 0\nНЕПОДТВЕРЖДЁННЫЕ УТВЕРЖДЕНИЯ: 0\nКритических пробелов не найдено.") is False
 
 
 def test_kernel_requires_correction_when_audit_verdict_is_missing_or_ambiguous():
     assert main.kernel_audit_requires_correction("Есть замечания, но статус не указан.")
     assert main.kernel_audit_requires_correction("")
+    assert main.kernel_audit_requires_correction("СТАТУС: ПРОВЕРЕНО")
+    assert main.kernel_audit_requires_correction(
+        "СТАТУС: ПРОВЕРЕНО\nНЕЗАКРЫТЫЕ ЗАМЕЧАНИЯ: 0\nНЕПОДТВЕРЖДЁННЫЕ УТВЕРЖДЕНИЯ: 1"
+    )
+    assert main.kernel_audit_requires_correction(
+        "СТАТУС: ПРОВЕРЕНО\nНЕЗАКРЫТЫЕ ЗАМЕЧАНИЯ: 0"
+    )
 
 
 def test_kernel_does_not_accept_clearance_phrase_embedded_in_negative_or_qualified_text():
@@ -1815,7 +1822,7 @@ def test_kernel_memory_retrieval_failure_is_visible_but_nonfatal(monkeypatch):
     async def fake_route(messages, instructions, max_tokens, **kwargs):
         prompts.append(messages[0]["content"])
         if "независимый аудитор" in instructions.lower():
-            return "СТАТУС: ПРОВЕРЕНО", "test-audit"
+            return "СТАТУС: ПРОВЕРЕНО\nНЕЗАКРЫТЫЕ ЗАМЕЧАНИЯ: 0\nНЕПОДТВЕРЖДЁННЫЕ УТВЕРЖДЕНИЯ: 0", "test-audit"
         return "Ответ с оговоркой.", "test-final"
     monkeypatch.setattr(main, "retrieve_relevant_memories", fail_memory)
     monkeypatch.setattr(main, "retrieve_relevant_learning_lessons", lambda *args, **kwargs: [])
@@ -1895,7 +1902,7 @@ def test_kernel_forces_correction_when_any_specialist_failed_even_if_audit_says_
     async def fake_route(messages, instructions, max_tokens, **kwargs):
         prompts.append((messages[0]["content"], instructions))
         if "независимый аудитор" in instructions.lower():
-            return "СТАТУС: ПРОВЕРЕНО", "audit"
+            return "СТАТУС: ПРОВЕРЕНО\nНЕЗАКРЫТЫЕ ЗАМЕЧАНИЯ: 0\nНЕПОДТВЕРЖДЁННЫЕ УТВЕРЖДЕНИЯ: 0", "audit"
         if "корректирующий агент" in instructions.lower():
             return "Ограничение зафиксировано: инженерный этап не выполнен.", "correction"
         return "Итог с указанием частичного выполнения.", "final"
@@ -2169,7 +2176,7 @@ def test_closed_kernel_hands_saved_checkpoints_to_team_after_recovery(monkeypatc
     async def fake_route(messages, instructions, max_tokens, **kwargs):
         prompt = messages[0]["content"]
         if "Проведи независимый аудит" in prompt:
-            return "СТАТУС: ПРОВЕРЕНО\nАудит пройден.", "audit-model"
+            return "СТАТУС: ПРОВЕРЕНО\nНЕЗАКРЫТЫЕ ЗАМЕЧАНИЯ: 0\nНЕПОДТВЕРЖДЁННЫЕ УТВЕРЖДЕНИЯ: 0\nАудит пройден.", "audit-model"
         if "Подготовь окончательный ответ" in prompt:
             return "Восстановленный итог.", "final-model"
         raise AssertionError("unexpected recovery model call")
