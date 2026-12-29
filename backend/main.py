@@ -3845,6 +3845,8 @@ def kernel_run_diagnostics(trace: object, run_status: str = "") -> dict[str, obj
             warnings.append("Независимый аудит не завершён.")
         elif name == "post_correction_audit" and status in {"needs_attention", "failed"}:
             warnings.append("Повторный аудит не подтвердил полное устранение замечаний; результат остаётся частично проверенным.")
+        elif name == "deterministic_reasoning_checks" and status in {"needs_attention", "invalid"}:
+            warnings.append("Формальная логическая или причинная проверка выявила противоречие, разрыв либо некорректную формализацию.")
         elif name == "targeted_correction" and status == "blocked":
             warnings.append("Корректировка заблокирована: аудит недоступен.")
         elif name == "final_synthesis" and status == "degraded":
@@ -4388,7 +4390,7 @@ def build_tools_status() -> dict[str, object]:
         "team_orchestration": bool(available_providers()),
         "closed_agent_kernel": bool(available_providers() and DATABASE_URL),
         "closed_agent_kernel_mode": "plan → specialist team → independent audit → correction → final" if available_providers() and DATABASE_URL else "unavailable",
-        "kernel_tools": ["relevant_memory","verified_web_research","specialist_agents","independent_audit","symbolic_logic_evaluator"],
+        "kernel_tools": ["relevant_memory","verified_web_research","specialist_agents","independent_audit","symbolic_logic_evaluator","causal_graph_validator"],
         "deterministic_symbolic_logic": {
             "available": True,
             "endpoint": "/v1/logic/evaluate",
