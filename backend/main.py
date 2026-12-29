@@ -4341,11 +4341,16 @@ async def run_kernel_task_with_lease(
     try:
         done, _ = await asyncio.wait({heartbeat, execution}, return_when=asyncio.FIRST_COMPLETED)
         if heartbeat in done:
-            error = heartbeat.exception()
-            if error is None:
+            if heartbeat.cancelled():
                 error = KernelLeaseLost(
-                    f"Kernel heartbeat stopped unexpectedly for run {run_id}"
+                    f"Kernel heartbeat was cancelled unexpectedly for run {run_id}"
                 )
+            else:
+                error = heartbeat.exception()
+                if error is None:
+                    error = KernelLeaseLost(
+                        f"Kernel heartbeat stopped unexpectedly for run {run_id}"
+                    )
             execution.cancel()
             try:
                 await execution
