@@ -5187,3 +5187,131 @@ def test_public_fetch_rejects_unsupported_url_shapes(url):
     import asyncio
 
     assert asyncio.run(main._public_http_target(url)) is False
+
+
+
+def test_search_fetch_resolves_and_pins_each_redirect_hop(monkeypatch):
+    resolved = []
+    transports = []
+    requested = []
+
+    async def resolve(url):
+        resolved.append(url)
+        if "first.example" in url:
+            return ["8.8.8.8"]
+        if "second.example" in url:
+            return ["1.1.1.1"]
+        return None
+
+    class FakeTransport:
+        def __init__(self, hostname, addresses):
+            self.hostname = hostname
+            self.addresses = addresses
+            transports.append((hostname, addresses))
+
+    class FakeResponse:
+        def __init__(self, status_code, headers=None, body=b""):
+            self.status_code = status_code
+            self.headers = headers or {}
+            self.encoding = "utf-8"
+            self.body = body
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def aiter_bytes(self):
+            yield self.body
+
+    class FakeClient:
+        def __init__(self, transport, **kwargs):
+            self.transport = transport
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        def stream(self, method, url):
+            requested.append((method, url, self.transport.hostname, self.transport.addresses))
+            if len(requested) == 1:
+                return FakeResponse(302, {"location": "https://second.example/final"})
+            return FakeResponse(200, {"content-type": "text/plain"}, b"verified page body")
+
+    monkeypatch.setattr(main, "_resolve_public_http_target", resolve)
+    monkeypatch.setattr(main, "_PinnedAsyncHTTPTransport", FakeTransport)
+    monkeypatch.setattr(main.httpx, "AsyncClient", FakeClient)
+
+    result = asyncio.run(main.fetch_search_page(
+        {"title": "Research result", "url": "https://first.example/start", "snippet": "snippet"},
+        "verified page",
+    ))
+
+    assert resolved == [
+        "https://first.example/start",
+        "https://second.example/final",
+    ]
+    assert transports == [
+        ("first.example", ["8.8.8.8"]),
+        ("second.example", ["1.1.1.1"]),
+    ]
+    assert requested == [
+        ("GET", "https://first.example/start", "first.example", ["8.8.8.8"]),
+        ("GET", "https://second.example/final", "second.example", ["1.1.1.1"]),
+    ]
+    assert result["page_status"] == "page_readable"
+    assert result["url"] == "https://second.example/final"
+    assert result["page_text"] == "verified page body"
+
+
+def test_search_fetch_stops_before_requesting_redirect_to_private_target(monkeypatch):
+    requested = []
+
+    async def resolve(url):
+        if "public.example" in url:
+            return ["8.8.8.8"]
+        return None
+
+    class FakeTransport:
+        def __init__(self, hostname, addresses):
+            self.hostname = hostname
+
+    class FakeResponse:
+        status_code = 302
+        headers = {"location": "http://127.0.0.1/admin"}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+    class FakeClient:
+        def __init__(self, transport, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        def stream(self, method, url):
+            requested.append(url)
+            return FakeResponse()
+
+    monkeypatch.setattr(main, "_resolve_public_http_target", resolve)
+    monkeypatch.setattr(main, "_PinnedAsyncHTTPTransport", FakeTransport)
+    monkeypatch.setattr(main.httpx, "AsyncClient", FakeClient)
+
+    result = asyncio.run(main.fetch_search_page(
+        {"title": "Redirect test", "url": "https://public.example/start", "snippet": ""},
+        "redirect safety",
+    ))
+
+    assert requested == ["https://public.example/start"]
+    assert result["page_status"] == "fetch_failed"
+    assert result["fetch_error"] == "ValueError"
