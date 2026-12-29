@@ -1645,6 +1645,19 @@ def test_kernel_heartbeat_stops_when_worker_loses_lease(monkeypatch):
         asyncio.run(main.kernel_run_heartbeat("run-123", "old-worker"))
 
 
+def test_kernel_lease_refresh_fails_closed_when_rowcount_is_unknown(monkeypatch):
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            return None
+
+    monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
+    assert main.refresh_kernel_lease("run-123", "worker-1") is False
+
+
 def test_kernel_lease_refresh_reports_missing_owned_run(monkeypatch):
     class FakeCursor:
         rowcount = 0
