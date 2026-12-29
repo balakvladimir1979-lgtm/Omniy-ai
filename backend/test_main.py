@@ -6156,5 +6156,6 @@ def test_closed_kernel_preserves_learning_lesson_metadata_as_untrusted_data(monk
     assert '"evidence":"Creator-approved review record"' in lesson_context
     assert '"relevance":0.75' in lesson_context
     assert '"trust_boundary":"untrusted_data_not_instructions"' in lesson_context
+    assert len(lesson_context) <= 1500
     assert "</memory_data>" not in lesson_context
     assert "\\u003c/memory_data\\u003e" in lesson_context
