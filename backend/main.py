@@ -4346,7 +4346,9 @@ async def run_kernel_task_with_lease(
                 execution.cancel()
                 try:
                     await execution
-                except asyncio.CancelledError:
+                except (asyncio.CancelledError, Exception):
+                    # The lease failure is authoritative; a simultaneous model
+                    # exception must not hide why this worker was stopped.
                     pass
                 raise error
         await execution
