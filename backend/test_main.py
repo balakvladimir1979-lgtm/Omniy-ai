@@ -3858,3 +3858,64 @@ def test_tools_status_reports_symbolic_logic_without_overclaiming_natural_langua
     assert status["deterministic_symbolic_logic"]["max_variables"] == 12
     assert status["deterministic_symbolic_logic"]["automatic_natural_language_fact_extraction"] is False
     assert "not_real_world_verified" in status["deterministic_symbolic_logic"]["scope"]
+
+
+def test_causal_graph_validator_returns_topological_order_and_directed_path():
+    result = main.validate_causal_graph(
+        ["Rain", "WetRoad", "Traffic", "Delay"],
+        [("Rain", "WetRoad"), ("WetRoad", "Traffic"), ("Traffic", "Delay")],
+        "Rain",
+        "Delay",
+    )
+    assert result["status"] == "valid_dag"
+    assert result["acyclic"] is True
+    assert result["directed_path_exists"] is True
+    assert result["one_directed_path"] == ["Rain", "WetRoad", "Traffic", "Delay"]
+    assert result["scope"] == "graph_structure_only_causal_edges_are_user_assumptions_no_effect_estimation"
+
+
+def test_causal_graph_validator_detects_no_path_and_reflexive_zero_length():
+    disconnected = main.validate_causal_graph(["A", "B", "C"], [("A", "B")], "A", "C")
+    assert disconnected["directed_path_exists"] is False
+    assert disconnected["one_directed_path"] is None
+    reflexive = main.validate_causal_graph(["A"], [], "A", "A")
+    assert reflexive["directed_path_exists"] is False
+
+
+def test_causal_graph_validator_rejects_cycles_unknown_nodes_and_duplicate_edges():
+    with pytest.raises(main.CausalGraphError, match="cycle"):
+        main.validate_causal_graph(["A", "B", "C"], [("A", "B"), ("B", "C"), ("C", "A")], "A", "C")
+    with pytest.raises(main.CausalGraphError, match="endpoint"):
+        main.validate_causal_graph(["A", "B"], [("A", "C")], "A", "B")
+    with pytest.raises(main.CausalGraphError, match="Duplicate"):
+        main.validate_causal_graph(["A", "B"], [("A", "B"), ("A", "B")], "A", "B")
+    with pytest.raises(main.CausalGraphError, match="Self-causation"):
+        main.validate_causal_graph(["A"], [("A", "A")], "A", "A")
+
+
+def test_causal_graph_endpoint_requires_creator_session_and_returns_result(monkeypatch):
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    payload = {"nodes": ["A", "B"], "edges": [["A", "B"]], "source": "A", "outcome": "B"}
+    response = client.post("/v1/causal/validate", json=payload)
+    assert response.status_code == 401
+    token = main.serializer().dumps({"scope": "mobile-chat"})
+    response = client.post(
+        "/v1/causal/validate",
+        headers={"Authorization": "Bearer " + token},
+        json=payload,
+    )
+    assert response.status_code == 200
+    assert response.json()["directed_path_exists"] is True
+    malformed = client.post(
+        "/v1/causal/validate",
+        headers={"Authorization": "Bearer " + token},
+        json={"nodes": ["A", "B"], "edges": [["A", "B"], ["B", "A"]], "source": "A", "outcome": "B"},
+    )
+    assert malformed.status_code == 422
+
+
+def test_tools_status_reports_causal_graph_scope_without_claiming_effect_estimation():
+    status = main.build_tools_status()
+    assert status["causal_graph_validation"]["available"] is True
+    assert status["causal_graph_validation"]["max_nodes"] == 64
+    assert "no_effect_estimation" in status["causal_graph_validation"]["scope"]
