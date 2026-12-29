@@ -1610,13 +1610,17 @@ def decide_learning_proposal(proposal_id:int,request:LearningDecision,_:None=Dep
             (request.decision,proposal_id)
         ).fetchone()
         if row and request.decision=="approved":
+            learning_evidence = (
+                "Одобрение создателя; наблюдаемая проблема: " + str(row["observed_issue"])
+                + " | План проверки (ещё не результат проверки): " + str(row["validation_plan"])
+            )
             conn.execute(
                 "INSERT INTO omnia_learning_lessons(category,lesson,evidence) VALUES(%s,%s,%s)",
-                ("other",row["proposed_change"],row["observed_issue"]+" | Проверка: "+row["validation_plan"])
+                ("other",row["proposed_change"],learning_evidence)
             )
     if not row: raise HTTPException(status_code=404,detail="Pending learning proposal not found")
-    message=("Исправление одобрено и добавлено в уроки, одобренные создателем; оно будет применяться к подходящим задачам. "
-             "Изменение кода по-прежнему требует отдельного проверенного релиза.") if request.decision=="approved" else "Предложение отклонено; в рабочую память оно не добавлено."
+    message=("Исправление сохранено как урок, одобренный создателем. Указанный план проверки не считается выполненной проверкой; "
+             "изменение кода по-прежнему требует отдельного тестирования и проверенного релиза.") if request.decision=="approved" else "Предложение отклонено; в рабочую память оно не добавлено."
     return {"item":{**row,"decided_at":row["decided_at"].isoformat()},"message":message}
 
  
