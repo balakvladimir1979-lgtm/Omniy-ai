@@ -3626,6 +3626,29 @@ def test_kernel_execution_failure_persists_safe_failure_code(monkeypatch):
 
 
 
+def test_tools_status_reports_image_features_only_when_a_vision_model_is_configured(monkeypatch):
+    providers = [{"id": "groq", "name": "Groq", "model": "openai/gpt-oss-120b"}]
+    calls = []
+
+    def provider_snapshot():
+        calls.append(True)
+        return list(providers)
+
+    monkeypatch.setattr(main, "available_providers", provider_snapshot)
+    text_only = main.build_tools_status()
+    assert text_only["chat"] is True
+    assert text_only["image_analysis"] is False
+    assert text_only["object_scanner"] is False
+    assert text_only["image_capable_providers"] == []
+    assert len(calls) == 1
+
+    providers[:] = [{"id": "openai", "name": "OpenAI", "model": "gpt-6-luna"}]
+    vision = main.build_tools_status()
+    assert vision["image_analysis"] is True
+    assert vision["object_scanner"] is True
+    assert vision["image_capable_providers"] == ["openai"]
+
+
 def test_model_capability_registry_reports_only_supported_current_capabilities(monkeypatch):
     providers = [
         {"id": "groq", "name": "Groq", "model": "openai/gpt-oss-120b"},
