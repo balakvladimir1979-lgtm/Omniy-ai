@@ -3123,12 +3123,18 @@ def kernel_connection():
 
 
 def kernel_audit_requires_correction(audit: str) -> bool:
-    """Only an explicit first-line clearance may skip the correction pass."""
-    first_line = str(audit or "").splitlines()[0].strip().casefold() if str(audit or "").splitlines() else ""
-    if re.fullmatch(r"статус\s*:\s*проверено", first_line):
-        return False
-    # Any other, missing, qualified, or ambiguous verdict requires correction.
-    return True
+    """Skip correction only when the audit explicitly reports zero open issues and unsupported claims."""
+    lines = [line.strip().casefold() for line in str(audit or "").splitlines()]
+    if len(lines) < 3:
+        return True
+    if not re.fullmatch(r"статус\s*:\s*проверено", lines[0]):
+        return True
+    if not re.fullmatch(r"незакрытые замечания\s*:\s*0", lines[1]):
+        return True
+    if not re.fullmatch(r"неподтверждённые утверждения\s*:\s*0", lines[2]):
+        return True
+    # Any missing, qualified, nonzero, or ambiguous clearance fails closed.
+    return False
 
 
 def persist_kernel_run(run_id: str, status: str, trace: list[dict[str, object]], result: str = "",
@@ -3286,8 +3292,12 @@ async def run_closed_kernel(
             "\n\nДИАГНОСТИКА ПАМЯТИ:\n" + memory_diagnostics +
             "\n\nНайди пропущенные критерии, логические противоречия, утверждения без доказательств, "
             "непроверенные ссылки и опасные допущения. Не повторяй выводы без проверки. "
-            "В начале укажи СТАТУС: ПРОВЕРЕНО или СТАТУС: ЕСТЬ ПРОБЕЛЫ. Затем перечисли конкретные замечания "
-            "и обязательные исправления. Если доказательств недостаточно, так и напиши."
+            "Начни ответ ровно с трёх машинно-проверяемых строк: "
+            "СТАТУС: ПРОВЕРЕНО или СТАТУС: ЕСТЬ ПРОБЕЛЫ; "
+            "НЕЗАКРЫТЫЕ ЗАМЕЧАНИЯ: N; НЕПОДТВЕРЖДЁННЫЕ УТВЕРЖДЕНИЯ: N. "
+            "Укажи ПРОВЕРЕНО и нули только если действительно нет пропущенных критериев, противоречий, "
+            "неподтверждённых утверждений и непроверенных ссылок. При любой неопределённости укажи ЕСТЬ ПРОБЕЛЫ "
+            "и ненулевое число. Затем перечисли конкретные замечания и обязательные исправления."
         )
         audit_available = True
         try:
