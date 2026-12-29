@@ -961,10 +961,13 @@ def test_closed_kernel_runs_correction_when_audit_is_not_explicitly_clear(monkey
                         lambda run_id, status, trace, result="", worker_id=None: persisted.append((status, trace, result, worker_id)))
     main.asyncio.run(main.run_closed_kernel("run-2", "Уточни задачу", [], "worker-1"))
     assert any("Исправь результат команды" in prompt for prompt in prompts)
+    assert any("ПОВТОРНЫЙ АУДИТ ПОСЛЕ КОРРЕКТИРОВКИ" in prompt for prompt in prompts)
     assert persisted[-1][0] == "completed"
     assert persisted[-1][2] == "Итог с открытым пунктом."
     correction = next(item for item in persisted[-1][1] if item["step"] == "targeted_correction")
+    post_audit = next(item for item in persisted[-1][1] if item["step"] == "post_correction_audit")
     assert correction["status"] == "completed"
+    assert post_audit["status"] == "needs_attention"
 
 
 def test_kernel_agent_checkpoints_do_not_corrupt_planning_stage(monkeypatch):
@@ -1913,6 +1916,8 @@ def test_kernel_forces_correction_when_any_specialist_failed_even_if_audit_says_
     assert any("корректирующий агент" in instructions.lower() for _, instructions in prompts)
     assert any(step["step"] == "targeted_correction" and step["status"] == "completed"
                for step in persisted[-1][2])
+    assert any(step["step"] == "post_correction_audit" and step["status"] == "completed"
+               for step in persisted[-1][2])
 
 
 def test_kernel_run_diagnostics_reports_partial_agents_and_degraded_memory():
@@ -1931,9 +1936,11 @@ def test_kernel_run_diagnostics_reports_failed_correction_and_audit():
     result = main.kernel_run_diagnostics([
         {"step": "independent_audit", "status": "failed"},
         {"step": "targeted_correction", "status": "failed"},
+        {"step": "post_correction_audit", "status": "failed"},
     ])
     assert result["partial"] is True
-    assert len(result["warnings"]) == 2
+    assert len(result["warnings"]) == 3
+    assert any("Повторный аудит" in warning for warning in result["warnings"])
 
 
 def test_kernel_run_diagnostics_clean_run_has_no_warnings():
