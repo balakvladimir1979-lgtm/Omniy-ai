@@ -3816,6 +3816,20 @@ def test_memory_conflict_does_not_compare_negations_from_unrelated_clauses():
     assert all(item["conflict_status"] == "none" for item in result)
 
 
+def test_memory_conflict_analysis_is_bounded_and_discloses_truncation():
+    long_note = ", ".join(f"Clause number {index} describes a distinct system state" for index in range(40))
+    result = main.annotate_memory_conflicts([{"id": 40, "text": long_note}])
+    assert result[0]["conflict_analysis_truncated"] is True
+    assert result[0]["conflict_status"] == "none"
+
+    rendered = main.format_memory_for_prompt({
+        "text": long_note,
+        "conflict_analysis_truncated": result[0]["conflict_analysis_truncated"],
+    })
+    assert '"conflict_analysis_truncated":true' in rendered
+
+
+
 def test_memory_prompt_discloses_possible_conflict():
     rendered = main.format_memory_for_prompt({
         "text": "Объект не найден камерой",
