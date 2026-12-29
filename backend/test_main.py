@@ -5112,6 +5112,24 @@ def test_pinned_network_backend_uses_only_prevalidated_addresses_and_retries(mon
     assert calls == [("8.8.8.8", 443), ("1.1.1.1", 443)]
 
 
+def test_pinned_http_transport_uses_verified_tls_and_disables_connection_reuse():
+    import ssl
+    import httpcore
+
+    transport = main._PinnedAsyncHTTPTransport(
+        "research.example", ["8.8.8.8"]
+    )
+    try:
+        assert isinstance(transport._pool._network_backend, main._PinnedAsyncNetworkBackend)
+        assert transport._pool._ssl_context.verify_mode == ssl.CERT_REQUIRED
+        assert transport._pool._max_keepalive_connections == 0
+        assert transport._pool._keepalive_expiry == 0.0
+        assert transport._pool._http2 is False
+    finally:
+        import asyncio
+        asyncio.run(transport.aclose())
+
+
 def test_pinned_network_backend_rejects_a_different_connection_hostname():
     import asyncio
     import httpcore
