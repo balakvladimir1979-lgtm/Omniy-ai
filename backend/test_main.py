@@ -4983,6 +4983,23 @@ def test_learning_lesson_rejects_whitespace_only_and_normalizes_fields():
     assert lesson.evidence == "Подтверждено повторяемым регрессионным тестом."
 
 
+def test_kernel_structured_reasoning_rejects_oversized_and_deeply_nested_json():
+    oversized = main.evaluate_kernel_structured_checks(
+        "OMNIA_STRUCTURED_CHECKS_JSON: " + (" " * 24001)
+    )
+    assert oversized["status"] == "invalid"
+    assert oversized["requires_attention"] is True
+    assert oversized["error"] == "structured_payload_too_large"
+
+    deeply_nested_json = "[" * 1500 + "0" + "]" * 1500
+    deeply_nested = main.evaluate_kernel_structured_checks(
+        "OMNIA_STRUCTURED_CHECKS_JSON: " + deeply_nested_json
+    )
+    assert deeply_nested["status"] == "invalid"
+    assert deeply_nested["requires_attention"] is True
+    assert deeply_nested["error"] == "structured_json_nesting_exceeded"
+
+
 def test_kernel_structured_reasoning_rejects_non_whitespace_after_json():
     valid_payload = '{"logic":{"premises":["A"],"conclusion":"A"}}'
     for suffix in ("unexpected text", '{"causal_graph":{}}', " # trailing comment"):
