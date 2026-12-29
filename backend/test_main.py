@@ -5,6 +5,7 @@ import re
 import struct
 
 import pytest
+from pydantic import ValidationError
 from fastapi.testclient import TestClient
 import main
 
@@ -4422,3 +4423,41 @@ def test_memory_relation_rationale_rejects_whitespace_only_content():
         rationale="  Два утверждения описывают один источник.  "
     )
     assert valid.rationale == "Два утверждения описывают один источник."
+
+
+
+def test_memory_write_rejects_whitespace_only_text_and_normalizes_content():
+    with pytest.raises(ValidationError):
+        main.MemoryWrite(text="   \n\t  ")
+    memory = main.MemoryWrite(text="  Проверяемое утверждение  ")
+    assert memory.text == "Проверяемое утверждение"
+
+
+def test_memory_evidence_rejects_blank_source_and_summary():
+    with pytest.raises(ValidationError):
+        main.MemoryEvidenceWrite(
+            source_name="   ",
+            evidence_url="https://example.com/evidence",
+            evidence_summary="Подтверждающее описание источника",
+        )
+    with pytest.raises(ValidationError):
+        main.MemoryEvidenceWrite(
+            source_name="Надёжный источник",
+            evidence_url="https://example.com/evidence",
+            evidence_summary="          ",
+        )
+
+
+def test_memory_verification_rejects_whitespace_only_rationale():
+    with pytest.raises(ValidationError):
+        main.MemoryVerificationDecision(
+            verification_status="verified",
+            evidence_ids=[1, 2],
+            rationale="                    ",
+        )
+    decision = main.MemoryVerificationDecision(
+        verification_status="verified",
+        evidence_ids=[1, 2],
+        rationale="  Два независимых источника подтверждают утверждение.  ",
+    )
+    assert decision.rationale == "Два независимых источника подтверждают утверждение."
