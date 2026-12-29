@@ -4310,6 +4310,12 @@ async def kernel_worker() -> None:
 def kernel_run_diagnostics(trace: object, run_status: str = "") -> dict[str, object]:
     """Summarize partial execution and degraded subsystems for the history UI."""
     steps = trace if isinstance(trace, list) else []
+    post_correction_audit_clear = any(
+        isinstance(step, dict)
+        and step.get("step") == "post_correction_audit"
+        and step.get("status") == "completed"
+        for step in steps
+    )
     warnings: list[str] = []
     for step in steps:
         if not isinstance(step, dict):
@@ -4328,11 +4334,11 @@ def kernel_run_diagnostics(trace: object, run_status: str = "") -> dict[str, obj
             warnings.append("Корректирующий этап не завершён; замечания аудита остались открытыми.")
         elif name == "independent_audit" and status == "failed":
             warnings.append("Независимый аудит не завершён.")
-        elif name == "independent_audit" and status == "needs_attention":
+        elif name == "independent_audit" and status == "needs_attention" and not post_correction_audit_clear:
             warnings.append("Независимый аудит выявил незакрытые замечания или неподтверждённые утверждения.")
         elif name == "post_correction_audit" and status in {"needs_attention", "failed"}:
             warnings.append("Повторный аудит не подтвердил полное устранение замечаний; результат остаётся частично проверенным.")
-        elif name == "deterministic_reasoning_checks" and status in {"needs_attention", "invalid"}:
+        elif name == "deterministic_reasoning_checks" and status in {"needs_attention", "invalid"} and not post_correction_audit_clear:
             warnings.append("Формальная логическая или причинная проверка выявила противоречие, разрыв либо некорректную формализацию.")
         elif name == "targeted_correction" and status == "blocked":
             warnings.append("Корректировка заблокирована: аудит недоступен.")
