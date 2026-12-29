@@ -3154,6 +3154,69 @@ def kernel_audit_requires_correction(audit: str) -> bool:
     return False
 
 
+def evaluate_kernel_structured_checks(audit: str) -> dict[str, object]:
+    """Run deterministic checks only on an auditor's explicitly marked formalization.
+
+    Formalization remains model-authored and unverified; the checker validates only
+    the supplied symbolic structure and never treats it as proof of real-world facts.
+    """
+    marker = "OMNIA_STRUCTURED_CHECKS_JSON:"
+    position = str(audit or "").find(marker)
+    if position < 0:
+        return {"status": "not_provided", "checks": {}, "requires_attention": False,
+                "scope": "model_formalization_unverified"}
+    raw = str(audit)[position + len(marker):].lstrip()
+    try:
+        payload, _ = json.JSONDecoder().raw_decode(raw)
+    except (json.JSONDecodeError, TypeError):
+        return {"status": "invalid", "checks": {}, "requires_attention": True,
+                "error": "malformed_structured_json", "scope": "model_formalization_unverified"}
+    if not isinstance(payload, dict):
+        return {"status": "invalid", "checks": {}, "requires_attention": True,
+                "error": "structured_payload_must_be_object", "scope": "model_formalization_unverified"}
+
+    checks: dict[str, object] = {}
+    requires_attention = False
+    if "logic" in payload:
+        item = payload["logic"]
+        try:
+            if not isinstance(item, dict):
+                raise LogicSyntaxError("logic must be an object")
+            result = evaluate_argument(item.get("premises"), item.get("conclusion"))
+            checks["logic"] = result
+            if result["status"] != "entailed":
+                requires_attention = True
+        except (LogicSyntaxError, TypeError) as exc:
+            checks["logic"] = {"status": "invalid", "error": str(exc)[:240]}
+            requires_attention = True
+
+    if "causal_graph" in payload:
+        item = payload["causal_graph"]
+        try:
+            if not isinstance(item, dict):
+                raise CausalGraphError("causal_graph must be an object")
+            result = validate_causal_graph(
+                item.get("nodes"), item.get("edges"), item.get("source"), item.get("outcome")
+            )
+            checks["causal_graph"] = result
+            if not result["directed_path_exists"]:
+                requires_attention = True
+        except (CausalGraphError, TypeError) as exc:
+            checks["causal_graph"] = {"status": "invalid", "error": str(exc)[:240]}
+            requires_attention = True
+
+    if not checks:
+        return {"status": "invalid", "checks": {}, "requires_attention": True,
+                "error": "no_supported_checks_in_structured_payload",
+                "scope": "model_formalization_unverified"}
+    return {
+        "status": "needs_attention" if requires_attention else "completed",
+        "checks": checks,
+        "requires_attention": requires_attention,
+        "scope": "model_formalization_unverified",
+    }
+
+
 def persist_kernel_run(run_id: str, status: str, trace: list[dict[str, object]], result: str = "",
                        *, worker_id: str) -> None:
     """Persist progress only while this worker still owns the live run lease."""
@@ -3314,7 +3377,14 @@ async def run_closed_kernel(
             "НЕЗАКРЫТЫЕ ЗАМЕЧАНИЯ: N; НЕПОДТВЕРЖДЁННЫЕ УТВЕРЖДЕНИЯ: N. "
             "Укажи ПРОВЕРЕНО и нули только если действительно нет пропущенных критериев, противоречий, "
             "неподтверждённых утверждений и непроверенных ссылок. При любой неопределённости укажи ЕСТЬ ПРОБЕЛЫ "
-            "и ненулевое число. Затем перечисли конкретные замечания и обязательные исправления."
+            "и ненулевое число. Затем перечисли конкретные замечания и обязательные исправления. "
+            "Если задача содержит явно формализуемые логические посылки и заключение, добавь в конце отдельную строку "
+            "OMNIA_STRUCTURED_CHECKS_JSON: и корректный JSON-объект вида "
+            "{\"logic\":{\"premises\":[\"A\",\"A -> B\"],\"conclusion\":\"B\"}}. "
+            "Если в задаче есть явно заявленная причинная схема, можно добавить ключ causal_graph с полями "
+            "nodes, edges (пары [причина, следствие]), source и outcome. "
+            "Не выдумывай посылки или причинные связи; не добавляй блок, если формализация была бы спекулятивной. "
+            "Помни: эти формулы и рёбра — твоя формализация, а не проверенные факты."
         )
         audit_available = True
         try:
@@ -3338,13 +3408,25 @@ async def run_closed_kernel(
             trace[-1]["status"] = "failed"
             trace[-1]["error"] = type(audit_error).__name__
             trace[-1]["summary"] = audit
+        structured_reasoning = evaluate_kernel_structured_checks(audit) if audit_available else {
+            "status": "not_available", "checks": {}, "requires_attention": True,
+            "scope": "model_formalization_unverified",
+        }
+        trace.append({
+            "step": "deterministic_reasoning_checks",
+            "status": structured_reasoning["status"],
+            "summary": json.dumps(structured_reasoning, ensure_ascii=False)[:6000],
+            "detail": "Детерминированная проверка формальных посылок и причинного графа; формализация модели не является доказательством фактов.",
+        })
         persist_kernel_run(run_id, "running", trace, worker_id=worker_id)
         correction_text = ""
         correction_completed = False
         if not audit_available:
             trace.append({"step":"targeted_correction","status":"blocked",
                           "detail":"Исправление заблокировано: независимый аудит не завершён."})
-        elif kernel_audit_requires_correction(audit) or bool(team.get("partial") or failed_agents):
+        elif (kernel_audit_requires_correction(audit)
+              or bool(structured_reasoning.get("requires_attention"))
+              or bool(team.get("partial") or failed_agents)):
             trace.append({"step":"targeted_correction","status":"running",
                           "detail":"Аудитор указал пробелы; выполняю один ограниченный проход исправления."})
             persist_kernel_run(run_id, "running", trace, worker_id=worker_id)
@@ -3355,7 +3437,10 @@ async def run_closed_kernel(
                 "Верни исправленный рабочий вариант и короткий список оставшихся пробелов.\n\n"
                 "ИСХОДНАЯ ЗАДАЧА:\n" + task +
                 "\n\nРЕЗУЛЬТАТЫ КОМАНДЫ:\n" + evidence +
-                "\n\nЗАМЕЧАНИЯ АУДИТОРА:\n" + audit
+                "\n\nЗАМЕЧАНИЯ АУДИТОРА:\n" + audit +
+                "\n\nДЕТЕРМИНИРОВАННЫЕ ПРОВЕРКИ ФОРМАЛИЗАЦИИ (посылки и рёбра заданы аудитором, "
+                "не являются доказанными фактами):\n" +
+                json.dumps(structured_reasoning, ensure_ascii=False)
             )
             try:
                 correction_text, correction_model = await route_ai_request(
@@ -3441,6 +3526,8 @@ async def run_closed_kernel(
             "\n\nДИАГНОСТИКА КОМАНДЫ (обязательно отрази частичные сбои):\n" + team_diagnostics +
             "\n\nДИАГНОСТИКА ПАМЯТИ:\n" + memory_diagnostics +
             "\n\nНЕЗАВИСИМЫЙ АУДИТ:\n" + audit +
+            "\n\nДЕТЕРМИНИРОВАННЫЕ ПРОВЕРКИ ФОРМАЛИЗАЦИИ (не подтверждают истинность исходных фактов):\n" +
+            json.dumps(structured_reasoning, ensure_ascii=False) +
             ("\n\nРЕЗУЛЬТАТ КОРРЕКТИРОВКИ:\n" + correction_text if correction_text else "") +
             ("\n\nПОВТОРНЫЙ АУДИТ ПОСЛЕ КОРРЕКТИРОВКИ:\n" + post_correction_audit
              if post_correction_audit else "")
@@ -3758,6 +3845,8 @@ def kernel_run_diagnostics(trace: object, run_status: str = "") -> dict[str, obj
             warnings.append("Независимый аудит не завершён.")
         elif name == "post_correction_audit" and status in {"needs_attention", "failed"}:
             warnings.append("Повторный аудит не подтвердил полное устранение замечаний; результат остаётся частично проверенным.")
+        elif name == "deterministic_reasoning_checks" and status in {"needs_attention", "invalid"}:
+            warnings.append("Формальная логическая или причинная проверка выявила противоречие, разрыв либо некорректную формализацию.")
         elif name == "targeted_correction" and status == "blocked":
             warnings.append("Корректировка заблокирована: аудит недоступен.")
         elif name == "final_synthesis" and status == "degraded":
@@ -4301,7 +4390,7 @@ def build_tools_status() -> dict[str, object]:
         "team_orchestration": bool(available_providers()),
         "closed_agent_kernel": bool(available_providers() and DATABASE_URL),
         "closed_agent_kernel_mode": "plan → specialist team → independent audit → correction → final" if available_providers() and DATABASE_URL else "unavailable",
-        "kernel_tools": ["relevant_memory","verified_web_research","specialist_agents","independent_audit","symbolic_logic_evaluator"],
+        "kernel_tools": ["relevant_memory","verified_web_research","specialist_agents","independent_audit","symbolic_logic_evaluator","causal_graph_validator"],
         "deterministic_symbolic_logic": {
             "available": True,
             "endpoint": "/v1/logic/evaluate",

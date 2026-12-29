@@ -933,8 +933,9 @@ def test_closed_kernel_persists_all_stages_and_final_result(monkeypatch):
     assert persisted[-1][2] == "Итоговый проверенный ответ."
     steps = [item["step"] for item in persisted[-1][1]]
     assert steps == ["accepted", "memory_retrieval", "planning_and_specialists", "independent_audit",
-                     "targeted_correction", "final_synthesis"]
-    assert persisted[-1][1][4]["status"] == "skipped"
+                     "deterministic_reasoning_checks", "targeted_correction", "final_synthesis"]
+    assert persisted[-1][1][4]["status"] == "not_provided"
+    assert persisted[-1][1][5]["status"] == "skipped"
 
 
 def test_closed_kernel_runs_correction_when_audit_is_not_explicitly_clear(monkeypatch):
@@ -3919,3 +3920,87 @@ def test_tools_status_reports_causal_graph_scope_without_claiming_effect_estimat
     assert status["causal_graph_validation"]["available"] is True
     assert status["causal_graph_validation"]["max_nodes"] == 64
     assert "no_effect_estimation" in status["causal_graph_validation"]["scope"]
+
+
+def test_kernel_structured_reasoning_checks_are_deterministic_and_fail_closed():
+    valid = main.evaluate_kernel_structured_checks(
+        "Аудит завершён.\nOMNIA_STRUCTURED_CHECKS_JSON: "
+        "{\"logic\":{\"premises\":[\"A\",\"A -> B\"],\"conclusion\":\"B\"},"
+        "\"causal_graph\":{\"nodes\":[\"A\",\"B\"],\"edges\":[[\"A\",\"B\"]],\"source\":\"A\",\"outcome\":\"B\"}}"
+    )
+    assert valid["status"] == "completed"
+    assert valid["requires_attention"] is False
+    assert valid["checks"]["logic"]["status"] == "entailed"
+    assert valid["checks"]["causal_graph"]["directed_path_exists"] is True
+    assert valid["scope"] == "model_formalization_unverified"
+
+    invalid_logic = main.evaluate_kernel_structured_checks(
+        "OMNIA_STRUCTURED_CHECKS_JSON: {\"logic\":{\"premises\":[\"A -> B\"],\"conclusion\":\"A\"}}"
+    )
+    assert invalid_logic["status"] == "needs_attention"
+    assert invalid_logic["requires_attention"] is True
+    assert invalid_logic["checks"]["logic"]["status"] == "not_entailed"
+
+    malformed_graph = main.evaluate_kernel_structured_checks(
+        "OMNIA_STRUCTURED_CHECKS_JSON: "
+        "{\"causal_graph\":{\"nodes\":[\"A\",\"B\"],\"edges\":[[\"A\",\"B\"],[\"B\",\"A\"]],"
+        "\"source\":\"A\",\"outcome\":\"B\"}}"
+    )
+    assert malformed_graph["status"] == "needs_attention"
+    assert malformed_graph["checks"]["causal_graph"]["status"] == "invalid"
+
+    omitted = main.evaluate_kernel_structured_checks("Обычный текст аудита без формальной модели.")
+    assert omitted["status"] == "not_provided"
+    assert omitted["requires_attention"] is False
+
+
+def test_closed_kernel_uses_symbolic_counterexample_to_force_correction(monkeypatch):
+    prompts = []
+    persisted = []
+
+    async def fake_team(*args, **kwargs):
+        return {
+            "stages": [{"agent": "coordinator", "status": "completed", "model": "test", "reply": "План"}],
+            "completed_agents": ["coordinator"],
+            "failed_agents": [],
+            "partial": False,
+        }
+
+    async def fake_route(messages, instructions, max_tokens, **kwargs):
+        prompts.append((messages[0]["content"], instructions))
+        lowered = instructions.casefold()
+        if "независимый аудитор ядра omnia" in lowered:
+            return (
+                "СТАТУС: ПРОВЕРЕНО\nНЕЗАКРЫТЫЕ ЗАМЕЧАНИЯ: 0\nНЕПОДТВЕРЖДЁННЫЕ УТВЕРЖДЕНИЯ: 0\n"
+                "OMNIA_STRUCTURED_CHECKS_JSON: "
+                "{\"logic\":{\"premises\":[\"A -> B\"],\"conclusion\":\"A\"}}",
+                "audit",
+            )
+        if "корректирующий агент" in lowered:
+            return "Исправление: заключение A не следует из посылки A -> B.", "correction"
+        if "повторный независимый аудитор" in lowered:
+            return (
+                "СТАТУС: ПРОВЕРЕНО\nНЕЗАКРЫТЫЕ ЗАМЕЧАНИЯ: 0\nНЕПОДТВЕРЖДЁННЫЕ УТВЕРЖДЕНИЯ: 0",
+                "reaudit",
+            )
+        return "Итог с указанием проверенного логического ограничения.", "final"
+
+    monkeypatch.setattr(main, "_run_team_impl", fake_team)
+    monkeypatch.setattr(main, "route_ai_request", fake_route)
+    monkeypatch.setattr(main, "persist_kernel_run", lambda *args, **kwargs: persisted.append(args))
+    main.asyncio.run(main.run_closed_kernel("run-symbolic-correction", "Проверь вывод", [], "worker-logic"))
+
+    trace = persisted[-1][2]
+    symbolic = next(item for item in trace if item["step"] == "deterministic_reasoning_checks")
+    correction = next(item for item in trace if item["step"] == "targeted_correction")
+    assert symbolic["status"] == "needs_attention"
+    assert correction["status"] == "completed"
+    assert any("ДЕТЕРМИНИРОВАННЫЕ ПРОВЕРКИ ФОРМАЛИЗАЦИИ" in prompt for prompt, _ in prompts)
+
+
+def test_kernel_diagnostics_warns_when_deterministic_reasoning_finds_gaps():
+    result = main.kernel_run_diagnostics([
+        {"step": "deterministic_reasoning_checks", "status": "needs_attention"},
+    ])
+    assert result["partial"] is True
+    assert any("Формальная логическая" in warning for warning in result["warnings"])
