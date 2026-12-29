@@ -3304,6 +3304,8 @@ def test_memory_retention_cleanup_preserves_items_with_verification_events():
     assert "NOT EXISTS" in source
     assert "omnia_memory_verification_events" in source
     assert "v.memory_id=m.id" in source
+    assert "omnia_memory_evidence" in source
+    assert "e.memory_id=m.id" in source
 
 
 def test_memory_verifier_token_cannot_access_standard_creator_api(monkeypatch):
