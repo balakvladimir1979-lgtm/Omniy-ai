@@ -1863,6 +1863,29 @@ def test_kernel_supervisor_cancels_model_work_when_lease_is_lost(monkeypatch):
     asyncio.run(scenario())
 
 
+def test_kernel_supervisor_prioritizes_lease_loss_over_simultaneous_model_error(monkeypatch):
+    import asyncio
+    started = asyncio.Event()
+
+    async def lost_heartbeat(run_id, worker_id=None):
+        await started.wait()
+        raise main.KernelLeaseLost("lease lost")
+
+    async def failing_model_work(run_id, task, memory, worker_id=None):
+        started.set()
+        await asyncio.sleep(0)
+        raise ValueError("simultaneous model failure")
+
+    monkeypatch.setattr(main, "kernel_run_heartbeat", lost_heartbeat)
+    monkeypatch.setattr(main, "run_closed_kernel", failing_model_work)
+
+    async def scenario():
+        with pytest.raises(main.KernelLeaseLost, match="lease lost"):
+            await main.run_kernel_task_with_lease("run-123", "task", [], "worker-1")
+
+    asyncio.run(scenario())
+
+
 def test_kernel_supervisor_cancels_heartbeat_after_success(monkeypatch):
     import asyncio
     cancelled = asyncio.Event()
@@ -1981,6 +2004,26 @@ def test_scanner_contour_is_thickened_and_mobile_segmentation_is_bounded():
     assert "centerDistance<.12 && widthDrift<.58 && heightDrift<.58" in app_js
 
 
+def test_kernel_run_propagates_lease_loss_without_trying_to_persist_failure(monkeypatch):
+    import asyncio
+
+    monkeypatch.setattr(main, "retrieve_relevant_memories", lambda *args, **kwargs: [])
+    monkeypatch.setattr(main, "retrieve_relevant_learning_lessons", lambda *args, **kwargs: [])
+
+    persist_calls = []
+
+    def lost_lease(*args, **kwargs):
+        persist_calls.append((args, kwargs))
+        raise main.KernelLeaseLost("lease lost")
+
+    monkeypatch.setattr(main, "persist_kernel_run", lost_lease)
+
+    with pytest.raises(main.KernelLeaseLost, match="lease lost"):
+        asyncio.run(main.run_closed_kernel("run-123", "task", [], "worker-1"))
+
+    assert len(persist_calls) == 1
+
+
 def test_kernel_persist_refuses_to_overwrite_after_lease_is_lost(monkeypatch):
     class FakeCursor:
         rowcount = 0
@@ -1994,7 +2037,7 @@ def test_kernel_persist_refuses_to_overwrite_after_lease_is_lost(monkeypatch):
             assert params[-1] == "old-worker"
             return FakeCursor()
     monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
-    with pytest.raises(RuntimeError, match="lease lost"):
+    with pytest.raises(main.KernelLeaseLost, match="lease lost"):
         main.persist_kernel_run("run-123", "completed", [], "stale result", worker_id="old-worker")
 
 
