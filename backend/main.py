@@ -2946,12 +2946,10 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
             result = {"agent": agent_name, "reply": "", "model": "",
                       "status": "failed", "error": reason}
         if progress_callback is not None:
-            try:
-                await progress_callback(dict(result))
-            except Exception:
-                import logging
-                logging.getLogger("omnia.kernel.checkpoint").exception(
-                    "Could not persist checkpoint for agent %s", agent_name)
+            # In the durable kernel, a checkpoint failure must stop the run:
+            # otherwise the final result could claim success while losing an
+            # agent's completed output from the execution history.
+            await progress_callback(dict(result))
         return result
 
     coordinator = await ask_agent(
@@ -2962,9 +2960,20 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
     )
     coordinator_context = coordinator["reply"] if coordinator["status"] == "completed" else (
         "Координатор недоступен; самостоятельно выполни назначенную проверку. Ошибка координатора: " + coordinator["error"])
-    specialist_results = await asyncio.gather(*[
-        ask_agent(name, role_task, coordinator_context, index + 1)
-        for index, (name, role_task) in enumerate(specialist_specs)])
+    specialist_tasks = [
+        asyncio.create_task(ask_agent(name, role_task, coordinator_context, index + 1))
+        for index, (name, role_task) in enumerate(specialist_specs)
+    ]
+    try:
+        specialist_results = await asyncio.gather(*specialist_tasks)
+    except BaseException:
+        # A failed durable checkpoint or caller cancellation must not leave
+        # sibling specialist calls running after the kernel has aborted.
+        for specialist_task in specialist_tasks:
+            if not specialist_task.done():
+                specialist_task.cancel()
+        await asyncio.gather(*specialist_tasks, return_exceptions=True)
+        raise
     successful = [item for item in [coordinator, *specialist_results] if item["status"] == "completed"]
     combined = "\n\n".join(
         f"СПЕЦИАЛИСТ {item['agent']} ({item['model']}):\n{item['reply']}"
