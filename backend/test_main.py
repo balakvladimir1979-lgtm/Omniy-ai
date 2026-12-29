@@ -4126,3 +4126,23 @@ def test_memory_conflict_detection_still_flags_explicit_predicate_negation():
     assert result[1]["conflicts_with"] == [1]
     assert result[2]["conflicts_with"] == [4]
     assert result[3]["conflicts_with"] == [3]
+
+
+def test_kernel_audit_rejects_zero_headers_with_unresolved_issue_in_body():
+    audit = (
+        "СТАТУС: ПРОВЕРЕНО\n"
+        "НЕЗАКРЫТЫЕ ЗАМЕЧАНИЯ: 0\n"
+        "НЕПОДТВЕРЖДЁННЫЕ УТВЕРЖДЕНИЯ: 0\n"
+        "- Не подтверждена дата выпуска.\n"
+    )
+    assert main.kernel_audit_requires_correction(audit)
+
+
+def test_kernel_audit_accepts_zero_headers_with_explicit_no_issue_body():
+    audit = (
+        "СТАТУС: ПРОВЕРЕНО\n"
+        "НЕЗАКРЫТЫЕ ЗАМЕЧАНИЯ: 0\n"
+        "НЕПОДТВЕРЖДЁННЫЕ УТВЕРЖДЕНИЯ: 0\n"
+        "Критических пробелов не найдено; противоречий нет.\n"
+    )
+    assert main.kernel_audit_requires_correction(audit) is False

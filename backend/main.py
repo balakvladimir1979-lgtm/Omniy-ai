@@ -3194,6 +3194,19 @@ def kernel_audit_requires_correction(audit: str) -> bool:
         return True
     if not re.fullmatch(r"неподтверждённые утверждения\s*:\s*0", lines[2]):
         return True
+    # A model cannot clear an audit by emitting zero counters and then listing
+    # unresolved problems in the body. Explicit residual-issue language fails closed.
+    body = "\n".join(lines[3:])
+    unresolved_patterns = (
+        r"\bне\s+(?:подтвержд\w*|устран\w*|проверен\w*|решен\w*|закрыт\w*|выполнен\w*)",
+        r"\b(?:остал(?:ись|ось)|сохраня(?:ется|ются))\b",
+        r"\b(?:есть|обнаружен[аоы]?|выявлен[аоы]?)\s+(?:критическ\w*\s+)?"
+        r"(?:пробел\w*|противореч\w*|ошибк\w*|замечан\w*|риск\w*)",
+        r"\b(?:требует|требуют)\s+(?:дополнительной\s+)?"
+        r"(?:проверки|уточнения|данных|исправления)",
+    )
+    if any(re.search(pattern, body, re.IGNORECASE) for pattern in unresolved_patterns):
+        return True
     # Any missing, qualified, nonzero, or ambiguous clearance fails closed.
     return False
 
