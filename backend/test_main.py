@@ -4315,6 +4315,18 @@ def test_symbolic_logic_respects_precedence_and_equivalence():
     assert main.evaluate_argument(["A => B"], "!B => !A")["status"] == "entailed"
 
 
+def test_symbolic_logic_rejects_excessive_combined_formula_budget():
+    repeated_formula = " & ".join(["A"] * 200)
+    assert len(repeated_formula) < 2000
+    with pytest.raises(main.LogicSyntaxError, match="Combined formulas"):
+        main.evaluate_argument([repeated_formula] * 11, "A")
+
+
+def test_symbolic_logic_rejects_non_string_formula_without_internal_error():
+    with pytest.raises(main.LogicSyntaxError, match="must be a string"):
+        main.evaluate_argument([None], "A")
+
+
 def test_symbolic_logic_rejects_malformed_and_excessive_formulas():
     with pytest.raises(main.LogicSyntaxError):
         main.evaluate_argument(["A && B"], "A")
