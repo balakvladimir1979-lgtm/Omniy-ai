@@ -210,11 +210,24 @@ def is_search_capable_provider(provider_id: str) -> bool:
 
 
 def is_image_capable_provider(item: dict[str, str]) -> bool:
-    """Conservative capability filter: do not send photos to known text-only model IDs."""
+    """Require a model-family signal for image input; provider branding alone is insufficient."""
     provider_id = item.get("id", "")
-    model = item.get("model", "").casefold()
-    if provider_id in {"openai", "gemini", "anthropic"}:
-        return True
+    model = str(item.get("model") or "").casefold().strip()
+    if not model:
+        return False
+    if provider_id == "openai":
+        return any(token in model for token in (
+            "gpt-4o", "gpt-4.1", "gpt-5", "gpt-6", "o1", "o3", "o4", "vision"
+        ))
+    if provider_id == "gemini":
+        return any(token in model for token in (
+            "gemini-1.5", "gemini-2", "gemini-3", "vision"
+        ))
+    if provider_id == "anthropic":
+        return (
+            any(token in model for token in ("claude-3", "claude-4", "vision"))
+            or bool(re.search(r"claude-(?:sonnet|opus|haiku)-5(?:[.-]|$)", model))
+        )
     if provider_id == "groq":
         return any(token in model for token in (
             "qwen", "vision", "llama-4", "llama4"
