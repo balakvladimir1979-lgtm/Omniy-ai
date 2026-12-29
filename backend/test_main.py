@@ -2058,6 +2058,53 @@ def test_object_scan_keeps_successful_search_batch_when_another_batch_fails(monk
 
 
 
+def test_team_aborts_and_cancels_sibling_agents_when_checkpoint_persistence_fails(monkeypatch):
+    import asyncio
+
+    monkeypatch.setattr(main, "available_providers", lambda: [{"id": "test-provider"}])
+    monkeypatch.setattr(
+        main,
+        "select_team_specialists",
+        lambda task, coordinator_plan="": [
+            ("researcher", "researcher-task"),
+            ("engineer", "engineer-task"),
+        ],
+    )
+
+    async def scenario():
+        engineer_cancelled = asyncio.Event()
+
+        async def fake_route(messages, instructions, max_tokens, **kwargs):
+            prompt = messages[0]["content"]
+            if "Текущий этап: Составь план" in prompt:
+                return "План", "test-model"
+            if "Текущий этап: researcher-task" in prompt:
+                return "Исследование", "test-model"
+            if "Текущий этап: engineer-task" in prompt:
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    engineer_cancelled.set()
+                    raise
+            raise AssertionError("unexpected agent prompt")
+
+        async def failing_checkpoint(result):
+            if result["agent"] == "researcher":
+                raise RuntimeError("durable checkpoint write failed")
+
+        monkeypatch.setattr(main, "route_ai_request", fake_route)
+        with pytest.raises(RuntimeError, match="durable checkpoint write failed"):
+            await main._run_team_impl(
+                main.TeamRequest(task="Проверь устойчивость ядра"),
+                None,
+                None,
+                progress_callback=failing_checkpoint,
+            )
+        assert engineer_cancelled.is_set()
+
+    asyncio.run(scenario())
+
+
 def test_kernel_persists_each_agent_checkpoint_without_changing_http_team_contract():
     source = main.Path(main.__file__).read_text(encoding="utf-8")
     assert 'async def run_team(request: TeamRequest, http_request: Request, _: None = Depends(require_session))' in source
