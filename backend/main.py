@@ -32,6 +32,7 @@ from openai import AsyncOpenAI
 from pywebpush import webpush, WebPushException
 import psycopg
 import httpx
+import httpcore
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field, model_validator
 from omnia_logic import LogicSyntaxError, evaluate_argument
@@ -440,7 +441,7 @@ def _normalize_network_host(host: str) -> str:
         return host.encode("idna").decode("ascii").rstrip(".").casefold()
 
 
-class _PinnedAsyncNetworkBackend:
+class _PinnedAsyncNetworkBackend(httpcore.AsyncNetworkBackend):
     """Connect only to the IPs already validated for the original request hostname."""
 
     def __init__(self, hostname: str, addresses: list[str], backend=None):
