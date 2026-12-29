@@ -3717,8 +3717,8 @@ def test_chat_keeps_persisted_active_object_content_out_of_system_instructions()
 
     source = inspect.getsource(main.chat)
     assert "format_untrusted_active_object_context(active_object)" in source
-    assert "active_object[\\"prompt\\"]" not in source
-    assert "active_object[\\"analysis\\"]" not in source
+    assert 'active_object["prompt"]' not in source
+    assert 'active_object["analysis"]' not in source
 
 
 def test_client_memory_is_encoded_as_bounded_individual_json_records():
