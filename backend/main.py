@@ -1902,11 +1902,14 @@ def list_memory_evidence(
 
 def canonical_evidence_url(value: str) -> str:
     """Normalize URL identity conservatively for duplicate-evidence detection."""
-    parsed = urlsplit(str(value or "").strip())
-    hostname = (parsed.hostname or "").casefold()
-    if not hostname:
+    try:
+        parsed = urlsplit(str(value or "").strip())
+        hostname = (parsed.hostname or "").casefold()
+        if parsed.scheme.casefold() != "https" or not hostname or parsed.username or parsed.password:
+            return ""
+        port = parsed.port
+    except ValueError:
         return ""
-    port = parsed.port
     netloc = hostname if port in (None, 443) else f"{hostname}:{port}"
     path = parsed.path.rstrip("/") or "/"
     # Query strings may identify distinct records, so retain them; fragments
