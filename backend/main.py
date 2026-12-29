@@ -1628,13 +1628,16 @@ def annotate_memory_conflicts(items: list[dict[str, object]]) -> list[dict[str, 
         re.IGNORECASE,
     )
     token_pattern = re.compile(r"[a-zа-яё0-9]{3,}")
+    negation_token_pattern = re.compile(r"\b(?:не|нет|not|no)\b", re.IGNORECASE)
     annotated = [dict(item) for item in items]
     normalized = []
     polarities = []
     for item in annotated:
         value = str(item.get("text") or "").casefold()
         polarities.append(bool(negation_pattern.search(value)))
-        normalized.append(set(token_pattern.findall(negation_pattern.sub(" ", value))))
+        # Remove only the negation token, not the predicate itself, so
+        # positive and negative versions retain comparable content tokens.
+        normalized.append(set(token_pattern.findall(negation_token_pattern.sub(" ", value))))
         item["conflict_status"] = "none"
         item["conflicts_with"] = []
     for left in range(len(annotated)):
