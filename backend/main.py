@@ -3189,7 +3189,7 @@ async def run_closed_kernel(
     for item in trace:
         if item.get("step") == "agent_checkpoint" and item.get("agent"):
             resume_checkpoints[str(item["agent"])] = item
-    if initial_trace:
+    if resume_checkpoints:
         trace.append({
             "step":"recovery",
             "status":"resumed",
