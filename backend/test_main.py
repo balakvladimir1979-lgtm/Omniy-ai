@@ -3996,6 +3996,14 @@ def test_kernel_structured_reasoning_checks_are_deterministic_and_fail_closed():
     assert invalid_logic["requires_attention"] is True
     assert invalid_logic["checks"]["logic"]["status"] == "not_entailed"
 
+    deeply_nested_logic = main.evaluate_kernel_structured_checks(
+        "OMNIA_STRUCTURED_CHECKS_JSON: "
+        + json.dumps({"logic": {"premises": [], "conclusion": "!" * 1500 + "A"}})
+    )
+    assert deeply_nested_logic["status"] == "needs_attention"
+    assert deeply_nested_logic["checks"]["logic"]["status"] == "invalid"
+    assert "safe evaluation depth" in deeply_nested_logic["checks"]["logic"]["error"]
+
     malformed_graph = main.evaluate_kernel_structured_checks(
         "OMNIA_STRUCTURED_CHECKS_JSON: "
         "{\"causal_graph\":{\"nodes\":[\"A\",\"B\"],\"edges\":[[\"A\",\"B\"],[\"B\",\"A\"]],"
