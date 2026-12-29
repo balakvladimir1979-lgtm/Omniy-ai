@@ -1036,6 +1036,7 @@ class ChatResponse(BaseModel):
     reply: str
     model: str
     history_saved: bool = False
+    memory_context_status: Literal["completed", "degraded"] = "completed"
 
 
 async def require_session(authorization: str | None = Header(default=None)) -> None:
@@ -2681,20 +2682,31 @@ async def chat(request: ChatRequest, http_request: Request, _: None = Depends(re
             remaining_chars -= len(clipped)
     last_user_text = next((item.content for item in reversed(request.messages) if item.role == "user"), "")
     memory_context_records = []
+    memory_context_status = "completed"
     try:
         relevant_memory = retrieve_relevant_memories(last_user_text, limit=8)
         if relevant_memory:
             memory_context_records.extend(format_memory_for_prompt(item) for item in relevant_memory)
-    except Exception:
-        pass
+    except Exception as memory_error:
+        memory_context_status = "degraded"
+        import logging
+        logging.getLogger("omnia.chat.memory").warning(
+            "Persistent memory retrieval failed; continuing without retrieved memories: %s",
+            type(memory_error).__name__,
+        )
     try:
         learned = retrieve_relevant_learning_lessons(last_user_text, limit=6)
         if learned:
             learning_context = format_untrusted_learning_lessons(learned, max_items=6)
             if learning_context:
                 memory_context_records.append(learning_context)
-    except Exception:
-        pass
+    except Exception as learning_error:
+        memory_context_status = "degraded"
+        import logging
+        logging.getLogger("omnia.chat.memory").warning(
+            "Approved learning retrieval failed; continuing without retrieved lessons: %s",
+            type(learning_error).__name__,
+        )
     if request.memory:
         safe_memory = format_untrusted_memory_text(request.memory, source="chat_client", max_item_chars=1000)
         if safe_memory:
@@ -2776,7 +2788,7 @@ async def chat(request: ChatRequest, http_request: Request, _: None = Depends(re
             history_saved = True
     except Exception:
         history_saved = False
-    return ChatResponse(reply=reply, model=used_model, history_saved=history_saved)
+    return ChatResponse(reply=reply, model=used_model, history_saved=history_saved, memory_context_status=memory_context_status)
 
 
 @app.get("/", include_in_schema=False)
