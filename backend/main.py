@@ -2932,20 +2932,13 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
                             [{"role": "user", "content": prompt}], instructions, MAX_OUTPUT_TOKENS,
                             preferred_provider=preferred)
                     except Exception as research_error:
-                        # Research specialists must still complete their analytical task
-                        # when search-capable providers are rate-limited or unavailable.
-                        # Fall back to every configured text provider, but disclose that
-                        # live source verification could not be completed.
                         import logging
                         logging.getLogger("omnia.team").warning(
-                            "Research route unavailable for %s; trying text-only fallback: %s",
+                            "Research route unavailable for %s; refusing an unverified text-only fallback: %s",
                             agent_name, type(research_error).__name__)
-                        reply, model = await route_ai_request(
-                            [{"role": "user", "content": prompt}], instructions, MAX_OUTPUT_TOKENS,
-                            enable_web_search=False, preferred_provider=preferred)
-                        # Keep provider/search diagnostics out of the user-facing answer.
-                        # The model instructions still require it to state uncertainty briefly.
-                        reply = str(reply).strip()
+                        raise RuntimeError(
+                            "Независимая проверка источников не завершена; исследовательский этап не засчитан."
+                        ) from research_error
                 else:
                     reply, model = await route_ai_request(
                         [{"role": "user", "content": prompt}], instructions, MAX_OUTPUT_TOKENS,
