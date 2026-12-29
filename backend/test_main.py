@@ -4545,3 +4545,11 @@ def test_logic_parser_rejects_deep_recursive_formula_with_domain_error():
     for formula in formulas:
         with pytest.raises(LogicSyntaxError, match="nesting depth"):
             evaluate_argument([], formula)
+
+
+def test_logic_parser_bounds_left_associative_formula_depth():
+    from omnia_logic import LogicSyntaxError, evaluate_argument
+
+    formula = " & ".join(["A"] * 120)
+    with pytest.raises(LogicSyntaxError, match="maximum token count"):
+        evaluate_argument([], formula)
