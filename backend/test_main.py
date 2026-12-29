@@ -933,8 +933,9 @@ def test_closed_kernel_persists_all_stages_and_final_result(monkeypatch):
     assert persisted[-1][2] == "Итоговый проверенный ответ."
     steps = [item["step"] for item in persisted[-1][1]]
     assert steps == ["accepted", "memory_retrieval", "planning_and_specialists", "independent_audit",
-                     "targeted_correction", "final_synthesis"]
-    assert persisted[-1][1][4]["status"] == "skipped"
+                     "deterministic_reasoning_checks", "targeted_correction", "final_synthesis"]
+    assert persisted[-1][1][4]["status"] == "not_provided"
+    assert persisted[-1][1][5]["status"] == "skipped"
 
 
 def test_closed_kernel_runs_correction_when_audit_is_not_explicitly_clear(monkeypatch):
