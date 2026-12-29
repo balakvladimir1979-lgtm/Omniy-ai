@@ -1304,7 +1304,12 @@ def history_connection():
         raise HTTPException(status_code=503, detail="Persistent history database is not configured")
     conn = None
     try:
-        conn = psycopg.connect(DATABASE_URL, connect_timeout=5, row_factory=dict_row)
+        conn = psycopg.connect(
+            DATABASE_URL,
+            connect_timeout=5,
+            options="-c statement_timeout=15000 -c lock_timeout=5000",
+            row_factory=dict_row,
+        )
         if not _history_schema_ready:
             with _history_schema_lock:
                 if not _history_schema_ready:
