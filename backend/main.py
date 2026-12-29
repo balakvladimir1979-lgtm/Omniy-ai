@@ -2086,8 +2086,11 @@ def submit_memory_evidence(
 ) -> dict[str, object]:
     """Record creator-submitted evidence without claiming independent verification."""
     evidence_url = request.evidence_url.strip()
-    if not re.fullmatch(r"https://[^\s]+", evidence_url, flags=re.IGNORECASE):
-        raise HTTPException(status_code=422, detail="Evidence URL must use HTTPS")
+    if not canonical_evidence_url(evidence_url):
+        raise HTTPException(
+            status_code=422,
+            detail="Evidence URL must be a valid HTTPS URL with a hostname and no embedded credentials",
+        )
     with memory_connection() as conn:
         memory = conn.execute(
             "SELECT id FROM omnia_memory WHERE id = %s", (memory_id,)
