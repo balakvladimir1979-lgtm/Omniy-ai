@@ -3099,25 +3099,27 @@ def kernel_audit_requires_correction(audit: str) -> bool:
 
 
 def persist_kernel_run(run_id: str, status: str, trace: list[dict[str, object]], result: str = "",
-                       worker_id: str | None = None) -> None:
-    """Persist progress only while this worker still owns the run lease."""
+                       *, worker_id: str) -> None:
+    """Persist progress only while this worker still owns the live run lease."""
+    if not worker_id or not worker_id.strip():
+        raise ValueError("A nonblank worker identity is required to persist a kernel run")
     with kernel_connection() as conn:
         query = (
             "UPDATE omnia_kernel_runs SET status=%s,trace=%s::jsonb,result=%s,updated_at=NOW(),"
             "completed_at=CASE WHEN %s IN ('completed','failed') THEN NOW() ELSE NULL END,"
             "lease_owner=CASE WHEN %s IN ('completed','failed') THEN NULL ELSE lease_owner END,"
             "lease_expires_at=CASE WHEN %s IN ('completed','failed') THEN NULL ELSE lease_expires_at END "
-            "WHERE id=%s"
+            "WHERE id=%s AND lease_owner=%s AND lease_expires_at > NOW()"
         )
         params: tuple[object, ...] = (
-            status, json.dumps(trace, ensure_ascii=False), result, status, status, status, run_id
+            status, json.dumps(trace, ensure_ascii=False), result, status, status, status, run_id, worker_id
         )
-        if worker_id:
-            query += " AND lease_owner=%s AND lease_expires_at > NOW()"
-            params += (worker_id,)
         updated = conn.execute(query, params)
-        if worker_id and updated is not None and getattr(updated, "rowcount", None) == 0:
-            raise RuntimeError("Kernel worker lease lost; refusing to overwrite another worker's result")
+        rowcount = getattr(updated, "rowcount", None)
+        if rowcount != 1:
+            if rowcount == 0:
+                raise RuntimeError("Kernel worker lease lost; refusing to overwrite another worker's result")
+            raise RuntimeError("Kernel result persistence outcome is unknown; refusing to assume the write succeeded")
 
 
 def kernel_failure_metadata(exc: Exception) -> dict[str, object]:
@@ -3146,8 +3148,10 @@ def kernel_failure_metadata(exc: Exception) -> dict[str, object]:
     return {"failure_code": "internal_error"}
 
 
-async def run_closed_kernel(run_id: str, task: str, memory: list[str], worker_id: str | None = None) -> None:
+async def run_closed_kernel(run_id: str, task: str, memory: list[str], worker_id: str) -> None:
     """Execute the closed-loop kernel outside the HTTP request lifecycle."""
+    if not worker_id or not worker_id.strip():
+        raise ValueError("A nonblank worker identity is required to execute a kernel run")
     trace: list[dict[str, object]] = [
         {"step":"accepted","status":"completed","detail":"Задача принята внутренним диспетчером OMNIA."}
     ]
