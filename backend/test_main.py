@@ -4556,7 +4556,7 @@ def test_logic_parser_bounds_left_associative_formula_depth():
 
 
 @pytest.mark.parametrize("invalid_url", [
-    "https://",
+    "https:///?x=1",
     "https://?record=1",
     "https:///missing-host",
     "https://user:password@example.org/item",
