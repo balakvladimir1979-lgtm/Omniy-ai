@@ -878,6 +878,16 @@ def test_object_scanner_does_not_search_unverified_ai_brand_or_year(monkeypatch)
     assert "не подтверждены" in response.json()["reply"]
 
 
+def test_native_provider_image_capability_is_model_specific():
+    assert main.is_image_capable_provider({"id": "openai", "model": "gpt-6-luna"})
+    assert main.is_image_capable_provider({"id": "gemini", "model": "gemini-3.8-flash"})
+    assert main.is_image_capable_provider({"id": "anthropic", "model": "claude-sonnet-5-6"})
+    assert main.is_image_capable_provider({"id": "openai", "model": "test-vision"})
+    assert not main.is_image_capable_provider({"id": "openai", "model": "gpt-oss-120b"})
+    assert not main.is_image_capable_provider({"id": "gemini", "model": "gemini-embedding-001"})
+    assert not main.is_image_capable_provider({"id": "anthropic", "model": "claude-instant-1"})
+
+
 def test_openrouter_gemini_and_qwen_vision_models_are_accepted():
     assert main.is_image_capable_provider({"id":"openrouter_1","model":"google/gemini-3.8-flash"})
     assert main.is_image_capable_provider({"id":"openrouter_2","model":"qwen/qwen3-vl-8b-instruct"})
