@@ -4984,8 +4984,9 @@ def test_learning_lesson_rejects_whitespace_only_and_normalizes_fields():
 
 
 def test_kernel_structured_reasoning_rejects_oversized_and_deeply_nested_json():
+    oversized_payload = '{"padding":"' + ("x" * 24001) + '"}'
     oversized = main.evaluate_kernel_structured_checks(
-        "OMNIA_STRUCTURED_CHECKS_JSON: " + (" " * 24001)
+        "OMNIA_STRUCTURED_CHECKS_JSON: " + oversized_payload
     )
     assert oversized["status"] == "invalid"
     assert oversized["requires_attention"] is True
