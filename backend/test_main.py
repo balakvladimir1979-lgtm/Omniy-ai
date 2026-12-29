@@ -1142,6 +1142,8 @@ def test_kernel_does_not_clear_failed_structured_check_without_revalidation(monk
             )
         if "Подготовь окончательный ответ" in prompt:
             assert "required_structured_revalidation_missing" in prompt
+            assert "Обозначь результат как частично проверенный" in prompt
+            assert "не называй его полностью проверенным" in prompt
             return "Частично проверенный итог.", "final-model"
         raise AssertionError("Unexpected kernel model call")
 
