@@ -578,3 +578,44 @@ def test_postgres_kernel_workers_atomically_claim_distinct_queued_runs():
     assert {row["id"] for row in persisted} == set(run_ids)
     assert all(row["status"] == "running" and row["run_attempts"] == 1 for row in persisted)
     assert {row["lease_owner"] for row in persisted} == set(worker_ids)
+
+
+
+def test_postgres_memory_relation_retrieval_is_fair_per_selected_memory():
+    with main.memory_connection() as conn:
+        selected = conn.execute(
+            "INSERT INTO omnia_memory(text) VALUES (%s), (%s) RETURNING id, text",
+            (
+                "fair relation retrieval anchor quartz topic",
+                "fair relation retrieval anchor quartz topic secondary",
+            ),
+        ).fetchall()
+        source_id, secondary_id = [row["id"] for row in selected]
+        targets = conn.execute(
+            "INSERT INTO omnia_memory(text) "
+            "SELECT 'relation target ' || n::text FROM generate_series(1, 406) AS n "
+            "RETURNING id"
+        ).fetchall()
+        target_ids = [row["id"] for row in targets]
+        conn.execute(
+            "INSERT INTO omnia_memory_relations "
+            "(source_memory_id, target_memory_id, relation_type, rationale) "
+            "SELECT %s, target_id, 'related_to', 'High-degree anchor relation' "
+            "FROM UNNEST(%s::BIGINT[]) AS target_id",
+            (source_id, target_ids[:405]),
+        )
+        conn.execute(
+            "INSERT INTO omnia_memory_relations "
+            "(source_memory_id, target_memory_id, relation_type, rationale) "
+            "VALUES (%s, %s, 'related_to', 'Secondary memory relation')",
+            (secondary_id, target_ids[405]),
+        )
+
+    retrieved = main.retrieve_relevant_memories("fair relation retrieval anchor quartz", limit=2)
+    by_id = {item["id"]: item for item in retrieved}
+    assert source_id in by_id
+    assert secondary_id in by_id
+    assert any(
+        relation["related_memory_id"] == target_ids[405]
+        for relation in by_id[secondary_id]["relations"]
+    )
