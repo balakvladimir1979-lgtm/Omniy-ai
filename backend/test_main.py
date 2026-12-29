@@ -988,10 +988,42 @@ def test_memory_retrieval_uses_postgres_fulltext_and_keyword_ranking(monkeypatch
     assert "to_tsvector('simple', m.text)" in captured["query"]
     assert "LEFT JOIN omnia_memory_provenance" in captured["query"]
     assert "to_tsquery('simple', %s)" in captured["query"]
-    assert captured["params"][0] == captured["params"][1]
+    assert "to_tsquery('russian', %s)" in captured["query"]
+    assert captured["params"][0] == captured["params"][2] == captured["params"][4]
+    assert captured["params"][1] == captured["params"][3] == captured["params"][5]
     assert len(items) == 2
     assert items[0]["id"] == 12
     assert items[0]["relevance"] > items[1]["relevance"]
+
+
+def test_memory_retrieval_keeps_russian_stemmed_matches_without_exact_token_overlap(monkeypatch):
+    from datetime import datetime, timezone
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            class Result:
+                def fetchall(self):
+                    return [{
+                        "id": 77,
+                        "text": "Редкая монета",
+                        "created_at": datetime(2026, 1, 1, tzinfo=timezone.utc),
+                        "simple_full_text_score": 0.0,
+                        "russian_full_text_score": 0.4,
+                    }]
+            if "FROM omnia_memory m LEFT JOIN" in query:
+                return Result()
+            if "FROM omnia_memory_relations r" in query:
+                return Result()
+            raise AssertionError("Unexpected query")
+
+    monkeypatch.setattr(main, "memory_connection", lambda: FakeConnection())
+    items = main.retrieve_relevant_memories("редкие монеты", limit=5)
+    assert [item["id"] for item in items] == [77]
+    assert items[0]["relevance"] >= 0.12
 
 
 def test_kernel_memory_is_deduplicated_and_bounded():
@@ -1346,6 +1378,7 @@ def test_memory_and_learning_schema_migrations_run_once_per_process(monkeypatch)
 
     assert sum("CREATE TABLE IF NOT EXISTS omnia_memory (" in q for q in statements) == 1
     assert sum("CREATE INDEX IF NOT EXISTS idx_omnia_memory_fulltext" in q for q in statements) == 1
+    assert sum("CREATE INDEX IF NOT EXISTS idx_omnia_memory_russian_fulltext" in q for q in statements) == 1
     assert sum("CREATE TABLE IF NOT EXISTS omnia_memory_provenance" in q for q in statements) == 1
     assert sum("CREATE TABLE IF NOT EXISTS omnia_memory_relations" in q for q in statements) == 1
     assert sum("CREATE INDEX IF NOT EXISTS idx_omnia_memory_relations_source" in q for q in statements) == 1
