@@ -2064,6 +2064,12 @@ def format_memory_for_prompt(item: dict[str, object]) -> str:
     conflict_status = str(item.get("conflict_status") or "none")
     if conflict_status not in {"none", "possible_conflict", "declared_conflict"}:
         conflict_status = "none"
+    conflict_ids = []
+    raw_conflict_ids = item.get("conflicts_with", [])
+    if isinstance(raw_conflict_ids, list):
+        for raw_id in raw_conflict_ids[:32]:
+            if isinstance(raw_id, int) and not isinstance(raw_id, bool) and raw_id > 0:
+                conflict_ids.append(raw_id)
     relations = []
     for relation in item.get("relations", [])[:8] if isinstance(item.get("relations"), list) else []:
         if not isinstance(relation, dict):
@@ -2110,6 +2116,7 @@ def format_memory_for_prompt(item: dict[str, object]) -> str:
         "verification_status": verification_status,
         "task_id": task_id or None,
         "conflict_status": conflict_status,
+        "conflicts_with": conflict_ids,
         "relations": relations,
         "relations_status": "degraded" if item.get("relations_status") == "degraded" else "available",
         "evidence": evidence,
