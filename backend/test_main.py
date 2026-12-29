@@ -2230,6 +2230,20 @@ def test_kernel_run_diagnostics_clears_initial_findings_after_successful_revalid
     assert result == {"partial": False, "warnings": []}
 
 
+def test_kernel_run_diagnostics_does_not_trust_legacy_post_audit_without_structured_revalidation():
+    result = main.kernel_run_diagnostics([
+        {"step": "independent_audit", "status": "needs_attention"},
+        {"step": "deterministic_reasoning_checks", "status": "needs_attention"},
+        {"step": "targeted_correction", "status": "completed"},
+        # Older traces may have a completed textual audit but no second structured check.
+        {"step": "post_correction_audit", "status": "completed"},
+        {"step": "final_synthesis", "status": "completed"},
+    ])
+    assert result["partial"] is True
+    assert any("Формальная логическая" in warning for warning in result["warnings"])
+    assert any("Повторный аудит" not in warning for warning in result["warnings"])
+
+
 def test_kernel_run_diagnostics_reports_failed_correction_and_audit():
     result = main.kernel_run_diagnostics([
         {"step": "independent_audit", "status": "failed"},
