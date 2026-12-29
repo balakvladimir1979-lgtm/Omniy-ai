@@ -3595,6 +3595,10 @@ def kernel_connection():
         if not _kernel_schema_ready:
             with _kernel_schema_lock:
                 if not _kernel_schema_ready:
+                    # The process-local lock protects threads in this replica;
+                    # the transaction-scoped advisory lock serializes first-run
+                    # schema migration across every application replica.
+                    conn.execute("SELECT pg_advisory_xact_lock(1330790734, 1)")
                     conn.execute("""
                         CREATE TABLE IF NOT EXISTS omnia_kernel_runs(
                             id UUID PRIMARY KEY,
