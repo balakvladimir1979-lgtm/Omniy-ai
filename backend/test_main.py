@@ -921,6 +921,7 @@ def test_kernel_worker_bounds_crash_recovery_and_records_attempts():
     assert "run_attempts INTEGER NOT NULL DEFAULT 0" in connection_source
     assert "ADD COLUMN IF NOT EXISTS run_attempts INTEGER NOT NULL DEFAULT 0" in connection_source
     assert "run_attempts >= 3 THEN 'failed' ELSE 'queued'" in recovery_source
+    assert "lease_expires_at <= NOW()" in recovery_source
     assert "claim_kernel_run(conn, worker_id)" in worker_source
     assert "row.get(\"trace\")" in worker_source
     assert "jobs.trace" in claim_source
