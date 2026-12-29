@@ -1290,14 +1290,19 @@ def test_memory_and_learning_migrations_use_cross_process_advisory_locks():
 
     memory_source = inspect.getsource(main.memory_connection)
     learning_source = inspect.getsource(main.learning_connection)
+    reminder_source = inspect.getsource(main.reminder_connection)
     memory_lock = 'pg_advisory_xact_lock(1330790734, 2)'
     learning_lock = 'pg_advisory_xact_lock(1330790734, 3)'
+    reminder_lock = 'pg_advisory_xact_lock(1330790734, 4)'
     assert memory_lock in memory_source
     assert memory_source.index(memory_lock) < memory_source.index('CREATE TABLE IF NOT EXISTS omnia_memory')
     assert learning_lock in learning_source
     assert learning_source.index(learning_lock) < learning_source.index('CREATE TABLE IF NOT EXISTS omnia_learning_proposals')
     assert 'conn.commit()' in memory_source
     assert 'conn.commit()' in learning_source
+    assert reminder_lock in reminder_source
+    assert reminder_source.index(reminder_lock) < reminder_source.index('CREATE TABLE IF NOT EXISTS omnia_reminders')
+    assert 'conn.commit()' in reminder_source
 
 
 def test_memory_and_learning_connections_use_bounded_database_timeouts(monkeypatch):
@@ -1314,12 +1319,14 @@ def test_memory_and_learning_connections_use_bounded_database_timeouts(monkeypat
     monkeypatch.setattr(main, "DATABASE_URL", "postgresql://data-test")
     monkeypatch.setattr(main, "_memory_schema_ready", True)
     monkeypatch.setattr(main, "_learning_schema_ready", True)
+    monkeypatch.setattr(main, "_reminder_schema_ready", True)
     monkeypatch.setattr(main.psycopg, "connect", fake_connect)
 
     main.memory_connection().close()
     main.learning_connection().close()
+    main.reminder_connection().close()
 
-    assert len(captured) == 2
+    assert len(captured) == 3
     assert all(item["connect_timeout"] == 5 for item in captured)
     assert all(item["options"] == "-c statement_timeout=15000 -c lock_timeout=5000" for item in captured)
 
