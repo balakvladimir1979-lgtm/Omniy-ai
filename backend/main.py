@@ -3823,7 +3823,7 @@ def persist_kernel_run(run_id: str, status: str, trace: list[dict[str, object]],
         rowcount = getattr(updated, "rowcount", None)
         if rowcount != 1:
             if rowcount == 0:
-                raise RuntimeError("Kernel worker lease lost; refusing to overwrite another worker's result")
+                raise KernelLeaseLost("Kernel worker lease lost; refusing to overwrite another worker's result")
             raise RuntimeError("Kernel result persistence outcome is unknown; refusing to assume the write succeeded")
 
 
@@ -4170,6 +4170,11 @@ async def run_closed_kernel(
             trace[-1]["model"] = final_model
             trace[-1]["summary"] = final[:6000]
         persist_kernel_run(run_id, "completed", trace, str(final or ""), worker_id=worker_id)
+    except KernelLeaseLost:
+        # Lease loss is a control-flow event, not a normal execution failure.
+        # Propagate it so the supervisor can stop this worker without masking
+        # ownership loss as a successfully handled kernel exception.
+        raise
     except Exception as exc:
         failure = kernel_failure_metadata(exc)
         trace.append({"step":"execution","status":"failed","error":type(exc).__name__, **failure,
