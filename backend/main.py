@@ -25,7 +25,7 @@ from xml.etree import ElementTree as ET
 
 from fastapi import BackgroundTasks, Depends, FastAPI, File, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from openai import AsyncOpenAI
@@ -2412,6 +2412,37 @@ async def health() -> dict[str, object]:
             "kernel_queue_storage_ready": kernel_queue_ready,
             "kernel_queue": kernel_queue_metrics,
             "kernel_worker_running": kernel_worker_running}
+
+@app.get("/ready")
+async def readiness():
+    """Report whether configured persistent services can safely accept work.
+
+    /health remains a liveness probe. This endpoint is a readiness probe and
+    fails closed when a configured durable store is unavailable.
+    """
+    health_state = await health()
+    checks = {
+        "persistent_memory": health_state["persistent_memory_ready"],
+        "persistent_history": health_state["persistent_history_ready"],
+        "reminders_storage": health_state["reminders_storage_ready"],
+        "kernel_queue_storage": health_state["kernel_queue_storage_ready"],
+    }
+    if push_configured():
+        checks["push_storage"] = health_state["push_storage_ready"]
+
+    required_checks = checks if DATABASE_URL else {}
+    unavailable = [name for name, ready in required_checks.items() if not ready]
+    is_ready = not unavailable
+    payload = {
+        "status": "ready" if is_ready else "not_ready",
+        "ready": is_ready,
+        "service": APP_NAME,
+        "storage_mode": "persistent" if DATABASE_URL else "ephemeral",
+        "checks": checks,
+        "unavailable_components": unavailable,
+    }
+    return JSONResponse(status_code=200 if is_ready else 503, content=payload)
+
 
 
 @app.post("/v1/session")
