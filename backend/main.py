@@ -1295,6 +1295,17 @@ class LearningLessonWrite(BaseModel):
         return self
 
 
+class LearningLessonRevocation(BaseModel):
+    reason: str = Field(min_length=20, max_length=2000)
+
+    @model_validator(mode="after")
+    def normalize_revocation_reason(self):
+        self.reason = self.reason.strip()
+        if len(self.reason) < 20:
+            raise ValueError("Revocation reason must contain at least 20 non-whitespace characters")
+        return self
+
+
 _history_schema_ready = False
 _history_schema_lock = Lock()
 
@@ -1687,6 +1698,9 @@ def learning_connection():
                             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
                         )
                     """)
+                    conn.execute("ALTER TABLE omnia_learning_lessons ADD COLUMN IF NOT EXISTS revoked_at TIMESTAMPTZ")
+                    conn.execute("ALTER TABLE omnia_learning_lessons ADD COLUMN IF NOT EXISTS revocation_reason TEXT")
+                    conn.execute("CREATE INDEX IF NOT EXISTS idx_omnia_learning_lessons_active ON omnia_learning_lessons (id DESC) WHERE revoked_at IS NULL")
                     conn.commit()
                     _learning_schema_ready = True
         return conn
@@ -1774,7 +1788,7 @@ def retrieve_relevant_learning_lessons(query: str, limit: int = 6) -> list[dict[
     if not terms:
         return []
     with learning_connection() as conn:
-        rows=conn.execute("SELECT id,category,lesson,evidence,created_at FROM omnia_learning_lessons ORDER BY id DESC LIMIT 300").fetchall()
+        rows=conn.execute("SELECT id,category,lesson,evidence,created_at FROM omnia_learning_lessons WHERE revoked_at IS NULL ORDER BY id DESC LIMIT 300").fetchall()
     ranked=[]
     for row in rows:
         words={t for t in re.findall(r"[a-zа-яё0-9]{3,}",(row["lesson"]+" "+row["evidence"]).casefold()) if t not in stop}
@@ -1789,7 +1803,7 @@ def retrieve_relevant_learning_lessons(query: str, limit: int = 6) -> list[dict[
 @app.get("/v1/learning/lessons")
 def list_learning_lessons(_: None = Depends(require_creator_session)) -> dict[str,object]:
     with learning_connection() as conn:
-        rows=conn.execute("SELECT id,category,lesson,evidence,created_at FROM omnia_learning_lessons ORDER BY id DESC LIMIT 100").fetchall()
+        rows=conn.execute("SELECT id,category,lesson,evidence,created_at,revoked_at,revocation_reason FROM omnia_learning_lessons ORDER BY id DESC LIMIT 100").fetchall()
     return {"items":[{**r,"created_at":r["created_at"].isoformat()} for r in rows],"policy":"creator_approved_lessons_only"}
 
 
@@ -1798,6 +1812,33 @@ def create_learning_lesson(request:LearningLessonWrite,_:None=Depends(require_cr
     with learning_connection() as conn:
         row=conn.execute("INSERT INTO omnia_learning_lessons(category,lesson,evidence) VALUES(%s,%s,%s) RETURNING id,category,lesson,evidence,created_at",(request.category,request.lesson.strip(),request.evidence.strip())).fetchone()
     return {"item":{**row,"created_at":row["created_at"].isoformat()},"message":"Урок, одобренный создателем, сохранён и будет учитываться в подходящих задачах."}
+
+
+@app.post("/v1/learning/lessons/{lesson_id}/revoke")
+def revoke_learning_lesson(
+    lesson_id: int,
+    request: LearningLessonRevocation,
+    _: None = Depends(require_creator_session),
+) -> dict[str, object]:
+    """Permanently withdraw an approved lesson from future retrieval, preserving its audit context."""
+    with learning_connection() as conn:
+        row = conn.execute(
+            "UPDATE omnia_learning_lessons SET revoked_at=NOW(), revocation_reason=%s "
+            "WHERE id=%s AND revoked_at IS NULL "
+            "RETURNING id,category,lesson,revoked_at,revocation_reason",
+            (request.reason, lesson_id),
+        ).fetchone()
+        if not row:
+            exists = conn.execute(
+                "SELECT id FROM omnia_learning_lessons WHERE id=%s", (lesson_id,)
+            ).fetchone()
+            if not exists:
+                raise HTTPException(status_code=404, detail="Learning lesson not found")
+            raise HTTPException(status_code=409, detail="Learning lesson has already been revoked")
+    return {
+        "item": {**row, "revoked_at": row["revoked_at"].isoformat()},
+        "message": "Урок отозван и больше не будет добавляться в контекст новых задач. История записи сохранена.",
+    }
 
 
 @app.get("/v1/learning/maturity")
