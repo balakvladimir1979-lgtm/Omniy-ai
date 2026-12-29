@@ -2142,7 +2142,8 @@ def canonical_evidence_url(value: str) -> str:
         port = parsed.port
     except ValueError:
         return ""
-    netloc = hostname if port in (None, 443) else f"{hostname}:{port}"
+    host_for_netloc = f"[{hostname}]" if ":" in hostname else hostname
+    netloc = host_for_netloc if port in (None, 443) else f"{host_for_netloc}:{port}"
     path = parsed.path.rstrip("/") or "/"
     # Query strings may identify distinct records, so retain them; fragments
     # never identify a distinct server-side evidence resource.
