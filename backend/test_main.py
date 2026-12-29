@@ -1926,10 +1926,12 @@ def test_kernel_run_diagnostics_reports_partial_agents_and_degraded_memory():
          "partial": True, "failed_agents": ["engineer", "security"]},
         {"step": "memory_retrieval", "status": "degraded"},
         {"step": "independent_audit", "status": "completed"},
+        {"step": "post_correction_audit", "status": "needs_attention"},
     ])
     assert result["partial"] is True
     assert any("engineer, security" in warning for warning in result["warnings"])
     assert any("Долговременная память" in warning for warning in result["warnings"])
+    assert any("Повторный аудит" in warning for warning in result["warnings"])
 
 
 def test_kernel_run_diagnostics_reports_failed_correction_and_audit():
