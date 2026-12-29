@@ -4553,3 +4553,29 @@ def test_logic_parser_bounds_left_associative_formula_depth():
     formula = " & ".join(["A"] * 250)
     with pytest.raises(LogicSyntaxError, match="maximum token count"):
         evaluate_argument([], formula)
+
+
+@pytest.mark.parametrize("invalid_url", [
+    "https://",
+    "https://?record=1",
+    "https:///missing-host",
+    "https://user:password@example.org/item",
+    "https://example.org:invalid/item",
+])
+def test_memory_evidence_rejects_malformed_https_urls_before_database_write(monkeypatch, invalid_url):
+    def unexpected_connection():
+        raise AssertionError("Invalid evidence URLs must be rejected before opening the database")
+
+    monkeypatch.setattr(main, "memory_connection", unexpected_connection)
+    with pytest.raises(main.HTTPException) as exc:
+        main.submit_memory_evidence(
+            1,
+            main.MemoryEvidenceWrite(
+                source_name="Источник",
+                evidence_url=invalid_url,
+                evidence_summary="Описание источника для последующей проверки",
+            ),
+            None,
+        )
+    assert exc.value.status_code == 422
+    assert "valid HTTPS URL" in exc.value.detail
