@@ -2961,6 +2961,62 @@ def test_team_reuses_completed_agent_checkpoints_without_repeating_provider_call
     asyncio.run(scenario())
 
 
+
+@pytest.mark.parametrize("changed_dimension", ["task", "memory", "provider"])
+def test_team_invalidates_checkpoints_when_execution_inputs_change(monkeypatch, changed_dimension):
+    import asyncio
+
+    current_provider = {"id": "provider-a"}
+    monkeypatch.setattr(main, "available_providers", lambda: [current_provider.copy()])
+    monkeypatch.setattr(main, "select_team_specialists", lambda task, coordinator_plan="": [])
+
+    checkpoints = {}
+
+    async def initial_route(messages, instructions, max_tokens, **kwargs):
+        prompt = messages[0]["content"]
+        if "Текущий этап: Составь план" in prompt:
+            return "План", "initial-model"
+        if "Текущий этап: Сверь результаты" in prompt:
+            return "Первичный итог", "initial-model"
+        raise AssertionError("unexpected initial prompt")
+
+    async def save_checkpoint(item):
+        checkpoints[item["agent"]] = dict(item)
+
+    async def rerun_route(messages, instructions, max_tokens, **kwargs):
+        prompt = messages[0]["content"]
+        rerun_calls.append(prompt)
+        if "Текущий этап: Составь план" in prompt:
+            return "Обновлённый план", "rerun-model"
+        if "Текущий этап: Сверь результаты" in prompt:
+            return "Обновлённый итог", "rerun-model"
+        raise AssertionError("unexpected rerun prompt")
+
+    async def scenario():
+        task = "Проверь сохранение контрольных точек"
+        memory = ["Исходная память"]
+        request = main.TeamRequest(task=task, memory=memory)
+        await main._run_team_impl(request, None, None, progress_callback=save_checkpoint)
+        assert set(checkpoints) == {"coordinator", "analyst"}
+
+        if changed_dimension == "task":
+            request = main.TeamRequest(task=task + " с новыми требованиями", memory=memory)
+        elif changed_dimension == "memory":
+            request = main.TeamRequest(task=task, memory=["Изменённая память"])
+        else:
+            current_provider["id"] = "provider-b"
+
+        monkeypatch.setattr(main, "route_ai_request", rerun_route)
+        result = await main._run_team_impl(request, None, None, resume_checkpoints=checkpoints)
+        assert len(rerun_calls) == 2
+        assert all(item.get("resumed") is not True for item in result["stages"])
+        assert result["stages"][0]["reply"] == "Обновлённый план"
+        assert result["stages"][-1]["reply"] == "Обновлённый итог"
+
+    rerun_calls = []
+    monkeypatch.setattr(main, "route_ai_request", initial_route)
+    asyncio.run(scenario())
+
 def test_team_recomputes_analyst_when_any_specialist_checkpoint_is_missing(monkeypatch):
     import asyncio
 
