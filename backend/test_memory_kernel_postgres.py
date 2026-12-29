@@ -51,7 +51,7 @@ def isolated_omnia_data_stores():
         conn.execute("TRUNCATE omnia_learning_proposals, omnia_learning_lessons RESTART IDENTITY")
 
 
-@pytest.mark.parametrize("connection_factory", [main.memory_connection, main.learning_connection, main.reminder_connection])
+@pytest.mark.parametrize("connection_factory", [main.history_connection, main.memory_connection, main.learning_connection, main.reminder_connection, main.push_connection])
 def test_postgres_data_connections_apply_query_and_lock_timeouts(connection_factory):
     with connection_factory() as conn:
         settings = conn.execute(
