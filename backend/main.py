@@ -3465,8 +3465,12 @@ def evaluate_kernel_structured_checks(audit: str) -> dict[str, object]:
             checks["logic"] = result
             if result["status"] != "entailed":
                 requires_attention = True
-        except (LogicSyntaxError, TypeError) as exc:
-            checks["logic"] = {"status": "invalid", "error": str(exc)[:240]}
+        except (LogicSyntaxError, TypeError, RecursionError) as exc:
+            message = (
+                "Formula nesting exceeds the safe evaluation depth"
+                if isinstance(exc, RecursionError) else str(exc)[:240]
+            )
+            checks["logic"] = {"status": "invalid", "error": message}
             requires_attention = True
 
     if "causal_graph" in payload:
