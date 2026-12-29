@@ -2247,6 +2247,59 @@ def test_team_reuses_completed_agent_checkpoints_without_repeating_provider_call
     asyncio.run(scenario())
 
 
+def test_team_recomputes_analyst_when_any_specialist_checkpoint_is_missing(monkeypatch):
+    import asyncio
+
+    monkeypatch.setattr(main, "available_providers", lambda: [{"id": "test-provider"}])
+    monkeypatch.setattr(
+        main,
+        "select_team_specialists",
+        lambda task, coordinator_plan="": [
+            ("researcher", "researcher-task"),
+            ("engineer", "engineer-task"),
+        ],
+    )
+    checkpoints = {
+        "coordinator": {"status": "completed", "reply": "Сохранённый план", "model": "saved-coordinator"},
+        "researcher": {"status": "completed", "reply": "Сохранённое исследование", "model": "saved-researcher"},
+        "analyst": {"status": "completed", "reply": "Устаревший итог аналитика", "model": "stale-analyst"},
+    }
+    provider_prompts = []
+    saved = []
+
+    async def fake_route(messages, instructions, max_tokens, **kwargs):
+        prompt = messages[0]["content"]
+        provider_prompts.append(prompt)
+        if "Текущий этап: engineer-task" in prompt:
+            return "Новая инженерная проверка", "fresh-engineer"
+        if "Текущий этап: Сверь результаты" in prompt:
+            return "Новый анализ с учётом свежей проверки", "fresh-analyst"
+        raise AssertionError("unexpected provider call")
+
+    async def fake_checkpoint(result):
+        saved.append(result)
+
+    async def scenario():
+        result = await main._run_team_impl(
+            main.TeamRequest(task="Продолжи проверку ядра"),
+            None,
+            None,
+            progress_callback=fake_checkpoint,
+            resume_checkpoints=checkpoints,
+        )
+        assert result["stages"][0].get("resumed") is True
+        assert result["stages"][1].get("resumed") is True
+        assert result["stages"][2]["reply"] == "Новая инженерная проверка"
+        assert result["stages"][2].get("resumed") is not True
+        assert result["stages"][3]["reply"] == "Новый анализ с учётом свежей проверки"
+        assert result["stages"][3].get("resumed") is not True
+        assert len(provider_prompts) == 2
+        assert [item["agent"] for item in saved] == ["engineer", "analyst"]
+
+    monkeypatch.setattr(main, "route_ai_request", fake_route)
+    asyncio.run(scenario())
+
+
 def test_kernel_persists_each_agent_checkpoint_without_changing_http_team_contract():
     source = main.Path(main.__file__).read_text(encoding="utf-8")
     assert 'async def run_team(request: TeamRequest, http_request: Request, _: None = Depends(require_session))' in source
