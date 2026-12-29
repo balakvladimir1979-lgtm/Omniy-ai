@@ -20,6 +20,12 @@ def isolate_rate_limits_between_tests():
 
 
 
+def test_logic_rejects_long_left_associative_operator_chain_before_recursion():
+    expression = " & ".join(["A"] * 102)
+    with pytest.raises(main.LogicSyntaxError, match="maximum operator count"):
+        main.evaluate_argument([], expression)
+
+
 def test_responses_image_input_preserves_conversation_history(monkeypatch):
     import asyncio
     from types import SimpleNamespace
