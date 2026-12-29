@@ -1981,6 +1981,26 @@ def test_scanner_contour_is_thickened_and_mobile_segmentation_is_bounded():
     assert "centerDistance<.12 && widthDrift<.58 && heightDrift<.58" in app_js
 
 
+def test_kernel_run_propagates_lease_loss_without_trying_to_persist_failure(monkeypatch):
+    import asyncio
+
+    monkeypatch.setattr(main, "retrieve_relevant_memories", lambda *args, **kwargs: [])
+    monkeypatch.setattr(main, "retrieve_relevant_learning_lessons", lambda *args, **kwargs: [])
+
+    persist_calls = []
+
+    def lost_lease(*args, **kwargs):
+        persist_calls.append((args, kwargs))
+        raise main.KernelLeaseLost("lease lost")
+
+    monkeypatch.setattr(main, "persist_kernel_run", lost_lease)
+
+    with pytest.raises(main.KernelLeaseLost, match="lease lost"):
+        asyncio.run(main.run_closed_kernel("run-123", "task", [], "worker-1"))
+
+    assert len(persist_calls) == 1
+
+
 def test_kernel_persist_refuses_to_overwrite_after_lease_is_lost(monkeypatch):
     class FakeCursor:
         rowcount = 0
