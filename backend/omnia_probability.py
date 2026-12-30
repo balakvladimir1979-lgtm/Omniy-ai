@@ -15,7 +15,6 @@ from omnia_causal import CausalGraphError, validate_causal_graph
 _MAX_NODES = 12
 _MAX_EDGES = 32
 _MAX_PARENTS = 6
-_MAX_QUERY_ASSIGNMENTS = 1 << _MAX_NODES
 
 
 class CausalInferenceError(ValueError):
@@ -115,8 +114,16 @@ def infer_binary_causal_probability(
     if set(cpt_by_node) != set(nodes):
         raise CausalInferenceError("Every declared variable must have exactly one CPT")
 
-    numerator = 0.0
-    denominator = 0.0
+    def logsumexp(values: list[float]) -> float:
+        if not values:
+            return float("-inf")
+        maximum = max(values)
+        if maximum == float("-inf"):
+            return maximum
+        return maximum + math.log(math.fsum(math.exp(value - maximum) for value in values))
+
+    log_weights: list[float] = []
+    target_log_weights: list[float] = []
     assignments_checked = 0
     ordered_nodes = list(nodes)
     for states in itertools.product((False, True), repeat=len(ordered_nodes)):
@@ -124,31 +131,40 @@ def infer_binary_causal_probability(
         if any(assignment[name] is not value for name, value in observed.items()):
             continue
         assignments_checked += 1
-        joint_probability = 1.0
+        log_joint_probability = 0.0
+        impossible = False
         for node in ordered_nodes:
             if node in forced:
                 if assignment[node] is not forced[node]:
-                    joint_probability = 0.0
+                    impossible = True
                     break
                 # The intervention replaces this node's observational mechanism.
                 continue
             parent_key = tuple(assignment[parent] for parent in parents[node])
             probability_true = cpt_by_node[node][parent_key]
-            joint_probability *= (
-                probability_true if assignment[node] else 1.0 - probability_true
-            )
-            if joint_probability == 0.0:
+            factor = probability_true if assignment[node] else 1.0 - probability_true
+            if factor <= 0.0:
+                impossible = True
                 break
-        if joint_probability == 0.0:
+            log_joint_probability += math.log(factor)
+        if impossible:
             continue
-        denominator += joint_probability
+        log_weights.append(log_joint_probability)
         if assignment[target]:
-            numerator += joint_probability
+            target_log_weights.append(log_joint_probability)
 
-    if denominator <= 0.0:
+    log_denominator = logsumexp(log_weights)
+    if log_denominator == float("-inf"):
         raise CausalInferenceError("Evidence has zero probability under the supplied model and interventions")
-
-    probability_true = min(1.0, max(0.0, numerator / denominator))
+    log_numerator = logsumexp(target_log_weights)
+    probability_true = (
+        0.0 if log_numerator == float("-inf")
+        else min(1.0, max(0.0, math.exp(log_numerator - log_denominator)))
+    )
+    evidence_probability = (
+        0.0 if log_denominator < math.log(float.fromhex("0x0.0000000000001p-1022"))
+        else math.exp(log_denominator)
+    )
     return {
         "status": "exact_binary_inference",
         "target": target,
@@ -156,7 +172,8 @@ def infer_binary_causal_probability(
         "probability_false": round(1.0 - probability_true, 12),
         "evidence": observed,
         "interventions": forced,
-        "evidence_probability_under_intervention": round(denominator, 12),
+        "evidence_probability_under_intervention": round(evidence_probability, 12),
+        "evidence_log_probability_under_intervention": round(log_denominator, 12),
         "assignments_checked": assignments_checked,
         "model_node_count": len(nodes),
         "scope": (
