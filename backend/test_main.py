@@ -570,7 +570,7 @@ def test_tools_status_reports_agent_execution_mode_honestly(monkeypatch):
     monkeypatch.setattr(main, "API_KEY", "test-key")
     status = main.build_tools_status()
     assert status["team_orchestration"] is True
-    assert status["agent_execution_mode"] == "coordinator → parallel specialists (2 concurrent) → analyst"
+    assert status["agent_execution_mode"] == "coordinator → dependency-aware plan steps (sequential) or fallback parallel specialists (2 concurrent) → analyst"
     assert status["local_model"] is False
 
 
