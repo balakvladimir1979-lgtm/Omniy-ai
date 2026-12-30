@@ -8926,6 +8926,34 @@ def test_kernel_trace_normalizer_bounds_history_and_ignores_non_object_items():
     assert normalized[-1] == {"index": 509}
 
 
+def test_kernel_trace_integrity_reports_malformed_and_truncated_history():
+    assert main.kernel_trace_integrity_issues(None) == []
+    assert main.kernel_trace_integrity_issues([{"step": "accepted"}]) == []
+    assert main.kernel_trace_integrity_issues([{"step": "accepted"}, "broken"]) == [
+        "1 malformed trace entries were discarded"
+    ]
+    oversized = [{"step": "event"} for _ in range(main.MAX_KERNEL_TRACE_ITEMS + 1)]
+    assert main.kernel_trace_integrity_issues(oversized) == [
+        f"trace exceeded the {main.MAX_KERNEL_TRACE_ITEMS}-entry history window; older entries were truncated"
+    ]
+
+
+def test_kernel_run_diagnostics_warns_when_trace_history_is_malformed_or_truncated():
+    malformed = main.kernel_run_diagnostics([
+        {"step": "accepted", "status": "completed"},
+        "corrupt-entry",
+    ])
+    assert malformed["partial"] is True
+    assert any("История ядра повреждена или усечена" in item for item in malformed["warnings"])
+
+    oversized = main.kernel_run_diagnostics(
+        [{"step": "accepted", "status": "completed"}]
+        * (main.MAX_KERNEL_TRACE_ITEMS + 1)
+    )
+    assert oversized["partial"] is True
+    assert any("История ядра повреждена или усечена" in item for item in oversized["warnings"])
+
+
 @pytest.mark.parametrize("malformed_memory", [None, 17, {}, "not-a-list"])
 def test_kernel_memory_normalizer_rejects_non_list_payloads(malformed_memory):
     normalized, reasons = main.normalize_kernel_memory_input(malformed_memory)
