@@ -5344,6 +5344,19 @@ async def run_kernel_task_with_lease(
         )
     try:
         done, _ = await asyncio.wait({heartbeat, execution}, return_when=asyncio.FIRST_COMPLETED)
+        if execution in done:
+            try:
+                await execution
+            except Exception:
+                # Lease loss remains authoritative when model execution failed
+                # at the same time; a failed run must not mask lost ownership.
+                if heartbeat not in done:
+                    raise
+            else:
+                # A successful run has already persisted its terminal state
+                # under the live lease. A heartbeat racing with that terminal
+                # write may observe the now-cleared lease and report a false loss.
+                return
         if heartbeat in done:
             if heartbeat.cancelled():
                 error = KernelLeaseLost(
