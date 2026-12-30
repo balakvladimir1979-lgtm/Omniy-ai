@@ -115,8 +115,18 @@ def infer_binary_causal_probability(
     if set(cpt_by_node) != set(nodes):
         raise CausalInferenceError("Every declared variable must have exactly one CPT")
 
-    numerator = 0.0
-    denominator = 0.0
+    log_zero = float("-inf")
+
+    def log_add_exp(left: float, right: float) -> float:
+        if left == log_zero:
+            return right
+        if right == log_zero:
+            return left
+        maximum = max(left, right)
+        return maximum + math.log(math.exp(left - maximum) + math.exp(right - maximum))
+
+    log_numerator = log_zero
+    log_denominator = log_zero
     assignments_checked = 0
     ordered_nodes = list(nodes)
     for states in itertools.product((False, True), repeat=len(ordered_nodes)):
@@ -124,31 +134,39 @@ def infer_binary_causal_probability(
         if any(assignment[name] is not value for name, value in observed.items()):
             continue
         assignments_checked += 1
-        joint_probability = 1.0
+        log_joint_probability = 0.0
         for node in ordered_nodes:
             if node in forced:
                 if assignment[node] is not forced[node]:
-                    joint_probability = 0.0
+                    log_joint_probability = log_zero
                     break
                 # The intervention replaces this node's observational mechanism.
                 continue
             parent_key = tuple(assignment[parent] for parent in parents[node])
             probability_true = cpt_by_node[node][parent_key]
-            joint_probability *= (
-                probability_true if assignment[node] else 1.0 - probability_true
-            )
-            if joint_probability == 0.0:
+            factor = probability_true if assignment[node] else 1.0 - probability_true
+            if factor <= 0.0:
+                log_joint_probability = log_zero
                 break
-        if joint_probability == 0.0:
+            log_joint_probability += math.log(factor)
+        if log_joint_probability == log_zero:
             continue
-        denominator += joint_probability
+        log_denominator = log_add_exp(log_denominator, log_joint_probability)
         if assignment[target]:
-            numerator += joint_probability
+            log_numerator = log_add_exp(log_numerator, log_joint_probability)
 
-    if denominator <= 0.0:
+    if log_denominator == log_zero:
         raise CausalInferenceError("Evidence has zero probability under the supplied model and interventions")
 
-    probability_true = min(1.0, max(0.0, numerator / denominator))
+    # Log-sum-exp preserves posterior ratios when the evidence probability is
+    # smaller than the minimum representable floating-point value.
+    probability_true = (
+        math.exp(log_numerator - log_denominator)
+        if log_numerator != log_zero else 0.0
+    )
+    probability_true = min(1.0, max(0.0, probability_true))
+    evidence_log_probability = min(0.0, log_denominator)
+    evidence_probability = math.exp(evidence_log_probability)
     return {
         "status": "exact_binary_inference",
         "target": target,
@@ -156,7 +174,8 @@ def infer_binary_causal_probability(
         "probability_false": round(1.0 - probability_true, 12),
         "evidence": observed,
         "interventions": forced,
-        "evidence_probability_under_intervention": round(denominator, 12),
+        "evidence_probability_under_intervention": round(evidence_probability, 12),
+        "evidence_log_probability_under_intervention": round(evidence_log_probability, 12),
         "assignments_checked": assignments_checked,
         "model_node_count": len(nodes),
         "scope": (
