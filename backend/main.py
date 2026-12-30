@@ -5770,7 +5770,7 @@ def kernel_run_diagnostics(trace: object, run_status: str = "") -> dict[str, obj
             warnings.append("Сохранён частичный результат без автоматического финального синтеза.")
     if run_status == "failed":
         active_step = next(
-            (str(step.get("step") or "") for step in reversed(steps)
+            (str(step.get("step") or "") for step in reversed(current_steps)
              if isinstance(step, dict) and step.get("status") == "running"),
             ""
         )
