@@ -2212,17 +2212,22 @@ def insert_untrusted_context_before_latest_user(messages: list[dict[str, object]
 
 
 def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, object]]:
-    """Retrieve explicitly saved memories using exact lexical and Russian morphological FTS; no embeddings are claimed."""
-    if not query.strip():
+    """Retrieve saved memories with bounded lexical and Russian FTS query complexity."""
+    # This function is also called by internal kernel paths that do not pass
+    # through the HTTP endpoint's query-length validation.
+    if not query.strip() or len(query) > 1200:
         return []
     stop_words = {
         "это", "как", "что", "для", "или", "при", "над", "под", "его", "ее", "они",
         "the", "and", "for", "with", "from", "that", "this", "are", "was", "were",
     }
-    query_terms = {
+    # Bound distinct terms before constructing tsquery. Keep first-occurrence
+    # order so a long prompt cannot create an unbounded PostgreSQL expression.
+    query_tokens = [
         token for token in re.findall(r"[a-zа-яё0-9]{3,}", query.casefold())
         if token not in stop_words
-    }
+    ]
+    query_terms = set(dict.fromkeys(query_tokens[:32]))
     if not query_terms:
         return []
     # Build a safe OR query from already-tokenized alphanumeric terms. This
