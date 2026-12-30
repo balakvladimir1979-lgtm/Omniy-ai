@@ -4615,6 +4615,45 @@ def test_creator_approved_learning_lessons_are_not_described_as_independently_ve
 
 
 
+def test_memory_evidence_review_history_requires_creator_session():
+    response = client.get("/v1/memory/1/evidence-review-events")
+    assert response.status_code == 401
+
+
+def test_memory_evidence_review_history_is_readable_and_bounded(monkeypatch):
+    from datetime import datetime, timezone
+
+    class FakeResult:
+        def __init__(self, row=None, rows=None):
+            self.row, self.rows = row, rows or []
+        def fetchone(self): return self.row
+        def fetchall(self): return self.rows
+
+    class FakeConnection:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, query, params=None):
+            if "SELECT id FROM omnia_memory WHERE" in query:
+                return FakeResult({"id": 7})
+            if "FROM omnia_memory_evidence_review_events r" in query:
+                assert "LIMIT 100" in query
+                return FakeResult(rows=[{
+                    "id": 41, "memory_id": 7, "evidence_id": 11,
+                    "reviewer_id": "creator", "previous_status": "submitted",
+                    "new_status": "rejected", "rationale": "Источник противоречит каталогу",
+                    "created_at": datetime(2026, 12, 30, tzinfo=timezone.utc),
+                    "source_name": "Каталог", "evidence_url": "https://example.org/item",
+                }])
+            raise AssertionError("Unexpected SQL: " + query)
+
+    monkeypatch.setattr(main, "memory_connection", lambda: FakeConnection())
+    result = main.list_memory_evidence_review_events(7, None)
+    assert result["count"] == 1
+    assert result["items"][0]["new_status"] == "rejected"
+    assert result["items"][0]["rationale"] == "Источник противоречит каталогу"
+    assert result["policy"] == "append_only_evidence_review_audit"
+
+
 def test_memory_evidence_rejection_requires_creator_session():
     response = client.post(
         "/v1/memory/1/evidence/2/reject",
