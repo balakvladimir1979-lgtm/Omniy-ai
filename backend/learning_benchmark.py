@@ -226,14 +226,17 @@ def compare_ranking_suites(
         "max_query_ndcg_regression": max_query_ndcg_regression,
         "max_query_recall_regression": max_query_recall_regression,
     }
+    normalized_thresholds: dict[str, float] = {}
     for name, value in thresholds.items():
-        if (
-            not isinstance(value, (int, float))
-            or isinstance(value, bool)
-            or not math.isfinite(value)
-            or value < 0
-        ):
+        if not isinstance(value, (int, float)) or isinstance(value, bool):
             raise ValueError(f"{name} must be a finite non-negative number")
+        try:
+            normalized = float(value)
+        except (OverflowError, TypeError, ValueError) as exc:
+            raise ValueError(f"{name} must be a finite non-negative number") from exc
+        if not math.isfinite(normalized) or normalized < 0:
+            raise ValueError(f"{name} must be a finite non-negative number")
+        normalized_thresholds[name] = normalized
 
     baseline = evaluate_ranking_suite(baseline_cases, k=k)
     candidate = evaluate_ranking_suite(candidate_cases, k=k)
@@ -267,9 +270,9 @@ def compare_ranking_suites(
     worst_ndcg_delta = min(delta["ndcg_at_k"] for delta in per_query_delta.values())
     worst_recall_delta = min(delta["recall_at_k"] for delta in per_query_delta.values())
     accepted = (
-        mean_ndcg_delta >= min_mean_ndcg_improvement
-        and worst_ndcg_delta >= -max_query_ndcg_regression
-        and worst_recall_delta >= -max_query_recall_regression
+        mean_ndcg_delta >= normalized_thresholds["min_mean_ndcg_improvement"]
+        and worst_ndcg_delta >= -normalized_thresholds["max_query_ndcg_regression"]
+        and worst_recall_delta >= -normalized_thresholds["max_query_recall_regression"]
     )
     return {
         "k": k,
