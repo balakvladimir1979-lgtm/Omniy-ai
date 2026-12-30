@@ -4152,8 +4152,15 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
                        separators=(",", ":")).encode("utf-8")
         ).hexdigest()
         cached = (resume_checkpoints or {}).get(agent_name) if allow_cached else None
+        cached_model_matches_route = (
+            not preferred_provider_config.get("model")
+            or str(cached.get("model") or "").startswith(
+                str(preferred_provider_config.get("model") or "")
+            )
+        ) if isinstance(cached, dict) else False
         if (cached and cached.get("status") == "completed"
                 and str(cached.get("reply") or "").strip()
+                and cached_model_matches_route
                 and hmac.compare_digest(
                     str(cached.get("checkpoint_fingerprint") or ""),
                     checkpoint_fingerprint,
