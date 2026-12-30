@@ -71,9 +71,9 @@ def load_learning_strategy_manifest(payload: object) -> LearningStrategyManifest
     strategy_id = strategy_id.strip()
 
     version = payload["version"]
-    if not isinstance(version, str) or not _VERSION_PATTERN.fullmatch(version.strip()):
+    if not isinstance(version, str) or version != version.strip() or not _VERSION_PATTERN.fullmatch(version):
         raise ValueError("version must use semantic version form MAJOR.MINOR.PATCH")
-    version = version.strip()
+    version = version
 
     description = payload["description"]
     if not isinstance(description, str) or not description.strip() or len(description) > 500:
