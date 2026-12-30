@@ -801,3 +801,45 @@ def test_rejected_memory_evidence_cannot_be_reused_for_verification():
     statuses = {item["id"]: item["evidence_status"] for item in evidence}
     assert statuses[rejected["item"]["id"]] == "rejected"
     assert statuses[accepted_candidate["item"]["id"]] == "submitted"
+
+def test_memory_evidence_submission_serializes_with_concurrent_delete():
+    saved = main.save_memory(
+        main.MemoryWrite(
+            text="Concurrent evidence submission and deletion must serialize",
+            memory_kind="fact",
+            confidence=0.7,
+            task_id="memory-evidence-delete-race",
+        ),
+        None,
+    )
+    memory_id = saved["item"]["id"]
+    started = Event()
+
+    def submit_evidence():
+        started.set()
+        return main.submit_memory_evidence(
+            memory_id,
+            main.MemoryEvidenceWrite(
+                source_name="Concurrent catalog",
+                evidence_url="https://example.org/concurrent-catalog",
+                evidence_summary="A source submitted while deletion is in progress.",
+            ),
+            None,
+        )
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        with main.memory_connection() as conn:
+            conn.execute(
+                "SELECT id FROM omnia_memory WHERE id=%s FOR UPDATE",
+                (memory_id,),
+            ).fetchone()
+            future = executor.submit(submit_evidence)
+            assert started.wait(timeout=3)
+            time.sleep(0.2)
+            assert not future.done(), "evidence submission should wait for the parent's deletion lock"
+            conn.execute("DELETE FROM omnia_memory WHERE id=%s", (memory_id,))
+
+        with pytest.raises(main.HTTPException) as missing:
+            future.result(timeout=5)
+        assert missing.value.status_code == 404
+
