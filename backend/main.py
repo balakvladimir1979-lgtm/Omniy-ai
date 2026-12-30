@@ -3873,9 +3873,8 @@ async def chat(request: ChatRequest, http_request: Request, _: None = Depends(re
     learning_feedback_status = "not_applicable"
     try:
         if is_creator_correction(last_user_text):
-            learning_feedback_status = (
-                "proposal_saved" if record_creator_correction(last_user_text) else "not_saved"
-            )
+            correction_saved = await asyncio.to_thread(record_creator_correction, last_user_text)
+            learning_feedback_status = "proposal_saved" if correction_saved else "not_saved"
     except Exception as feedback_error:
         learning_feedback_status = "degraded"
         import logging
@@ -4043,7 +4042,14 @@ async def analyze_image(request: ImageAnalysisRequest, http_request: Request, _:
     except Exception:
         history_saved = False
 
-    context_saved = save_active_object_context(request.prompt, reply, used_model, __import__("hashlib").sha256(raw).hexdigest(), raw)
+    context_saved = await asyncio.to_thread(
+        save_active_object_context,
+        request.prompt,
+        reply,
+        used_model,
+        __import__("hashlib").sha256(raw).hexdigest(),
+        raw,
+    )
     return {"reply": reply, "model": used_model, "history_saved": history_saved, "object_context_saved": context_saved}
 
 
