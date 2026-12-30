@@ -69,6 +69,38 @@ def test_discrete_do_intervention_replaces_the_parent_mechanism():
     assert result["distribution"]["light"] == pytest.approx(0.2)
 
 
+def test_discrete_inference_normalizes_rows_within_float_tolerance():
+    near_normalized = [
+        {
+            "node": "Weather",
+            "rows": [{
+                "when": {},
+                "probabilities": {"sunny": 0.7000000002, "rainy": 0.3},
+            }],
+        },
+        {
+            "node": "Traffic",
+            "rows": [
+                {
+                    "when": {"Weather": "sunny"},
+                    "probabilities": {"heavy": 0.2, "light": 0.8000000002},
+                },
+                CPTS[1]["rows"][1],
+            ],
+        },
+    ]
+
+    result = infer_finite_discrete_causal_probability(
+        NODES, DOMAINS, EDGES, near_normalized, "Traffic"
+    )
+
+    expected_sunny = 0.7000000002 / 1.0000000002
+    expected_heavy = expected_sunny * (0.2 / 1.0000000002) + (1.0 - expected_sunny) * 0.8
+    assert result["distribution"]["heavy"] == pytest.approx(expected_heavy)
+    assert sum(result["distribution"].values()) == pytest.approx(1.0)
+    assert result["evidence_probability_under_intervention"] == pytest.approx(1.0)
+
+
 def test_discrete_inference_rejects_cpt_probabilities_that_do_not_sum_to_one():
     invalid = [
         CPTS[0],
