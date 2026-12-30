@@ -150,6 +150,12 @@ def infer_finite_discrete_causal_probability(
                 raise DiscreteCausalInferenceError(
                     f"CPT probabilities for {node} must sum to 1 within {_PROBABILITY_TOLERANCE}"
                 )
+            # Accept harmless floating-point representation drift, but always
+            # execute and fingerprint a genuinely normalized probability row.
+            normalized_probabilities = {
+                state: probability / total
+                for state, probability in normalized_probabilities.items()
+            }
             key = tuple(conditions[parent] for parent in parents[node])
             if key in entries:
                 raise DiscreteCausalInferenceError(f"CPT for {node} contains a duplicate parent assignment")
