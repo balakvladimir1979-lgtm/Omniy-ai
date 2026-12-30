@@ -133,6 +133,13 @@ class BenchmarkRunWrite(BaseModel):
     k: StrictInt = Field(default=10, ge=1, le=100)
     max_regression: FiniteFloat = Field(default=0.0, ge=0.0, le=1.0)
 
+    @model_validator(mode="before")
+    @classmethod
+    def reject_boolean_regression_tolerance(cls, value):
+        if isinstance(value, dict) and isinstance(value.get("max_regression"), bool):
+            raise ValueError("max_regression must be a finite numeric value, not a boolean")
+        return value
+
     @model_validator(mode="after")
     def validate_strategy_identity(self):
         self.dataset_id = self.dataset_id.strip()

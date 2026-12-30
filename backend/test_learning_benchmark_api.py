@@ -96,3 +96,11 @@ def test_benchmark_run_rejects_excessive_aggregate_ranking_ids():
     }
     with pytest.raises(ValidationError, match="100000 ranking IDs in total"):
         BenchmarkRunWrite(**payload)
+
+
+@pytest.mark.parametrize("bad_tolerance", [True, False])
+def test_benchmark_run_rejects_boolean_regression_tolerance(bad_tolerance):
+    payload = valid_payload()
+    payload["max_regression"] = bad_tolerance
+    with pytest.raises(ValidationError, match="not a boolean"):
+        BenchmarkRunWrite(**payload)
