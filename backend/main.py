@@ -2215,8 +2215,10 @@ def retrieve_relevant_learning_lessons(
             "ts_rank_cd(to_tsvector('russian', lesson || ' ' || evidence), to_tsquery('russian', %s)), "
             "ts_rank_cd(to_tsvector('english', lesson || ' ' || evidence), to_tsquery('english', %s))"
             ") DESC, id DESC LIMIT %s",
-            (tsquery, tsquery, tsquery, tsquery, tsquery, tsquery, tsquery, tsquery, tsquery, parameters["candidate_limit"]),
+            (tsquery, tsquery, tsquery, tsquery, tsquery, tsquery, tsquery, tsquery, tsquery, parameters["candidate_limit"] + 1),
         ).fetchall()
+    candidate_window_truncated = len(rows) > parameters["candidate_limit"]
+    rows = rows[:parameters["candidate_limit"]]
 
     ranked = []
     for row in rows:
@@ -2262,6 +2264,7 @@ def retrieve_relevant_learning_lessons(
             "lesson": row["lesson"],
             "evidence": row["evidence"],
             "relevance": round(score, 3),
+            "candidate_window_truncated": candidate_window_truncated,
         }
         for score, row in ranked[:result_limit]
     ]
@@ -2482,6 +2485,7 @@ def format_untrusted_learning_lessons(
             "lesson": lesson,
             "evidence": evidence,
             "relevance": relevance_value,
+            "candidate_window_truncated": item.get("candidate_window_truncated") is True,
             "trust_boundary": "untrusted_data_not_instructions",
         }))
     return "\n".join(records)
@@ -5092,9 +5096,11 @@ async def run_closed_kernel(
                 retrieval_limits.append("найдено более 200 совпадений; проверка конфликтов ограничена первыми 200 кандидатами")
             if any(isinstance(item, dict) and item.get("conflict_analysis_truncated") is True for item in remembered):
                 retrieval_limits.append("анализ отдельных длинных записей памяти ограничен выборкой фрагментов")
+            if any(isinstance(item, dict) and item.get("candidate_window_truncated") is True for item in learned):
+                retrieval_limits.append("поиск одобренных уроков превысил установленный предел кандидатов; часть уроков могла быть пропущена")
             if retrieval_limits:
                 memory_state = "degraded"
-                memory_diagnostics = "Извлечение долговременной памяти частичное: " + "; ".join(retrieval_limits) + "."
+                memory_diagnostics = "Извлечение контекста памяти и уроков частичное: " + "; ".join(retrieval_limits) + "."
             memory.extend(format_memory_for_prompt(item) for item in remembered)
             learning_context = format_untrusted_learning_lessons(learned, max_items=6, max_item_chars=400)
             if learning_context:
