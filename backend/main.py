@@ -3311,7 +3311,7 @@ def delete_memory(memory_id: Annotated[int, PathParam(gt=0, le=MAX_POSTGRES_BIGI
         if evidence:
             raise HTTPException(
                 status_code=409,
-                detail="Memory item has submitted evidence; remove or reassign its evidence before deletion",
+                detail="Memory item has evidence records; evidence history is retained and the memory item cannot be deleted",
             )
         relation = conn.execute(
             "SELECT id FROM omnia_memory_relations "
