@@ -655,6 +655,14 @@ def test_creator_can_approve_and_revoke_only_verified_passing_strategy():
     assert run.status_code == 200
     assert run.json()["result"]["passed"] is True
     run_id = run.json()["item"]["id"]
+    activation_before_approval = client.post(
+        "/v1/learning/benchmarks/strategies/lexical-postgres/1.1.0/activate",
+        json={"benchmark_run_id": run_id, "reason": "Без утверждения активация запрещена."},
+    )
+    assert activation_before_approval.status_code == 409
+    assert activation_before_approval.json()["detail"] == (
+        "Strategy activation requires a current creator approval for this exact benchmark run"
+    )
 
     approval = client.post(
         "/v1/learning/benchmarks/strategies/lexical-postgres/1.1.0/decisions",
@@ -679,6 +687,11 @@ def test_creator_can_approve_and_revoke_only_verified_passing_strategy():
     )
     assert activation.status_code == 200
     assert activation.json()["status"] == "active"
+    duplicate_activation = client.post(
+        "/v1/learning/benchmarks/strategies/lexical-postgres/1.1.0/activate",
+        json={"benchmark_run_id": run_id, "reason": "Повторная активация запрещена."},
+    )
+    assert duplicate_activation.status_code == 409
     active_state = client.get("/v1/learning/benchmarks/strategies/active")
     assert active_state.status_code == 200
     assert active_state.json()["status"] == "active"
@@ -727,6 +740,11 @@ def test_creator_can_approve_and_revoke_only_verified_passing_strategy():
     assert rollback.status_code == 200
     assert rollback.json()["status"] == "defaults_restored"
     assert client.get("/v1/learning/benchmarks/strategies/active").json()["status"] == "defaults"
+    duplicate_rollback = client.post(
+        "/v1/learning/benchmarks/strategies/active/rollback",
+        json={"reason": "Повторный откат при уже активных настройках по умолчанию."},
+    )
+    assert duplicate_rollback.status_code == 409
     for statement in (
         "UPDATE omnia_learning_strategy_activation_events SET reason = reason",
         "DELETE FROM omnia_learning_strategy_activation_events",
@@ -829,6 +847,15 @@ def test_strategy_approval_rejects_failed_or_unverified_benchmark_evidence():
     assert failed_approval.json()["detail"] == (
         "A strategy cannot be approved from a benchmark that failed its regression guard"
     )
+    failed_activation = client.post(
+        "/v1/learning/benchmarks/strategies/lexical-postgres/1.2.0/activate",
+        json={
+            "benchmark_run_id": run.json()["item"]["id"],
+            "reason": "Проваленное испытание не должно активироваться.",
+        },
+    )
+    assert failed_activation.status_code == 409
+    assert failed_activation.json()["detail"] == "Only a passing benchmark can activate a strategy"
 
 
 def test_strategy_approval_rejects_manually_supplied_rankings_without_execution_proof():
@@ -862,4 +889,15 @@ def test_strategy_approval_rejects_manually_supplied_rankings_without_execution_
     assert approval.status_code == 409
     assert approval.json()["detail"] == (
         "Strategy governance requires fully verified server-side retrieval benchmark evidence"
+    )
+    activation = client.post(
+        "/v1/learning/benchmarks/strategies/lexical-postgres/1.0.0/activate",
+        json={
+            "benchmark_run_id": run.json()["item"]["id"],
+            "reason": "Ручное ранжирование не может активировать стратегию.",
+        },
+    )
+    assert activation.status_code == 409
+    assert activation.json()["detail"] == (
+        "Activation requires fully verified server-side benchmark evidence"
     )
