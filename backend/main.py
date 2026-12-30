@@ -5361,6 +5361,8 @@ async def run_closed_kernel(
         planning_step["plan_execution_status"] = plan_execution_status
         if plan_result.get("status") == "valid" and isinstance(plan_result.get("plan"), dict):
             planning_step["plan"] = plan_result["plan"]
+            if isinstance(plan_result.get("execution"), dict):
+                planning_step["plan_execution"] = plan_result["execution"]
             if plan_execution_status == "completed":
                 planning_step["detail"] = "План прошёл структурную проверку и был исполнен диспетчером зависимостей; результаты этапов переданы независимому аудиту."
             elif plan_execution_status == "partial":
