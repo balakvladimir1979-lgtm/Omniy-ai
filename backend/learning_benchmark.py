@@ -10,6 +10,9 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import TypedDict
 
 
+MAX_POSTGRES_BIGINT = 9_223_372_036_854_775_807
+
+
 class RankingMetrics(TypedDict):
     k: int
     relevant_count: int
