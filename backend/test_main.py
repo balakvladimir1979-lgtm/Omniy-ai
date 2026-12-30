@@ -8531,14 +8531,14 @@ def test_closed_kernel_passes_validated_plan_to_audit_and_final_synthesis(monkey
                 "НЕПОДТВЕРЖДЁННЫЕ УТВЕРЖДЕНИЯ: 0\n"
                 "Критических пробелов нет.\n"
                 "OMNIA_PLAN_AUDIT_JSON:\n"
-                + json.dumps({"criteria": [{"criterion": "Факты отделены от выводов", "status": "satisfied", "evidence": "Итог разделяет факты и выводы"}], "steps": [
+                + json.dumps({"criteria": [{"criterion": "Факты отделены от выводов", "status": "satisfied", "evidence": "Проверка завершена"}], "steps": [
                     {"id": "verify", "criteria": [{
                         "criterion": "Для каждого утверждения указано подтверждение или пробел",
-                        "status": "satisfied", "evidence": "Свидетельства команды",
+                        "status": "satisfied", "evidence": "Проверка завершена",
                     }]},
                     {"id": "crosscheck", "criteria": [{
                         "criterion": "Независимые источники указаны",
-                        "status": "satisfied", "evidence": "Независимые источники сверены",
+                        "status": "satisfied", "evidence": "Источники сверены",
                     }]},
                 ]}, ensure_ascii=False),
                 "audit-model",
@@ -8676,3 +8676,13 @@ def test_kernel_diagnostics_warns_when_plan_execution_is_partial():
 def test_docker_image_copies_dependency_aware_plan_executor():
     dockerfile = (main.Path(main.__file__).resolve().parent.parent / "Dockerfile").read_text(encoding="utf-8")
     assert "COPY backend/omnia_plan_executor.py ./omnia_plan_executor.py" in dockerfile
+
+
+
+def test_kernel_binds_plan_acceptance_audit_to_durable_execution_outputs():
+    import inspect
+
+    source = inspect.getsource(main.run_closed_kernel)
+    assert "bind_plan_audit_to_execution_evidence(" in source
+    assert 'plan_result.get("execution")' in source
+    assert 'plan_execution_status in {"completed", "partial"}' in source

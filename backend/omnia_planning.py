@@ -378,3 +378,126 @@ def extract_plan_acceptance_audit(reply: str, plan: object) -> dict[str, Any]:
         "criteria": normalized_plan_criteria,
         "scope": "model_auditor_assessment_not_ground_truth",
     }
+
+
+
+def bind_plan_audit_to_execution_evidence(
+    audit: object, plan: object, execution: object
+) -> dict[str, Any]:
+    """Downgrade model claims that cannot be grounded in durable step outputs.
+
+    This is a conservative provenance gate, not semantic proof: a satisfied
+    claim is retained only when its step completed and its quoted evidence is
+    present verbatim in that step's recorded result. Global criteria must cite
+    text present in at least one completed step result.
+    """
+    if not isinstance(audit, dict) or not isinstance(execution, dict):
+        return {
+            "status": "not_verifiable",
+            "requires_attention": True,
+            "error": "execution_evidence_unavailable",
+            "scope": "verbatim_provenance_gate_not_semantic_proof",
+        }
+    try:
+        validated = validate_plan_payload(plan)
+    except (TypeError, ValueError, RecursionError):
+        return {
+            "status": "not_verifiable",
+            "requires_attention": True,
+            "error": "source_plan_invalid",
+            "scope": "verbatim_provenance_gate_not_semantic_proof",
+        }
+    raw_steps = execution.get("steps")
+    if not isinstance(raw_steps, list) or len(raw_steps) != len(validated["steps"]):
+        return {
+            "status": "not_verifiable",
+            "requires_attention": True,
+            "error": "execution_step_coverage_incomplete",
+            "scope": "verbatim_provenance_gate_not_semantic_proof",
+        }
+    execution_by_id: dict[str, dict[str, Any]] = {}
+    for item in raw_steps:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+            return {
+                "status": "not_verifiable",
+                "requires_attention": True,
+                "error": "execution_step_record_invalid",
+                "scope": "verbatim_provenance_gate_not_semantic_proof",
+            }
+        if item["id"] in execution_by_id:
+            return {
+                "status": "not_verifiable",
+                "requires_attention": True,
+                "error": "execution_step_duplicate",
+                "scope": "verbatim_provenance_gate_not_semantic_proof",
+            }
+        execution_by_id[item["id"]] = item
+    if set(execution_by_id) != {step["id"] for step in validated["steps"]}:
+        return {
+            "status": "not_verifiable",
+            "requires_attention": True,
+            "error": "execution_step_identity_mismatch",
+            "scope": "verbatim_provenance_gate_not_semantic_proof",
+        }
+
+    result_text: dict[str, str] = {}
+    for expected in validated["steps"]:
+        record = execution_by_id[expected["id"]]
+        result = record.get("result")
+        if not isinstance(result, str):
+            result = ""
+        result_text[expected["id"]] = (
+            result if record.get("status") == "completed" else ""
+        )
+    all_results = "\\n".join(value for value in result_text.values() if value)
+    updated = json.loads(json.dumps(audit, ensure_ascii=False))
+    unsupported: list[dict[str, str]] = []
+
+    for criterion in updated.get("criteria", []):
+        if criterion.get("status") == "satisfied":
+            evidence = criterion.get("evidence", "")
+            if not isinstance(evidence, str) or not evidence.strip() or evidence not in all_results:
+                criterion["status"] = "uncertain"
+                unsupported.append({
+                    "scope": "global",
+                    "criterion": str(criterion.get("criterion", "")),
+                    "reason": "evidence_not_found_in_completed_step_outputs",
+                })
+
+    for step in updated.get("steps", []):
+        step_id = step.get("id")
+        completed_result = result_text.get(step_id, "")
+        for criterion in step.get("criteria", []):
+            if criterion.get("status") == "satisfied":
+                evidence = criterion.get("evidence", "")
+                if (
+                    not completed_result
+                    or not isinstance(evidence, str)
+                    or not evidence.strip()
+                    or evidence not in completed_result
+                ):
+                    criterion["status"] = "uncertain"
+                    unsupported.append({
+                        "scope": "step",
+                        "step_id": str(step_id),
+                        "criterion": str(criterion.get("criterion", "")),
+                        "reason": "evidence_not_found_in_completed_step_output",
+                    })
+
+    all_satisfied = all(
+        item.get("status") == "satisfied"
+        for item in updated.get("criteria", [])
+    ) and all(
+        criterion.get("status") == "satisfied"
+        for step in updated.get("steps", [])
+        for criterion in step.get("criteria", [])
+    )
+    updated["status"] = "passed" if all_satisfied else "needs_attention"
+    updated["requires_attention"] = not all_satisfied
+    updated["execution_evidence"] = {
+        "status": "grounded" if not unsupported else "insufficient",
+        "unsupported_claims": unsupported,
+        "scope": "verbatim_provenance_gate_not_semantic_proof",
+    }
+    updated["scope"] = "model_assessment_with_execution_output_provenance_gate_not_ground_truth"
+    return updated

@@ -247,3 +247,87 @@ def test_plan_acceptance_audit_requires_global_criteria_coverage():
     )
     assert result["status"] == "invalid"
     assert result["error"] == "plan_audit_global_criteria_coverage_incomplete"
+
+
+
+def _execution_backed_audit_fixture():
+    plan = valid_payload()
+    audit = {
+        "criteria": [
+            {"criterion": "Факты отделены от выводов", "status": "satisfied", "evidence": "Факты перечислены отдельно"},
+            {"criterion": "Неопределённость обозначена", "status": "satisfied", "evidence": "Пробелы указаны явно"},
+        ],
+        "steps": [
+            {
+                "id": "collect",
+                "criteria": [
+                    {"criterion": "Исходные данные перечислены", "status": "satisfied", "evidence": "Получены три исходных документа"},
+                ],
+            },
+            {
+                "id": "verify",
+                "criteria": [
+                    {"criterion": "Проверки и пробелы явно указаны", "status": "satisfied", "evidence": "Сверены два утверждения"},
+                ],
+            },
+        ],
+        "scope": "model_auditor_assessment_not_ground_truth",
+    }
+    execution = {
+        "steps": [
+            {"id": "collect", "status": "completed", "result": "Получены три исходных документа. Факты перечислены отдельно."},
+            {"id": "verify", "status": "completed", "result": "Сверены два утверждения. Пробелы указаны явно."},
+        ]
+    }
+    return plan, audit, execution
+
+
+def test_plan_acceptance_audit_is_bound_to_completed_step_outputs():
+    from omnia_planning import bind_plan_audit_to_execution_evidence
+
+    plan, audit, execution = _execution_backed_audit_fixture()
+    result = bind_plan_audit_to_execution_evidence(audit, plan, execution)
+
+    assert result["status"] == "passed"
+    assert result["execution_evidence"]["status"] == "grounded"
+    assert result["execution_evidence"]["unsupported_claims"] == []
+    assert result["scope"] == "model_assessment_with_execution_output_provenance_gate_not_ground_truth"
+
+
+def test_plan_acceptance_audit_downgrades_fabricated_evidence():
+    from omnia_planning import bind_plan_audit_to_execution_evidence
+
+    plan, audit, execution = _execution_backed_audit_fixture()
+    audit["steps"][0]["criteria"][0]["evidence"] = "Этого текста нет в результате агента"
+    result = bind_plan_audit_to_execution_evidence(audit, plan, execution)
+
+    assert result["status"] == "needs_attention"
+    assert result["requires_attention"] is True
+    assert result["steps"][0]["criteria"][0]["status"] == "uncertain"
+    assert result["execution_evidence"]["unsupported_claims"][0]["reason"] == (
+        "evidence_not_found_in_completed_step_output"
+    )
+
+
+def test_plan_acceptance_audit_rejects_output_from_noncompleted_step():
+    from omnia_planning import bind_plan_audit_to_execution_evidence
+
+    plan, audit, execution = _execution_backed_audit_fixture()
+    execution["steps"][1]["status"] = "failed"
+    result = bind_plan_audit_to_execution_evidence(audit, plan, execution)
+
+    assert result["status"] == "needs_attention"
+    assert result["steps"][1]["criteria"][0]["status"] == "uncertain"
+    assert result["execution_evidence"]["status"] == "insufficient"
+
+
+def test_plan_acceptance_audit_requires_exact_execution_step_coverage():
+    from omnia_planning import bind_plan_audit_to_execution_evidence
+
+    plan, audit, execution = _execution_backed_audit_fixture()
+    execution["steps"].pop()
+    result = bind_plan_audit_to_execution_evidence(audit, plan, execution)
+
+    assert result["status"] == "not_verifiable"
+    assert result["error"] == "execution_step_coverage_incomplete"
+    assert result["requires_attention"] is True
