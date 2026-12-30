@@ -1310,6 +1310,9 @@ class ChatMessage(BaseModel):
     content: str = Field(min_length=1, max_length=48000)
 
 
+MemoryContextItem = Annotated[StrictStr, Field(max_length=1500)]
+
+
 class ChatRequest(BaseModel):
     messages: list[ChatMessage] = Field(min_length=1, max_length=20)
     memory: list[MemoryContextItem] = Field(default_factory=list, max_length=30)
@@ -3976,9 +3979,6 @@ async def scan_object(request: ImageAnalysisRequest, http_request: Request, _: N
         history_saved = False
     context_saved = save_active_object_context("Автоматическое распознавание предмета", reply, used_model, __import__("hashlib").sha256(raw).hexdigest(), raw)
     return {"reply": reply, "model": used_model, "history_saved": history_saved, "object_context_saved": context_saved, "scan_type": "object"}
-
-MemoryContextItem = Annotated[StrictStr, Field(max_length=1500)]
-
 
 class AgentRequest(BaseModel):
     agent: Literal["coordinator", "researcher", "analyst", "lawyer", "financier", "psychologist", "medical", "antiquarian", "archaeology_historian", "engineer", "security"]
