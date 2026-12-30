@@ -1861,8 +1861,9 @@ def record_creator_correction(text: str) -> bool:
 
 
 def retrieve_relevant_learning_lessons(query: str, limit: int = 6) -> list[dict[str,object]]:
-    # Kernel callers can bypass HTTP validation; keep learning retrieval bounded too.
-    if not query.strip() or len(query) > 1200 or limit <= 0:
+    # Kernel callers bypass HTTP validation; reject malformed inputs before DB access.
+    if (not isinstance(query, str) or not query.strip() or len(query) > 1200
+            or not isinstance(limit, int) or isinstance(limit, bool) or limit <= 0):
         return []
     stop={"это","как","что","для","или","при","над","под","его","ее","они","the","and","for","with","from","that","this"}
     tokens=[t for t in re.findall(r"[a-zа-яё0-9]{3,}",query.casefold()) if t not in stop]
@@ -2215,9 +2216,10 @@ def insert_untrusted_context_before_latest_user(messages: list[dict[str, object]
 
 def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, object]]:
     """Retrieve saved memories with bounded lexical and Russian FTS query complexity."""
-    # This function is also called by internal kernel paths that do not pass
-    # through the HTTP endpoint's query-length validation.
-    if not query.strip() or len(query) > 1200:
+    # Internal kernel callers bypass HTTP validation; reject malformed inputs
+    # before touching PostgreSQL or constructing a query.
+    if (not isinstance(query, str) or not query.strip() or len(query) > 1200
+            or not isinstance(limit, int) or isinstance(limit, bool) or limit <= 0):
         return []
     stop_words = {
         "это", "как", "что", "для", "или", "при", "над", "под", "его", "ее", "они",

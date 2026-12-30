@@ -6647,3 +6647,24 @@ def test_learning_retrieval_returns_no_results_for_zero_or_negative_limit_withou
     monkeypatch.setattr(main, "learning_connection", unexpected_connection)
     assert main.retrieve_relevant_learning_lessons("полезный урок", limit=0) == []
     assert main.retrieve_relevant_learning_lessons("полезный урок", limit=-1) == []
+
+
+
+@pytest.mark.parametrize("query", [None, 123, [], {}])
+@pytest.mark.parametrize("limit", [0, -1, 1.5, True, "2"])
+def test_memory_retrieval_rejects_invalid_internal_arguments_before_database_access(monkeypatch, query, limit):
+    def unexpected_connection():
+        raise AssertionError("Invalid memory retrieval arguments must be rejected before database access")
+
+    monkeypatch.setattr(main, "memory_connection", unexpected_connection)
+    assert main.retrieve_relevant_memories(query, limit=limit) == []
+
+
+@pytest.mark.parametrize("query", [None, 123, [], {}])
+@pytest.mark.parametrize("limit", [0, -1, 1.5, True, "2"])
+def test_learning_retrieval_rejects_invalid_internal_arguments_before_database_access(monkeypatch, query, limit):
+    def unexpected_connection():
+        raise AssertionError("Invalid learning retrieval arguments must be rejected before database access")
+
+    monkeypatch.setattr(main, "learning_connection", unexpected_connection)
+    assert main.retrieve_relevant_learning_lessons(query, limit=limit) == []
