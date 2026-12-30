@@ -279,7 +279,7 @@ def test_postgres_benchmark_run_detail_detects_dataset_tampering():
         )
     detail = client.get(f"/v1/learning/benchmarks/runs/{created.json()['item']['id']}")
     assert detail.status_code == 500
-    assert detail.json()["detail"] == "Stored benchmark dataset fingerprint mismatch"
+    assert detail.json()["detail"] == "Stored benchmark dataset fingerprint or identity mismatch"
 
 
 def test_postgres_benchmark_run_detail_supports_legacy_runs_without_strategy_link():
@@ -345,4 +345,4 @@ def test_postgres_benchmark_run_detail_detects_strategy_tampering():
         )
     detail = client.get(f"/v1/learning/benchmarks/runs/{created.json()['item']['id']}")
     assert detail.status_code == 500
-    assert detail.json()["detail"] == "Stored strategy manifest fingerprint mismatch"
+    assert detail.json()["detail"] == "Stored strategy manifest fingerprint or identity mismatch"
