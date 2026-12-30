@@ -212,6 +212,51 @@ def test_postgres_memory_evidence_verification_and_immutable_audit_round_trip():
     assert blocked.value.status_code == 409
 
 
+def test_postgres_memory_evidence_rejection_persists_audit_and_blocks_delete():
+    saved = main.save_memory(
+        main.MemoryWrite(
+            text="Submitted evidence may be rejected without erasing its audit history",
+            memory_kind="fact",
+            confidence=0.6,
+            task_id="postgres-memory-evidence-rejection",
+        ),
+        None,
+    )
+    memory_id = saved["item"]["id"]
+    evidence = main.submit_memory_evidence(
+        memory_id,
+        main.MemoryEvidenceWrite(
+            source_name="Unreliable catalog",
+            evidence_url="https://example.org/unreliable-record",
+            evidence_summary="Submitted source that will be rejected by the creator.",
+        ),
+        None,
+    )
+    evidence_id = evidence["item"]["id"]
+
+    rejected = main.reject_memory_evidence(
+        memory_id,
+        evidence_id,
+        main.MemoryEvidenceRejection(
+            rationale="Source conflicts with the primary catalog record."
+        ),
+        None,
+    )
+    assert rejected["evidence_status"] == "rejected"
+
+    listed = main.list_memory_evidence(memory_id, None)
+    assert listed["items"][0]["evidence_status"] == "rejected"
+    history = main.list_memory_evidence_review_events(memory_id, None)
+    assert history["count"] == 1
+    assert history["items"][0]["evidence_id"] == evidence_id
+    assert history["items"][0]["new_status"] == "rejected"
+    assert history["items"][0]["rationale"] == "Source conflicts with the primary catalog record."
+
+    with pytest.raises(main.HTTPException) as blocked:
+        main.delete_memory(memory_id, None)
+    assert blocked.value.status_code == 409
+
+
 def test_postgres_kernel_worker_lease_rejects_stale_owner_and_persists_owner_result():
     run_id = str(uuid.uuid4())
     with main.kernel_connection() as conn:
