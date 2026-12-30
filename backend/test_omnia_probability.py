@@ -186,3 +186,23 @@ def test_intervention_effect_comparison_marks_zero_baseline_risk_ratio_undefined
     assert result["risk_ratio_true_over_false"] is None
     assert result["risk_ratio_status"] == "undefined_zero_baseline_risk"
 
+def test_intervention_effect_comparison_preserves_small_risks_and_large_finite_ratio():
+    from omnia_probability import compare_binary_intervention_effect
+
+    rare = [
+        {"node": "A", "rows": [{"when": {}, "probability_true": 0.5}]},
+        {
+            "node": "B",
+            "rows": [
+                {"when": {"A": False}, "probability_true": 1e-25},
+                {"when": {"A": True}, "probability_true": 1e-20},
+            ],
+        },
+    ]
+    result = compare_binary_intervention_effect(NODES, EDGES, rare, "B", "A")
+
+    assert result["risk_under_do_true"] == pytest.approx(1e-20)
+    assert result["risk_under_do_false"] == pytest.approx(1e-25)
+    assert result["risk_ratio_true_over_false"] == pytest.approx(1e5)
+    assert result["risk_ratio_status"] == "defined"
+
