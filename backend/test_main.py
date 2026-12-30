@@ -8338,3 +8338,30 @@ def test_kernel_execute_exposes_input_memory_budget_truncation(monkeypatch):
     trace = json.loads(insert[3])
     assert any(step.get("step") == "memory_input" for step in trace)
     assert sum(len(item) for item in json.loads(insert[4])) <= 12000
+
+
+def test_direct_team_marks_memory_context_degraded_when_input_budget_is_exceeded(monkeypatch):
+    from types import SimpleNamespace
+
+    async def no_memories(*args, **kwargs):
+        return []
+
+    async def fake_team(request, http_request, dependency):
+        return {"reply": "Командный результат"}
+
+    monkeypatch.setattr(main, "retrieve_relevant_memories_async", no_memories)
+    monkeypatch.setattr(main, "retrieve_relevant_learning_lessons_async", no_memories)
+    monkeypatch.setattr(main, "_run_team_impl", fake_team)
+
+    request = main.TeamRequest(
+        task="Проверь объём переданного контекста",
+        memory=[f"record-{index}-" + ("x" * 990) for index in range(20)],
+    )
+    result = main.asyncio.run(
+        main.run_team(
+            request,
+            SimpleNamespace(client=SimpleNamespace(host="test")),
+            None,
+        )
+    )
+    assert result["memory_context_status"] == "degraded"
