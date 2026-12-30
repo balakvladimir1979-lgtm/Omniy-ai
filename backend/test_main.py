@@ -7483,7 +7483,7 @@ def test_closed_kernel_preserves_learning_lesson_metadata_as_untrusted_data(monk
         }],
     )
 
-    async def fake_team(request, creator_session, http_request, progress_callback=None):
+    async def fake_team(request, creator_session, http_request, progress_callback=None, plan_progress_callback=None):
         captured["memory"] = list(request.memory)
         return {
             "stages": [{
