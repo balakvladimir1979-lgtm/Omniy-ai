@@ -217,6 +217,8 @@ def finish_plan_step(
     """Finish a running step and release dependants or block failed descendants."""
     if not isinstance(state, dict):
         raise ValueError("execution_state_invalid")
+    if not isinstance(step_id, str):
+        raise ValueError("execution_step_unknown")
     if not isinstance(outcome, str) or outcome not in {"completed", "failed"}:
         raise ValueError("execution_outcome_invalid")
     if not isinstance(result, str) or len(result) > 6000:
