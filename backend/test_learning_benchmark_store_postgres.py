@@ -346,3 +346,95 @@ def test_postgres_benchmark_run_detail_detects_strategy_tampering():
     detail = client.get(f"/v1/learning/benchmarks/runs/{created.json()['item']['id']}")
     assert detail.status_code == 500
     assert detail.json()["detail"] == "Stored strategy manifest fingerprint or identity mismatch"
+
+
+def test_postgres_retrieval_benchmark_executes_live_baseline_and_candidate():
+    client = TestClient(main.app)
+    with main.learning_connection() as conn:
+        lesson = conn.execute(
+            """
+            INSERT INTO omnia_learning_lessons(category, lesson, evidence)
+            VALUES (%s, %s, %s)
+            RETURNING id
+            """,
+            (
+                "reasoning",
+                "омния тест поиск надежный",
+                "проверенная эталонная запись для испытания поиска",
+            ),
+        ).fetchone()
+    dataset_payload = {
+        "schema_version": 1,
+        "dataset_id": "retrieval-execution-v1",
+        "cases": [{
+            "query_id": "query-live-001",
+            "query": "омния тест поиск надежный",
+            "relevant_ids": [lesson["id"]],
+            "annotation_basis": "Запись создана в изолированном PostgreSQL тесте и проверена по точному совпадению.",
+        }],
+    }
+    dataset = client.post(
+        "/v1/learning/benchmarks/datasets", json={"dataset": dataset_payload}
+    )
+    assert dataset.status_code == 200
+
+    baseline_manifest = sample_strategy()
+    baseline = client.post(
+        "/v1/learning/benchmarks/strategies",
+        json={"manifest": baseline_manifest},
+    )
+    assert baseline.status_code == 200
+
+    candidate_manifest = sample_strategy()
+    candidate_manifest["version"] = "1.1.0"
+    candidate_manifest["description"] = "Candidate with a deliberately strict score threshold"
+    candidate_manifest["parameters"]["minimum_score"] = 0.99
+    candidate = client.post(
+        "/v1/learning/benchmarks/strategies",
+        json={"manifest": candidate_manifest},
+    )
+    assert candidate.status_code == 200
+
+    executed = client.post(
+        "/v1/learning/benchmarks/retrieval-runs",
+        json={
+            "dataset_id": dataset.json()["item"]["dataset_id"],
+            "dataset_fingerprint": dataset.json()["item"]["fingerprint"],
+            "baseline_strategy_id": "lexical-postgres",
+            "baseline_strategy_version": "1.0.0",
+            "candidate_strategy_id": "lexical-postgres",
+            "candidate_strategy_version": "1.1.0",
+            "k": 1,
+            "max_regression": 0.0,
+        },
+    )
+    assert executed.status_code == 200
+    result = executed.json()["result"]
+    assert result["execution"]["mode"] == "server_side_retrieval"
+    assert result["execution"]["baseline_by_query"]["query-live-001"] == [lesson["id"]]
+    assert result["execution"]["candidate_by_query"]["query-live-001"] == []
+    assert result["passed"] is False
+    assert result["regressed_queries"] == ["query-live-001"]
+
+    detail = client.get(
+        f"/v1/learning/benchmarks/runs/{executed.json()['item']['id']}"
+    )
+    assert detail.status_code == 200
+    assert detail.json()["integrity"]["strategy_verified"] is True
+    assert detail.json()["item"]["result"]["execution"]["candidate_strategy"]["fingerprint"] == candidate.json()["item"]["fingerprint"]
+
+
+def test_postgres_retrieval_benchmark_rejects_identical_baseline_and_candidate():
+    client = TestClient(main.app)
+    response = client.post(
+        "/v1/learning/benchmarks/retrieval-runs",
+        json={
+            "dataset_id": "dataset",
+            "dataset_fingerprint": "0" * 64,
+            "baseline_strategy_id": "same",
+            "baseline_strategy_version": "1.0.0",
+            "candidate_strategy_id": "same",
+            "candidate_strategy_version": "1.0.0",
+        },
+    )
+    assert response.status_code == 422
