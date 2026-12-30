@@ -5782,7 +5782,7 @@ def test_learning_retrieval_uses_full_text_query_not_latest_id_window(monkeypatc
     assert "to_tsquery('simple', %s)" in captured["query"]
     assert "WHERE revoked_at IS NULL" in captured["query"]
     assert "ORDER BY id DESC LIMIT 300" not in captured["query"]
-    assert captured["params"] == ("calibration | quartz | telescope",) * 2
+    assert captured["params"] == ("calibration | quartz | telescope",) * 2 + (300,)
 
 
 def test_learning_retrieval_excludes_revoked_lessons(monkeypatch):
@@ -6668,3 +6668,70 @@ def test_learning_retrieval_rejects_invalid_internal_arguments_before_database_a
 
     monkeypatch.setattr(main, "learning_connection", unexpected_connection)
     assert main.retrieve_relevant_learning_lessons(query, limit=limit) == []
+
+
+def test_learning_retrieval_applies_validated_strategy_parameters(monkeypatch):
+    captured = {}
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            captured["query"] = query
+            captured["params"] = params
+
+            class Result:
+                def fetchall(self):
+                    return [{
+                        "id": 17,
+                        "category": "reasoning",
+                        "lesson": "проверять память",
+                        "evidence": "проверять память перед ответом",
+                        "full_text_score": 0.5,
+                    }]
+
+            return Result()
+
+    manifest = {
+        "schema_version": 1,
+        "strategy_id": "candidate",
+        "version": "1.0.0",
+        "description": "Strict candidate threshold",
+        "retrieval_mode": "postgres_fts",
+        "parameters": {
+            "candidate_limit": 7,
+            "result_limit": 1,
+            "coverage_weight": 0.55,
+            "density_weight": 0.20,
+            "full_text_weight": 0.25,
+            "minimum_score": 0.99,
+        },
+    }
+    monkeypatch.setattr(main, "learning_connection", lambda: FakeConnection())
+    result = main.retrieve_relevant_learning_lessons(
+        "проверять память", limit=12, strategy_manifest=manifest
+    )
+    assert captured["params"][2] == 7
+    assert "LIMIT %s" in captured["query"]
+    assert result == []
+
+
+def test_learning_retrieval_rejects_invalid_strategy_manifest_before_database_access(monkeypatch):
+    def unexpected_connection():
+        raise AssertionError("Invalid strategy manifests must be rejected before database access")
+
+    monkeypatch.setattr(main, "learning_connection", unexpected_connection)
+    invalid = {
+        "schema_version": 1,
+        "strategy_id": "candidate",
+        "version": "1.0.0",
+        "description": "Invalid candidate",
+        "retrieval_mode": "postgres_fts",
+        "parameters": {"candidate_limit": 999},
+    }
+    with pytest.raises(ValueError, match="invalid retrieval strategy manifest"):
+        main.retrieve_relevant_learning_lessons(
+            "проверять память", strategy_manifest=invalid
+        )

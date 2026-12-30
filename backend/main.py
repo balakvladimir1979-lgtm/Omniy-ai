@@ -39,6 +39,7 @@ from omnia_logic import LogicSyntaxError, evaluate_argument
 from omnia_causal import CausalGraphError, validate_causal_graph
 from learning_benchmark_api import build_learning_benchmark_router
 from learning_strategy_api import build_learning_strategy_router
+from learning_strategy_manifest import load_learning_strategy_manifest
 from PIL import Image, ImageEnhance, ImageFilter, ImageOps
 try:
     from pillow_heif import register_heif_opener
@@ -1795,7 +1796,15 @@ def learning_connection():
         raise HTTPException(status_code=503,detail="Persistent learning store is unavailable") from exc
 
 
-app.include_router(build_learning_benchmark_router(learning_connection, require_creator_session))
+app.include_router(
+    build_learning_benchmark_router(
+        learning_connection,
+        require_creator_session,
+        lambda query, limit, manifest: retrieve_relevant_learning_lessons(
+            query, limit, strategy_manifest=manifest
+        ),
+    )
+)
 app.include_router(build_learning_strategy_router(learning_connection, require_creator_session))
 
 
@@ -1866,14 +1875,41 @@ def record_creator_correction(text: str) -> bool:
     return True
 
 
-def retrieve_relevant_learning_lessons(query: str, limit: int = 6) -> list[dict[str,object]]:
-    # Kernel callers bypass HTTP validation; reject malformed inputs before DB access.
+def retrieve_relevant_learning_lessons(
+    query: str,
+    limit: int = 6,
+    *,
+    strategy_manifest: dict[str, object] | None = None,
+) -> list[dict[str, object]]:
+    """Retrieve approved lessons using either the live defaults or a validated candidate manifest."""
     if (not isinstance(query, str) or not query.strip() or len(query) > 1200
             or not isinstance(limit, int) or isinstance(limit, bool) or limit <= 0):
         return []
-    stop={"это","как","что","для","или","при","над","под","его","ее","они","the","and","for","with","from","that","this"}
-    tokens=[t for t in re.findall(r"[a-zа-яё0-9]{3,}",query.casefold()) if t not in stop]
-    terms=set(dict.fromkeys(tokens[:32]))
+
+    parameters = {
+        "candidate_limit": 300,
+        "result_limit": 12,
+        "coverage_weight": 0.55,
+        "density_weight": 0.20,
+        "full_text_weight": 0.25,
+        "minimum_score": 0.12,
+    }
+    if strategy_manifest is not None:
+        try:
+            validated_manifest = load_learning_strategy_manifest(strategy_manifest)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("invalid retrieval strategy manifest") from exc
+        parameters = validated_manifest["parameters"]
+
+    stop = {
+        "это", "как", "что", "для", "или", "при", "над", "под", "его", "ее",
+        "они", "the", "and", "for", "with", "from", "that", "this",
+    }
+    tokens = [
+        token for token in re.findall(r"[a-zа-яё0-9]{3,}", query.casefold())
+        if token not in stop
+    ]
+    terms = set(dict.fromkeys(tokens[:32]))
     if not terms:
         return []
     tsquery = " | ".join(sorted(terms))
@@ -1884,21 +1920,42 @@ def retrieve_relevant_learning_lessons(query: str, limit: int = 6) -> list[dict[
             "FROM omnia_learning_lessons "
             "WHERE revoked_at IS NULL "
             "AND to_tsvector('simple', lesson || ' ' || evidence) @@ to_tsquery('simple', %s) "
-            "ORDER BY full_text_score DESC, id DESC LIMIT 300",
-            (tsquery, tsquery),
+            "ORDER BY full_text_score DESC, id DESC LIMIT %s",
+            (tsquery, tsquery, parameters["candidate_limit"]),
         ).fetchall()
-    ranked=[]
+
+    ranked = []
     for row in rows:
-        words={t for t in re.findall(r"[a-zа-яё0-9]{3,}",(row["lesson"]+" "+row["evidence"]).casefold()) if t not in stop}
-        overlap=terms & words
+        words = {
+            token for token in re.findall(
+                r"[a-zа-яё0-9]{3,}", (row["lesson"] + " " + row["evidence"]).casefold()
+            )
+            if token not in stop
+        }
+        overlap = terms & words
         if overlap:
             coverage = len(overlap) / max(1, len(terms))
             density = len(overlap) / max(1, len(words))
             full_text_score = float(row.get("full_text_score") or 0.0)
-            score = coverage * .55 + density * .20 + min(.25, full_text_score * .25)
-            if score>=.12: ranked.append((score,row))
-    ranked.sort(key=lambda x:(x[0],x[1]["id"]),reverse=True)
-    return [{"id":r["id"],"category":r["category"],"lesson":r["lesson"],"evidence":r["evidence"],"relevance":round(s,3)} for s,r in ranked[:min(limit,12)]]
+            score = (
+                coverage * parameters["coverage_weight"]
+                + density * parameters["density_weight"]
+                + min(parameters["full_text_weight"], full_text_score * parameters["full_text_weight"])
+            )
+            if score >= parameters["minimum_score"]:
+                ranked.append((score, row))
+    ranked.sort(key=lambda item: (item[0], item[1]["id"]), reverse=True)
+    result_limit = min(limit, parameters["result_limit"], 12)
+    return [
+        {
+            "id": row["id"],
+            "category": row["category"],
+            "lesson": row["lesson"],
+            "evidence": row["evidence"],
+            "relevance": round(score, 3),
+        }
+        for score, row in ranked[:result_limit]
+    ]
 
 
 @app.get("/v1/learning/lessons")

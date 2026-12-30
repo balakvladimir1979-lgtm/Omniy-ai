@@ -97,10 +97,38 @@ class BenchmarkRunWrite(BaseModel):
                 raise ValueError(f"{field_name} query IDs must contain 1 to 120 non-whitespace characters")
         return self
 
+class BenchmarkRetrievalRunWrite(BaseModel):
+    dataset_id: str = Field(min_length=1, max_length=120)
+    dataset_fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
+    baseline_strategy_id: str = Field(min_length=1, max_length=120)
+    baseline_strategy_version: str = Field(min_length=1, max_length=120)
+    candidate_strategy_id: str = Field(min_length=1, max_length=120)
+    candidate_strategy_version: str = Field(min_length=1, max_length=120)
+    k: StrictInt = Field(default=10, ge=1, le=100)
+    max_regression: FiniteFloat = Field(default=0.0, ge=0.0, le=1.0)
+
+    @model_validator(mode="after")
+    def validate_identities(self):
+        for name in (
+            "dataset_id", "baseline_strategy_id", "baseline_strategy_version",
+            "candidate_strategy_id", "candidate_strategy_version",
+        ):
+            value = getattr(self, name).strip()
+            if not value:
+                raise ValueError(f"{name} must not be blank")
+            setattr(self, name, value)
+        if (
+            self.baseline_strategy_id == self.candidate_strategy_id
+            and self.baseline_strategy_version == self.candidate_strategy_version
+        ):
+            raise ValueError("baseline and candidate strategy versions must be different")
+        return self
+
 
 def build_learning_benchmark_router(
     connection_factory: Callable,
     creator_dependency: Callable,
+    retrieval_callable: Callable | None = None,
 ) -> APIRouter:
     router = APIRouter()
 
@@ -149,10 +177,9 @@ def build_learning_benchmark_router(
             ).fetchall()
         return {"items": [{**row, "created_at": row["created_at"].isoformat()} for row in rows]}
 
-    @router.post("/v1/learning/benchmarks/runs")
-    def create_run(
+    def persist_run(
         request: BenchmarkRunWrite,
-        _: None = Depends(creator_dependency),
+        execution_metadata: dict[str, object] | None = None,
     ) -> dict[str, object]:
         with connection_factory() as conn:
             ensure_benchmark_schema(conn)
@@ -190,6 +217,26 @@ def build_learning_benchmark_router(
                 )
             except (TypeError, ValueError) as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+            if execution_metadata is not None:
+                baseline = execution_metadata["baseline_strategy"]
+                candidate = execution_metadata["candidate_strategy"]
+                baseline_row = conn.execute(
+                    """
+                    SELECT fingerprint FROM omnia_learning_benchmark_strategies
+                    WHERE strategy_id = %s AND version = %s
+                    """,
+                    (baseline["strategy_id"], baseline["version"]),
+                ).fetchone()
+                if not baseline_row:
+                    raise HTTPException(status_code=404, detail="Baseline strategy version is not registered")
+                if (
+                    baseline_row["fingerprint"].strip() != baseline["fingerprint"]
+                    or strategy_row["fingerprint"].strip() != candidate["fingerprint"]
+                ):
+                    raise HTTPException(status_code=409, detail="Strategy manifest changed during benchmark execution")
+                result["execution"] = execution_metadata
+
             serialized_result = json.dumps(
                 result, ensure_ascii=False, sort_keys=True, separators=(",", ":")
             )
@@ -211,6 +258,139 @@ def build_learning_benchmark_router(
             "activation_policy": "benchmark_only_creator_approval_and_separate_versioned_deployment",
             "strategy_fingerprint": strategy_row["fingerprint"].strip(),
         }
+
+    @router.post("/v1/learning/benchmarks/runs")
+    def create_run(
+        request: BenchmarkRunWrite,
+        _: None = Depends(creator_dependency),
+    ) -> dict[str, object]:
+        return persist_run(request)
+
+    @router.post("/v1/learning/benchmarks/retrieval-runs")
+    def execute_retrieval_run(
+        request: BenchmarkRetrievalRunWrite,
+        _: None = Depends(creator_dependency),
+    ) -> dict[str, object]:
+        if retrieval_callable is None:
+            raise HTTPException(status_code=503, detail="Server-side retrieval benchmark execution is unavailable")
+
+        with connection_factory() as conn:
+            ensure_benchmark_schema(conn)
+            ensure_strategy_schema(conn)
+            dataset_row = conn.execute(
+                """
+                SELECT dataset_id, schema_version, fingerprint, content
+                FROM omnia_learning_benchmark_datasets
+                WHERE dataset_id = %s AND fingerprint = %s
+                """,
+                (request.dataset_id, request.dataset_fingerprint),
+            ).fetchone()
+            if not dataset_row:
+                raise HTTPException(status_code=404, detail="Benchmark dataset version not found")
+            try:
+                stored_dataset = dataset_row["content"]
+                dataset = load_benchmark_dataset({
+                    key: value for key, value in stored_dataset.items()
+                    if key != "fingerprint"
+                })
+            except (AttributeError, TypeError, ValueError) as exc:
+                raise HTTPException(status_code=500, detail="Stored benchmark dataset failed integrity validation") from exc
+            if (
+                dataset["fingerprint"] != dataset_row["fingerprint"].strip()
+                or stored_dataset.get("fingerprint") != dataset_row["fingerprint"].strip()
+                or dataset["dataset_id"] != dataset_row["dataset_id"]
+                or dataset["schema_version"] != dataset_row["schema_version"]
+            ):
+                raise HTTPException(status_code=500, detail="Stored benchmark dataset integrity mismatch")
+
+            strategy_rows = {}
+            for role, strategy_id, version in (
+                ("baseline", request.baseline_strategy_id, request.baseline_strategy_version),
+                ("candidate", request.candidate_strategy_id, request.candidate_strategy_version),
+            ):
+                row = conn.execute(
+                    """
+                    SELECT strategy_id, version, fingerprint, manifest
+                    FROM omnia_learning_benchmark_strategies
+                    WHERE strategy_id = %s AND version = %s
+                    """,
+                    (strategy_id, version),
+                ).fetchone()
+                if not row:
+                    raise HTTPException(status_code=404, detail=f"{role.title()} strategy version is not registered")
+                try:
+                    manifest = load_learning_strategy_manifest(row["manifest"])
+                except (TypeError, ValueError) as exc:
+                    raise HTTPException(status_code=500, detail=f"Stored {role} strategy manifest is invalid") from exc
+                if (
+                    manifest["fingerprint"] != row["fingerprint"].strip()
+                    or manifest["strategy_id"] != row["strategy_id"]
+                    or manifest["version"] != row["version"]
+                ):
+                    raise HTTPException(status_code=500, detail=f"Stored {role} strategy integrity mismatch")
+                strategy_rows[role] = manifest
+
+        rankings = {}
+        for role in ("baseline", "candidate"):
+            manifest = strategy_rows[role]
+            manifest_payload = {
+                key: value for key, value in manifest.items()
+                if key != "fingerprint"
+            }
+            ranked_by_query = {}
+            for case in dataset["cases"]:
+                try:
+                    retrieved = retrieval_callable(
+                        case["query"],
+                        manifest["parameters"]["result_limit"],
+                        manifest_payload,
+                    )
+                except (TypeError, ValueError) as exc:
+                    raise HTTPException(status_code=422, detail=f"Retrieval execution failed for {case['query_id']}") from exc
+                if not isinstance(retrieved, list):
+                    raise HTTPException(status_code=500, detail="Retrieval engine returned an invalid result")
+                ids = []
+                seen = set()
+                for item in retrieved:
+                    if not isinstance(item, dict):
+                        raise HTTPException(status_code=500, detail="Retrieval engine returned an invalid result item")
+                    lesson_id = item.get("id")
+                    if not isinstance(lesson_id, int) or isinstance(lesson_id, bool) or lesson_id <= 0:
+                        raise HTTPException(status_code=500, detail="Retrieval engine returned an invalid lesson ID")
+                    if lesson_id not in seen:
+                        seen.add(lesson_id)
+                        ids.append(lesson_id)
+                    if len(ids) >= manifest["parameters"]["result_limit"]:
+                        break
+                ranked_by_query[case["query_id"]] = ids
+            rankings[role] = ranked_by_query
+
+        execution_metadata = {
+            "mode": "server_side_retrieval",
+            "baseline_strategy": {
+                "strategy_id": request.baseline_strategy_id,
+                "version": request.baseline_strategy_version,
+                "fingerprint": strategy_rows["baseline"]["fingerprint"],
+            },
+            "candidate_strategy": {
+                "strategy_id": request.candidate_strategy_id,
+                "version": request.candidate_strategy_version,
+                "fingerprint": strategy_rows["candidate"]["fingerprint"],
+            },
+            "baseline_by_query": rankings["baseline"],
+            "candidate_by_query": rankings["candidate"],
+        }
+        run_request = BenchmarkRunWrite(
+            dataset_id=request.dataset_id,
+            dataset_fingerprint=request.dataset_fingerprint,
+            strategy_id=request.candidate_strategy_id,
+            strategy_version=request.candidate_strategy_version,
+            baseline_by_query=rankings["baseline"],
+            candidate_by_query=rankings["candidate"],
+            k=request.k,
+            max_regression=request.max_regression,
+        )
+        return persist_run(run_request, execution_metadata)
 
     @router.get("/v1/learning/benchmarks/runs")
     def list_runs(
