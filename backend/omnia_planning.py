@@ -448,11 +448,18 @@ def bind_plan_audit_to_execution_evidence(
                     "scope": "verbatim_provenance_gate_not_semantic_proof",
                 },
             }
-        for criterion in audit_step["criteria"]:
+        for expected_criterion, criterion in zip(
+            expected_step["acceptance_criteria"], audit_step["criteria"]
+        ):
             if (
                 not isinstance(criterion, dict)
-                or not isinstance(criterion.get("status"), str) or criterion.get("status") not in ("satisfied", "not_satisfied", "uncertain")
+                or set(criterion) != {"criterion", "status", "evidence"}
+                or criterion.get("criterion") != expected_criterion
+                or not isinstance(criterion.get("status"), str)
+                or criterion.get("status") not in ("satisfied", "not_satisfied", "uncertain")
                 or not isinstance(criterion.get("evidence"), str)
+                or not criterion["evidence"].strip()
+                or len(criterion["evidence"]) > 1000
             ):
                 return {
                     **audit,
@@ -464,11 +471,16 @@ def bind_plan_audit_to_execution_evidence(
                         "scope": "verbatim_provenance_gate_not_semantic_proof",
                     },
                 }
-    for criterion in raw_audit_criteria:
+    for expected_criterion, criterion in zip(expected_plan_criteria, raw_audit_criteria):
         if (
             not isinstance(criterion, dict)
-            or not isinstance(criterion.get("status"), str) or criterion.get("status") not in ("satisfied", "not_satisfied", "uncertain")
+            or set(criterion) != {"criterion", "status", "evidence"}
+            or criterion.get("criterion") != expected_criterion
+            or not isinstance(criterion.get("status"), str)
+            or criterion.get("status") not in ("satisfied", "not_satisfied", "uncertain")
             or not isinstance(criterion.get("evidence"), str)
+            or not criterion["evidence"].strip()
+            or len(criterion["evidence"]) > 1000
         ):
             return {
                 **audit,
