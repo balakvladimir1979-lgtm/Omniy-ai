@@ -6201,6 +6201,32 @@ def test_memory_evidence_rejects_blank_source_and_summary():
         )
 
 
+def test_memory_verification_rejects_invalid_postgres_bigint_evidence_ids():
+    from pydantic import ValidationError
+
+    invalid_values = [0, -1, 9_223_372_036_854_775_808, True, 1.5, "1"]
+    for invalid_value in invalid_values:
+        with pytest.raises(ValidationError):
+            main.MemoryVerificationDecision(
+                verification_status="verified",
+                evidence_ids=[invalid_value, 2],
+                rationale="Проверены два источника и сопоставлены исходные сведения.",
+            )
+
+
+def test_memory_relation_rejects_invalid_postgres_bigint_target_ids():
+    from pydantic import ValidationError
+
+    invalid_values = [0, -1, 9_223_372_036_854_775_808, True, 1.5, "1"]
+    for invalid_value in invalid_values:
+        with pytest.raises(ValidationError):
+            main.MemoryRelationWrite(
+                target_memory_id=invalid_value,
+                relation_type="supports",
+                rationale="Связь подтверждена сравнением записей.",
+            )
+
+
 def test_memory_verification_rejects_whitespace_only_rationale():
     with pytest.raises(ValidationError):
         main.MemoryVerificationDecision(
