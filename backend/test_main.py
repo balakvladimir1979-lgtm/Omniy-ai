@@ -3743,6 +3743,21 @@ def test_team_does_not_fall_back_to_unverified_text_when_research_route_raises(m
     asyncio.run(scenario())
 
 
+def test_async_chat_and_team_memory_reads_use_nonblocking_adapters():
+    import inspect
+
+    chat_source = inspect.getsource(main.chat)
+    team_source = inspect.getsource(main.run_team)
+    assert "await retrieve_relevant_memories_async" in chat_source
+    assert "await retrieve_relevant_learning_lessons_async" in chat_source
+    assert "await retrieve_relevant_memories_async" in team_source
+    assert "await retrieve_relevant_learning_lessons_async" in team_source
+    assert "retrieve_relevant_memories(" not in chat_source
+    assert "retrieve_relevant_learning_lessons(" not in chat_source
+    assert "retrieve_relevant_memories(" not in team_source
+    assert "retrieve_relevant_learning_lessons(" not in team_source
+
+
 def test_kernel_persists_each_agent_checkpoint_without_changing_http_team_contract():
     source = main.Path(main.__file__).read_text(encoding="utf-8")
     assert 'async def run_team(request: TeamRequest, http_request: Request, _: None = Depends(require_session))' in source
