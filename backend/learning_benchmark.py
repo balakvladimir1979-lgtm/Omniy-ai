@@ -105,12 +105,13 @@ def compare_ranking_sets(
         raise ValueError("all strategies must contain the same non-empty query set")
     if any(not isinstance(query_id, str) or not query_id.strip() for query_id in query_ids):
         raise ValueError("query IDs must be non-empty strings")
-    if (
-        not isinstance(max_regression, (int, float))
-        or isinstance(max_regression, bool)
-        or not math.isfinite(max_regression)
-        or not 0 <= max_regression <= 1
-    ):
+    if not isinstance(max_regression, (int, float)) or isinstance(max_regression, bool):
+        raise ValueError("max_regression must be a finite number from 0 to 1")
+    try:
+        regression_tolerance = float(max_regression)
+    except (OverflowError, TypeError, ValueError) as exc:
+        raise ValueError("max_regression must be a finite number from 0 to 1") from exc
+    if not math.isfinite(regression_tolerance) or not 0 <= regression_tolerance <= 1:
         raise ValueError("max_regression must be a finite number from 0 to 1")
 
     metric_names = (
@@ -147,14 +148,14 @@ def compare_ranking_sets(
         if any(
             per_query[query_id]["candidate"][name]
             - per_query[query_id]["baseline"][name]
-            < -max_regression
+            < -regression_tolerance
             for name in metric_names
         )
     ]
     return {
         "query_count": query_count,
         "k": k,
-        "max_regression": float(max_regression),
+        "max_regression": regression_tolerance,
         "baseline": baseline_macro,
         "candidate": candidate_macro,
         "deltas": deltas,
