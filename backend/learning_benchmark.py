@@ -14,6 +14,7 @@ MAX_POSTGRES_BIGINT = 9_223_372_036_854_775_807
 MAX_BENCHMARK_QUERIES = 1000
 MAX_IDS_PER_QUERY = 10_000
 MAX_IDS_PER_RANKING_MAP = 100_000
+MAX_IDS_PER_SUITE = 100_000
 
 
 class RankingMetrics(TypedDict):
@@ -217,6 +218,8 @@ def evaluate_ranking_suite(
     if len(cases) > 10000:
         raise ValueError("cases exceeds the maximum benchmark suite size (10000)")
     reports: dict[str, RankingMetrics] = {}
+    total_relevant_ids = 0
+    total_retrieved_ids = 0
     for case in cases:
         if not isinstance(case, dict):
             raise ValueError("each case must be a dictionary")
@@ -228,9 +231,19 @@ def evaluate_ranking_suite(
             raise ValueError("query_id values must be unique")
         if "relevant_ids" not in case or "retrieved_ids" not in case:
             raise ValueError("each case must include relevant_ids and retrieved_ids")
-        reports[query_id] = evaluate_ranking(
-            case["relevant_ids"], case["retrieved_ids"], k=k
+        relevant_ids = _validated_ids(
+            case["relevant_ids"], field="relevant_ids", max_count=MAX_IDS_PER_QUERY
         )
+        retrieved_ids = _validated_ids(
+            case["retrieved_ids"], field="retrieved_ids", max_count=MAX_IDS_PER_QUERY
+        )
+        total_relevant_ids += len(relevant_ids)
+        total_retrieved_ids += len(retrieved_ids)
+        if total_relevant_ids > MAX_IDS_PER_SUITE:
+            raise ValueError("suite relevant_ids exceeds the maximum aggregate benchmark ID count")
+        if total_retrieved_ids > MAX_IDS_PER_SUITE:
+            raise ValueError("suite retrieved_ids exceeds the maximum aggregate benchmark ID count")
+        reports[query_id] = evaluate_ranking(relevant_ids, retrieved_ids, k=k)
     metric_names = (
         "precision_at_k",
         "recall_at_k",
@@ -284,15 +297,29 @@ def compare_ranking_suites(
         if len(cases) > 10000:
             raise ValueError("cases exceeds the maximum benchmark suite size (10000)")
         normalized: list[dict[str, object]] = []
+        total_relevant_ids = 0
+        total_retrieved_ids = 0
         for case in cases:
             if not isinstance(case, dict):
                 raise ValueError("each case must be a dictionary")
             if "relevant_ids" not in case or "retrieved_ids" not in case:
                 raise ValueError("each case must include relevant_ids and retrieved_ids")
+            relevant_ids = _validated_ids(
+                case["relevant_ids"], field="relevant_ids", max_count=MAX_IDS_PER_QUERY
+            )
+            retrieved_ids = _validated_ids(
+                case["retrieved_ids"], field="retrieved_ids", max_count=MAX_IDS_PER_QUERY
+            )
+            total_relevant_ids += len(relevant_ids)
+            total_retrieved_ids += len(retrieved_ids)
+            if total_relevant_ids > MAX_IDS_PER_SUITE:
+                raise ValueError("suite relevant_ids exceeds the maximum aggregate benchmark ID count")
+            if total_retrieved_ids > MAX_IDS_PER_SUITE:
+                raise ValueError("suite retrieved_ids exceeds the maximum aggregate benchmark ID count")
             normalized.append({
                 **case,
-                "relevant_ids": _validated_ids(case["relevant_ids"], field="relevant_ids"),
-                "retrieved_ids": _validated_ids(case["retrieved_ids"], field="retrieved_ids"),
+                "relevant_ids": relevant_ids,
+                "retrieved_ids": retrieved_ids,
             })
         return normalized
 
