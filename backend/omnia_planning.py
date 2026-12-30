@@ -467,7 +467,7 @@ def bind_plan_audit_to_execution_evidence(
     for criterion in raw_audit_criteria:
         if (
             not isinstance(criterion, dict)
-            or criterion.get("status") not in {"satisfied", "not_satisfied", "uncertain"}
+            or not isinstance(criterion.get("status"), str) or criterion.get("status") not in ("satisfied", "not_satisfied", "uncertain")
             or not isinstance(criterion.get("evidence"), str)
         ):
             return {
