@@ -8563,9 +8563,10 @@ def test_closed_kernel_passes_validated_plan_to_audit_and_final_synthesis(monkey
     assert planning["plan_execution_status"] == "completed"
     assert planning["plan_execution"]["status"] == "completed"
     assert planning["plan_execution"]["steps"][0]["result"] == "Проверка завершена"
-    assert planning["plan_acceptance_audit"]["status"] == "passed"
-    assert planning["plan_acceptance_audit"]["criteria"][0]["criterion"] == "Факты отделены от выводов"
-    assert len(planning["plan_acceptance_audit"]["steps"]) == 2
+    audit_trace = next(item for item in trace if item["step"] == "independent_audit")
+    assert audit_trace["plan_acceptance_audit"]["status"] == "passed"
+    assert audit_trace["plan_acceptance_audit"]["criteria"][0]["criterion"] == "Факты отделены от выводов"
+    assert len(audit_trace["plan_acceptance_audit"]["steps"]) == 2
     assert planning["plan"] == plan
     assert result == "Итоговый ответ с учётом плана."
     assert any("Для каждого утверждения указано подтверждение или пробел" in prompt for prompt in prompts)
