@@ -174,6 +174,7 @@ def test_d_separation_supports_multiple_sources_and_outcomes_deterministically()
         (["A"], ["B"], ["missing"]),
         (["A", "A"], ["B"], []),
         (["A"], ["B", "B"], []),
+        (["A", "B"], ["B", "C"], []),
         (["A"], ["B"], ["A"]),
         (["A"], ["B"], ["B"]),
         (["A"], ["B"], ["A", "B"]),
