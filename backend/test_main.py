@@ -3272,7 +3272,7 @@ def test_team_reuses_completed_agent_checkpoints_without_repeating_provider_call
     async def first_route(messages, instructions, max_tokens, **kwargs):
         prompt = messages[0]["content"]
         if "Текущий этап: Составь план" in prompt:
-            return "План", "test-model"
+            return "План", "test-provider:test-model"
         if "Текущий этап: engineer-task" in prompt:
             return "Инженерная проверка", "test-provider:test-model"
         if "Текущий этап: Сверь результаты" in prompt:
@@ -3280,7 +3280,7 @@ def test_team_reuses_completed_agent_checkpoints_without_repeating_provider_call
         raise AssertionError("unexpected provider prompt")
 
     async def first_research(messages, instructions, max_tokens, preferred_provider=None):
-        return "Исследование", "test-model"
+        return "Исследование", "test-provider:test-model+ddgs-readable-source-fetch"
 
     async def save_checkpoint(item):
         checkpoints[item["agent"]] = dict(item)
