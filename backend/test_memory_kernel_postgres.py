@@ -499,17 +499,25 @@ def test_postgres_kernel_closed_loop_persists_team_audit_and_final_synthesis(mon
         )
 
     async def fake_team(request, creator_session, http_request, progress_callback=None):
-        stage = {
-            "agent": "planner",
-            "status": "completed",
-            "model": "test-agent",
-            "reply": "A bounded plan with explicit checks and no external side effects.",
-        }
+        stages = [
+            {
+                "agent": "planner",
+                "status": "completed",
+                "model": "test-agent",
+                "reply": "A bounded plan with explicit checks and no external side effects.",
+            },
+            {
+                "agent": "reviewer",
+                "status": "completed",
+                "model": "test-agent",
+                "reply": "An independent review with no unresolved issues.",
+            },
+        ]
         if progress_callback:
-            await progress_callback(stage)
+            await asyncio.gather(*(progress_callback(stage) for stage in stages))
         return {
-            "stages": [stage],
-            "completed_agents": ["planner"],
+            "stages": stages,
+            "completed_agents": ["planner", "reviewer"],
             "failed_agents": [],
             "partial": False,
         }
@@ -547,6 +555,12 @@ def test_postgres_kernel_closed_loop_persists_team_audit_and_final_synthesis(mon
     assert ("memory_retrieval", "completed") in statuses
     assert ("planning_and_specialists", "completed") in statuses
     assert ("agent_checkpoint", "completed") in statuses
+    checkpoint_agents = {
+        step.get("agent")
+        for step in row["trace"]
+        if isinstance(step, dict) and step.get("step") == "agent_checkpoint"
+    }
+    assert checkpoint_agents == {"planner", "reviewer"}
     assert ("independent_audit", "completed") in statuses
     assert ("targeted_correction", "skipped") in statuses
     assert ("final_synthesis", "completed") in statuses
