@@ -6125,6 +6125,23 @@ def test_memory_prompt_includes_graph_edges_as_unverified_data():
     assert '"verification_status":"unverified_creator_assertion"' in rendered
 
 
+def test_memory_prompt_safely_serializes_malformed_relation_confidence():
+    rendered = main.format_memory_for_prompt({
+        "id": 1,
+        "text": "Основная запись памяти",
+        "relations": [
+            {"relation_type": "supports", "confidence": 10 ** 400},
+            {"relation_type": "supports", "confidence": float("inf")},
+            {"relation_type": "supports", "confidence": True},
+            {"relation_type": "supports", "confidence": 1.5},
+            {"relation_type": "supports", "confidence": 0.4},
+        ],
+    })
+
+    assert rendered.count('"confidence":null') == 4
+    assert '"confidence":0.4' in rendered
+
+
 def test_memory_prompt_keeps_record_confidence_separate_from_relation_confidence():
     rendered = main.format_memory_for_prompt({
         "id": 1,
