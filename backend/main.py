@@ -4289,7 +4289,9 @@ def bound_kernel_memory(items: list[str], max_items: int = 30, max_item_chars: i
     seen: set[str] = set()
     remaining = max_total_chars
     for item in items:
-        text = str(item or "").strip()
+        if not isinstance(item, str):
+            raise TypeError("Kernel memory items must be strings")
+        text = item.strip()
         if not text:
             continue
         text = text[:max_item_chars]
