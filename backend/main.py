@@ -6128,7 +6128,7 @@ async def kernel_worker() -> None:
                 idle_delay = 2.0
                 run_id = str(row["id"])
                 memory, memory_limits = normalize_kernel_memory_input(row.get("memory"))
-                trace = row.get("trace") if isinstance(row.get("trace"), list) else []
+                trace = normalize_kernel_trace(row.get("trace"))
                 if memory_limits:
                     trace = [
                         *trace,
