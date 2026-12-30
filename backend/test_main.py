@@ -1998,13 +1998,25 @@ def test_kernel_endpoint_requires_authenticated_session():
 def test_kernel_idempotency_key_is_validated_and_schema_is_migrated():
     import inspect
     source = inspect.getsource(main.execute_closed_kernel)
+    insert_source = inspect.getsource(main.create_kernel_run_record)
     schema = inspect.getsource(main.kernel_connection)
     assert 'alias="Idempotency-Key"' in source
     assert "uuid.UUID(idempotency_key)" in source
-    assert "ON CONFLICT (request_key) DO NOTHING" in source
-    assert "Idempotency-Key was already used for a different kernel request" in source
+    assert "ON CONFLICT (request_key) DO NOTHING" in insert_source
+    assert "Idempotency-Key was already used for a different kernel request" in insert_source
+    assert "await find_kernel_run_by_request_key_async(parsed_key)" in source
+    assert "await create_kernel_run_record_async(run_id, task, memory, parsed_key)" in source
     assert "ADD COLUMN IF NOT EXISTS request_key UUID" in schema
     assert "idx_omnia_kernel_runs_request_key" in schema
+
+
+def test_kernel_acceptance_endpoint_uses_nonblocking_database_adapters():
+    import inspect
+
+    source = inspect.getsource(main.execute_closed_kernel)
+    assert "await find_kernel_run_by_request_key_async(parsed_key)" in source
+    assert "await create_kernel_run_record_async(run_id, task, memory, parsed_key)" in source
+    assert "with kernel_connection()" not in source
 
 
 def test_kernel_idempotency_reuses_existing_run_before_rate_or_provider_checks(monkeypatch):
