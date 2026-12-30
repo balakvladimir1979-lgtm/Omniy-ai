@@ -292,7 +292,6 @@ def test_restore_plan_execution_rejects_plan_structure_mismatch(mutation):
     assert restored == create_plan_execution(plan)
 
 
-@pytest.mark.parametrize("saved", [[], {"version": 1, "steps": "broken"}, {"version": 1, "steps": [{"id": "x"}]}])
 def test_restore_plan_execution_rejects_inconsistent_plan_status():
     from omnia_plan_executor import restore_plan_execution
 
@@ -330,6 +329,7 @@ def test_restore_plan_execution_rejects_oversized_or_conflicting_step_output():
     assert restored == create_plan_execution(plan)
 
 
+@pytest.mark.parametrize("saved", [[], {"version": 1, "steps": "broken"}, {"version": 1, "steps": [{"id": "x"}]}])
 def test_restore_plan_execution_rejects_corrupt_snapshot(saved):
     from omnia_plan_executor import restore_plan_execution
 
