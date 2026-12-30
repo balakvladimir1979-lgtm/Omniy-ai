@@ -5295,8 +5295,7 @@ async def run_closed_kernel(
             planning_step["plan"] = plan_result["plan"]
             planning_step["detail"] = "План координатора прошёл структурную проверку; критерии переданы независимому аудиту. Содержание плана остаётся непроверенным свидетельством."
         else:
-            planning_step["status"] = "degraded"
-            planning_step["detail"] = "Структурированный план координатора отсутствует или некорректен; независимый аудит должен явно учитывать этот пробел."
+            planning_step["detail"] = "Этапы команды выполнены, но структурированный план координатора отсутствует или некорректен; независимый аудит должен явно учитывать этот пробел."
             planning_step["plan_error"] = str(plan_result.get("error") or plan_result.get("status") or "unknown")[:160]
         await persist_progress("running")
         trace.append({"step":"independent_audit","status":"running",
@@ -5928,7 +5927,7 @@ def kernel_run_diagnostics(trace: object, run_status: str = "") -> dict[str, obj
                 "Не все специалисты завершили работу" +
                 (": " + ", ".join(agents) if agents else "")
             )
-        elif name == "planning_and_specialists" and step.get("plan_status") != "valid":
+        elif name == "planning_and_specialists" and "plan_status" in step and step.get("plan_status") != "valid":
             warnings.append("Структурированный план координатора не прошёл проверку; критерии полноты задачи могли быть неполными.")
         elif name == "memory_retrieval" and status == "degraded":
             detail = str(step.get("detail") or "").strip()
