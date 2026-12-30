@@ -36,7 +36,7 @@ import httpcore
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field, model_validator
 from omnia_logic import LogicSyntaxError, evaluate_argument
-from omnia_causal import CausalGraphError, validate_causal_graph
+from omnia_causal import CausalGraphError, check_d_separation, validate_causal_graph
 from learning_benchmark_api import build_learning_benchmark_router, load_active_learning_strategy_manifest
 from learning_strategy_api import build_learning_strategy_router
 from learning_strategy_manifest import load_learning_strategy_manifest
@@ -1252,6 +1252,15 @@ class CausalGraphRequest(BaseModel):
     edges: list[tuple[str, str]] = Field(default_factory=list, max_length=256)
     source: str = Field(min_length=1, max_length=64)
     outcome: str = Field(min_length=1, max_length=64)
+
+
+class CausalDSeparationRequest(BaseModel):
+    nodes: list[str] = Field(min_length=1, max_length=64)
+    edges: list[tuple[str, str]] = Field(default_factory=list, max_length=256)
+    sources: list[str] = Field(min_length=1, max_length=64)
+    outcomes: list[str] = Field(min_length=1, max_length=64)
+    conditioned: list[str] = Field(default_factory=list, max_length=64)
+    expected_d_separated: bool
 
 
 class LogicEvaluationRequest(BaseModel):
@@ -4211,7 +4220,7 @@ def evaluate_kernel_structured_checks(audit: str) -> dict[str, object]:
     if not isinstance(payload, dict):
         return {"status": "invalid", "checks": {}, "requires_attention": True,
                 "error": "structured_payload_must_be_object", "scope": "model_formalization_unverified"}
-    unknown_checks = set(payload) - {"logic", "causal_graph"}
+    unknown_checks = set(payload) - {"logic", "causal_graph", "causal_d_separation"}
     if unknown_checks:
         return {"status": "invalid", "checks": {}, "requires_attention": True,
                 "error": "unsupported_structured_check_fields",
@@ -4253,6 +4262,40 @@ def evaluate_kernel_structured_checks(audit: str) -> dict[str, object]:
                 requires_attention = True
         except (CausalGraphError, TypeError) as exc:
             checks["causal_graph"] = {"status": "invalid", "error": str(exc)[:240]}
+            requires_attention = True
+
+    if "causal_d_separation" in payload:
+        item = payload["causal_d_separation"]
+        try:
+            required_fields = {
+                "nodes", "edges", "sources", "outcomes", "expected_d_separated"
+            }
+            optional_fields = {"conditioned"}
+            if not isinstance(item, dict) or not required_fields.issubset(item) or set(item) - required_fields - optional_fields:
+                raise CausalGraphError(
+                    "causal_d_separation must contain nodes, edges, sources, outcomes, "
+                    "expected_d_separated, and optional conditioned"
+                )
+            expected = item["expected_d_separated"]
+            if not isinstance(expected, bool):
+                raise CausalGraphError("expected_d_separated must be a boolean")
+            result = check_d_separation(
+                item["nodes"],
+                item["edges"],
+                item["sources"],
+                item["outcomes"],
+                item.get("conditioned", []),
+            )
+            result["expected_d_separated"] = expected
+            result["expectation_matches"] = result["d_separated"] is expected
+            checks["causal_d_separation"] = result
+            if not result["expectation_matches"]:
+                requires_attention = True
+        except (CausalGraphError, TypeError, RecursionError) as exc:
+            checks["causal_d_separation"] = {
+                "status": "invalid",
+                "error": str(exc)[:240],
+            }
             requires_attention = True
 
     if not checks:
@@ -4452,6 +4495,8 @@ async def run_closed_kernel(
             "{\"logic\":{\"premises\":[\"A\",\"A -> B\"],\"conclusion\":\"B\"}}. "
             "Если в задаче есть явно заявленная причинная схема, можно добавить ключ causal_graph с полями "
             "nodes, edges (пары [причина, следствие]), source и outcome. "
+            "Если требуется проверить условную независимость причин и результатов при заданных факторах, можно добавить causal_d_separation "
+            "с полями nodes, edges, sources, outcomes, conditioned и expected_d_separated (boolean). "
             "Не выдумывай посылки или причинные связи; не добавляй блок, если формализация была бы спекулятивной. "
             "Помни: эти формулы и рёбра — твоя формализация, а не проверенные факты."
         )
@@ -5634,7 +5679,7 @@ def build_tools_status() -> dict[str, object]:
         "team_orchestration": bool(providers),
         "closed_agent_kernel": bool(providers and DATABASE_URL),
         "closed_agent_kernel_mode": "plan → specialist team → independent audit → correction → final" if providers and DATABASE_URL else "unavailable",
-        "kernel_tools": ["relevant_memory","memory_relation_graph","source_backed_web_research","specialist_agents","independent_audit","symbolic_logic_evaluator","causal_graph_validator"],
+        "kernel_tools": ["relevant_memory","memory_relation_graph","source_backed_web_research","specialist_agents","independent_audit","symbolic_logic_evaluator","causal_graph_validator","causal_d_separation_checker"],
         "deterministic_symbolic_logic": {
             "available": True,
             "endpoint": "/v1/logic/evaluate",
@@ -5649,6 +5694,14 @@ def build_tools_status() -> dict[str, object]:
             "max_nodes": 64,
             "max_edges": 256,
             "scope": "graph_structure_only_causal_edges_are_user_assumptions_no_effect_estimation",
+        },
+        "causal_d_separation": {
+            "available": True,
+            "endpoint": "/v1/causal/d-separation",
+            "max_nodes": 64,
+            "max_edges": 256,
+            "method": "ancestral_moralization",
+            "scope": "graphical_conditional_independence_only_edges_are_user_assumptions_not_real_world_causal_evidence",
         },
         "kernel_external_side_effects": "disabled_creator_confirmation_required",
         "agent_execution_mode": "coordinator → parallel specialists (2 concurrent) → analyst" if providers else "unavailable",
@@ -5699,6 +5752,29 @@ async def validate_causal_structure(
     """Validate an asserted causal DAG; does not infer or prove causal relationships."""
     try:
         return validate_causal_graph(request.nodes, request.edges, request.source, request.outcome)
+    except CausalGraphError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/v1/causal/d-separation")
+async def evaluate_causal_d_separation(
+    request: CausalDSeparationRequest,
+    _: None = Depends(require_session),
+):
+    """Check graphical conditional independence; does not establish real-world causality."""
+    try:
+        result = check_d_separation(
+            request.nodes,
+            request.edges,
+            request.sources,
+            request.outcomes,
+            request.conditioned,
+        )
+        result["expected_d_separated"] = request.expected_d_separated
+        result["expectation_matches"] = (
+            result["d_separated"] is request.expected_d_separated
+        )
+        return result
     except CausalGraphError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

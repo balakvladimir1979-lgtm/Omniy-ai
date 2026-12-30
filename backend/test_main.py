@@ -5039,11 +5039,50 @@ def test_causal_graph_endpoint_requires_creator_session_and_returns_result(monke
     assert malformed.status_code == 422
 
 
+def test_causal_d_separation_endpoint_requires_session_and_checks_conditioning(monkeypatch):
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    payload = {
+        "nodes": ["A", "B", "C"],
+        "edges": [["A", "C"], ["B", "C"]],
+        "sources": ["A"],
+        "outcomes": ["B"],
+        "conditioned": [],
+        "expected_d_separated": True,
+    }
+    response = client.post("/v1/causal/d-separation", json=payload)
+    assert response.status_code == 401
+    token = main.serializer().dumps({"scope": "mobile-chat"})
+    headers = {"Authorization": "Bearer " + token}
+    response = client.post("/v1/causal/d-separation", headers=headers, json=payload)
+    assert response.status_code == 200
+    assert response.json()["status"] == "d_separated"
+    assert response.json()["expectation_matches"] is True
+
+    payload["conditioned"] = ["C"]
+    payload["expected_d_separated"] = False
+    opened = client.post("/v1/causal/d-separation", headers=headers, json=payload)
+    assert opened.status_code == 200
+    assert opened.json()["status"] == "not_d_separated"
+    assert opened.json()["expectation_matches"] is True
+
+    malformed = client.post(
+        "/v1/causal/d-separation",
+        headers=headers,
+        json={**payload, "conditioned": ["A"]},
+    )
+    assert malformed.status_code == 422
+
+
 def test_tools_status_reports_causal_graph_scope_without_claiming_effect_estimation():
     status = main.build_tools_status()
     assert status["causal_graph_validation"]["available"] is True
     assert status["causal_graph_validation"]["max_nodes"] == 64
     assert "no_effect_estimation" in status["causal_graph_validation"]["scope"]
+    assert status["causal_d_separation"]["available"] is True
+    assert status["causal_d_separation"]["endpoint"] == "/v1/causal/d-separation"
+    assert status["causal_d_separation"]["method"] == "ancestral_moralization"
+    assert "not_real_world_causal_evidence" in status["causal_d_separation"]["scope"]
+    assert "causal_d_separation_checker" in status["kernel_tools"]
 
 
 def test_post_correction_requires_fresh_structured_checks_when_initial_check_failed():
@@ -5109,6 +5148,63 @@ def test_kernel_structured_reasoning_checks_are_deterministic_and_fail_closed():
     omitted = main.evaluate_kernel_structured_checks("Обычный текст аудита без формальной модели.")
     assert omitted["status"] == "not_provided"
     assert omitted["requires_attention"] is False
+
+
+def test_kernel_structured_d_separation_check_compares_expected_independence():
+    independent = main.evaluate_kernel_structured_checks(
+        "OMNIA_STRUCTURED_CHECKS_JSON: "
+        + json.dumps({
+            "causal_d_separation": {
+                "nodes": ["A", "B", "C"],
+                "edges": [["A", "C"], ["B", "C"]],
+                "sources": ["A"],
+                "outcomes": ["B"],
+                "conditioned": [],
+                "expected_d_separated": True,
+            }
+        })
+    )
+    assert independent["status"] == "completed"
+    check = independent["checks"]["causal_d_separation"]
+    assert check["status"] == "d_separated"
+    assert check["expectation_matches"] is True
+
+    incorrect_expectation = main.evaluate_kernel_structured_checks(
+        "OMNIA_STRUCTURED_CHECKS_JSON: "
+        + json.dumps({
+            "causal_d_separation": {
+                "nodes": ["A", "B", "C"],
+                "edges": [["A", "C"], ["B", "C"]],
+                "sources": ["A"],
+                "outcomes": ["B"],
+                "conditioned": ["C"],
+                "expected_d_separated": True,
+            }
+        })
+    )
+    assert incorrect_expectation["status"] == "needs_attention"
+    assert incorrect_expectation["requires_attention"] is True
+    assert incorrect_expectation["checks"]["causal_d_separation"]["status"] == "not_d_separated"
+    assert incorrect_expectation["checks"]["causal_d_separation"]["expectation_matches"] is False
+
+
+def test_kernel_structured_d_separation_rejects_invalid_formalization():
+    result = main.evaluate_kernel_structured_checks(
+        "OMNIA_STRUCTURED_CHECKS_JSON: "
+        + json.dumps({
+            "causal_d_separation": {
+                "nodes": ["A", "B"],
+                "edges": [["A", "B"]],
+                "sources": ["A"],
+                "outcomes": ["B"],
+                "conditioned": ["A"],
+                "expected_d_separated": False,
+            }
+        })
+    )
+    assert result["status"] == "needs_attention"
+    assert result["requires_attention"] is True
+    assert result["checks"]["causal_d_separation"]["status"] == "invalid"
 
 
 def test_closed_kernel_uses_symbolic_counterexample_to_force_correction(monkeypatch):
