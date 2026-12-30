@@ -885,6 +885,8 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
             continue
         config = PROVIDER_CONFIG[name]
         model = config["model"]
+        attempt_started = time.monotonic()
+        record_provider_attempt(name, model)
         try:
             if config.get("kind") == "responses":
                 provider_input = [dict(message) for message in messages]
@@ -1057,6 +1059,9 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
                         f"- [{title}]({url})" for title, url in source_links
                     )
             if reply:
+                record_provider_success(
+                    name, model, (time.monotonic() - attempt_started) * 1000
+                )
                 logger.info("AI provider selected successfully: %s model %s", name, model)
                 return reply, f"{name}:{model}"
             raise RuntimeError("empty provider response")
@@ -1076,6 +1081,15 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
                 or "'code': 402" in lowered_error
             )
             rate_limited = rate_limited or is_rate_limited
+            record_provider_failure(
+                name,
+                model,
+                exc,
+                status_code,
+                rate_limited=is_rate_limited,
+                credit_limited=is_credit_limited,
+                latency_ms=(time.monotonic() - attempt_started) * 1000,
+            )
             if is_rate_limited:
                 # OpenRouter account-level throttles cool down the shared account.
                 # An upstream provider throttle applies only to that model route;
@@ -5784,6 +5798,10 @@ def build_tools_status() -> dict[str, object]:
         "chat": bool(providers),
         "model_router": True,
         "model_providers": providers,
+        "model_runtime_metrics": provider_runtime_snapshot(providers),
+        "model_runtime_metrics_scope": (
+            "process_local_observed_calls_not_live_health_probe_or_durable_history"
+        ),
         "image_capable_providers": [item["id"] for item in image_providers],
         "web_search": bool(WEB_SEARCH_ENABLED),
         "web_search_provider": (
