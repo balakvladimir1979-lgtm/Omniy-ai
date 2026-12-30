@@ -5416,12 +5416,6 @@ async def run_closed_kernel(
         trace = [
             {"step":"accepted","status":"completed","detail":"Задача принята внутренним диспетчером OMNIA."}
         ]
-    if trace_integrity_issues:
-        trace.append({
-            "step": "trace_integrity",
-            "status": "degraded",
-            "detail": "; ".join(trace_integrity_issues)[:1200],
-        })
     resume_checkpoints = collect_resumable_agent_checkpoints(trace)
     resume_plan_execution = next(
         (item.get("plan_execution") for item in reversed(trace)
@@ -5482,6 +5476,12 @@ async def run_closed_kernel(
                 "Kernel memory retrieval failed for run %s; continuing without retrieved memories", run_id
             )
         trace.append({"step":"memory_retrieval","status":memory_state,"detail":memory_diagnostics})
+        if trace_integrity_issues:
+            trace.append({
+                "step": "trace_integrity",
+                "status": "degraded",
+                "detail": "; ".join(trace_integrity_issues)[:1200],
+            })
         trace.append({"step":"planning_and_specialists","status":"running",
                       "detail":"Координатор назначает специалистов; команда работает в отдельной задаче сервера."})
         planning_step = trace[-1]
