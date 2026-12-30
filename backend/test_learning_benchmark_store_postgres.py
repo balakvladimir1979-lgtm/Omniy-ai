@@ -205,6 +205,10 @@ def test_postgres_benchmark_run_rejects_query_set_mismatch():
     dataset = client.post(
         "/v1/learning/benchmarks/datasets", json={"dataset": sample_dataset()}
     ).json()["item"]
+    strategy = client.post(
+        "/v1/learning/benchmarks/strategies", json={"manifest": sample_strategy()}
+    )
+    assert strategy.status_code == 200
     response = client.post(
         "/v1/learning/benchmarks/runs",
         json={
