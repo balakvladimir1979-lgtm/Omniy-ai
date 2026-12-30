@@ -702,6 +702,14 @@ def test_creator_can_approve_and_revoke_only_verified_passing_strategy():
     assert rollback.status_code == 200
     assert rollback.json()["status"] == "defaults_restored"
     assert client.get("/v1/learning/benchmarks/strategies/active").json()["status"] == "defaults"
+    for statement in (
+        "UPDATE omnia_learning_strategy_activation_events SET reason = reason",
+        "DELETE FROM omnia_learning_strategy_activation_events",
+        "TRUNCATE omnia_learning_strategy_activation_events",
+    ):
+        with pytest.raises(Exception, match="immutable"):
+            with main.learning_connection() as conn:
+                conn.execute(statement)
 
     stale_reapproval = client.post(
         "/v1/learning/benchmarks/strategies/lexical-postgres/1.1.0/decisions",
