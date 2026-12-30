@@ -8799,3 +8799,16 @@ def test_kernel_run_diagnostics_tolerates_malformed_failed_agent_metadata():
 
     assert result["partial"] is True
     assert any("Не все специалисты завершили работу" in item for item in result["warnings"])
+
+
+
+def test_memory_prompt_omits_out_of_range_conflict_reference_ids():
+    rendered = main.format_memory_for_prompt({
+        "id": 1,
+        "text": "Основная запись памяти",
+        "conflicts_with": [2 ** 63, 2 ** 80, 2],
+    })
+
+    assert '"conflicts_with":[2]' in rendered
+    assert str(2 ** 63) not in rendered
+    assert str(2 ** 80) not in rendered
