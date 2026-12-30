@@ -2526,6 +2526,26 @@ def test_kernel_supervisor_prioritizes_lease_loss_over_simultaneous_model_error(
     asyncio.run(scenario())
 
 
+def test_kernel_supervisor_accepts_success_when_terminal_persist_races_heartbeat(monkeypatch):
+    import asyncio
+
+    async def heartbeat_loses_after_terminal_persist(run_id, worker_id=None):
+        await asyncio.sleep(0)
+        raise main.KernelLeaseLost("terminal state already cleared the lease")
+
+    async def completed_model_work(run_id, task, memory, worker_id=None):
+        await asyncio.sleep(0)
+        return None
+
+    monkeypatch.setattr(main, "kernel_run_heartbeat", heartbeat_loses_after_terminal_persist)
+    monkeypatch.setattr(main, "run_closed_kernel", completed_model_work)
+
+    async def scenario():
+        await main.run_kernel_task_with_lease("run-123", "task", [], "worker-1")
+
+    asyncio.run(scenario())
+
+
 def test_kernel_supervisor_fails_closed_if_heartbeat_is_cancelled(monkeypatch):
     import asyncio
     cancelled = asyncio.Event()
