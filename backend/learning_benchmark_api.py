@@ -368,13 +368,14 @@ def load_active_learning_strategy_manifest(conn) -> dict[str, object] | None:
         return None
     event = conn.execute(
         """
-        SELECT to_strategy_row_id, to_benchmark_run_id
+        SELECT action, to_strategy_row_id, to_benchmark_run_id
         FROM omnia_learning_strategy_activation_events
         ORDER BY id DESC LIMIT 1
         """
     ).fetchone()
     if (
         not event
+        or event["action"] != "activate"
         or event["to_strategy_row_id"] != state["strategy_row_id"]
         or event["to_benchmark_run_id"] != state["benchmark_run_id"]
     ):

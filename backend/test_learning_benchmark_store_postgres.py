@@ -1001,3 +1001,53 @@ def test_schema_readiness_cache_recovers_after_transaction_rollback():
     learning_strategy_api._run_link_ready = False
     learning_benchmark_api._decision_schema_ready = False
     learning_benchmark_api._activation_schema_ready = False
+
+
+def test_active_strategy_loader_rejects_rollback_event_with_nonnull_target():
+    client = TestClient(main.app)
+    dataset = client.post(
+        "/v1/learning/benchmarks/datasets", json={"dataset": sample_dataset()}
+    ).json()["item"]
+    strategy = client.post(
+        "/v1/learning/benchmarks/strategies", json={"manifest": sample_strategy()}
+    ).json()["item"]
+    run = client.post(
+        "/v1/learning/benchmarks/runs",
+        json={
+            "dataset_id": dataset["dataset_id"],
+            "dataset_fingerprint": dataset["fingerprint"],
+            "strategy_id": "lexical-postgres",
+            "strategy_version": "1.0.0",
+            "baseline_by_query": {"q-001": [11], "q-002": [22]},
+            "candidate_by_query": {"q-001": [11], "q-002": [22]},
+        },
+    ).json()["item"]
+
+    with main.learning_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO omnia_learning_strategy_decisions
+                (strategy_row_id, benchmark_run_id, decision, reason)
+            VALUES (%s, %s, 'approve', 'Valid approval for integrity test')
+            """,
+            (strategy["id"], run["id"]),
+        )
+        conn.execute(
+            """
+            INSERT INTO omnia_learning_strategy_activation_state
+                (singleton_id, strategy_row_id, benchmark_run_id, generation)
+            VALUES (1, %s, %s, 1)
+            """,
+            (strategy["id"], run["id"]),
+        )
+        conn.execute(
+            """
+            INSERT INTO omnia_learning_strategy_activation_events
+                (action, to_strategy_row_id, to_benchmark_run_id, reason)
+            VALUES ('rollback', %s, %s, 'Forged rollback event with active target')
+            """,
+            (strategy["id"], run["id"]),
+        )
+
+    with main.learning_connection() as conn:
+        assert learning_benchmark_api.load_active_learning_strategy_manifest(conn) is None
