@@ -254,3 +254,22 @@ def test_discrete_intervention_effect_rejects_identical_or_unknown_states():
             NODES, DOMAINS, EDGES, CPTS, "Traffic", "Weather", "sunny", "storm"
         )
 
+
+
+def test_discrete_inference_rejects_integer_probabilities_that_overflow_float_conversion():
+    oversized_probability = 10 ** 10000
+    invalid = [
+        {
+            "node": "Weather",
+            "rows": [{
+                "when": {},
+                "probabilities": {"sunny": oversized_probability, "rainy": 0},
+            }],
+        },
+        CPTS[1],
+    ]
+
+    with pytest.raises(DiscreteCausalInferenceError, match="finite values from 0 to 1"):
+        infer_finite_discrete_causal_probability(
+            NODES, DOMAINS, EDGES, invalid, "Traffic"
+        )
