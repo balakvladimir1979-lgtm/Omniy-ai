@@ -292,6 +292,43 @@ def test_restore_plan_execution_rejects_plan_structure_mismatch(mutation):
     assert restored == create_plan_execution(plan)
 
 
+def test_restore_plan_execution_rejects_inconsistent_plan_status():
+    from omnia_plan_executor import restore_plan_execution
+
+    plan = valid_payload()
+    saved = create_plan_execution(plan)
+    saved["status"] = "completed"
+    restored, status = restore_plan_execution(plan, saved)
+    assert status == "rejected_corrupt_state"
+    assert restored == create_plan_execution(plan)
+
+
+def test_restore_plan_execution_rejects_completed_step_with_pending_dependency():
+    from omnia_plan_executor import restore_plan_execution
+
+    plan = valid_payload()
+    saved = create_plan_execution(plan)
+    saved["steps"][1]["status"] = "completed"
+    saved["steps"][1]["result"] = "fabricated completion"
+    saved["status"] = "completed"
+    restored, status = restore_plan_execution(plan, saved)
+    assert status == "rejected_corrupt_state"
+    assert restored == create_plan_execution(plan)
+
+
+def test_restore_plan_execution_rejects_oversized_or_conflicting_step_output():
+    from omnia_plan_executor import restore_plan_execution
+
+    plan = valid_payload()
+    saved = create_plan_execution(plan)
+    saved["steps"][0]["status"] = "completed"
+    saved["steps"][0]["result"] = "x" * 6001
+    saved["status"] = "in_progress"
+    restored, status = restore_plan_execution(plan, saved)
+    assert status == "rejected_corrupt_state"
+    assert restored == create_plan_execution(plan)
+
+
 @pytest.mark.parametrize("saved", [[], {"version": 1, "steps": "broken"}, {"version": 1, "steps": [{"id": "x"}]}])
 def test_restore_plan_execution_rejects_corrupt_snapshot(saved):
     from omnia_plan_executor import restore_plan_execution

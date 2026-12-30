@@ -76,12 +76,45 @@ def restore_plan_execution(plan: object, saved_state: object) -> tuple[dict[str,
             if any(saved_step.get(field) != expected_step.get(field) for field in structural_fields):
                 return fresh, "rejected_plan_mismatch"
         allowed_statuses = {"pending", "ready", "running", "completed", "failed", "blocked"}
-        if any(
-            not isinstance(step.get("status"), str)
-            or step["status"] not in allowed_statuses
-            or not isinstance(step.get("result", ""), str)
-            or not isinstance(step.get("error", ""), str)
-            for step in saved_steps
+        allowed_plan_statuses = {
+            "ready", "in_progress", "in_progress_with_failures",
+            "ready_with_failures", "completed", "failed", "blocked",
+        }
+        if saved_state.get("status") not in allowed_plan_statuses:
+            return fresh, "rejected_corrupt_state"
+        for step in saved_steps:
+            status = step.get("status")
+            result = step.get("result", "")
+            error = step.get("error", "")
+            if (
+                not isinstance(status, str)
+                or status not in allowed_statuses
+                or not isinstance(result, str)
+                or len(result) > 6000
+                or not isinstance(error, str)
+                or len(error) > 1000
+            ):
+                return fresh, "rejected_corrupt_state"
+            if status == "completed" and (not result.strip() or error):
+                return fresh, "rejected_corrupt_state"
+            if status != "completed" and result:
+                return fresh, "rejected_corrupt_state"
+            if status != "failed" and error:
+                return fresh, "rejected_corrupt_state"
+        saved_by_id = {step["id"]: step for step in saved_steps}
+        for step in saved_steps:
+            if step["status"] in {"running", "completed"} and any(
+                saved_by_id[dependency]["status"] != "completed"
+                for dependency in step["depends_on"]
+            ):
+                return fresh, "rejected_corrupt_state"
+        normalized = deepcopy(saved_state)
+        _refresh_state(normalized)
+        if (
+            normalized.get("status") != saved_state.get("status")
+            or [
+                step.get("status") for step in normalized.get("steps", [])
+            ] != [step.get("status") for step in saved_steps]
         ):
             return fresh, "rejected_corrupt_state"
     except (TypeError, ValueError, KeyError):
