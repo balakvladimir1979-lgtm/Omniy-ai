@@ -668,3 +668,22 @@ def test_postgres_memory_retrieval_includes_bounded_evidence_metadata():
     assert len(item["evidence"]) == 1
     assert item["evidence"][0]["source_name"] == "Integration catalog"
     assert item["evidence"][0]["evidence_status"] == "submitted"
+
+def test_postgres_memory_retrieval_matches_english_inflected_forms():
+    saved = main.save_memory(
+        main.MemoryWrite(
+            text="Optical calibration procedure for scientific instruments",
+            memory_kind="note",
+            confidence=0.7,
+            task_id="english-memory-stemming",
+        ),
+        None,
+    )
+    memory_id = saved["item"]["id"]
+
+    results = main.retrieve_relevant_memories("calibrations procedures", limit=5)
+
+    assert results
+    match = next(item for item in results if item["id"] == memory_id)
+    assert match["relevance"] > 0
+
