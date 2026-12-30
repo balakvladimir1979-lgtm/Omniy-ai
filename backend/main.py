@@ -4136,9 +4136,11 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
         preferred_provider_config = provider_pool[provider_index % len(provider_pool)]
         preferred = preferred_provider_config["id"]
         fingerprint_payload = {
-            "version": 2,
+            "version": 3,
             "agent": agent_name,
             "provider_model": str(preferred_provider_config.get("model") or ""),
+            "provider_kind": str(preferred_provider_config.get("kind") or ""),
+            "provider_base_url": str(preferred_provider_config.get("base_url") or ""),
             "task": request.task,
             "memory": memory_text,
             "role_task": role_task,
