@@ -5701,11 +5701,22 @@ async def kernel_worker() -> None:
 def kernel_run_diagnostics(trace: object, run_status: str = "") -> dict[str, object]:
     """Summarize partial execution and degraded subsystems for the history UI."""
     steps = trace if isinstance(trace, list) else []
+    # Each invocation of run_closed_kernel appends a fresh memory_retrieval
+    # event before doing new work. Treat it as the attempt boundary so warnings
+    # from an expired worker's earlier attempt cannot taint a recovered result.
+    attempt_start = max(
+        (
+            index for index, step in enumerate(steps)
+            if isinstance(step, dict) and step.get("step") == "memory_retrieval"
+        ),
+        default=-1,
+    )
+    current_steps = steps[attempt_start:] if attempt_start >= 0 else steps
     initial_structured_check_failed = any(
         isinstance(step, dict)
         and step.get("step") == "deterministic_reasoning_checks"
         and step.get("status") in {"needs_attention", "invalid"}
-        for step in steps
+        for step in current_steps
     )
     # A recovered run can contain several execution attempts. Only the
     # latest post-correction audit describes the current result; an earlier
@@ -5730,7 +5741,7 @@ def kernel_run_diagnostics(trace: object, run_status: str = "") -> dict[str, obj
         )
     )
     warnings: list[str] = []
-    for step in steps:
+    for step in current_steps:
         if not isinstance(step, dict):
             continue
         name = str(step.get("step") or "")
