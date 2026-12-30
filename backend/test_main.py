@@ -7733,7 +7733,7 @@ def test_chat_reports_creator_feedback_persistence_status(monkeypatch):
     response = main.asyncio.run(
         main.chat(request, SimpleNamespace(client=SimpleNamespace(host="test")), None)
     )
-    assert response.learning_feedback_status == "saved"
+    assert response.learning_feedback_status == "proposal_saved"
 
 
 def test_chat_reports_degraded_creator_feedback_capture(monkeypatch, caplog):
