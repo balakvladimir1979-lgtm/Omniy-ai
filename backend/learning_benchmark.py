@@ -246,20 +246,40 @@ def compare_ranking_suites(
             raise ValueError(f"{name} must be a finite non-negative number")
         normalized_thresholds[name] = normalized
 
-    baseline = evaluate_ranking_suite(baseline_cases, k=k)
-    candidate = evaluate_ranking_suite(candidate_cases, k=k)
+    def normalize_cases(
+        cases: Sequence[dict[str, object]],
+    ) -> list[dict[str, object]]:
+        if not isinstance(cases, Sequence) or isinstance(cases, (str, bytes)) or not cases:
+            raise ValueError("cases must be a non-empty sequence")
+        if len(cases) > 10000:
+            raise ValueError("cases exceeds the maximum benchmark suite size (10000)")
+        normalized: list[dict[str, object]] = []
+        for case in cases:
+            if not isinstance(case, dict):
+                raise ValueError("each case must be a dictionary")
+            if "relevant_ids" not in case or "retrieved_ids" not in case:
+                raise ValueError("each case must include relevant_ids and retrieved_ids")
+            normalized.append({
+                **case,
+                "relevant_ids": _validated_ids(case["relevant_ids"], field="relevant_ids"),
+                "retrieved_ids": _validated_ids(case["retrieved_ids"], field="retrieved_ids"),
+            })
+        return normalized
+
+    normalized_baseline = normalize_cases(baseline_cases)
+    normalized_candidate = normalize_cases(candidate_cases)
+    baseline = evaluate_ranking_suite(normalized_baseline, k=k)
+    candidate = evaluate_ranking_suite(normalized_candidate, k=k)
     baseline_rows = baseline["per_query"]
     candidate_rows = candidate["per_query"]
     if set(baseline_rows) != set(candidate_rows):
         raise ValueError("baseline and candidate must contain identical query IDs")
 
-    candidate_by_id = {item["query_id"].strip(): item for item in candidate_cases}
-    for case in baseline_cases:
+    candidate_by_id = {item["query_id"].strip(): item for item in normalized_candidate}
+    for case in normalized_baseline:
         query_id = case["query_id"].strip()
         matching = candidate_by_id[query_id]
-        if set(_validated_ids(case["relevant_ids"], field="relevant_ids")) != set(
-            _validated_ids(matching["relevant_ids"], field="relevant_ids")
-        ):
+        if set(case["relevant_ids"]) != set(matching["relevant_ids"]):
             raise ValueError("baseline and candidate relevance labels must match")
 
     per_query_delta: dict[str, dict[str, float]] = {}
