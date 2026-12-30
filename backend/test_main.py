@@ -6255,6 +6255,37 @@ def test_memory_route_identifiers_are_bounded_to_postgres_bigint():
         )
 
 
+def test_chat_memory_context_rejects_non_string_and_oversized_items():
+    invalid_items = [123, True, 1.5, {"text": "memory"}, "x" * 1501]
+    for invalid_item in invalid_items:
+        with pytest.raises(ValidationError):
+            main.ChatRequest(
+                messages=[main.ChatMessage(role="user", content="Проверь сведения")],
+                memory=[invalid_item],
+            )
+
+
+def test_agent_memory_context_rejects_non_string_and_oversized_items():
+    invalid_items = [123, True, 1.5, {"text": "memory"}, "x" * 1501]
+    for invalid_item in invalid_items:
+        with pytest.raises(ValidationError):
+            main.AgentRequest(agent="analyst", task="Проверь выводы", memory=[invalid_item])
+
+
+def test_team_memory_context_rejects_non_string_and_oversized_items():
+    invalid_items = [123, True, 1.5, {"text": "memory"}, "x" * 1501]
+    for invalid_item in invalid_items:
+        with pytest.raises(ValidationError):
+            main.TeamRequest(task="Проверь выводы команды", memory=[invalid_item])
+
+
+def test_kernel_memory_context_rejects_non_string_and_oversized_items():
+    invalid_items = [123, True, 1.5, {"text": "memory"}, "x" * 1501]
+    for invalid_item in invalid_items:
+        with pytest.raises(ValidationError):
+            main.KernelTaskRequest(task="Выполни проверку ядра", memory=[invalid_item])
+
+
 def test_memory_verification_rejects_whitespace_only_rationale():
     with pytest.raises(ValidationError):
         main.MemoryVerificationDecision(
