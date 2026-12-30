@@ -1049,6 +1049,7 @@ def build_learning_benchmark_router(
             ensure_strategy_run_link(conn)
             ensure_strategy_decision_schema(conn)
             ensure_strategy_activation_schema(conn)
+            conn.execute("SELECT pg_advisory_xact_lock(1330790734, 9)")
             strategy_row = conn.execute(
                 """
                 SELECT id, fingerprint FROM omnia_learning_benchmark_strategies
@@ -1139,6 +1140,7 @@ def build_learning_benchmark_router(
             ensure_strategy_run_link(conn)
             ensure_strategy_decision_schema(conn)
             ensure_strategy_activation_schema(conn)
+            conn.execute("SELECT pg_advisory_xact_lock(1330790734, 9)")
             conn.execute(
                 """
                 INSERT INTO omnia_learning_strategy_activation_state(singleton_id)
