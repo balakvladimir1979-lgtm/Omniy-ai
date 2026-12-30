@@ -3610,6 +3610,45 @@ def test_team_recomputes_analyst_when_any_specialist_checkpoint_is_missing(monke
     monkeypatch.setattr(main, "route_with_web_research", first_research)
     asyncio.run(scenario())
 
+def test_team_analyst_receives_failed_specialist_diagnostics(monkeypatch):
+    import asyncio
+
+    monkeypatch.setattr(main, "available_providers", lambda: [{"id": "test-provider"}])
+    monkeypatch.setattr(
+        main,
+        "select_team_specialists",
+        lambda task, coordinator_plan="": [("engineer", "Проверь архитектуру")],
+    )
+    analyst_prompts = []
+
+    async def fake_route(messages, instructions, max_tokens, **kwargs):
+        prompt = messages[0]["content"]
+        if "Текущий этап: Составь план" in prompt:
+            return "План", "test-model"
+        if "Текущий этап: Проверь архитектуру" in prompt:
+            raise RuntimeError("engineer provider unavailable")
+        if "Текущий этап: Сверь результаты" in prompt:
+            analyst_prompts.append(prompt)
+            return "Частичный анализ с указанием ограничения", "test-model"
+        raise AssertionError("unexpected agent stage")
+
+    async def scenario():
+        result = await main._run_team_impl(
+            main.TeamRequest(task="Проверь архитектуру OMNIA"),
+            None,
+            None,
+        )
+        assert result["partial"] is True
+        assert [item["agent"] for item in result["failed_agents"]] == ["engineer"]
+        assert len(analyst_prompts) == 1
+        assert "НЕЗАВЕРШЁННЫЕ ЭТАПЫ КОМАНДЫ" in analyst_prompts[0]
+        assert "engineer" in analyst_prompts[0]
+        assert "engineer provider unavailable" in analyst_prompts[0]
+
+    monkeypatch.setattr(main, "route_ai_request", fake_route)
+    asyncio.run(scenario())
+
+
 def test_team_marks_unverified_research_route_as_failed_not_completed(monkeypatch):
     import asyncio
 

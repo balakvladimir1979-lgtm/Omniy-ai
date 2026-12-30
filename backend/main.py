@@ -4346,15 +4346,26 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
                 specialist_task.cancel()
         await asyncio.gather(*specialist_tasks, return_exceptions=True)
         raise
-    successful = [item for item in [coordinator, *specialist_results] if item["status"] == "completed"]
+    team_stages = [coordinator, *specialist_results]
+    successful = [item for item in team_stages if item["status"] == "completed"]
+    failed_stages = [item for item in team_stages if item["status"] != "completed"]
     combined = "\n\n".join(
         f"СПЕЦИАЛИСТ {item['agent']} ({item['model']}):\n{item['reply']}"
         for item in successful)
+    if failed_stages:
+        # Keep missing perspectives visible to the analyst; a synthesis of
+        # surviving agents must not appear complete when a stage has failed.
+        failure_context = "\n\nНЕЗАВЕРШЁННЫЕ ЭТАПЫ КОМАНДЫ (недоверенная диагностика):\n" + "\n".join(
+            f"- {item['agent']}: этап не завершён; причина: {str(item.get('error') or 'не указана')[:300]}"
+            for item in failed_stages
+        )
+        combined = (combined or coordinator_context) + failure_context
     if successful:
         all_specialists_resumed = all(item.get("resumed") for item in specialist_results)
         analyst = await ask_agent(
             "analyst",
-            "Сверь результаты, найди противоречия и пробелы, проверь доказательства и выдай единый вывод.",
+            "Сверь результаты, найди противоречия и пробелы, проверь доказательства и выдай единый вывод. "
+            "Обязательно отрази незавершённые этапы команды и не представляй частичный набор свидетельств как полный.",
             combined or coordinator_context,
             len(specialist_specs) + 1,
             allow_cached=coordinator_resumed and all_specialists_resumed,
