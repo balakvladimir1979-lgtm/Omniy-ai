@@ -8881,3 +8881,47 @@ def test_kernel_trace_normalizer_bounds_history_and_ignores_non_object_items():
     assert len(normalized) == main.MAX_KERNEL_TRACE_ITEMS - 1
     assert normalized[0] == {"index": 11}
     assert normalized[-1] == {"index": 509}
+
+
+@pytest.mark.parametrize("malformed_memory", [None, 17, {}, "not-a-list"])
+def test_kernel_memory_normalizer_rejects_non_list_payloads(malformed_memory):
+    normalized, reasons = main.normalize_kernel_memory_input(malformed_memory)
+
+    assert normalized == []
+    assert reasons
+
+
+def test_kernel_memory_normalizer_skips_non_text_items_and_preserves_valid_context():
+    normalized, reasons = main.normalize_kernel_memory_input([
+        "  valid memory item  ",
+        {"unexpected": "object"},
+        17,
+        "second valid memory item",
+    ])
+
+    assert normalized == ["valid memory item", "second valid memory item"]
+    assert any("некорректные элементы" in reason for reason in reasons)
+
+
+def test_kernel_memory_normalizer_bounds_record_count_and_total_context():
+    normalized, reasons = main.normalize_kernel_memory_input([
+        f"memory item {index}" for index in range(35)
+    ])
+
+    assert len(normalized) == 30
+    assert normalized[0] == "memory item 0"
+    assert normalized[-1] == "memory item 29"
+    assert any("лимит 30" in reason for reason in reasons)
+
+
+def test_kernel_memory_normalizer_reports_item_and_total_character_truncation():
+    normalized, reasons = main.normalize_kernel_memory_input([
+        "x" * 2000,
+        "y" * 11000,
+    ])
+
+    assert len(normalized) == 2
+    assert len(normalized[0]) == 1500
+    assert len(normalized[1]) == 10500
+    assert sum(map(len, normalized)) <= 12000
+    assert reasons
