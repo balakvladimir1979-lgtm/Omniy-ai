@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 from threading import Lock
-from typing import Callable
+from typing import Annotated, Callable
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, FiniteFloat, StrictInt, model_validator
@@ -71,9 +71,9 @@ class BenchmarkRunWrite(BaseModel):
     dataset_fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
     strategy_id: str = Field(min_length=1, max_length=120)
     strategy_version: str = Field(min_length=1, max_length=120)
-    baseline_by_query: dict[str, list[StrictInt]]
-    candidate_by_query: dict[str, list[StrictInt]]
-    k: int = Field(default=10, ge=1, le=100)
+    baseline_by_query: dict[str, Annotated[list[StrictInt], Field(max_length=10000)]] = Field(max_length=1000)
+    candidate_by_query: dict[str, Annotated[list[StrictInt], Field(max_length=10000)]] = Field(max_length=1000)
+    k: StrictInt = Field(default=10, ge=1, le=100)
     max_regression: FiniteFloat = Field(default=0.0, ge=0.0, le=1.0)
 
     @model_validator(mode="after")
@@ -83,6 +83,12 @@ class BenchmarkRunWrite(BaseModel):
         self.strategy_version = self.strategy_version.strip()
         if not self.dataset_id or not self.strategy_id or not self.strategy_version:
             raise ValueError("dataset and strategy identifiers must not be blank")
+        for field_name, rankings in (
+            ("baseline_by_query", self.baseline_by_query),
+            ("candidate_by_query", self.candidate_by_query),
+        ):
+            if any(not query_id.strip() or len(query_id) > 120 for query_id in rankings):
+                raise ValueError(f"{field_name} query IDs must contain 1 to 120 non-whitespace characters")
         return self
 
 
