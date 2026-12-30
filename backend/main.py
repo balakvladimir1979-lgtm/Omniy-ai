@@ -65,6 +65,107 @@ PROVIDER_CONFIG = {
 
 
 _provider_cooldowns: dict[str, float] = {}
+_provider_runtime_metrics: dict[str, dict[str, object]] = {}
+_provider_runtime_metrics_lock = Lock()
+
+
+def _provider_runtime_record(provider_id: str, model: str) -> dict[str, object]:
+    metric = _provider_runtime_metrics.setdefault(provider_id, {
+        "provider_id": provider_id,
+        "model": model,
+        "attempts": 0,
+        "successes": 0,
+        "failures": 0,
+        "rate_limits": 0,
+        "credit_limits": 0,
+        "consecutive_failures": 0,
+        "last_outcome": "not_observed",
+        "last_status_code": None,
+        "last_error_type": None,
+        "last_attempt_at": None,
+        "last_success_at": None,
+        "last_failure_at": None,
+        "last_latency_ms": None,
+    })
+    metric["model"] = model
+    return metric
+
+
+def record_provider_attempt(provider_id: str, model: str) -> None:
+    with _provider_runtime_metrics_lock:
+        metric = _provider_runtime_record(provider_id, model)
+        metric["attempts"] = int(metric["attempts"]) + 1
+        metric["last_outcome"] = "attempting"
+        metric["last_attempt_at"] = datetime.now(timezone.utc).isoformat()
+
+
+def record_provider_success(provider_id: str, model: str, latency_ms: float) -> None:
+    with _provider_runtime_metrics_lock:
+        metric = _provider_runtime_record(provider_id, model)
+        metric["successes"] = int(metric["successes"]) + 1
+        metric["consecutive_failures"] = 0
+        metric["last_outcome"] = "success"
+        metric["last_status_code"] = 200
+        metric["last_error_type"] = None
+        metric["last_success_at"] = datetime.now(timezone.utc).isoformat()
+        metric["last_latency_ms"] = round(max(0.0, float(latency_ms)), 2)
+
+
+def record_provider_failure(
+    provider_id: str,
+    model: str,
+    error: Exception,
+    status_code: int | None,
+    *,
+    rate_limited: bool = False,
+    credit_limited: bool = False,
+    latency_ms: float = 0.0,
+) -> None:
+    with _provider_runtime_metrics_lock:
+        metric = _provider_runtime_record(provider_id, model)
+        metric["failures"] = int(metric["failures"]) + 1
+        metric["rate_limits"] = int(metric["rate_limits"]) + int(rate_limited)
+        metric["credit_limits"] = int(metric["credit_limits"]) + int(credit_limited)
+        metric["consecutive_failures"] = int(metric["consecutive_failures"]) + 1
+        metric["last_outcome"] = (
+            "credit_limited" if credit_limited
+            else "rate_limited" if rate_limited
+            else "failure"
+        )
+        metric["last_status_code"] = status_code
+        metric["last_error_type"] = type(error).__name__[:80]
+        metric["last_failure_at"] = datetime.now(timezone.utc).isoformat()
+        metric["last_latency_ms"] = round(max(0.0, float(latency_ms)), 2)
+
+
+def provider_runtime_snapshot(providers: list[dict[str, str]]) -> list[dict[str, object]]:
+    now = time.monotonic()
+    result = []
+    with _provider_runtime_metrics_lock:
+        for item in providers:
+            provider_id = item["id"]
+            metric = dict(_provider_runtime_metrics.get(provider_id, {
+                "provider_id": provider_id,
+                "model": item.get("model", ""),
+                "attempts": 0,
+                "successes": 0,
+                "failures": 0,
+                "rate_limits": 0,
+                "credit_limits": 0,
+                "consecutive_failures": 0,
+                "last_outcome": "not_observed",
+                "last_status_code": None,
+                "last_error_type": None,
+                "last_attempt_at": None,
+                "last_success_at": None,
+                "last_failure_at": None,
+                "last_latency_ms": None,
+            }))
+            remaining = max(0.0, provider_cooldown_until(provider_id) - now)
+            metric["cooldown_active"] = remaining > 0
+            metric["cooldown_remaining_seconds"] = round(remaining, 1)
+            result.append(metric)
+    return result
 
 
 def provider_retry_delay_seconds(error: Exception | None, error_text: str, default_seconds: float) -> float:
@@ -784,6 +885,8 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
             continue
         config = PROVIDER_CONFIG[name]
         model = config["model"]
+        attempt_started = time.monotonic()
+        record_provider_attempt(name, model)
         try:
             if config.get("kind") == "responses":
                 provider_input = [dict(message) for message in messages]
@@ -956,6 +1059,9 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
                         f"- [{title}]({url})" for title, url in source_links
                     )
             if reply:
+                record_provider_success(
+                    name, model, (time.monotonic() - attempt_started) * 1000
+                )
                 logger.info("AI provider selected successfully: %s model %s", name, model)
                 return reply, f"{name}:{model}"
             raise RuntimeError("empty provider response")
@@ -975,6 +1081,15 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
                 or "'code': 402" in lowered_error
             )
             rate_limited = rate_limited or is_rate_limited
+            record_provider_failure(
+                name,
+                model,
+                exc,
+                status_code,
+                rate_limited=is_rate_limited,
+                credit_limited=is_credit_limited,
+                latency_ms=(time.monotonic() - attempt_started) * 1000,
+            )
             if is_rate_limited:
                 # OpenRouter account-level throttles cool down the shared account.
                 # An upstream provider throttle applies only to that model route;
@@ -5683,6 +5798,10 @@ def build_tools_status() -> dict[str, object]:
         "chat": bool(providers),
         "model_router": True,
         "model_providers": providers,
+        "model_runtime_metrics": provider_runtime_snapshot(providers),
+        "model_runtime_metrics_scope": (
+            "process_local_observed_calls_not_live_health_probe_or_durable_history"
+        ),
         "image_capable_providers": [item["id"] for item in image_providers],
         "web_search": bool(WEB_SEARCH_ENABLED),
         "web_search_provider": (

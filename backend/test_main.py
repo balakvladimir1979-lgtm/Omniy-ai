@@ -600,6 +600,52 @@ def test_research_provider_selection_fails_without_search_capability():
 
 
 
+def test_provider_runtime_metrics_track_outcomes_latency_and_cooldown(monkeypatch):
+    monkeypatch.setattr(main, "_provider_runtime_metrics", {})
+    monkeypatch.setattr(main, "_provider_cooldowns", {})
+    main.record_provider_attempt("gemini", "gemini-test")
+    main.record_provider_success("gemini", "gemini-test", 125.5)
+    main.record_provider_attempt("gemini", "gemini-test")
+    main.record_provider_failure(
+        "gemini",
+        "gemini-test",
+        RuntimeError("sensitive response text must not be stored"),
+        429,
+        rate_limited=True,
+        latency_ms=240.25,
+    )
+    main._provider_cooldowns["gemini"] = main.time.monotonic() + 30
+
+    snapshot = main.provider_runtime_snapshot([
+        {"id": "gemini", "model": "gemini-test"},
+        {"id": "openai", "model": "openai-test"},
+    ])
+    gemini = snapshot[0]
+    assert gemini["attempts"] == 2
+    assert gemini["successes"] == 1
+    assert gemini["failures"] == 1
+    assert gemini["rate_limits"] == 1
+    assert gemini["credit_limits"] == 0
+    assert gemini["consecutive_failures"] == 1
+    assert gemini["last_outcome"] == "rate_limited"
+    assert gemini["last_status_code"] == 429
+    assert gemini["last_error_type"] == "RuntimeError"
+    assert gemini["last_latency_ms"] == 240.25
+    assert gemini["cooldown_active"] is True
+    assert gemini["cooldown_remaining_seconds"] > 0
+    assert "sensitive response text" not in str(gemini)
+    assert snapshot[1]["last_outcome"] == "not_observed"
+
+
+def test_tools_status_exposes_runtime_metrics_as_non_durable_observations():
+    status = main.build_tools_status()
+
+    assert "model_runtime_metrics" in status
+    assert status["model_runtime_metrics_scope"] == (
+        "process_local_observed_calls_not_live_health_probe_or_durable_history"
+    )
+
+
 def test_provider_order_includes_configured_groq_fallback(monkeypatch):
     monkeypatch.setattr(main, "PROVIDER_ORDER", ["openai"])
     monkeypatch.setattr(main, "API_KEY", "openai-test-key")
