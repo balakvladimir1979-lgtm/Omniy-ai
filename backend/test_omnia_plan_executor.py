@@ -559,3 +559,38 @@ def test_scheduler_rejects_dependency_cycles_in_execution_state():
 
     with pytest.raises(ValueError, match="execution_state_dependency_cycle"):
         ready_plan_step_ids(state)
+
+
+@pytest.mark.parametrize("failure_reason", ["", "   ", "\n\t"])
+def test_failed_plan_step_requires_a_nonblank_failure_reason(failure_reason):
+    state = create_plan_execution(valid_payload())
+    state = start_plan_step(state, "collect")
+
+    with pytest.raises(ValueError, match="execution_error_invalid"):
+        finish_plan_step(
+            state, "collect", outcome="failed", error=failure_reason
+        )
+
+
+def test_plan_restore_rejects_failed_step_without_failure_reason():
+    from omnia_plan_executor import restore_plan_execution
+
+    saved = create_plan_execution(valid_payload())
+    saved["steps"][0]["status"] = "failed"
+    saved["steps"][0]["error"] = ""
+
+    restored, status = restore_plan_execution(valid_payload(), saved)
+
+    assert status == "rejected_corrupt_state"
+    assert restored["steps"][0]["status"] == "ready"
+
+
+def test_plan_runner_rejects_failed_executor_result_without_reason():
+    import asyncio
+    from omnia_plan_executor import execute_plan_steps
+
+    async def execute(step, dependencies):
+        return {"status": "failed", "error": "  "}
+
+    with pytest.raises(ValueError, match="execution_error_invalid"):
+        asyncio.run(execute_plan_steps(create_plan_execution(valid_payload()), execute))
