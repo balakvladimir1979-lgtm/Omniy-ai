@@ -1,6 +1,8 @@
 import pytest
 
-from learning_benchmark import (\n    compare_ranking_sets, compare_ranking_suites, evaluate_ranking, evaluate_ranking_suite,\n)
+from learning_benchmark import (
+    compare_ranking_sets, compare_ranking_suites, evaluate_ranking, evaluate_ranking_suite,
+)
 
 
 def test_perfect_ranking_scores_all_metrics_as_one():
