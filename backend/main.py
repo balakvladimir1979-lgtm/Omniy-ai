@@ -5368,12 +5368,11 @@ def prepare_kernel_trace_for_worker(trace: object) -> list[dict[str, object]]:
     """Normalize persisted history while carrying any integrity loss into the kernel."""
     issues = kernel_trace_integrity_issues(trace)
     normalized = normalize_kernel_trace(trace)
-    if issues:
-        normalized.append({
-            "step": "trace_integrity_input",
-            "status": "degraded",
-            "issues": issues[:5],
-        })
+    normalized.append({
+        "step": "trace_integrity_input",
+        "status": "degraded" if issues else "completed",
+        "issues": issues[:5],
+    })
     return normalized
 
 
@@ -5396,6 +5395,10 @@ def restore_kernel_trace_for_execution(trace: object) -> tuple[list[dict[str, ob
             item for item in trace
             if not (isinstance(item, dict) and item.get("step") == "trace_integrity_input")
         ]
+        if len(source) > MAX_KERNEL_TRACE_ITEMS and not any("trace exceeded" in item for item in issues):
+            issues.append(
+                f"trace exceeded the {MAX_KERNEL_TRACE_ITEMS}-entry history window; older entries were truncated"
+            )
         return normalize_kernel_trace(source), issues[:10]
     return normalize_kernel_trace(trace), kernel_trace_integrity_issues(trace)
 
