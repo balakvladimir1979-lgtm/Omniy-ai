@@ -272,5 +272,5 @@ def test_paired_comparison_bounds_query_count_before_ranking_work():
 def test_paired_comparison_bounds_each_query_ranking_size():
     relevant = {"q1": [1]}
     oversized = {"q1": list(range(1, 10_002))}
-    with pytest.raises(ValueError, match="maximum benchmark ID count (10000)"):
+    with pytest.raises(ValueError, match=r"maximum benchmark ID count \(10000\)"):
         compare_ranking_sets(relevant, oversized, {"q1": [1]})
