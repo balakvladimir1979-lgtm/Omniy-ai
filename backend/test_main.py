@@ -5112,6 +5112,16 @@ def test_memory_evidence_schema_is_auditable_and_separate_from_verification():
     assert "evidence_status TEXT NOT NULL DEFAULT 'submitted'" in source
 
 
+def test_memory_verification_audit_events_are_immutable_at_database_level():
+    import inspect
+
+    source = inspect.getsource(main.memory_connection)
+    assert "CREATE OR REPLACE FUNCTION omnia_reject_memory_verification_event_mutation()" in source
+    assert "BEFORE UPDATE OR DELETE" in source
+    assert "ON omnia_memory_verification_events" in source
+    assert "memory verification events are immutable" in source
+
+
 def test_mobile_kernel_retry_key_is_retained_until_run_finishes():
     source = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
     assert 'pendingStorageKey="omnia.kernel.pendingRequest"' in source
