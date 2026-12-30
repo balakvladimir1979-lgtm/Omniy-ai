@@ -2011,8 +2011,16 @@ def test_kernel_idempotency_reuses_existing_run_before_rate_or_provider_checks(m
     monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct-password")
     monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
     monkeypatch.setattr(main, "available_providers", lambda: [])
-    existing = {"id": "11111111-1111-4111-8111-111111111111",
-                "task": "Проверь работу ядра", "memory": ["контекст"], "status": "running"}
+    existing = {
+        "id": "11111111-1111-4111-8111-111111111111",
+        "task": "Проверь работу ядра",
+        "memory": ["контекст"],
+        "status": "running",
+        "trace": [
+            {"step": "accepted", "status": "completed", "detail": "Задача принята."},
+            {"step": "memory_input", "status": "degraded", "detail": "Контекст памяти ограничен."},
+        ],
+    }
     class FakeCursor:
         def __init__(self, row): self.row = row
         def fetchone(self): return self.row
@@ -2020,7 +2028,7 @@ def test_kernel_idempotency_reuses_existing_run_before_rate_or_provider_checks(m
         def __enter__(self): return self
         def __exit__(self, *args): return False
         def execute(self, query, params=None):
-            assert "SELECT id,task,memory,status FROM omnia_kernel_runs" in query
+            assert "SELECT id,task,memory,status,trace FROM omnia_kernel_runs" in query
             return FakeCursor(existing)
     monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
     token = client.post("/v1/session", json={"password": "correct-password"}).json()["access_token"]
@@ -2031,6 +2039,7 @@ def test_kernel_idempotency_reuses_existing_run_before_rate_or_provider_checks(m
     assert response.status_code == 200
     assert response.json()["run_id"] == existing["id"]
     assert response.json()["deduplicated"] is True
+    assert response.json()["steps"] == existing["trace"]
     mismatch = client.post("/v1/kernel/execute", headers=headers,
                            json={"task": "Другая задача", "memory": existing["memory"]})
     assert mismatch.status_code == 409
@@ -8404,3 +8413,58 @@ def test_kernel_run_reports_combined_retrieved_memory_budget_truncation(monkeypa
         and "общий бюджет контекста" in step["detail"]
         for step in persisted[-1][2]
     )
+
+
+def test_kernel_idempotency_race_returns_winning_runs_persisted_trace(monkeypatch):
+    monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct-password")
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    monkeypatch.setattr(main, "available_providers", lambda: [{"id": "test-provider", "model": "test-model"}])
+    monkeypatch.setattr(main, "enforce_rate_limit", lambda *args, **kwargs: None)
+    existing = {
+        "id": "33333333-3333-4333-8333-333333333333",
+        "task": "Проверь конкурентный запуск",
+        "memory": ["контекст"],
+        "status": "running",
+        "trace": [
+            {"step": "accepted", "status": "completed", "detail": "Задача принята."},
+            {"step": "memory_input", "status": "degraded", "detail": "Контекст усечён."},
+        ],
+    }
+
+    class FakeCursor:
+        def __init__(self, row):
+            self.row = row
+        def fetchone(self):
+            return self.row
+
+    class FakeConnection:
+        def __init__(self):
+            self.select_count = 0
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            if "SELECT id,task,memory,status,trace FROM omnia_kernel_runs" in query:
+                self.select_count += 1
+                return FakeCursor(None if self.select_count == 1 else existing)
+            if "INSERT INTO omnia_kernel_runs" in query:
+                return FakeCursor(None)
+            raise AssertionError("Unexpected idempotency query")
+
+    connection = FakeConnection()
+    monkeypatch.setattr(main, "kernel_connection", lambda: connection)
+    token = client.post("/v1/session", json={"password": "correct-password"}).json()["access_token"]
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Idempotency-Key": "44444444-4444-4444-8444-444444444444",
+    }
+    response = client.post(
+        "/v1/kernel/execute",
+        headers=headers,
+        json={"task": existing["task"], "memory": existing["memory"]},
+    )
+    assert response.status_code == 200
+    assert response.json()["run_id"] == existing["id"]
+    assert response.json()["deduplicated"] is True
+    assert response.json()["steps"] == existing["trace"]
