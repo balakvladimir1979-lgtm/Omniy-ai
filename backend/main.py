@@ -23,7 +23,7 @@ from typing import Annotated, Literal
 from zipfile import ZipFile, BadZipFile
 from xml.etree import ElementTree as ET
 
-from fastapi import BackgroundTasks, Depends, FastAPI, File, Header, HTTPException, Request, UploadFile
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Header, HTTPException, Path as PathParam, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -2812,7 +2812,7 @@ def save_memory(request: MemoryWrite, _: None = Depends(require_session)) -> dic
 
 @app.post("/v1/memory/{memory_id}/relations")
 def create_memory_relation(
-    memory_id: int,
+    memory_id: int = PathParam(gt=0, le=MAX_POSTGRES_BIGINT),
     request: MemoryRelationWrite,
     _: None = Depends(require_creator_session),
 ) -> dict[str, object]:
@@ -2843,7 +2843,7 @@ def create_memory_relation(
 
 @app.delete("/v1/memory/relations/{relation_id}")
 def delete_memory_relation(
-    relation_id: int,
+    relation_id: int = PathParam(gt=0, le=MAX_POSTGRES_BIGINT),
     _: None = Depends(require_creator_session),
 ) -> dict[str, bool]:
     """Allow the creator to remove an explicitly recorded relation."""
@@ -2859,7 +2859,7 @@ def delete_memory_relation(
 
 @app.get("/v1/memory/{memory_id}/relations")
 def list_memory_relations(
-    memory_id: int,
+    memory_id: int = PathParam(gt=0, le=MAX_POSTGRES_BIGINT),
     _: None = Depends(require_creator_session),
 ) -> dict[str, object]:
     """Return bounded incoming and outgoing knowledge-graph edges with both memory texts."""
@@ -2886,7 +2886,7 @@ def list_memory_relations(
 
 @app.post("/v1/memory/{memory_id}/evidence")
 def submit_memory_evidence(
-    memory_id: int,
+    memory_id: int = PathParam(gt=0, le=MAX_POSTGRES_BIGINT),
     request: MemoryEvidenceWrite,
     _: None = Depends(require_creator_session),
 ) -> dict[str, object]:
@@ -2923,7 +2923,7 @@ def submit_memory_evidence(
 
 @app.get("/v1/memory/{memory_id}/evidence")
 def list_memory_evidence(
-    memory_id: int,
+    memory_id: int = PathParam(gt=0, le=MAX_POSTGRES_BIGINT),
     _: None = Depends(require_creator_session),
 ) -> dict[str, object]:
     with memory_connection() as conn:
@@ -2940,8 +2940,8 @@ def list_memory_evidence(
 
 @app.get("/v1/memory/{memory_id}/evidence/{evidence_id}/inspect")
 async def inspect_memory_evidence_source(
-    memory_id: int,
-    evidence_id: int,
+    memory_id: int = PathParam(gt=0, le=MAX_POSTGRES_BIGINT),
+    evidence_id: int = PathParam(gt=0, le=MAX_POSTGRES_BIGINT),
     _: None = Depends(require_creator_session),
 ) -> dict[str, object]:
     """Read a submitted HTTPS source safely; page content remains untrusted and is not verification."""
@@ -3025,7 +3025,7 @@ def canonical_evidence_url(value: str) -> str:
 
 @app.post("/v1/memory/{memory_id}/verification")
 def record_memory_verification(
-    memory_id: int,
+    memory_id: int = PathParam(gt=0, le=MAX_POSTGRES_BIGINT),
     request: MemoryVerificationDecision,
     verifier_id: str = Depends(require_memory_verifier_session),
 ) -> dict[str, object]:
@@ -3094,7 +3094,7 @@ def record_memory_verification(
 
 @app.get("/v1/memory/{memory_id}/verification-events")
 def list_memory_verification_events(
-    memory_id: int,
+    memory_id: int = PathParam(gt=0, le=MAX_POSTGRES_BIGINT),
     _: None = Depends(require_creator_session),
 ) -> dict[str, object]:
     """Expose the immutable verification audit trail to the creator."""
@@ -3120,7 +3120,7 @@ def list_memory_verification_events(
 
 
 @app.delete("/v1/memory/{memory_id}")
-def delete_memory(memory_id: int, _: None = Depends(require_creator_session)) -> dict[str, bool]:
+def delete_memory(memory_id: int = PathParam(gt=0, le=MAX_POSTGRES_BIGINT), _: None = Depends(require_creator_session)) -> dict[str, bool]:
     with memory_connection() as conn:
         # Serialize deletion with verification: both operations lock the parent row first.
         exists = conn.execute("SELECT id FROM omnia_memory WHERE id=%s FOR UPDATE", (memory_id,)).fetchone()
