@@ -369,7 +369,7 @@ def test_execution_provenance_gate_rejects_malformed_step_criteria():
     result = bind_plan_audit_to_execution_evidence(audit, plan, execution)
 
     assert result["status"] == "not_verifiable"
-    assert result["error"] == "plan_audit_criterion_record_invalid"
+    assert result["error"] == "plan_audit_criterion_status_invalid"
 
 
 @pytest.mark.parametrize("location, malformed_status", [
