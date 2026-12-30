@@ -5413,6 +5413,17 @@ async def run_closed_kernel(
             "Не выдумывай посылки или причинные связи; не добавляй блок, если формализация была бы спекулятивной. "
             "Помни: эти формулы, вероятности и рёбра — твоя формализация, а не проверенные факты."
         )
+        if plan_result.get("status") == "valid":
+            audit_prompt += (
+                "\\n\\nПРОВЕРКА КРИТЕРИЕВ ПЛАНА: проверь каждый критерий каждого шага отдельно. "
+                "В самом конце ответа добавь маркер OMNIA_PLAN_AUDIT_JSON: и JSON без последующего текста. Форма объекта: "
+                + json.dumps({"steps": [{"id": "step_id", "criteria": [{
+                    "criterion": "точный текст критерия",
+                    "status": "satisfied|not_satisfied|uncertain",
+                    "evidence": "краткое свидетельство",
+                }]}]}, ensure_ascii=False)
+                + ". Включи все шаги и все критерии дословно. Не ставь satisfied без конкретного свидетельства."
+            )
         audit_available = True
         try:
             audit, audit_model = await route_ai_request(
@@ -5522,6 +5533,12 @@ async def run_closed_kernel(
             "status": "not_run", "checks": {}, "requires_attention": True,
             "scope": "model_formalization_unverified",
         }
+        post_plan_acceptance_audit: dict[str, object] = {
+            "status": "not_run",
+            "requires_attention": bool(plan_result.get("status") == "valid"),
+            "error": "post_correction_audit_not_run",
+            "steps": [],
+        }
         if correction_completed:
             trace.append({
                 "step":"post_correction_audit",
@@ -5543,21 +5560,23 @@ async def run_closed_kernel(
                 "НЕЗАКРЫТЫЕ ЗАМЕЧАНИЯ: N; НЕПОДТВЕРЖДЁННЫЕ УТВЕРЖДЕНИЯ: N. "
                 "Нули разрешены только если все замечания действительно устранены и все утверждения подтверждены. "
                 "При любой неопределённости укажи ЕСТЬ ПРОБЕЛЫ и ненулевое число. "
-                "После заголовков перечисли оставшиеся замечания. "
-                + (
-                    "Повтори полный построчный аудит каждого критерия плана и в самом конце ответа добавь "
-                    "OMNIA_PLAN_AUDIT_JSON: с JSON-объектом вида "
-                    "{\\"steps\\":[{\\"id\\":\\"step_id\\",\\"criteria\\":[{\\"criterion\\":\\"точный текст критерия\\","
-                    "\\"status\\":\\"satisfied|not_satisfied|uncertain\\",\\"evidence\\":\\"краткое свидетельство\\\\"}]}]}. "
-                    "Укажи каждый шаг и каждый критерий дословно; не пропускай критерии. "
-                    "Не добавляй текст после JSON."
-                    if plan_result.get("status") == "valid" else ""
-                )
+                "После заголовков перечисли оставшиеся замечания."
                 + (
                     " Поскольку первая детерминированная проверка выявила проблему, обязательно повтори формальную "
                     "проверку исправленных посылок и/или причинного графа. Добавь OMNIA_STRUCTURED_CHECKS_JSON "
                     "с обновлённой формализацией; не опускай её и не объявляй результат проверенным без успешной проверки."
                     if structured_reasoning.get("requires_attention") else ""
+                )
+                + (
+                    " Повтори полный построчный аудит каждого критерия плана. В самом конце ответа добавь "
+                    "маркер OMNIA_PLAN_AUDIT_JSON: и JSON без последующего текста. Форма объекта: "
+                    + json.dumps({"steps": [{"id": "step_id", "criteria": [{
+                        "criterion": "точный текст критерия",
+                        "status": "satisfied|not_satisfied|uncertain",
+                        "evidence": "краткое свидетельство",
+                    }]}]}, ensure_ascii=False)
+                    + ". Включи все шаги и все критерии дословно. Не ставь satisfied без конкретного свидетельства."
+                    if plan_result.get("status") == "valid" else ""
                 )
             )
             try:
