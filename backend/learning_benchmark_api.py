@@ -5,11 +5,12 @@ import json
 from threading import Lock
 from typing import Annotated, Callable
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Path
 from pydantic import BaseModel, Field, FiniteFloat, StrictInt, model_validator
 
 from learning_benchmark import compare_ranking_sets
 from learning_benchmark_dataset import load_benchmark_dataset
+from learning_strategy_manifest import load_learning_strategy_manifest
 from learning_strategy_api import ensure_strategy_schema, ensure_strategy_run_link
 
 
@@ -236,5 +237,93 @@ def build_learning_benchmark_router(
              "created_at": row["created_at"].isoformat()}
             for row in rows
         ]}
+
+    @router.get("/v1/learning/benchmarks/runs/{run_id}")
+    def get_run(
+        run_id: int = Path(gt=0),
+        _: None = Depends(creator_dependency),
+    ) -> dict[str, object]:
+        """Return a complete benchmark record and verify its immutable inputs."""
+        with connection_factory() as conn:
+            ensure_benchmark_schema(conn)
+            ensure_strategy_schema(conn)
+            ensure_strategy_run_link(conn)
+            row = conn.execute(
+                """
+                SELECT
+                    r.id, r.strategy_id, r.strategy_version, r.k, r.max_regression,
+                    r.passed, r.result, r.created_at,
+                    d.dataset_id, d.schema_version AS dataset_schema_version,
+                    d.fingerprint AS dataset_fingerprint, d.content AS dataset_content,
+                    s.fingerprint AS strategy_fingerprint, s.manifest AS strategy_manifest
+                FROM omnia_learning_benchmark_runs r
+                JOIN omnia_learning_benchmark_datasets d ON d.id = r.dataset_row_id
+                LEFT JOIN omnia_learning_benchmark_strategies s ON s.id = r.strategy_row_id
+                WHERE r.id = %s
+                """,
+                (run_id,),
+            ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Benchmark run not found")
+
+        stored_dataset = row["dataset_content"]
+        try:
+            dataset_payload = {
+                key: value for key, value in stored_dataset.items()
+                if key != "fingerprint"
+            }
+            verified_dataset = load_benchmark_dataset(dataset_payload)
+        except (AttributeError, TypeError, ValueError) as exc:
+            raise HTTPException(
+                status_code=500, detail="Stored benchmark dataset failed integrity validation"
+            ) from exc
+        if verified_dataset["fingerprint"] != row["dataset_fingerprint"].strip():
+            raise HTTPException(
+                status_code=500, detail="Stored benchmark dataset fingerprint mismatch"
+            )
+
+        strategy = None
+        strategy_verified = None
+        if row["strategy_manifest"] is not None:
+            try:
+                verified_strategy = load_learning_strategy_manifest(row["strategy_manifest"])
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(
+                    status_code=500, detail="Stored strategy manifest failed integrity validation"
+                ) from exc
+            stored_strategy_fingerprint = (
+                row["strategy_fingerprint"].strip() if row["strategy_fingerprint"] else None
+            )
+            if verified_strategy["fingerprint"] != stored_strategy_fingerprint:
+                raise HTTPException(
+                    status_code=500, detail="Stored strategy manifest fingerprint mismatch"
+                )
+            strategy_verified = True
+            strategy = verified_strategy
+
+        return {
+            "item": {
+                "id": row["id"],
+                "strategy_id": row["strategy_id"],
+                "strategy_version": row["strategy_version"],
+                "k": row["k"],
+                "max_regression": row["max_regression"],
+                "passed": row["passed"],
+                "result": row["result"],
+                "created_at": row["created_at"].isoformat(),
+            },
+            "dataset": {
+                "dataset_id": row["dataset_id"],
+                "schema_version": row["dataset_schema_version"],
+                "fingerprint": row["dataset_fingerprint"].strip(),
+                "content": verified_dataset,
+            },
+            "strategy": strategy,
+            "integrity": {
+                "dataset_verified": True,
+                "strategy_verified": strategy_verified,
+                "legacy_strategy_reference": strategy_verified is None,
+            },
+        }
 
     return router
