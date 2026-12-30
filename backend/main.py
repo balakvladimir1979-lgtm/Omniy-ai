@@ -1915,6 +1915,27 @@ def memory_connection():
                         "CREATE INDEX IF NOT EXISTS idx_omnia_memory_verification_events_memory "
                         "ON omnia_memory_verification_events(memory_id, id DESC)"
                     )
+                    # Verification decisions are audit records, not mutable state.
+                    # Protect them at the database boundary just like evidence-review events.
+                    conn.execute("""
+                        CREATE OR REPLACE FUNCTION omnia_reject_memory_verification_event_mutation()
+                        RETURNS trigger LANGUAGE plpgsql AS $fn$
+                        BEGIN
+                            RAISE EXCEPTION 'memory verification events are immutable';
+                        END;
+                        $fn$
+                    """)
+                    conn.execute("""
+                        DROP TRIGGER IF EXISTS omnia_memory_verification_events_immutable
+                        ON omnia_memory_verification_events
+                    """)
+                    conn.execute("""
+                        CREATE TRIGGER omnia_memory_verification_events_immutable
+                        BEFORE UPDATE OR DELETE
+                        ON omnia_memory_verification_events
+                        FOR EACH STATEMENT
+                        EXECUTE FUNCTION omnia_reject_memory_verification_event_mutation()
+                    """)
                     conn.execute("""
                         CREATE TABLE IF NOT EXISTS omnia_memory_relations (
                             id BIGSERIAL PRIMARY KEY,
