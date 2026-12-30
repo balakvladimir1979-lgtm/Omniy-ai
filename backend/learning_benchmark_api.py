@@ -15,7 +15,8 @@ from learning_strategy_manifest import load_learning_strategy_manifest
 from learning_strategy_api import ensure_strategy_schema, ensure_strategy_run_link
 
 
-PositiveRankId = Annotated[StrictInt, Field(gt=0)]
+MAX_POSTGRES_BIGINT = 9_223_372_036_854_775_807
+PositiveRankId = Annotated[StrictInt, Field(gt=0, le=MAX_POSTGRES_BIGINT)]
 RankingList = Annotated[list[PositiveRankId], Field(max_length=10000)]
 
 
@@ -676,7 +677,7 @@ def build_learning_benchmark_router(
 
     @router.get("/v1/learning/benchmarks/runs/{run_id}")
     def get_run(
-        run_id: int = Path(gt=0),
+        run_id: int = Path(gt=0, le=MAX_POSTGRES_BIGINT),
         _: None = Depends(creator_dependency),
     ) -> dict[str, object]:
         """Return a complete benchmark record and verify its immutable inputs."""
