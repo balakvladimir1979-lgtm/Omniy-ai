@@ -87,3 +87,44 @@ def test_formula_nesting_limit_is_enforced():
 
     with pytest.raises(LogicSyntaxError, match="nesting"):
         evaluate_argument([], deeply_nested)
+
+def test_inconsistent_premises_return_deterministic_deletion_minimal_core():
+    result = evaluate_argument(["A", "not A", "B"], "C")
+
+    assert result["status"] == "inconsistent_premises"
+    assert result["unsat_core"] == [
+        {"index": 0, "formula": "A"},
+        {"index": 1, "formula": "not A"},
+    ]
+    assert result["unsat_core_kind"] == "deletion_minimal"
+
+
+def test_unsat_core_can_identify_a_single_false_premise():
+    result = evaluate_argument(["false", "A"], "A")
+
+    assert result["unsat_core"] == [{"index": 0, "formula": "false"}]
+    assert result["unsat_core_kind"] == "deletion_minimal"
+
+
+def test_deletion_minimal_core_keeps_each_premise_needed_for_the_conflict():
+    premises = ["A", "A -> B", "not B"]
+    result = evaluate_argument(premises, "C")
+
+    assert result["status"] == "inconsistent_premises"
+    assert result["unsat_core"] == [
+        {"index": 0, "formula": "A"},
+        {"index": 1, "formula": "A -> B"},
+        {"index": 2, "formula": "not B"},
+    ]
+    for index in range(len(premises)):
+        reduced = premises[:index] + premises[index + 1:]
+        assert evaluate_argument(reduced, "C")["premises_consistent"] is True
+
+
+def test_consistent_arguments_have_no_unsat_core():
+    result = evaluate_argument(["A", "A -> B"], "B")
+
+    assert result["premises_consistent"] is True
+    assert result["unsat_core"] == []
+    assert result["unsat_core_kind"] is None
+
