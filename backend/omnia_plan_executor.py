@@ -153,15 +153,21 @@ async def execute_plan_steps(
     execute_step,
     *,
     on_state_change=None,
+    max_concurrency: int = 2,
 ) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
-    """Execute ready plan steps sequentially, persisting every state transition.
+    """Execute dependency-ready DAG layers concurrently with bounded fan-out.
 
-    The callback receives a validated step and only the completed outputs of its
-    declared dependencies. It must return a dict with status=completed/failed.
-    Model-authored actions are data passed to the callback, never executable code.
+    Each callback receives only completed outputs of declared dependencies.
+    State transitions are emitted serially; callback/agent exceptions cancel
+    sibling work and propagate so durable persistence failures fail closed.
+    Model-authored actions remain data and are never executed as code.
     """
+    import asyncio
+
     if not isinstance(state, dict):
         raise ValueError("execution_state_invalid")
+    if isinstance(max_concurrency, bool) or not isinstance(max_concurrency, int) or not 1 <= max_concurrency <= 4:
+        raise ValueError("execution_concurrency_invalid")
     current = deepcopy(state)
     outputs: dict[str, dict[str, Any]] = {}
     if on_state_change is not None:
@@ -171,37 +177,57 @@ async def execute_plan_steps(
         ready = ready_plan_step_ids(current)
         if not ready:
             break
-        step_id = ready[0]
+        batch = ready[:max_concurrency]
         steps = _step_map(current)
-        step = deepcopy(steps[step_id])
-        dependencies = {
-            dependency: outputs[dependency]
-            for dependency in step["depends_on"]
-            if dependency in outputs
-        }
-        current = start_plan_step(current, step_id)
-        if on_state_change is not None:
-            await on_state_change(deepcopy(current))
-        # Provider/agent failures must be returned as status=failed by the
-        # agent adapter. Exceptions escaping it include durable checkpoint
-        # persistence failures and must abort the whole kernel run.
-        result = await execute_step(step, dependencies)
-        if not isinstance(result, dict) or result.get("status") not in {"completed", "failed"}:
-            raise ValueError("plan_step_executor_result_invalid")
-        outcome = str(result["status"])
-        reply = str(result.get("reply") or "")[:6000]
-        error = str(result.get("error") or "")[:1000]
-        current = finish_plan_step(
-            current, step_id, outcome=outcome,
-            result=reply if outcome == "completed" else "",
-            error=error if outcome == "failed" else "",
-        )
-        outputs[step_id] = {
-            "status": outcome,
-            "reply": reply if outcome == "completed" else "",
-            "error": error if outcome == "failed" else "",
-        }
-        if on_state_change is not None:
-            await on_state_change(deepcopy(current))
+        batch_inputs = []
+        for step_id in batch:
+            step = deepcopy(steps[step_id])
+            dependencies = {
+                dependency: deepcopy(outputs[dependency])
+                for dependency in step["depends_on"]
+                if dependency in outputs and outputs[dependency].get("status") == "completed"
+            }
+            current = start_plan_step(current, step_id)
+            batch_inputs.append((step_id, step, dependencies))
+            if on_state_change is not None:
+                await on_state_change(deepcopy(current))
+
+        async def run_one(step, dependencies):
+            result = await execute_step(step, dependencies)
+            if not isinstance(result, dict) or result.get("status") not in {"completed", "failed"}:
+                raise ValueError("plan_step_executor_result_invalid")
+            outcome = result["status"]
+            reply = result.get("reply") or ""
+            error = result.get("error") or ""
+            if not isinstance(reply, str) or not isinstance(error, str):
+                raise ValueError("plan_step_executor_result_invalid")
+            return outcome, reply[:6000], error[:1000]
+
+        tasks = [
+            asyncio.create_task(run_one(step, dependencies))
+            for _, step, dependencies in batch_inputs
+        ]
+        try:
+            results = await asyncio.gather(*tasks)
+        except BaseException:
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
+
+        for (step_id, _step, _dependencies), (outcome, reply, error) in zip(batch_inputs, results):
+            current = finish_plan_step(
+                current, step_id, outcome=outcome,
+                result=reply if outcome == "completed" else "",
+                error=error if outcome == "failed" else "",
+            )
+            outputs[step_id] = {
+                "status": outcome,
+                "reply": reply if outcome == "completed" else "",
+                "error": error if outcome == "failed" else "",
+            }
+            if on_state_change is not None:
+                await on_state_change(deepcopy(current))
 
     return current, outputs
