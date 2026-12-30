@@ -1799,6 +1799,12 @@ def learning_connection():
                         "(to_tsvector('russian', lesson || ' ' || evidence)) "
                         "WHERE revoked_at IS NULL"
                     )
+                    conn.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_omnia_learning_lessons_english_fts "
+                        "ON omnia_learning_lessons USING GIN "
+                        "(to_tsvector('english', lesson || ' ' || evidence)) "
+                        "WHERE revoked_at IS NULL"
+                    )
                     conn.commit()
                     _learning_schema_ready = True
         return conn
@@ -1942,16 +1948,19 @@ def retrieve_relevant_learning_lessons(
         rows = conn.execute(
             "SELECT id,category,lesson,evidence,created_at, "
             "ts_rank_cd(to_tsvector('simple', lesson || ' ' || evidence), to_tsquery('simple', %s)) AS full_text_score, "
-            "ts_rank_cd(to_tsvector('russian', lesson || ' ' || evidence), to_tsquery('russian', %s)) AS russian_full_text_score "
+            "ts_rank_cd(to_tsvector('russian', lesson || ' ' || evidence), to_tsquery('russian', %s)) AS russian_full_text_score, "
+            "ts_rank_cd(to_tsvector('english', lesson || ' ' || evidence), to_tsquery('english', %s)) AS english_full_text_score "
             "FROM omnia_learning_lessons "
             "WHERE revoked_at IS NULL "
             "AND (to_tsvector('simple', lesson || ' ' || evidence) @@ to_tsquery('simple', %s) "
-            "OR to_tsvector('russian', lesson || ' ' || evidence) @@ to_tsquery('russian', %s)) "
+            "OR to_tsvector('russian', lesson || ' ' || evidence) @@ to_tsquery('russian', %s) "
+            "OR to_tsvector('english', lesson || ' ' || evidence) @@ to_tsquery('english', %s)) "
             "ORDER BY GREATEST("
             "ts_rank_cd(to_tsvector('simple', lesson || ' ' || evidence), to_tsquery('simple', %s)), "
-            "ts_rank_cd(to_tsvector('russian', lesson || ' ' || evidence), to_tsquery('russian', %s))"
+            "ts_rank_cd(to_tsvector('russian', lesson || ' ' || evidence), to_tsquery('russian', %s)), "
+            "ts_rank_cd(to_tsvector('english', lesson || ' ' || evidence), to_tsquery('english', %s))"
             ") DESC, id DESC LIMIT %s",
-            (tsquery, tsquery, tsquery, tsquery, tsquery, tsquery, parameters["candidate_limit"]),
+            (tsquery, tsquery, tsquery, tsquery, tsquery, tsquery, tsquery, tsquery, tsquery, parameters["candidate_limit"]),
         ).fetchall()
 
     ranked = []
@@ -1965,7 +1974,10 @@ def retrieve_relevant_learning_lessons(
         overlap = terms & words
         full_text_score = float(row.get("full_text_score") or 0.0)
         russian_full_text_score = float(row.get("russian_full_text_score") or 0.0)
-        best_full_text_score = max(full_text_score, russian_full_text_score)
+        english_full_text_score = float(row.get("english_full_text_score") or 0.0)
+        best_full_text_score = max(
+            full_text_score, russian_full_text_score, english_full_text_score
+        )
         if overlap:
             coverage = len(overlap) / max(1, len(terms))
             density = len(overlap) / max(1, len(words))
@@ -1974,10 +1986,14 @@ def retrieve_relevant_learning_lessons(
                 + density * parameters["density_weight"]
                 + min(parameters["full_text_weight"], best_full_text_score * parameters["full_text_weight"])
             )
-        elif russian_full_text_score > 0.0:
-            # Russian stemming may find inflected forms absent from raw token overlap.
+        elif max(russian_full_text_score, english_full_text_score) > 0.0:
+            # Language-specific stemming may find inflected forms absent from raw overlap.
             # Keep morphology-only matches below direct lexical matches.
-            score = min(0.35, parameters["minimum_score"] + russian_full_text_score * 0.5)
+            score = min(
+                0.35,
+                parameters["minimum_score"]
+                + max(russian_full_text_score, english_full_text_score) * 0.5,
+            )
         else:
             continue
         if score >= parameters["minimum_score"]:
