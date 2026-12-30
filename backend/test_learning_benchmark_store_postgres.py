@@ -132,6 +132,7 @@ def test_postgres_benchmark_runs_persist_metrics_and_failed_regressions():
     assert len(history) == 2
     assert history[0]["strategy_version"] == "1.1.0"
     assert history[0]["result"]["regressed_queries"] == ["q-002"]
+    assert len(history[0]["strategy_fingerprint"]) == 64
 
 
 def test_postgres_benchmark_strategy_is_immutable_and_idempotent():
