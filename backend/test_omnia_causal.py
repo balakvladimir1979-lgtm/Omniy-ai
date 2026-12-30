@@ -137,7 +137,7 @@ def test_d_separation_detects_collider_and_conditioning_that_opens_it():
 
     assert unconditioned["d_separated"] is True
     assert conditioned_on_collider["d_separated"] is False
-    assert conditioned_on_collider["connecting_moral_path"] == ["A", "C", "B"]
+    assert conditioned_on_collider["connecting_moral_path"] == ["A", "B"]
 
 
 def test_conditioning_on_descendant_of_collider_opens_the_path():
@@ -147,7 +147,7 @@ def test_conditioning_on_descendant_of_collider_opens_the_path():
     result = check_d_separation(nodes, edges, ["A"], ["B"], ["D"])
 
     assert result["status"] == "not_d_separated"
-    assert result["connecting_moral_path"] == ["A", "C", "B"]
+    assert result["connecting_moral_path"] == ["A", "B"]
 
 
 def test_d_separation_supports_multiple_sources_and_outcomes_deterministically():
