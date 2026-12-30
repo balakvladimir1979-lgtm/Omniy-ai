@@ -5,6 +5,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY main.py .
 COPY omnia_logic.py .
+COPY omnia_planning.py .
 COPY omnia_causal.py .
 COPY learning_benchmark.py .
 COPY learning_benchmark_dataset.py .
