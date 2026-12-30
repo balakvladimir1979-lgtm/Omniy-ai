@@ -732,3 +732,72 @@ def test_postgres_memory_retrieval_matches_english_inflected_forms():
     match = next(item for item in results if item["id"] == memory_id)
     assert match["relevance"] > 0
 
+
+
+def test_rejected_memory_evidence_cannot_be_reused_for_verification():
+    saved = main.save_memory(
+        main.MemoryWrite(
+            text="Rejected evidence must never support a later verification decision",
+            memory_kind="fact",
+            confidence=0.5,
+            task_id="rejected-evidence-verification-guard",
+        ),
+        None,
+    )
+    memory_id = saved["item"]["id"]
+    rejected = main.submit_memory_evidence(
+        memory_id,
+        main.MemoryEvidenceWrite(
+            source_name="Rejected source",
+            evidence_url="https://example.org/rejected-source",
+            evidence_summary="A source explicitly rejected during review.",
+        ),
+        None,
+    )
+    accepted_candidate = main.submit_memory_evidence(
+        memory_id,
+        main.MemoryEvidenceWrite(
+            source_name="Unreviewed source",
+            evidence_url="https://archive.example.net/unreviewed-source",
+            evidence_summary="A second source that has not been reviewed.",
+        ),
+        None,
+    )
+
+    main.reject_memory_evidence(
+        memory_id,
+        rejected["item"]["id"],
+        main.MemoryEvidenceRejection(
+            rationale="The submitted record contradicts the primary catalog."
+        ),
+        None,
+    )
+
+    with pytest.raises(main.HTTPException) as blocked:
+        main.record_memory_verification(
+            memory_id,
+            main.MemoryVerificationDecision(
+                verification_status="verified",
+                evidence_ids=[rejected["item"]["id"], accepted_candidate["item"]["id"]],
+                rationale="This decision must be rejected because one source was rejected.",
+            ),
+            "postgres-integration-verifier",
+        )
+    assert blocked.value.status_code == 422
+
+    with main.memory_connection() as conn:
+        provenance = conn.execute(
+            "SELECT verification_status FROM omnia_memory_provenance WHERE memory_id=%s",
+            (memory_id,),
+        ).fetchone()
+        events = conn.execute(
+            "SELECT COUNT(*) AS count FROM omnia_memory_verification_events WHERE memory_id=%s",
+            (memory_id,),
+        ).fetchone()
+    assert provenance["verification_status"] == "unverified"
+    assert events["count"] == 0
+
+    evidence = main.list_memory_evidence(memory_id, None)["items"]
+    statuses = {item["id"]: item["evidence_status"] for item in evidence}
+    assert statuses[rejected["item"]["id"]] == "rejected"
+    assert statuses[accepted_candidate["item"]["id"]] == "submitted"
