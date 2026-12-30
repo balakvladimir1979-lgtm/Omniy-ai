@@ -3318,12 +3318,14 @@ def test_team_reuses_completed_agent_checkpoints_without_repeating_provider_call
 
 @pytest.mark.parametrize(
     "changed_dimension",
-    ["task", "memory", "provider", "provider_model", "provider_endpoint", "actual_model"],
+    ["task", "memory", "provider", "provider_model", "provider_endpoint", "provider_kind", "actual_model"],
 )
 def test_team_invalidates_checkpoints_when_execution_inputs_change(monkeypatch, changed_dimension):
     import asyncio
 
-    current_provider = {"id": "provider-a", "model": "initial-model", "base_url": "https://provider-a.example/v1"}
+    current_provider = {"id": "provider-a", "model": "initial-model"}
+    runtime_provider_config = {"kind": "responses", "base_url": "https://provider-a.example/v1"}
+    monkeypatch.setitem(main.PROVIDER_CONFIG, "provider-a", runtime_provider_config)
     monkeypatch.setattr(main, "available_providers", lambda: [current_provider.copy()])
     monkeypatch.setattr(main, "select_team_specialists", lambda task, coordinator_plan="": [])
 
@@ -3365,7 +3367,9 @@ def test_team_invalidates_checkpoints_when_execution_inputs_change(monkeypatch, 
         elif changed_dimension == "provider_model":
             current_provider["model"] = "rerun-model"
         elif changed_dimension == "provider_endpoint":
-            current_provider["base_url"] = "https://replacement.example/v1"
+            runtime_provider_config["base_url"] = "https://replacement.example/v1"
+        elif changed_dimension == "provider_kind":
+            runtime_provider_config["kind"] = "chat_completions"
         else:
             checkpoints["coordinator"]["model"] = "unexpected-fallback-model"
 
