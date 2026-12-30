@@ -8840,3 +8840,29 @@ def test_kernel_resume_rejects_oversized_checkpoint_metadata(field, value):
 
     assert selected["engineer"]["reply"] == reply
     assert len(selected) == 1
+
+
+@pytest.mark.parametrize("model,payload", [
+    (main.MemoryWrite, {"text": "Valid memory fact"}),
+    (
+        main.MemoryRelationWrite,
+        {
+            "target_memory_id": 1,
+            "relation_type": "supports",
+            "rationale": "A sufficiently detailed relation rationale.",
+        },
+    ),
+])
+@pytest.mark.parametrize("invalid_confidence", [True, False])
+def test_memory_confidence_rejects_boolean_values(model, payload, invalid_confidence):
+    with pytest.raises(ValidationError):
+        model(**{**payload, "confidence": invalid_confidence})
+
+
+@pytest.mark.parametrize("valid_confidence", [0, 1, 0.0, 0.5, 1.0])
+def test_memory_confidence_accepts_bounded_numeric_values(valid_confidence):
+    memory = main.MemoryWrite(
+        text="Valid memory fact",
+        confidence=valid_confidence,
+    )
+    assert memory.confidence == valid_confidence
