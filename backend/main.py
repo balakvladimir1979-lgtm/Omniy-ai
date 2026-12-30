@@ -2598,10 +2598,18 @@ def format_memory_for_prompt(item: dict[str, object]) -> str:
             except (OverflowError, TypeError, ValueError):
                 # Malformed graph metadata must not prevent the underlying memory from being used.
                 relation_confidence_value = None
+        raw_related_memory_id = relation.get("related_memory_id")
+        related_memory_id = (
+            raw_related_memory_id
+            if isinstance(raw_related_memory_id, int)
+            and not isinstance(raw_related_memory_id, bool)
+            and 0 < raw_related_memory_id <= 9_223_372_036_854_775_807
+            else None
+        )
         relations.append({
             "relation_type": relation_type,
             "direction": "incoming" if relation.get("direction") == "incoming" else "outgoing",
-            "related_memory_id": int(relation.get("related_memory_id") or 0) or None,
+            "related_memory_id": related_memory_id,
             "related_text": str(relation.get("related_text") or "")[:800],
             "confidence": relation_confidence_value,
             "rationale": str(relation.get("rationale") or "")[:600],

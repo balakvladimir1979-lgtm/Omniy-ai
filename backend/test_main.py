@@ -8746,3 +8746,19 @@ def test_kernel_resume_prefers_newest_valid_checkpoint_and_ignores_bad_records()
     malformed = {**second, "reply_sha256": "invalid"}
     selected = main.collect_resumable_agent_checkpoints([first, second, malformed])
     assert selected["analyst"]["reply"] == second_reply
+
+
+@pytest.mark.parametrize("malformed_id", ["not-an-id", [], {}, True, 1.5, 0, -1, 2 ** 63])
+def test_memory_prompt_safely_serializes_malformed_relation_memory_ids(malformed_id):
+    rendered = main.format_memory_for_prompt({
+        "id": 1,
+        "text": "Основная запись памяти",
+        "relations": [{
+            "relation_type": "supports",
+            "related_memory_id": malformed_id,
+            "related_text": "Связанная запись",
+        }],
+    })
+
+    assert '"relation_type":"supports"' in rendered
+    assert '"related_memory_id":null' in rendered
