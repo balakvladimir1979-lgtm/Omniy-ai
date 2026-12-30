@@ -1312,7 +1312,7 @@ class ChatMessage(BaseModel):
 
 class ChatRequest(BaseModel):
     messages: list[ChatMessage] = Field(min_length=1, max_length=20)
-    memory: list[str] = Field(default_factory=list, max_length=30)
+    memory: list[MemoryContextItem] = Field(default_factory=list, max_length=30)
 
     @model_validator(mode="after")
     def limit_total_input(self):
@@ -3977,10 +3977,13 @@ async def scan_object(request: ImageAnalysisRequest, http_request: Request, _: N
     context_saved = save_active_object_context("Автоматическое распознавание предмета", reply, used_model, __import__("hashlib").sha256(raw).hexdigest(), raw)
     return {"reply": reply, "model": used_model, "history_saved": history_saved, "object_context_saved": context_saved, "scan_type": "object"}
 
+MemoryContextItem = Annotated[StrictStr, Field(max_length=1500)]
+
+
 class AgentRequest(BaseModel):
     agent: Literal["coordinator", "researcher", "analyst", "lawyer", "financier", "psychologist", "medical", "antiquarian", "archaeology_historian", "engineer", "security"]
     task: str = Field(min_length=3, max_length=8000)
-    memory: list[str] = Field(default_factory=list, max_length=30)
+    memory: list[MemoryContextItem] = Field(default_factory=list, max_length=30)
 
 
 AGENT_INSTRUCTIONS = {
@@ -4024,7 +4027,7 @@ async def run_agent(request: AgentRequest, http_request: Request, _: None = Depe
 
 class TeamRequest(BaseModel):
     task: str = Field(min_length=3, max_length=8000)
-    memory: list[str] = Field(default_factory=list, max_length=30)
+    memory: list[MemoryContextItem] = Field(default_factory=list, max_length=30)
 
 
 def select_team_specialists(task: str, coordinator_plan: str = "") -> list[tuple[str, str]]:
@@ -4270,7 +4273,7 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
 
 class KernelTaskRequest(BaseModel):
     task: str = Field(min_length=3, max_length=8000)
-    memory: list[str] = Field(default_factory=list, max_length=30)
+    memory: list[MemoryContextItem] = Field(default_factory=list, max_length=30)
 
     @model_validator(mode="after")
     def reject_blank_task(self):
