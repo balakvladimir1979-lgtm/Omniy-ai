@@ -376,3 +376,23 @@ def test_plan_runner_cancels_and_awaits_all_steps_when_parent_is_cancelled():
         assert cancelled_steps == {"collect", "independent"}
 
     asyncio.run(scenario())
+
+
+
+@pytest.mark.parametrize("empty_result", ["", "   ", "\\n\\t"])
+def test_completed_plan_step_requires_nonempty_evidence(empty_result):
+    state = create_plan_execution(valid_payload())
+    state = start_plan_step(state, "collect")
+    with pytest.raises(ValueError, match="execution_result_invalid"):
+        finish_plan_step(state, "collect", outcome="completed", result=empty_result)
+
+
+def test_plan_runner_rejects_empty_reply_marked_completed():
+    import asyncio
+    from omnia_plan_executor import execute_plan_steps
+
+    async def execute(step, dependencies):
+        return {"status": "completed", "reply": "  "}
+
+    with pytest.raises(ValueError, match="plan_step_executor_result_invalid"):
+        asyncio.run(execute_plan_steps(create_plan_execution(valid_payload()), execute))
