@@ -137,3 +137,10 @@ def test_dataset_rejects_query_ids_that_collide_after_trimming():
     source["cases"][1]["query_id"] = " duplicate-query "
     with pytest.raises(ValueError, match="duplicate query_id after normalization"):
         load_benchmark_dataset(source)
+
+
+def test_dataset_rejects_relevant_ids_outside_postgres_bigint_range():
+    source = valid_dataset()
+    source["cases"][0]["relevant_ids"] = [9_223_372_036_854_775_808]
+    with pytest.raises(ValueError, match="positive integer IDs"):
+        load_benchmark_dataset(source)
