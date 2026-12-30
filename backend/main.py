@@ -1862,7 +1862,7 @@ def record_creator_correction(text: str) -> bool:
 
 def retrieve_relevant_learning_lessons(query: str, limit: int = 6) -> list[dict[str,object]]:
     # Kernel callers can bypass HTTP validation; keep learning retrieval bounded too.
-    if not query.strip() or len(query) > 1200:
+    if not query.strip() or len(query) > 1200 or limit <= 0:
         return []
     stop={"это","как","что","для","или","при","над","под","его","ее","они","the","and","for","with","from","that","this"}
     tokens=[t for t in re.findall(r"[a-zа-яё0-9]{3,}",query.casefold()) if t not in stop]
@@ -1891,7 +1891,7 @@ def retrieve_relevant_learning_lessons(query: str, limit: int = 6) -> list[dict[
             score = coverage * .55 + density * .20 + min(.25, full_text_score * .25)
             if score>=.12: ranked.append((score,row))
     ranked.sort(key=lambda x:(x[0],x[1]["id"]),reverse=True)
-    return [{"id":r["id"],"category":r["category"],"lesson":r["lesson"],"evidence":r["evidence"],"relevance":round(s,3)} for s,r in ranked[:max(1,min(limit,12))]]
+    return [{"id":r["id"],"category":r["category"],"lesson":r["lesson"],"evidence":r["evidence"],"relevance":round(s,3)} for s,r in ranked[:min(limit,12)]]
 
 
 @app.get("/v1/learning/lessons")
