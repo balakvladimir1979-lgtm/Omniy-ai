@@ -153,3 +153,36 @@ def test_log_space_inference_preserves_posterior_for_underflowing_evidence():
     assert result["evidence_log_probability_under_intervention"] < -700
     assert result["assignments_checked"] == 2
 
+def test_intervention_effect_comparison_returns_risk_difference_and_ratio():
+    from omnia_probability import compare_binary_intervention_effect
+
+    result = compare_binary_intervention_effect(NODES, EDGES, CPTS, "B", "A")
+
+    assert result["status"] == "exact_intervention_effect_comparison"
+    assert result["risk_under_do_true"] == pytest.approx(0.8)
+    assert result["risk_under_do_false"] == pytest.approx(0.1)
+    assert result["risk_difference_true_minus_false"] == pytest.approx(0.7)
+    assert result["risk_ratio_true_over_false"] == pytest.approx(8.0)
+    assert result["effect_direction"] == "increased"
+    assert "not_empirically_identified" in result["scope"]
+
+
+def test_intervention_effect_comparison_marks_zero_baseline_risk_ratio_undefined():
+    from omnia_probability import compare_binary_intervention_effect
+
+    deterministic = [
+        {"node": "A", "rows": [{"when": {}, "probability_true": 0.5}]},
+        {
+            "node": "B",
+            "rows": [
+                {"when": {"A": False}, "probability_true": 0.0},
+                {"when": {"A": True}, "probability_true": 0.2},
+            ],
+        },
+    ]
+    result = compare_binary_intervention_effect(NODES, EDGES, deterministic, "B", "A")
+
+    assert result["risk_difference_true_minus_false"] == pytest.approx(0.2)
+    assert result["risk_ratio_true_over_false"] is None
+    assert result["risk_ratio_status"] == "undefined_zero_baseline_risk"
+
