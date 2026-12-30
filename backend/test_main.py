@@ -8584,7 +8584,7 @@ def test_team_executes_validated_plan_steps_in_dependency_order(monkeypatch):
         "acceptance_criteria": ["Итог обоснован"],
         "risks": [],
     }
-    plan_reply = "План координатора\\nOMNIA_PLAN_JSON:\\n" + json.dumps(plan, ensure_ascii=False)
+    plan_reply = "План координатора\nOMNIA_PLAN_JSON:\n" + json.dumps(plan, ensure_ascii=False)
     prompts = []
     checkpoints = []
 
