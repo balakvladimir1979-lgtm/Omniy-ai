@@ -144,3 +144,25 @@ def test_dataset_rejects_relevant_ids_outside_postgres_bigint_range():
     source["cases"][0]["relevant_ids"] = [9_223_372_036_854_775_808]
     with pytest.raises(ValueError, match="positive integer IDs"):
         load_benchmark_dataset(source)
+
+
+def test_dataset_enforces_per_case_relevant_id_limit():
+    source = valid_dataset()
+    source["cases"][0]["relevant_ids"] = list(range(1, 10_002))
+    with pytest.raises(ValueError, match="cannot contain more than 10000 relevant IDs"):
+        load_benchmark_dataset(source)
+
+
+def test_dataset_enforces_total_relevant_id_limit():
+    source = valid_dataset()
+    source["cases"] = [
+        {
+            "query_id": f"query-{index}",
+            "query": f"Curated query {index}",
+            "relevant_ids": list(range(1, 10_001)),
+            "annotation_basis": "Reviewed by a curator",
+        }
+        for index in range(11)
+    ]
+    with pytest.raises(ValueError, match="more than 100000 relevant IDs in total"):
+        load_benchmark_dataset(source)
