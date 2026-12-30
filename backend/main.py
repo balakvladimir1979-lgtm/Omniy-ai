@@ -4413,6 +4413,7 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
         provider_runtime_config = PROVIDER_CONFIG.get(preferred, {})
         fingerprint_payload = {
             "version": TEAM_CHECKPOINT_VERSION,
+            "max_output_tokens": MAX_OUTPUT_TOKENS,
             "agent": agent_name,
             "checkpoint_id": checkpoint_id or agent_name,
             "provider_model": str(preferred_provider_config.get("model") or ""),
