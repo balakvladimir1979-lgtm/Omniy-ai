@@ -8943,6 +8943,17 @@ def test_kernel_worker_handoff_preserves_trace_integrity_findings():
         f"trace exceeded the {main.MAX_KERNEL_TRACE_ITEMS}-entry history window; older entries were truncated"
     ]
 
+    full_valid = [{"step": "event", "index": index} for index in range(main.MAX_KERNEL_TRACE_ITEMS)]
+    prepared_with_worker_event = main.prepare_kernel_trace_for_worker(full_valid)
+    prepared_with_worker_event.append({"step": "memory_input", "status": "degraded"})
+    restored_with_worker_event, worker_event_issues = main.restore_kernel_trace_for_execution(
+        prepared_with_worker_event
+    )
+    assert len(restored_with_worker_event) == main.MAX_KERNEL_TRACE_ITEMS
+    assert worker_event_issues == [
+        f"trace exceeded the {main.MAX_KERNEL_TRACE_ITEMS}-entry history window; older entries were truncated"
+    ]
+
 
 def test_kernel_trace_integrity_reports_malformed_and_truncated_history():
     assert main.kernel_trace_integrity_issues(None) == []
