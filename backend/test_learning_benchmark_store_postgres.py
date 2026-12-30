@@ -119,6 +119,17 @@ def test_postgres_benchmark_runs_persist_metrics_and_failed_regressions():
     )
     assert passed.status_code == 200
     assert passed.json()["result"]["passed"] is True
+    run_id = passed.json()["item"]["id"]
+    detail = client.get(f"/v1/learning/benchmarks/runs/{run_id}")
+    assert detail.status_code == 200
+    assert detail.json()["integrity"] == {
+        "dataset_verified": True,
+        "strategy_verified": True,
+        "legacy_strategy_reference": False,
+    }
+    assert detail.json()["dataset"]["fingerprint"] == dataset["fingerprint"]
+    assert detail.json()["strategy"]["fingerprint"] == strategy.json()["item"]["fingerprint"]
+    assert detail.json()["item"]["result"] == passed.json()["result"]
     version_11 = sample_strategy()
     version_11["version"] = "1.1.0"
     version_11["parameters"]["minimum_score"] = 0.13
@@ -228,3 +239,110 @@ def test_postgres_benchmark_run_rejects_query_set_mismatch():
         },
     )
     assert response.status_code == 422
+
+
+
+def test_postgres_benchmark_run_detail_rejects_missing_and_invalid_ids():
+    client = TestClient(main.app)
+    assert client.get("/v1/learning/benchmarks/runs/999999").status_code == 404
+    assert client.get("/v1/learning/benchmarks/runs/0").status_code == 422
+
+
+def test_postgres_benchmark_run_detail_detects_dataset_tampering():
+    client = TestClient(main.app)
+    dataset = client.post(
+        "/v1/learning/benchmarks/datasets", json={"dataset": sample_dataset()}
+    ).json()["item"]
+    client.post(
+        "/v1/learning/benchmarks/strategies", json={"manifest": sample_strategy()}
+    )
+    created = client.post(
+        "/v1/learning/benchmarks/runs",
+        json={
+            "dataset_id": dataset["dataset_id"],
+            "dataset_fingerprint": dataset["fingerprint"],
+            "strategy_id": "lexical-postgres",
+            "strategy_version": "1.0.0",
+            "baseline_by_query": {"q-001": [11], "q-002": [22]},
+            "candidate_by_query": {"q-001": [11], "q-002": [22]},
+        },
+    )
+    assert created.status_code == 200
+    with main.learning_connection() as conn:
+        conn.execute(
+            """
+            UPDATE omnia_learning_benchmark_datasets
+            SET content = jsonb_set(content, '{cases,0,relevant_ids}', '[999]'::jsonb)
+            WHERE dataset_id = %s AND fingerprint = %s
+            """,
+            (dataset["dataset_id"], dataset["fingerprint"]),
+        )
+    detail = client.get(f"/v1/learning/benchmarks/runs/{created.json()['item']['id']}")
+    assert detail.status_code == 500
+    assert detail.json()["detail"] == "Stored benchmark dataset fingerprint or identity mismatch"
+
+
+def test_postgres_benchmark_run_detail_supports_legacy_runs_without_strategy_link():
+    client = TestClient(main.app)
+    dataset = client.post(
+        "/v1/learning/benchmarks/datasets", json={"dataset": sample_dataset()}
+    ).json()["item"]
+    with main.learning_connection() as conn:
+        dataset_row = conn.execute(
+            """
+            SELECT id FROM omnia_learning_benchmark_datasets
+            WHERE dataset_id = %s AND fingerprint = %s
+            """,
+            (dataset["dataset_id"], dataset["fingerprint"]),
+        ).fetchone()
+        row = conn.execute(
+            """
+            INSERT INTO omnia_learning_benchmark_runs
+                (dataset_row_id, strategy_id, strategy_version, k, max_regression, result, passed)
+            VALUES (%s, 'legacy-strategy', '0.9.0', 10, 0.0, '{}'::jsonb, TRUE)
+            RETURNING id
+            """,
+            (dataset_row["id"],),
+        ).fetchone()
+    detail = client.get(f"/v1/learning/benchmarks/runs/{row['id']}")
+    assert detail.status_code == 200
+    assert detail.json()["strategy"] is None
+    assert detail.json()["integrity"] == {
+        "dataset_verified": True,
+        "strategy_verified": None,
+        "legacy_strategy_reference": True,
+    }
+
+
+
+def test_postgres_benchmark_run_detail_detects_strategy_tampering():
+    client = TestClient(main.app)
+    dataset = client.post(
+        "/v1/learning/benchmarks/datasets", json={"dataset": sample_dataset()}
+    ).json()["item"]
+    client.post(
+        "/v1/learning/benchmarks/strategies", json={"manifest": sample_strategy()}
+    )
+    created = client.post(
+        "/v1/learning/benchmarks/runs",
+        json={
+            "dataset_id": dataset["dataset_id"],
+            "dataset_fingerprint": dataset["fingerprint"],
+            "strategy_id": "lexical-postgres",
+            "strategy_version": "1.0.0",
+            "baseline_by_query": {"q-001": [11], "q-002": [22]},
+            "candidate_by_query": {"q-001": [11], "q-002": [22]},
+        },
+    )
+    assert created.status_code == 200
+    with main.learning_connection() as conn:
+        conn.execute(
+            """
+            UPDATE omnia_learning_benchmark_strategies
+            SET manifest = jsonb_set(manifest, '{description}', '"tampered"'::jsonb)
+            WHERE strategy_id = 'lexical-postgres' AND version = '1.0.0'
+            """
+        )
+    detail = client.get(f"/v1/learning/benchmarks/runs/{created.json()['item']['id']}")
+    assert detail.status_code == 500
+    assert detail.json()["detail"] == "Stored strategy manifest fingerprint or identity mismatch"
