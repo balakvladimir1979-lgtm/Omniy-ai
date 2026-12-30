@@ -1057,3 +1057,35 @@ def test_memory_evidence_submission_serializes_with_concurrent_delete():
             future.result(timeout=5)
         assert missing.value.status_code == 404
 
+
+
+def test_postgres_learning_retrieval_marks_candidate_window_truncation():
+    with main.learning_connection() as conn:
+        conn.execute(
+            "INSERT INTO omnia_learning_lessons(category, lesson, evidence) "
+            "SELECT 'reasoning', 'quartz telescope calibration lesson ' || n::text, "
+            "'cross-check the calibration record ' || n::text "
+            "FROM generate_series(1, 301) AS n"
+        )
+
+    manifest = {
+        "schema_version": 1,
+        "strategy_id": "postgres-candidate-window-test",
+        "version": "1.0.0",
+        "description": "Verify the configured candidate window is reported",
+        "retrieval_mode": "postgres_fts",
+        "parameters": {
+            "candidate_limit": 300,
+            "result_limit": 12,
+            "coverage_weight": 0.55,
+            "density_weight": 0.20,
+            "full_text_weight": 0.25,
+            "minimum_score": 0.12,
+        },
+    }
+    found = main.retrieve_relevant_learning_lessons(
+        "quartz telescope calibration", limit=6, strategy_manifest=manifest
+    )
+
+    assert len(found) == 6
+    assert all(item["candidate_window_truncated"] is True for item in found)
