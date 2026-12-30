@@ -127,10 +127,14 @@ class _Parser:
             node = self._parse_nested(self._parse_iff)
             self._take("rparen")
             return node
-        if token == "identifier":
-            return ("var", self._take()[1])
-        if token in {"true", "false"}:
-            return (token,)
+        if token in {"identifier", "true", "false", "word"}:
+            value = self.tokens[self.index][1]
+            keyword = value.casefold()
+            if keyword in {"true", "false"}:
+                self._take()
+                return (keyword,)
+            if token in {"identifier", "word"}:
+                return ("var", self._take()[1])
         if token is None:
             raise LogicSyntaxError("Unexpected end of formula")
         raise LogicSyntaxError(f"Expected variable, constant, negation, or parenthesis; got {self.tokens[self.index][1]}")
