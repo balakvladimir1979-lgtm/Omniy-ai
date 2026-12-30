@@ -2361,7 +2361,7 @@ MEMORY_CONTEXT_POLICY = (
 )
 
 
-def format_untrusted_agent_context(context: str, max_chars: int = 7000) -> str:
+def format_untrusted_agent_context(context: str, max_chars: int = 6800) -> str:
     """Serialize prior agent output as untrusted evidence, never as executable instructions."""
     if not isinstance(context, str) or not context.strip():
         return ""
