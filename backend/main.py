@@ -1479,7 +1479,7 @@ class MemoryWrite(BaseModel):
     text: str = Field(min_length=1, max_length=2000)
     memory_kind: Literal["note", "fact", "hypothesis", "decision", "experience"] = "note"
     source: str = Field(default="user_input", max_length=512)
-    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    confidence: StrictFloat | StrictInt | None = Field(default=None, ge=0.0, le=1.0)
     task_id: str | None = Field(default=None, max_length=120)
 
     @model_validator(mode="after")
@@ -1527,7 +1527,7 @@ PostgresBigIntId = Annotated[StrictInt, Field(gt=0, le=MAX_POSTGRES_BIGINT)]
 class MemoryRelationWrite(BaseModel):
     target_memory_id: PostgresBigIntId
     relation_type: Literal["supports", "contradicts", "derived_from", "related_to", "supersedes"]
-    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    confidence: StrictFloat | StrictInt | None = Field(default=None, ge=0.0, le=1.0)
     rationale: str = Field(min_length=10, max_length=1200)
 
     @model_validator(mode="after")
