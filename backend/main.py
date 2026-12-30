@@ -3446,9 +3446,16 @@ def kernel_queue_snapshot() -> dict[str, int]:
     }
 
 
-@app.get("/health")
-async def health() -> dict[str, object]:
+def _health_database_snapshot() -> dict[str, object]:
+    """Run blocking database probes outside the async request event loop."""
     database_ready = False
+    history_ready = False
+    reminders_ready = False
+    push_storage_ready = False
+    kernel_queue_ready = False
+    kernel_queue_metrics: dict[str, object] = {
+        "queued": 0, "running": 0, "completed": 0, "failed": 0, "expired_leases": 0
+    }
     if DATABASE_URL:
         try:
             with memory_connection() as conn:
@@ -3463,8 +3470,6 @@ async def health() -> dict[str, object]:
             database_ready = True
         except Exception:
             database_ready = False
-    history_ready = False
-    if DATABASE_URL:
         try:
             with history_connection() as conn:
                 probe = conn.execute(
@@ -3478,8 +3483,6 @@ async def health() -> dict[str, object]:
             history_ready = True
         except Exception:
             history_ready = False
-    reminders_ready = False
-    if DATABASE_URL:
         try:
             with reminder_connection() as conn:
                 probe = conn.execute(
@@ -3493,39 +3496,43 @@ async def health() -> dict[str, object]:
             reminders_ready = True
         except Exception:
             reminders_ready = False
-    push_storage_ready = False
-    if push_configured():
-        try:
-            with push_connection() as conn:
-                conn.execute("SELECT COUNT(*) FROM omnia_push_subscriptions").fetchone()
-            push_storage_ready = True
-        except Exception:
-            push_storage_ready = False
-    worker = getattr(app.state, "reminder_worker_task", None)
-    worker_running = bool(worker and not worker.done())
-    kernel_worker = getattr(app.state, "kernel_worker_task", None)
-    kernel_worker_running = bool(kernel_worker and not kernel_worker.done())
-    kernel_queue_ready = False
-    kernel_queue_metrics = {"queued": 0, "running": 0, "completed": 0, "failed": 0, "expired_leases": 0}
-    if DATABASE_URL:
+        if push_configured():
+            try:
+                with push_connection() as conn:
+                    conn.execute("SELECT COUNT(*) FROM omnia_push_subscriptions").fetchone()
+                push_storage_ready = True
+            except Exception:
+                push_storage_ready = False
         try:
             kernel_queue_metrics = kernel_queue_snapshot()
             kernel_queue_ready = True
         except Exception:
             kernel_queue_ready = False
+    return {
+        "persistent_memory_ready": database_ready,
+        "persistent_history_ready": history_ready,
+        "reminders_storage_ready": reminders_ready,
+        "push_storage_ready": push_storage_ready,
+        "kernel_queue_storage_ready": kernel_queue_ready,
+        "kernel_queue": kernel_queue_metrics,
+    }
+
+
+@app.get("/health")
+async def health() -> dict[str, object]:
+    # psycopg calls are synchronous; keep connection setup and SQL off the event loop.
+    database_state = await asyncio.to_thread(_health_database_snapshot)
+    worker = getattr(app.state, "reminder_worker_task", None)
+    worker_running = bool(worker and not worker.done())
+    kernel_worker = getattr(app.state, "kernel_worker_task", None)
+    kernel_worker_running = bool(kernel_worker and not kernel_worker.done())
     return {"status": "ok", "service": APP_NAME, "model_configured": bool(available_providers()),
             "configured_model_providers": [item["id"] for item in available_providers()],
             "login_configured": bool(len(LOGIN_PASSWORD) >= 12 and len(SESSION_SECRET.encode("utf-8")) >= 32),
             "persistent_memory_configured": bool(DATABASE_URL),
-            "persistent_memory_ready": database_ready,
-            "persistent_history_ready": history_ready,
-            "reminders_storage_ready": reminders_ready,
-            "push_configured": push_configured(),
-            "push_storage_ready": push_storage_ready,
+            **database_state,
             "scheduled_automation_configured": bool(DATABASE_URL and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY and VAPID_SUBJECT),
             "scheduled_automation_running": worker_running,
-            "kernel_queue_storage_ready": kernel_queue_ready,
-            "kernel_queue": kernel_queue_metrics,
             "kernel_worker_running": kernel_worker_running}
 
 @app.get("/ready")
