@@ -5364,6 +5364,45 @@ def kernel_trace_integrity_issues(trace: object) -> list[str]:
     return issues
 
 
+def prepare_kernel_trace_for_worker(trace: object) -> list[dict[str, object]]:
+    """Normalize persisted history while carrying any integrity loss into the kernel."""
+    issues = kernel_trace_integrity_issues(trace)
+    normalized = normalize_kernel_trace(trace)
+    normalized.append({
+        "step": "trace_integrity_input",
+        "status": "degraded" if issues else "completed",
+        "issues": issues[:5],
+    })
+    return normalized
+
+
+def restore_kernel_trace_for_execution(trace: object) -> tuple[list[dict[str, object]], list[str]]:
+    """Recover pre-normalization integrity findings before trimming worker handoff markers."""
+    markers = [
+        item for item in trace
+        if isinstance(item, dict) and item.get("step") == "trace_integrity_input"
+    ] if isinstance(trace, list) else []
+    if markers:
+        issues = []
+        for marker in markers[:5]:
+            raw_issues = marker.get("issues")
+            if isinstance(raw_issues, list):
+                issues.extend(
+                    value[:300] for value in raw_issues[:5]
+                    if isinstance(value, str) and value.strip()
+                )
+        source = [
+            item for item in trace
+            if not (isinstance(item, dict) and item.get("step") == "trace_integrity_input")
+        ]
+        if len(source) > MAX_KERNEL_TRACE_ITEMS and not any("trace exceeded" in item for item in issues):
+            issues.append(
+                f"trace exceeded the {MAX_KERNEL_TRACE_ITEMS}-entry history window; older entries were truncated"
+            )
+        return normalize_kernel_trace(source), issues[:10]
+    return normalize_kernel_trace(trace), kernel_trace_integrity_issues(trace)
+
+
 def collect_resumable_agent_checkpoints(trace: object) -> dict[str, dict[str, object]]:
     """Select the newest integrity-valid completed checkpoint for each agent.
 
@@ -5410,8 +5449,7 @@ async def run_closed_kernel(
     """Execute or resume the closed-loop kernel from its last durable trace."""
     if not worker_id or not worker_id.strip():
         raise ValueError("A nonblank worker identity is required to execute a kernel run")
-    trace_integrity_issues = kernel_trace_integrity_issues(initial_trace)
-    trace = normalize_kernel_trace(initial_trace)
+    trace, trace_integrity_issues = restore_kernel_trace_for_execution(initial_trace)
     if not trace:
         trace = [
             {"step":"accepted","status":"completed","detail":"Задача принята внутренним диспетчером OMNIA."}
@@ -6255,7 +6293,7 @@ async def kernel_worker() -> None:
                 idle_delay = 2.0
                 run_id = str(row["id"])
                 memory, memory_limits = normalize_kernel_memory_input(row.get("memory"))
-                trace = normalize_kernel_trace(row.get("trace"))
+                trace = prepare_kernel_trace_for_worker(row.get("trace"))
                 if memory_limits:
                     trace = [
                         *trace,

@@ -8926,6 +8926,35 @@ def test_kernel_trace_normalizer_bounds_history_and_ignores_non_object_items():
     assert normalized[-1] == {"index": 509}
 
 
+def test_kernel_worker_handoff_preserves_trace_integrity_findings():
+    malformed = [{"step": "accepted", "status": "completed"}, "corrupt-entry"]
+    prepared = main.prepare_kernel_trace_for_worker(malformed)
+    restored, issues = main.restore_kernel_trace_for_execution(prepared)
+
+    assert restored == [{"step": "accepted", "status": "completed"}]
+    assert issues == ["1 malformed trace entries were discarded"]
+
+    oversized = [{"step": "event"} for _ in range(main.MAX_KERNEL_TRACE_ITEMS + 1)]
+    prepared_oversized = main.prepare_kernel_trace_for_worker(oversized)
+    restored_oversized, oversized_issues = main.restore_kernel_trace_for_execution(prepared_oversized)
+
+    assert len(restored_oversized) == main.MAX_KERNEL_TRACE_ITEMS
+    assert oversized_issues == [
+        f"trace exceeded the {main.MAX_KERNEL_TRACE_ITEMS}-entry history window; older entries were truncated"
+    ]
+
+    full_valid = [{"step": "event", "index": index} for index in range(main.MAX_KERNEL_TRACE_ITEMS)]
+    prepared_with_worker_event = main.prepare_kernel_trace_for_worker(full_valid)
+    prepared_with_worker_event.append({"step": "memory_input", "status": "degraded"})
+    restored_with_worker_event, worker_event_issues = main.restore_kernel_trace_for_execution(
+        prepared_with_worker_event
+    )
+    assert len(restored_with_worker_event) == main.MAX_KERNEL_TRACE_ITEMS
+    assert worker_event_issues == [
+        f"trace exceeded the {main.MAX_KERNEL_TRACE_ITEMS}-entry history window; older entries were truncated"
+    ]
+
+
 def test_kernel_trace_integrity_reports_malformed_and_truncated_history():
     assert main.kernel_trace_integrity_issues(None) == []
     assert main.kernel_trace_integrity_issues([{"step": "accepted"}]) == []
