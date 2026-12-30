@@ -4427,7 +4427,8 @@ def evaluate_kernel_structured_checks(audit: str) -> dict[str, object]:
         return {"status": "invalid", "checks": {}, "requires_attention": True,
                 "error": "structured_payload_must_be_object", "scope": "model_formalization_unverified"}
     unknown_checks = set(payload) - {
-        "logic", "causal_graph", "causal_d_separation", "causal_probability_model"
+        "logic", "causal_graph", "causal_d_separation",
+        "causal_probability_model", "causal_intervention_effect"
     }
     if unknown_checks:
         return {"status": "invalid", "checks": {}, "requires_attention": True,
@@ -4531,6 +4532,32 @@ def evaluate_kernel_structured_checks(audit: str) -> dict[str, object]:
             checks["causal_probability_model"] = result
         except (CausalInferenceError, TypeError, RecursionError) as exc:
             checks["causal_probability_model"] = {
+                "status": "invalid",
+                "error": str(exc)[:240],
+            }
+            requires_attention = True
+
+    if "causal_intervention_effect" in payload:
+        item = payload["causal_intervention_effect"]
+        try:
+            required_fields = {
+                "nodes", "edges", "cpts", "target", "intervention_variable"
+            }
+            if not isinstance(item, dict) or set(item) != required_fields:
+                raise CausalInferenceError(
+                    "causal_intervention_effect must contain exactly nodes, edges, cpts, "
+                    "target, and intervention_variable"
+                )
+            result = compare_binary_intervention_effect(
+                item["nodes"],
+                item["edges"],
+                item["cpts"],
+                item["target"],
+                item["intervention_variable"],
+            )
+            checks["causal_intervention_effect"] = result
+        except (CausalInferenceError, TypeError, RecursionError) as exc:
+            checks["causal_intervention_effect"] = {
                 "status": "invalid",
                 "error": str(exc)[:240],
             }
@@ -4738,7 +4765,9 @@ async def run_closed_kernel(
             "Если пользователь явно задал численные условные вероятности для бинарной причинной сети, можно добавить "
             "causal_probability_model с полями nodes, edges, cpts, target и необязательными evidence/interventions. "
             "Каждый CPT должен содержать node и rows; каждая строка — when (полное присваивание родителей) и probability_true. "
-            "Никогда не придумывай вероятности, CPT, причины или связи; если численные вероятности не заданы явно, не добавляй этот блок. "
+            "Никогда не придумывай вероятности, CPT, причины или связи; если численные вероятности не заданы явно, не добавляй эти блоки. "
+            "Для сравнения do(X=true) и do(X=false) можно добавить causal_intervention_effect с теми же nodes, edges, cpts, target "
+            "и intervention_variable; этот расчёт не должен условливаться на наблюдения. "
             "Не выдумывай посылки или причинные связи; не добавляй блок, если формализация была бы спекулятивной. "
             "Помни: эти формулы, вероятности и рёбра — твоя формализация, а не проверенные факты."
         )
