@@ -2734,8 +2734,8 @@ def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, obj
             if row.get("simple_full_text_score") is not None
             else row.get("full_text_score")
         )
-        russian_full_text_score = float(row.get("russian_full_text_score") or 0.0)
-        english_full_text_score = float(row.get("english_full_text_score") or 0.0)
+        russian_full_text_score = _finite_nonnegative_score(row.get("russian_full_text_score"))
+        english_full_text_score = _finite_nonnegative_score(row.get("english_full_text_score"))
         full_text_score = max(
             simple_full_text_score, russian_full_text_score, english_full_text_score
         )
