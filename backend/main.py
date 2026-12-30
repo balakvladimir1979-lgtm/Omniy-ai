@@ -1796,7 +1796,15 @@ def learning_connection():
         raise HTTPException(status_code=503,detail="Persistent learning store is unavailable") from exc
 
 
-app.include_router(build_learning_benchmark_router(learning_connection, require_creator_session))
+app.include_router(
+    build_learning_benchmark_router(
+        learning_connection,
+        require_creator_session,
+        lambda query, limit, manifest: retrieve_relevant_learning_lessons(
+            query, limit, strategy_manifest=manifest
+        ),
+    )
+)
 app.include_router(build_learning_strategy_router(learning_connection, require_creator_session))
 
 
