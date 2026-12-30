@@ -119,6 +119,13 @@ def test_postgres_benchmark_runs_persist_metrics_and_failed_regressions():
     )
     assert passed.status_code == 200
     assert passed.json()["result"]["passed"] is True
+    version_11 = sample_strategy()
+    version_11["version"] = "1.1.0"
+    version_11["parameters"]["minimum_score"] = 0.13
+    registered_11 = client.post(
+        "/v1/learning/benchmarks/strategies", json={"manifest": version_11}
+    )
+    assert registered_11.status_code == 200
 
     regressed = client.post(
         "/v1/learning/benchmarks/runs",
