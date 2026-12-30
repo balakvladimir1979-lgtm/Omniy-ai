@@ -8948,3 +8948,26 @@ def test_health_database_snapshot_keeps_database_probes_in_sync_worker():
     assert "history_connection()" in source
     assert "reminder_connection()" in source
     assert "kernel_queue_snapshot()" in source
+
+
+def test_health_preserves_push_configuration_status(monkeypatch):
+    monkeypatch.setattr(main, "DATABASE_URL", "")
+    monkeypatch.setattr(main, "push_configured", lambda: True)
+    monkeypatch.setattr(
+        main, "_health_database_snapshot",
+        lambda: {
+            "persistent_memory_ready": False,
+            "persistent_history_ready": False,
+            "reminders_storage_ready": False,
+            "push_storage_ready": False,
+            "kernel_queue_storage_ready": False,
+            "kernel_queue": {
+                "queued": 0, "running": 0, "completed": 0,
+                "failed": 0, "expired_leases": 0,
+            },
+        },
+    )
+    response = client.get("/health")
+    assert response.status_code == 200
+    assert response.json()["push_configured"] is True
+    assert response.json()["push_storage_ready"] is False
