@@ -3316,6 +3316,7 @@ def test_team_reuses_completed_agent_checkpoints_without_repeating_provider_call
         assert initial["partial"] is False
         assert set(checkpoints) == {"coordinator", "researcher", "engineer", "analyst"}
         assert all(item.get("checkpoint_fingerprint") for item in checkpoints.values())
+        assert all(item.get("reply_sha256") for item in checkpoints.values())
 
         monkeypatch.setattr(main, "route_ai_request", unexpected_route)
         monkeypatch.setattr(main, "route_with_web_research", unexpected_route)
