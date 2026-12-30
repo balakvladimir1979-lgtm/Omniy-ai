@@ -38,7 +38,7 @@ from pydantic import BaseModel, Field, StrictBool, StrictFloat, StrictInt, Stric
 from omnia_logic import LogicSyntaxError, evaluate_argument
 from omnia_causal import CausalGraphError, check_d_separation, validate_causal_graph
 from omnia_probability import CausalInferenceError, compare_binary_intervention_effect, infer_binary_causal_probability
-from omnia_discrete_probability import DiscreteCausalInferenceError, infer_finite_discrete_causal_probability
+from omnia_discrete_probability import (\n    DiscreteCausalInferenceError,\n    compare_finite_discrete_intervention_effect,\n    infer_finite_discrete_causal_probability,\n)
 from learning_benchmark_api import build_learning_benchmark_router, load_active_learning_strategy_manifest
 from learning_strategy_api import build_learning_strategy_router
 from learning_strategy_manifest import load_learning_strategy_manifest
@@ -1425,6 +1425,17 @@ class DiscreteCausalInferenceRequest(BaseModel):
     target: StrictStr = Field(min_length=1, max_length=64)
     evidence: dict[StrictStr, StrictStr] = Field(default_factory=dict)
     interventions: dict[StrictStr, StrictStr] = Field(default_factory=dict)
+
+
+class DiscreteCausalEffectRequest(BaseModel):
+    nodes: list[StrictStr] = Field(min_length=1, max_length=12)
+    domains: dict[str, list[StrictStr]]
+    edges: list[tuple[StrictStr, StrictStr]] = Field(default_factory=list, max_length=32)
+    cpts: list[DiscreteCausalProbabilityTable] = Field(min_length=1, max_length=12)
+    target: StrictStr = Field(min_length=1, max_length=64)
+    intervention_variable: StrictStr = Field(min_length=1, max_length=64)
+    baseline_state: StrictStr = Field(min_length=1, max_length=64)
+    intervention_state: StrictStr = Field(min_length=1, max_length=64)
 
 
 class LogicEvaluationRequest(BaseModel):
@@ -6061,6 +6072,13 @@ def build_tools_status() -> dict[str, object]:
             "method": "exact_log_space_joint_enumeration_with_do_interventions",
             "scope": "exact_within_user_supplied_finite_state_dag_and_cpts_not_learned_from_data_causal_validity_not_verified",
         },
+        "finite_discrete_intervention_effect_comparison": {
+            "available": True,
+            "endpoint": "/v1/causal/effect-discrete",
+            "metrics": ["per_target_state_probability_difference", "per_target_state_probability_ratio"],
+            "conditioning": "unconditional_population_model_no_observational_evidence",
+            "scope": "exact_comparison_within_user_supplied_finite_state_dag_and_cpts_not_empirically_identified_causal_validity_not_verified",
+        },
         "kernel_external_side_effects": "disabled_creator_confirmation_required",
         "agent_execution_mode": "coordinator → parallel specialists (2 concurrent) → analyst" if providers else "unavailable",
         "image_analysis": bool(image_providers),
@@ -6189,6 +6207,27 @@ async def infer_discrete_causal_probability(
             request.target,
             request.evidence,
             request.interventions,
+        )
+    except DiscreteCausalInferenceError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/v1/causal/effect-discrete")
+async def compare_discrete_causal_intervention_effect(
+    request: DiscreteCausalEffectRequest,
+    _: None = Depends(require_session),
+):
+    """Compare target-state probabilities under two unconditional interventions."""
+    try:
+        return compare_finite_discrete_intervention_effect(
+            request.nodes,
+            request.domains,
+            request.edges,
+            [table.model_dump() for table in request.cpts],
+            request.target,
+            request.intervention_variable,
+            request.baseline_state,
+            request.intervention_state,
         )
     except DiscreteCausalInferenceError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
