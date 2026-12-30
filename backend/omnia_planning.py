@@ -11,7 +11,8 @@ from typing import Any
 
 PLAN_MARKER = "OMNIA_PLAN_JSON:"
 MAX_PLAN_CHARS = 12_000
-MAX_STEPS = 8
+MIN_STEPS = 2
+MAX_STEPS = 5
 MAX_CRITERIA = 10
 MAX_RISKS = 8
 _ID_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
@@ -70,7 +71,7 @@ def validate_plan_payload(payload: object) -> dict[str, Any]:
         raise ValueError("risks_contains_duplicates")
 
     raw_steps = payload["steps"]
-    if not isinstance(raw_steps, list) or not 1 <= len(raw_steps) <= MAX_STEPS:
+    if not isinstance(raw_steps, list) or not MIN_STEPS <= len(raw_steps) <= MAX_STEPS:
         raise ValueError("steps_count_out_of_range")
 
     steps: list[dict[str, Any]] = []

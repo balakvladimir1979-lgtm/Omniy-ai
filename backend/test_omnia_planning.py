@@ -87,3 +87,23 @@ def test_plan_size_is_bounded():
 
     assert result["status"] == "invalid"
     assert result["error"] == "plan_payload_size_invalid"
+
+
+def test_plan_step_count_matches_coordinator_contract():
+    one_step = valid_payload()
+    one_step["steps"] = one_step["steps"][:1]
+    with pytest.raises(ValueError, match="steps_count_out_of_range"):
+        validate_plan_payload(one_step)
+
+    six_steps = valid_payload()
+    six_steps["steps"] = [
+        {
+            "id": f"step{index}",
+            "action": f"Выполнить этап {index}",
+            "depends_on": [],
+            "acceptance_criteria": [f"Этап {index} проверен"],
+        }
+        for index in range(1, 7)
+    ]
+    with pytest.raises(ValueError, match="steps_count_out_of_range"):
+        validate_plan_payload(six_steps)
