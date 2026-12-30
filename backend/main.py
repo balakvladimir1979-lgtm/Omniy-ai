@@ -4449,7 +4449,8 @@ def evaluate_kernel_structured_checks(audit: str) -> dict[str, object]:
                 "error": "structured_payload_must_be_object", "scope": "model_formalization_unverified"}
     unknown_checks = set(payload) - {
         "logic", "causal_graph", "causal_d_separation",
-        "causal_probability_model", "causal_intervention_effect"
+        "causal_probability_model", "causal_intervention_effect",
+        "causal_discrete_probability_model"
     }
     if unknown_checks:
         return {"status": "invalid", "checks": {}, "requires_attention": True,
@@ -4579,6 +4580,37 @@ def evaluate_kernel_structured_checks(audit: str) -> dict[str, object]:
             checks["causal_intervention_effect"] = result
         except (CausalInferenceError, TypeError, RecursionError) as exc:
             checks["causal_intervention_effect"] = {
+                "status": "invalid",
+                "error": str(exc)[:240],
+            }
+            requires_attention = True
+
+    if "causal_discrete_probability_model" in payload:
+        item = payload["causal_discrete_probability_model"]
+        try:
+            required_fields = {"nodes", "domains", "edges", "cpts", "target"}
+            optional_fields = {"evidence", "interventions"}
+            if (
+                not isinstance(item, dict)
+                or not required_fields.issubset(item)
+                or set(item) - required_fields - optional_fields
+            ):
+                raise DiscreteCausalInferenceError(
+                    "causal_discrete_probability_model must contain nodes, domains, edges, cpts, "
+                    "target, and optional evidence/interventions"
+                )
+            result = infer_finite_discrete_causal_probability(
+                item["nodes"],
+                item["domains"],
+                item["edges"],
+                item["cpts"],
+                item["target"],
+                item.get("evidence", {}),
+                item.get("interventions", {}),
+            )
+            checks["causal_discrete_probability_model"] = result
+        except (DiscreteCausalInferenceError, TypeError, RecursionError) as exc:
+            checks["causal_discrete_probability_model"] = {
                 "status": "invalid",
                 "error": str(exc)[:240],
             }
@@ -4789,6 +4821,9 @@ async def run_closed_kernel(
             "Никогда не придумывай вероятности, CPT, причины или связи; если численные вероятности не заданы явно, не добавляй эти блоки. "
             "Для сравнения do(X=true) и do(X=false) можно добавить causal_intervention_effect с теми же nodes, edges, cpts, target "
             "и intervention_variable; этот расчёт не должен условливаться на наблюдения. "
+            "Если пользователь явно задал конечные категориальные состояния переменных и полные численные CPT, можно добавить "
+            "causal_discrete_probability_model с полями nodes, domains, edges, cpts, target и необязательными evidence/interventions. "
+            "Не выдумывай категории, состояния или вероятности. "
             "Не выдумывай посылки или причинные связи; не добавляй блок, если формализация была бы спекулятивной. "
             "Помни: эти формулы, вероятности и рёбра — твоя формализация, а не проверенные факты."
         )
