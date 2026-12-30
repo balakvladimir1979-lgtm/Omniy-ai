@@ -4322,7 +4322,9 @@ async def run_team(request: TeamRequest, http_request: Request, _: None = Depend
         logging.getLogger("omnia.team.memory").warning(
             "Learning lesson retrieval failed for direct team request: %s", type(exc).__name__
         )
-    request.memory = bound_kernel_memory(memory_items)
+    request.memory, memory_limits = bound_kernel_memory_with_diagnostics(memory_items)
+    if memory_limits:
+        memory_status = "degraded"
     result = await _run_team_impl(request, http_request, _)
     if isinstance(result, dict):
         result["memory_context_status"] = memory_status
@@ -4591,30 +4593,60 @@ class KernelTaskRequest(BaseModel):
         return self
 
 
-def bound_kernel_memory(items: list[str], max_items: int = 30, max_item_chars: int = 1500,
-                       max_total_chars: int = 12000) -> list[str]:
-    """Keep creator-supplied and retrieved context bounded before it enters model prompts."""
-    bounded: list[str] = []
+def bound_kernel_memory_with_diagnostics(
+    items: list[str], max_items: int = 30, max_item_chars: int = 1500,
+    max_total_chars: int = 12000,
+) -> tuple[list[str], list[str]]:
+    """Bound prompt memory and report any content omitted by the configured budget."""
+    normalized = []
     seen: set[str] = set()
-    remaining = max_total_chars
     for item in items:
         if not isinstance(item, str):
             raise TypeError("Kernel memory items must be strings")
         text = item.strip()
-        if not text:
+        if not text or text in seen:
             continue
-        text = text[:max_item_chars]
-        if text in seen:
-            continue
+        seen.add(text)
+        normalized.append(text)
+
+    reasons = []
+    if len(normalized) > max_items:
+        reasons.append(
+            f"число записей контекста превышает лимит {max_items}; лишние записи не переданы модели"
+        )
+    bounded: list[str] = []
+    remaining = max_total_chars
+    for index, original in enumerate(normalized[:max_items]):
+        if len(original) > max_item_chars:
+            reasons.append(
+                f"запись контекста {index + 1} усечена до {max_item_chars} символов"
+            )
+        text = original[:max_item_chars]
         if len(text) > remaining:
+            reasons.append(
+                f"общий бюджет контекста {max_total_chars} символов исчерпан; оставшаяся часть пропущена"
+            )
             text = text[:remaining].rstrip()
         if not text:
             break
         bounded.append(text)
-        seen.add(text)
         remaining -= len(text)
-        if len(bounded) >= max_items or remaining <= 0:
+        if remaining <= 0:
+            if any(item.strip() for item in normalized[index + 1:max_items]):
+                reasons.append(
+                    f"общий бюджет контекста {max_total_chars} символов исчерпан; оставшиеся записи пропущены"
+                )
             break
+    return bounded, list(dict.fromkeys(reasons))
+
+
+def bound_kernel_memory(items: list[str], max_items: int = 30, max_item_chars: int = 1500,
+                       max_total_chars: int = 12000) -> list[str]:
+    """Keep creator-supplied and retrieved context bounded before it enters model prompts."""
+    bounded, _ = bound_kernel_memory_with_diagnostics(
+        items, max_items=max_items, max_item_chars=max_item_chars,
+        max_total_chars=max_total_chars,
+    )
     return bounded
 
 
@@ -5145,7 +5177,11 @@ async def run_closed_kernel(
     try:
         try:
             remembered, learned, retrieval_errors = await retrieve_kernel_context_async(task)
-            retrieval_limits = memory_retrieval_limit_reasons(remembered, learned) + retrieval_errors
+            input_limits = [
+                str(item.get("detail") or "") for item in trace
+                if item.get("step") == "memory_input" and item.get("status") == "degraded"
+            ]
+            retrieval_limits = input_limits + memory_retrieval_limit_reasons(remembered, learned) + retrieval_errors
             if retrieval_limits:
                 memory_state = "degraded"
                 memory_diagnostics = "Извлечение контекста памяти и уроков частичное: " + "; ".join(retrieval_limits) + "."
@@ -5488,7 +5524,16 @@ async def execute_closed_kernel(request: KernelTaskRequest, http_request: Reques
                                 _: None = Depends(require_session)) -> dict[str,object]:
     """Accept a kernel run; return an existing idempotent request before rate/provider gates."""
     task = request.task.strip()
-    memory = bound_kernel_memory(request.memory)
+    memory, memory_limits = bound_kernel_memory_with_diagnostics(request.memory)
+    initial_trace = [
+        {"step":"accepted","status":"completed","detail":"Задача принята внутренним диспетчером OMNIA."}
+    ]
+    if memory_limits:
+        initial_trace.append({
+            "step":"memory_input",
+            "status":"degraded",
+            "detail":"Входной контекст был ограничен: " + "; ".join(memory_limits) + ".",
+        })
     parsed_key = None
     if idempotency_key:
         try:
@@ -5525,7 +5570,7 @@ async def execute_closed_kernel(request: KernelTaskRequest, http_request: Reques
                    ON CONFLICT (request_key) DO NOTHING
                    RETURNING id,task,memory""",
                 (run_id, task, "queued",
-                 json.dumps([{"step":"accepted","status":"completed","detail":"Задача принята внутренним диспетчером OMNIA."}], ensure_ascii=False),
+                 json.dumps(initial_trace, ensure_ascii=False),
                  json.dumps(memory, ensure_ascii=False), parsed_key),
             ).fetchone()
             if inserted:
@@ -5548,11 +5593,11 @@ async def execute_closed_kernel(request: KernelTaskRequest, http_request: Reques
             conn.execute(
                 "INSERT INTO omnia_kernel_runs(id,task,status,trace,memory) VALUES(%s,%s,%s,%s::jsonb,%s::jsonb)",
                 (run_id, task, "queued",
-                 json.dumps([{"step":"accepted","status":"completed","detail":"Задача принята внутренним диспетчером OMNIA."}], ensure_ascii=False),
+                 json.dumps(initial_trace, ensure_ascii=False),
                  json.dumps(memory, ensure_ascii=False)),
             )
     return {"run_id":run_id,"status":"queued","execution_mode":"durable_database_worker",
-            "steps":[{"step":"accepted","status":"completed","detail":"Задача принята; выполнение продолжится на сервере."}],
+            "steps":initial_trace,
             "audit":"","final":"","poll_url":"/v1/kernel/runs","deduplicated":False}
 
 
