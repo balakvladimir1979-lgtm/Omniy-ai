@@ -38,7 +38,11 @@ from pydantic import BaseModel, Field, StrictBool, StrictFloat, StrictInt, Stric
 from omnia_logic import LogicSyntaxError, evaluate_argument
 from omnia_causal import CausalGraphError, check_d_separation, validate_causal_graph
 from omnia_probability import CausalInferenceError, compare_binary_intervention_effect, infer_binary_causal_probability
-from omnia_discrete_probability import (\n    DiscreteCausalInferenceError,\n    compare_finite_discrete_intervention_effect,\n    infer_finite_discrete_causal_probability,\n)
+from omnia_discrete_probability import (
+    DiscreteCausalInferenceError,
+    compare_finite_discrete_intervention_effect,
+    infer_finite_discrete_causal_probability,
+)
 from learning_benchmark_api import build_learning_benchmark_router, load_active_learning_strategy_manifest
 from learning_strategy_api import build_learning_strategy_router
 from learning_strategy_manifest import load_learning_strategy_manifest
