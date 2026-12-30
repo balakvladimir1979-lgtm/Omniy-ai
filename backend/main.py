@@ -6128,6 +6128,7 @@ def kernel_run_diagnostics(trace: object, run_status: str = "") -> dict[str, obj
     initial_structured_check_failed = any(
         isinstance(step, dict)
         and step.get("step") == "deterministic_reasoning_checks"
+        and isinstance(step.get("status"), str)
         and step.get("status") in {"needs_attention", "invalid"}
         for step in current_steps
     )
