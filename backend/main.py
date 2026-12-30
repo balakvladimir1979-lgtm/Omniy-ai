@@ -4164,7 +4164,7 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
         preferred = preferred_provider_config["id"]
         provider_runtime_config = PROVIDER_CONFIG.get(preferred, {})
         fingerprint_payload = {
-            "version": 4,
+            "version": 5,
             "agent": agent_name,
             "provider_model": str(preferred_provider_config.get("model") or ""),
             "provider_kind": str(
@@ -4191,6 +4191,16 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
             if preferred_provider_config.get("model") else ""
         )
         cached_model = str(cached.get("model") or "") if isinstance(cached, dict) else ""
+        cached_reply = cached.get("reply") if isinstance(cached, dict) else None
+        cached_reply_digest = str(cached.get("reply_sha256") or "") if isinstance(cached, dict) else ""
+        expected_reply_digest = (
+            hashlib.sha256(cached_reply.encode("utf-8")).hexdigest()
+            if isinstance(cached_reply, str) and cached_reply else ""
+        )
+        cached_reply_integrity_matches = (
+            bool(cached_reply_digest and expected_reply_digest)
+            and hmac.compare_digest(cached_reply_digest, expected_reply_digest)
+        )
         cached_model_matches_route = (
             bool(expected_route_model)
             and (
@@ -4199,7 +4209,8 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
             )
         ) if isinstance(cached, dict) else False
         if (cached and cached.get("status") == "completed"
-                and str(cached.get("reply") or "").strip()
+                and isinstance(cached_reply, str) and cached_reply.strip()
+                and cached_reply_integrity_matches
                 and cached_model_matches_route
                 and hmac.compare_digest(
                     str(cached.get("checkpoint_fingerprint") or ""),
@@ -4207,7 +4218,7 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
                 )):
             return {
                 "agent": agent_name,
-                "reply": str(cached["reply"])[:4500],
+                "reply": cached_reply[:4500],
                 "model": str(cached.get("model") or "resumed-checkpoint"),
                 "status": "completed",
                 "error": "",
@@ -4853,12 +4864,14 @@ async def run_closed_kernel(
         async def save_agent_checkpoint(agent_result: dict[str, object]) -> None:
             # Persist each completed specialist immediately, including failures,
             # so a worker restart does not erase the visible execution history.
+            checkpoint_reply = str(agent_result.get("reply") or "")[:4500]
             checkpoint = {
                 "agent": str(agent_result.get("agent") or "unknown"),
                 "status": str(agent_result.get("status") or "failed"),
                 "model": str(agent_result.get("model") or ""),
                 "summary": str(agent_result.get("reply") or agent_result.get("error") or "")[:1800],
-                "reply": str(agent_result.get("reply") or "")[:4500],
+                "reply": checkpoint_reply,
+                "reply_sha256": hashlib.sha256(checkpoint_reply.encode("utf-8")).hexdigest() if checkpoint_reply else "",
                 "error": str(agent_result.get("error") or "")[:500],
                 "checkpoint_fingerprint": str(agent_result.get("checkpoint_fingerprint") or ""),
                 "saved_at": datetime.now(timezone.utc).isoformat(),
