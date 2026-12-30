@@ -2543,7 +2543,7 @@ def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, obj
             score = coverage * 0.55 + density * 0.20 + phrase_bonus + full_text_contribution
             breakdown = {
                 "match_type": "direct_lexical",
-                "matching_languages": ["simple", "russian", "english"],
+                "search_configurations": ["simple", "russian", "english"],
                 "matched_term_count": len(overlap),
                 "query_term_count": len(query_terms),
                 "memory_term_count": len(memory_terms),
