@@ -2463,18 +2463,21 @@ def format_memory_for_prompt(item: dict[str, object]) -> str:
         if relation_type not in {"supports", "contradicts", "derived_from", "related_to", "supersedes"}:
             continue
         relation_confidence = relation.get("confidence")
-        if (
-            not isinstance(relation_confidence, (int, float))
-            or isinstance(relation_confidence, bool)
-            or not math.isfinite(float(relation_confidence))
-        ):
-            relation_confidence = None
+        relation_confidence_value = None
+        if isinstance(relation_confidence, (int, float)) and not isinstance(relation_confidence, bool):
+            try:
+                candidate_relation_confidence = float(relation_confidence)
+                if math.isfinite(candidate_relation_confidence) and 0.0 <= candidate_relation_confidence <= 1.0:
+                    relation_confidence_value = candidate_relation_confidence
+            except (OverflowError, TypeError, ValueError):
+                # Malformed graph metadata must not prevent the underlying memory from being used.
+                relation_confidence_value = None
         relations.append({
             "relation_type": relation_type,
             "direction": "incoming" if relation.get("direction") == "incoming" else "outgoing",
             "related_memory_id": int(relation.get("related_memory_id") or 0) or None,
             "related_text": str(relation.get("related_text") or "")[:800],
-            "confidence": relation_confidence,
+            "confidence": relation_confidence_value,
             "rationale": str(relation.get("rationale") or "")[:600],
             "verification_status": "unverified_creator_assertion",
         })
