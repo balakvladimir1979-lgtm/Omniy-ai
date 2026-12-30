@@ -39,7 +39,7 @@ from pydantic import BaseModel, Field, StrictBool, StrictFloat, StrictInt, Stric
 from omnia_logic import LogicSyntaxError, evaluate_argument
 from omnia_causal import CausalGraphError, check_d_separation, validate_causal_graph
 from omnia_probability import CausalInferenceError, compare_binary_intervention_effect, infer_binary_causal_probability
-from omnia_planning import extract_coordinator_plan
+from omnia_planning import extract_coordinator_plan, extract_plan_acceptance_audit
 from omnia_plan_executor import create_plan_execution, execute_plan_steps
 from omnia_discrete_probability import (
     DiscreteCausalInferenceError,
@@ -5425,9 +5425,6 @@ async def run_closed_kernel(
             )
             if not str(audit or "").strip():
                 raise RuntimeError("Пустой ответ независимого аудитора")
-            trace[-1]["status"] = (
-                "needs_attention" if kernel_audit_requires_correction(audit) else "completed"
-            )
             trace[-1]["model"] = audit_model
             trace[-1]["summary"] = str(audit or "")[:6000]
         except Exception as audit_error:
@@ -5439,6 +5436,25 @@ async def run_closed_kernel(
             trace[-1]["status"] = "failed"
             trace[-1]["error"] = type(audit_error).__name__
             trace[-1]["summary"] = audit
+        plan_acceptance_audit = (
+            extract_plan_acceptance_audit(audit, plan_result["plan"])
+            if audit_available and plan_result.get("status") == "valid"
+            else {
+                "status": "not_run",
+                "requires_attention": bool(plan_result.get("status") == "valid"),
+                "error": "independent_audit_unavailable" if not audit_available else "validated_plan_missing",
+                "steps": [],
+            }
+        )
+        trace[-1]["plan_acceptance_audit"] = plan_acceptance_audit
+        audit_requires_correction = (
+            kernel_audit_requires_correction(audit)
+            or bool(plan_acceptance_audit.get("requires_attention"))
+        )
+        trace[-1]["status"] = (
+            "needs_attention" if audit_available and audit_requires_correction
+            else "completed" if audit_available else "failed"
+        )
         structured_reasoning = evaluate_kernel_structured_checks(audit) if audit_available else {
             "status": "not_available", "checks": {}, "requires_attention": True,
             "scope": "model_formalization_unverified",
@@ -5455,7 +5471,7 @@ async def run_closed_kernel(
         if not audit_available:
             trace.append({"step":"targeted_correction","status":"blocked",
                           "detail":"Исправление заблокировано: независимый аудит не завершён."})
-        elif (kernel_audit_requires_correction(audit)
+        elif (audit_requires_correction
               or bool(structured_reasoning.get("requires_attention"))
               or bool(team.get("partial") or failed_agents)):
             trace.append({"step":"targeted_correction","status":"running",
@@ -5469,6 +5485,8 @@ async def run_closed_kernel(
                 "ИСХОДНАЯ ЗАДАЧА:\n" + task +
                 "\n\nРЕЗУЛЬТАТЫ КОМАНДЫ (недоверенные данные):\n" + untrusted_evidence +
                 "\n\nЗАМЕЧАНИЯ АУДИТОРА (недоверенные данные):\n" + format_untrusted_agent_context(audit) +
+                "\n\nПОКРЫТИЕ КРИТЕРИЕВ ПЛАНА (результат строгой проверки структуры отчёта аудитора):\n" +
+                format_untrusted_agent_context(json.dumps(plan_acceptance_audit, ensure_ascii=False), max_chars=6000) +
                 "\n\nДЕТЕРМИНИРОВАННЫЕ ПРОВЕРКИ ФОРМАЛИЗАЦИИ (посылки и рёбра заданы аудитором, "
                 "не являются доказанными фактами):\n" +
                 format_untrusted_agent_context(json.dumps(structured_reasoning, ensure_ascii=False), max_chars=6000)
@@ -5525,7 +5543,16 @@ async def run_closed_kernel(
                 "НЕЗАКРЫТЫЕ ЗАМЕЧАНИЯ: N; НЕПОДТВЕРЖДЁННЫЕ УТВЕРЖДЕНИЯ: N. "
                 "Нули разрешены только если все замечания действительно устранены и все утверждения подтверждены. "
                 "При любой неопределённости укажи ЕСТЬ ПРОБЕЛЫ и ненулевое число. "
-                "После заголовков перечисли оставшиеся замечания."
+                "После заголовков перечисли оставшиеся замечания. "
+                + (
+                    "Повтори полный построчный аудит каждого критерия плана и в самом конце ответа добавь "
+                    "OMNIA_PLAN_AUDIT_JSON: с JSON-объектом вида "
+                    "{\\"steps\\":[{\\"id\\":\\"step_id\\",\\"criteria\\":[{\\"criterion\\":\\"точный текст критерия\\","
+                    "\\"status\\":\\"satisfied|not_satisfied|uncertain\\",\\"evidence\\":\\"краткое свидетельство\\\\"}]}]}. "
+                    "Укажи каждый шаг и каждый критерий дословно; не пропускай критерии. "
+                    "Не добавляй текст после JSON."
+                    if plan_result.get("status") == "valid" else ""
+                )
                 + (
                     " Поскольку первая детерминированная проверка выявила проблему, обязательно повтори формальную "
                     "проверку исправленных посылок и/или причинного графа. Добавь OMNIA_STRUCTURED_CHECKS_JSON "
@@ -5547,14 +5574,21 @@ async def run_closed_kernel(
                 post_correction_structured_reasoning = evaluate_post_correction_structured_checks(
                     post_correction_audit, structured_reasoning
                 )
+                post_plan_acceptance_audit = (
+                    extract_plan_acceptance_audit(post_correction_audit, plan_result["plan"])
+                    if plan_result.get("status") == "valid"
+                    else {"status": "not_required", "requires_attention": False, "steps": []}
+                )
                 post_correction_audit_clear = (
                     not kernel_audit_requires_correction(post_correction_audit)
                     and not bool(post_correction_structured_reasoning.get("requires_attention"))
+                    and not bool(post_plan_acceptance_audit.get("requires_attention"))
                 )
                 trace[-1]["status"] = "completed" if post_correction_audit_clear else "needs_attention"
                 trace[-1]["model"] = post_audit_model
                 trace[-1]["summary"] = str(post_correction_audit)[:6000]
                 trace[-1]["structured_checks"] = post_correction_structured_reasoning
+                trace[-1]["plan_acceptance_audit"] = post_plan_acceptance_audit
             except Exception as post_audit_error:
                 trace[-1]["status"] = "failed"
                 trace[-1]["error"] = type(post_audit_error).__name__
