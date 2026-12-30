@@ -8524,8 +8524,8 @@ def test_closed_kernel_passes_validated_plan_to_audit_and_final_synthesis(monkey
                 "СТАТУС: ПРОВЕРЕНО\n"
                 "НЕЗАКРЫТЫЕ ЗАМЕЧАНИЯ: 0\n"
                 "НЕПОДТВЕРЖДЁННЫЕ УТВЕРЖДЕНИЯ: 0\n"
-                "Критических пробелов нет.\\n"
-                "OMNIA_PLAN_AUDIT_JSON:\\n"
+                "Критических пробелов нет.\n"
+                "OMNIA_PLAN_AUDIT_JSON:\n"
                 + json.dumps({"steps": [
                     {"id": "verify", "criteria": [{
                         "criterion": "Для каждого утверждения указано подтверждение или пробел",
