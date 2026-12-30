@@ -167,9 +167,12 @@ def compare_ranking_suites(
     if set(baseline_rows) != set(candidate_rows):
         raise ValueError("baseline and candidate must contain identical query IDs")
 
+    candidate_by_id = {
+        item["query_id"].strip(): item for item in candidate_cases
+    }
     for case in baseline_cases:
         query_id = case["query_id"].strip()
-        matching = next(item for item in candidate_cases if item["query_id"].strip() == query_id)
+        matching = candidate_by_id[query_id]
         if set(_validated_ids(case["relevant_ids"], field="relevant_ids")) != set(
             _validated_ids(matching["relevant_ids"], field="relevant_ids")
         ):
