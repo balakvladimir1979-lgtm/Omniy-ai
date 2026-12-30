@@ -8531,14 +8531,14 @@ def test_closed_kernel_passes_validated_plan_to_audit_and_final_synthesis(monkey
                 "НЕПОДТВЕРЖДЁННЫЕ УТВЕРЖДЕНИЯ: 0\n"
                 "Критических пробелов нет.\n"
                 "OMNIA_PLAN_AUDIT_JSON:\n"
-                + json.dumps({"criteria": [{"criterion": "Факты отделены от выводов", "status": "satisfied", "evidence": "Итог разделяет факты и выводы"}], "steps": [
+                + json.dumps({"criteria": [{"criterion": "Факты отделены от выводов", "status": "satisfied", "evidence": "Проверка завершена"}], "steps": [
                     {"id": "verify", "criteria": [{
                         "criterion": "Для каждого утверждения указано подтверждение или пробел",
-                        "status": "satisfied", "evidence": "Свидетельства команды",
+                        "status": "satisfied", "evidence": "Проверка завершена",
                     }]},
                     {"id": "crosscheck", "criteria": [{
                         "criterion": "Независимые источники указаны",
-                        "status": "satisfied", "evidence": "Независимые источники сверены",
+                        "status": "satisfied", "evidence": "Источники сверены",
                     }]},
                 ]}, ensure_ascii=False),
                 "audit-model",
