@@ -284,3 +284,22 @@ def test_discrete_inference_rejects_unhashable_node_identifiers_cleanly():
             [],
             "Weather",
         )
+
+
+@pytest.mark.parametrize("invalid_probability", [None, object(), {"not": "numeric"}])
+def test_discrete_inference_rejects_nonnumeric_cpt_probabilities_cleanly(invalid_probability):
+    invalid = [
+        {
+            "node": "Weather",
+            "rows": [{
+                "when": {},
+                "probabilities": {"sunny": invalid_probability, "rainy": 0},
+            }],
+        },
+        CPTS[1],
+    ]
+
+    with pytest.raises(DiscreteCausalInferenceError, match="finite values from 0 to 1"):
+        infer_finite_discrete_causal_probability(
+            NODES, DOMAINS, EDGES, invalid, "Traffic"
+        )
