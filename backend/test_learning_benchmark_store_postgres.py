@@ -1,12 +1,11 @@
-"""PostgreSQL integration tests for durable, versioned learning benchmarks.
-
-Run only against an isolated disposable PostgreSQL database.
-"""
+"""PostgreSQL integration tests for durable, versioned learning benchmarks."""
 import os
 
 import pytest
+from fastapi.testclient import TestClient
 
 import main
+import learning_benchmark_api
 
 
 DATABASE_URL = os.getenv("DATABASE_URL", "")
@@ -20,7 +19,10 @@ pytestmark = pytest.mark.skipif(
 def isolated_benchmark_store():
     main.DATABASE_URL = DATABASE_URL
     main._learning_schema_ready = False
+    learning_benchmark_api._schema_ready = False
+    main.app.dependency_overrides[main.require_creator_session] = lambda: None
     with main.learning_connection() as conn:
+        learning_benchmark_api.ensure_benchmark_schema(conn)
         conn.execute(
             "TRUNCATE omnia_learning_benchmark_runs, omnia_learning_benchmark_datasets, "
             "omnia_learning_proposals, omnia_learning_lessons RESTART IDENTITY CASCADE"
@@ -31,6 +33,7 @@ def isolated_benchmark_store():
             "TRUNCATE omnia_learning_benchmark_runs, omnia_learning_benchmark_datasets, "
             "omnia_learning_proposals, omnia_learning_lessons RESTART IDENTITY CASCADE"
         )
+    main.app.dependency_overrides.pop(main.require_creator_session, None)
 
 
 def sample_dataset():
@@ -55,80 +58,90 @@ def sample_dataset():
 
 
 def test_postgres_benchmark_dataset_is_content_addressed_and_idempotent():
-    request = main.LearningBenchmarkDatasetWrite(dataset=sample_dataset())
-    first = main.create_learning_benchmark_dataset(request, None)
-    second = main.create_learning_benchmark_dataset(request, None)
+    client = TestClient(main.app)
+    payload = {"dataset": sample_dataset()}
+    first = client.post("/v1/learning/benchmarks/datasets", json=payload)
+    second = client.post("/v1/learning/benchmarks/datasets", json=payload)
 
-    assert first["item"]["fingerprint"] == second["item"]["fingerprint"]
-    assert first["item"]["id"] == second["item"]["id"]
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert first.json()["item"]["fingerprint"] == second.json()["item"]["fingerprint"]
+    assert first.json()["item"]["id"] == second.json()["item"]["id"]
 
-    listed = main.list_learning_benchmark_datasets(None)
-    assert len(listed["items"]) == 1
-    assert listed["items"][0]["dataset_id"] == "retrieval-core-v1"
+    listed = client.get("/v1/learning/benchmarks/datasets")
+    assert len(listed.json()["items"]) == 1
+    assert listed.json()["items"][0]["dataset_id"] == "retrieval-core-v1"
 
 
 def test_postgres_benchmark_runs_persist_metrics_and_failed_regressions():
-    dataset = main.create_learning_benchmark_dataset(
-        main.LearningBenchmarkDatasetWrite(dataset=sample_dataset()), None
-    )["item"]
-    request = main.LearningBenchmarkRunWrite(
-        dataset_id=dataset["dataset_id"],
-        dataset_fingerprint=dataset["fingerprint"],
-        strategy_id="lexical-postgres",
-        strategy_version="1.0.0",
-        baseline_by_query={"q-001": [11, 12], "q-002": [22]},
-        candidate_by_query={"q-001": [11, 13], "q-002": [22]},
+    client = TestClient(main.app)
+    created = client.post(
+        "/v1/learning/benchmarks/datasets", json={"dataset": sample_dataset()}
     )
-    passed = main.create_learning_benchmark_run(request, None)
-    assert passed["result"]["passed"] is True
-    assert passed["item"]["passed"] is True
-
-    regressed = main.create_learning_benchmark_run(
-        main.LearningBenchmarkRunWrite(
-            dataset_id=dataset["dataset_id"],
-            dataset_fingerprint=dataset["fingerprint"],
-            strategy_id="lexical-postgres",
-            strategy_version="1.1.0",
-            baseline_by_query={"q-001": [11], "q-002": [22]},
-            candidate_by_query={"q-001": [11], "q-002": [99]},
-        ),
-        None,
+    dataset = created.json()["item"]
+    base = {
+        "dataset_id": dataset["dataset_id"],
+        "dataset_fingerprint": dataset["fingerprint"],
+        "strategy_id": "lexical-postgres",
+        "baseline_by_query": {"q-001": [11, 12], "q-002": [22]},
+        "candidate_by_query": {"q-001": [11, 13], "q-002": [22]},
+    }
+    passed = client.post(
+        "/v1/learning/benchmarks/runs",
+        json={**base, "strategy_version": "1.0.0"},
     )
-    assert regressed["result"]["passed"] is False
-    assert regressed["result"]["regressed_queries"] == ["q-002"]
+    assert passed.status_code == 200
+    assert passed.json()["result"]["passed"] is True
 
-    history = main.list_learning_benchmark_runs(None)
-    assert len(history["items"]) == 2
-    assert history["items"][0]["strategy_version"] == "1.1.0"
-    assert history["items"][0]["result"]["regressed_queries"] == ["q-002"]
+    regressed = client.post(
+        "/v1/learning/benchmarks/runs",
+        json={
+            **base,
+            "strategy_version": "1.1.0",
+            "baseline_by_query": {"q-001": [11], "q-002": [22]},
+            "candidate_by_query": {"q-001": [11], "q-002": [99]},
+        },
+    )
+    assert regressed.status_code == 200
+    assert regressed.json()["result"]["passed"] is False
+    assert regressed.json()["result"]["regressed_queries"] == ["q-002"]
+
+    history = client.get("/v1/learning/benchmarks/runs").json()["items"]
+    assert len(history) == 2
+    assert history[0]["strategy_version"] == "1.1.0"
+    assert history[0]["result"]["regressed_queries"] == ["q-002"]
 
 
 def test_postgres_benchmark_run_rejects_unknown_dataset_fingerprint():
-    request = main.LearningBenchmarkRunWrite(
-        dataset_id="missing-dataset",
-        dataset_fingerprint="0" * 64,
-        strategy_id="lexical-postgres",
-        strategy_version="1.0.0",
-        baseline_by_query={"q-001": [11]},
-        candidate_by_query={"q-001": [11]},
+    client = TestClient(main.app)
+    response = client.post(
+        "/v1/learning/benchmarks/runs",
+        json={
+            "dataset_id": "missing-dataset",
+            "dataset_fingerprint": "0" * 64,
+            "strategy_id": "lexical-postgres",
+            "strategy_version": "1.0.0",
+            "baseline_by_query": {"q-001": [11]},
+            "candidate_by_query": {"q-001": [11]},
+        },
     )
-    with pytest.raises(main.HTTPException) as missing:
-        main.create_learning_benchmark_run(request, None)
-    assert missing.value.status_code == 404
+    assert response.status_code == 404
 
 
 def test_postgres_benchmark_run_rejects_query_set_mismatch():
-    dataset = main.create_learning_benchmark_dataset(
-        main.LearningBenchmarkDatasetWrite(dataset=sample_dataset()), None
-    )["item"]
-    request = main.LearningBenchmarkRunWrite(
-        dataset_id=dataset["dataset_id"],
-        dataset_fingerprint=dataset["fingerprint"],
-        strategy_id="lexical-postgres",
-        strategy_version="1.0.0",
-        baseline_by_query={"q-001": [11], "q-002": [22]},
-        candidate_by_query={"q-001": [11]},
+    client = TestClient(main.app)
+    dataset = client.post(
+        "/v1/learning/benchmarks/datasets", json={"dataset": sample_dataset()}
+    ).json()["item"]
+    response = client.post(
+        "/v1/learning/benchmarks/runs",
+        json={
+            "dataset_id": dataset["dataset_id"],
+            "dataset_fingerprint": dataset["fingerprint"],
+            "strategy_id": "lexical-postgres",
+            "strategy_version": "1.0.0",
+            "baseline_by_query": {"q-001": [11], "q-002": [22]},
+            "candidate_by_query": {"q-001": [11]},
+        },
     )
-    with pytest.raises(main.HTTPException) as invalid:
-        main.create_learning_benchmark_run(request, None)
-    assert invalid.value.status_code == 422
+    assert response.status_code == 422
