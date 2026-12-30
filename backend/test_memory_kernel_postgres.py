@@ -181,6 +181,8 @@ def test_postgres_memory_delete_is_blocked_by_submitted_evidence():
         main.delete_memory(memory_id, None)
     assert blocked.value.status_code == 409
     assert "evidence" in blocked.value.detail.casefold()
+    assert "retained" in blocked.value.detail.casefold()
+    assert "remove or reassign" not in blocked.value.detail.casefold()
     assert any(item["id"] == memory_id for item in main.list_memory(None)["items"])
 
 
