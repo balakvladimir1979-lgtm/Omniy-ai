@@ -2845,10 +2845,12 @@ def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, obj
                     "WITH selected_ids AS ("
                     "SELECT UNNEST(%s::BIGINT[]) AS memory_id"
                     "), ranked_evidence AS ("
-                    "SELECT e.*, ROW_NUMBER() OVER (PARTITION BY e.memory_id ORDER BY e.id DESC) AS evidence_rank "
+                    "SELECT e.*, ROW_NUMBER() OVER (PARTITION BY e.memory_id ORDER BY e.id DESC) AS evidence_rank, "
+                    "COUNT(*) OVER (PARTITION BY e.memory_id) AS evidence_count "
                     "FROM omnia_memory_evidence e JOIN selected_ids s ON s.memory_id=e.memory_id"
                     ") "
-                    "SELECT id,memory_id,source_name,evidence_url,evidence_summary,submitted_by,evidence_status "
+                    "SELECT id,memory_id,source_name,evidence_url,evidence_summary,submitted_by,evidence_status, "
+                    "evidence_count > 5 AS evidence_truncated "
                     "FROM ranked_evidence WHERE evidence_rank <= 5 ORDER BY memory_id,id DESC",
                     (selected_ids,),
                 ).fetchall()
@@ -2856,6 +2858,8 @@ def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, obj
             for evidence_row in evidence_rows:
                 memory_item = evidence_by_id.get(int(evidence_row["memory_id"]))
                 if memory_item is not None:
+                    if evidence_row.get("evidence_truncated") is True:
+                        memory_item["evidence_status"] = "degraded"
                     memory_item["evidence"].append({
                         "source_name": str(evidence_row.get("source_name") or "")[:160],
                         "evidence_url": str(evidence_row.get("evidence_url") or "")[:1000],
