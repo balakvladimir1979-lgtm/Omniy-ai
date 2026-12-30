@@ -133,7 +133,12 @@ def infer_finite_discrete_causal_probability(
             for state, probability in probabilities.items():
                 if isinstance(probability, bool) or not isinstance(probability, (int, float)):
                     raise DiscreteCausalInferenceError("CPT probabilities must be numeric")
-                probability = float(probability)
+                try:
+                    probability = float(probability)
+                except (OverflowError, ValueError) as exc:
+                    raise DiscreteCausalInferenceError(
+                        "CPT probabilities must be finite values from 0 to 1"
+                    ) from exc
                 if not math.isfinite(probability) or not 0.0 <= probability <= 1.0:
                     raise DiscreteCausalInferenceError("CPT probabilities must be finite values from 0 to 1")
                 normalized_probabilities[state] = probability
