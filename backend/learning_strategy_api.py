@@ -44,6 +44,25 @@ def ensure_strategy_schema(conn) -> None:
             CREATE INDEX IF NOT EXISTS idx_omnia_learning_benchmark_strategies_recent
             ON omnia_learning_benchmark_strategies(id DESC)
         """)
+        conn.execute("""
+            CREATE OR REPLACE FUNCTION omnia_reject_strategy_record_mutation()
+            RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                RAISE EXCEPTION 'benchmark strategy versions are immutable';
+            END;
+            $$
+        """)
+        conn.execute("""
+            DROP TRIGGER IF EXISTS omnia_learning_strategy_immutable
+            ON omnia_learning_benchmark_strategies
+        """)
+        conn.execute("""
+            CREATE TRIGGER omnia_learning_strategy_immutable
+            BEFORE UPDATE OR DELETE OR TRUNCATE
+            ON omnia_learning_benchmark_strategies
+            FOR EACH STATEMENT
+            EXECUTE FUNCTION omnia_reject_strategy_record_mutation()
+        """)
         _schema_ready = True
 
 
