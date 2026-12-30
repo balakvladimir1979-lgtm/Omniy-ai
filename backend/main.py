@@ -440,7 +440,7 @@ def select_request_providers(providers, *, enable_web_search=False, web_search_e
                 item["id"] == preferred_provider
                 or (preferred_provider == "openrouter" and item["id"].startswith("openrouter_"))
             ))
-        return RetrievalResults(selected, candidate_window_truncated=candidate_window_truncated)
+        return selected
     # Groq is the default preference for ordinary chat; failures still fall
     # through to the remaining configured providers in this deterministic order.
     # An explicit provider preference takes precedence over the default.
@@ -2931,7 +2931,7 @@ def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, obj
             )
             for item in selected:
                 item["relations_status"] = "degraded"
-    return selected
+    return RetrievalResults(selected, candidate_window_truncated=candidate_window_truncated)
 
 
 @app.get("/v1/memory/search")
