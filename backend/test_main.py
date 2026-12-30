@@ -6227,6 +6227,34 @@ def test_memory_relation_rejects_invalid_postgres_bigint_target_ids():
             )
 
 
+def test_memory_route_identifiers_are_bounded_to_postgres_bigint():
+    schema = client.get("/openapi.json").json()
+    route_parameters = {
+        ("/v1/memory/{memory_id}/relations", "memory_id"),
+        ("/v1/memory/{memory_id}/evidence", "memory_id"),
+        ("/v1/memory/{memory_id}/evidence/{evidence_id}/inspect", "evidence_id"),
+        ("/v1/memory/{memory_id}/verification", "memory_id"),
+        ("/v1/memory/{memory_id}/verification-events", "memory_id"),
+        ("/v1/memory/relations/{relation_id}", "relation_id"),
+        ("/v1/memory/{memory_id}", "memory_id"),
+    }
+    for route, parameter_name in route_parameters:
+        operation = schema["paths"][route]
+        parameters = [
+            parameter
+            for method in operation.values()
+            if isinstance(method, dict)
+            for parameter in method.get("parameters", [])
+            if parameter.get("name") == parameter_name
+        ]
+        assert parameters
+        assert all(parameter["schema"]["minimum"] == 1 for parameter in parameters)
+        assert all(
+            parameter["schema"]["maximum"] == 9_223_372_036_854_775_807
+            for parameter in parameters
+        )
+
+
 def test_memory_verification_rejects_whitespace_only_rationale():
     with pytest.raises(ValidationError):
         main.MemoryVerificationDecision(
