@@ -1073,11 +1073,57 @@ def test_memory_retrieval_uses_postgres_fulltext_and_keyword_ranking(monkeypatch
     assert "LEFT JOIN omnia_memory_provenance" in captured["query"]
     assert "to_tsquery('simple', %s)" in captured["query"]
     assert "to_tsquery('russian', %s)" in captured["query"]
-    assert captured["params"][0] == captured["params"][2] == captured["params"][4]
-    assert captured["params"][1] == captured["params"][3] == captured["params"][5]
+    assert "to_tsvector('english', m.text)" in captured["query"]
+    assert "to_tsquery('english', %s)" in captured["query"]
+    assert captured["params"][0] == captured["params"][3] == captured["params"][6]
+    assert captured["params"][1] == captured["params"][4] == captured["params"][7]
+    assert captured["params"][2] == captured["params"][5] == captured["params"][8]
+    assert len(captured["params"]) == 9
     assert len(items) == 2
     assert items[0]["id"] == 12
     assert items[0]["relevance"] > items[1]["relevance"]
+
+
+def test_memory_retrieval_keeps_english_stemmed_matches_without_exact_token_overlap(monkeypatch):
+    from datetime import datetime, timezone
+
+    captured = {}
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            if "FROM omnia_memory m LEFT JOIN" in query:
+                captured["query"] = query
+                captured["params"] = params
+
+                class Result:
+                    def fetchall(self):
+                        return [{
+                            "id": 91,
+                            "text": "Optical calibration procedure",
+                            "created_at": datetime(2026, 1, 1, tzinfo=timezone.utc),
+                            "simple_full_text_score": 0.0,
+                            "russian_full_text_score": 0.0,
+                            "english_full_text_score": 0.4,
+                        }]
+                return Result()
+            if "FROM omnia_memory_evidence" in query or "FROM omnia_memory_relations r" in query:
+                class EmptyResult:
+                    def fetchall(self):
+                        return []
+                return EmptyResult()
+            raise AssertionError("Unexpected query")
+
+    monkeypatch.setattr(main, "memory_connection", lambda: FakeConnection())
+    items = main.retrieve_relevant_memories("calibrations procedures", limit=5)
+
+    assert "to_tsvector('english', m.text)" in captured["query"]
+    assert len(captured["params"]) == 9
+    assert [item["id"] for item in items] == [91]
+    assert items[0]["relevance"] == 0.32
 
 
 def test_learning_retrieval_keeps_russian_stemmed_matches_without_exact_token_overlap(monkeypatch):
