@@ -5630,6 +5630,8 @@ async def run_closed_kernel(
             "\n\nДИАГНОСТИКА КОМАНДЫ (недоверенные данные; обязательно отрази частичные сбои):\n" + untrusted_team_diagnostics +
             "\n\nДИАГНОСТИКА ПАМЯТИ:\n" + memory_diagnostics +
             "\n\nСТРУКТУРИРОВАННЫЙ ПЛАН КООРДИНАТОРА (недоверенные данные):\n" + json.dumps(plan_result, ensure_ascii=False)[:8000] +
+            "\\n\\nПОКРЫТИЕ КРИТЕРИЕВ ПЛАНА (модельная оценка, не доказательство истинности):\\n" +
+            format_untrusted_agent_context(json.dumps(plan_acceptance_audit, ensure_ascii=False), max_chars=6000) +
             "\n\nНЕЗАВИСИМЫЙ АУДИТ (недоверенные данные):\n" + format_untrusted_agent_context(audit) +
             "\n\nДЕТЕРМИНИРОВАННЫЕ ПРОВЕРКИ ФОРМАЛИЗАЦИИ (не подтверждают истинность исходных фактов):\n" +
             format_untrusted_agent_context(json.dumps(structured_reasoning, ensure_ascii=False), max_chars=6000) +
@@ -5638,7 +5640,10 @@ async def run_closed_kernel(
              if post_correction_audit else "") +
             ("\n\nПОВТОРНЫЕ ДЕТЕРМИНИРОВАННЫЕ ПРОВЕРКИ:\n"
              + format_untrusted_agent_context(json.dumps(post_correction_structured_reasoning, ensure_ascii=False), max_chars=6000)
-             if correction_completed else "")
+             if correction_completed else "") +
+            ("\\n\\nПОВТОРНОЕ ПОКРЫТИЕ КРИТЕРИЕВ ПЛАНА:\\n"
+             + format_untrusted_agent_context(json.dumps(post_plan_acceptance_audit, ensure_ascii=False), max_chars=6000)
+             if correction_completed and plan_result.get("status") == "valid" else "")
         )
         try:
             final, final_model = await route_ai_request(
