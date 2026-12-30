@@ -6736,7 +6736,7 @@ def build_tools_status() -> dict[str, object]:
             "scope": "exact_comparison_within_user_supplied_finite_state_dag_and_cpts_not_empirically_identified_causal_validity_not_verified",
         },
         "kernel_external_side_effects": "disabled_creator_confirmation_required",
-        "agent_execution_mode": "coordinator → parallel specialists (2 concurrent) → analyst" if providers else "unavailable",
+        "agent_execution_mode": "coordinator → dependency-aware plan steps (sequential) or fallback parallel specialists (2 concurrent) → analyst" if providers else "unavailable",
         "image_analysis": bool(image_providers),
         "object_scanner": bool(image_providers),
         "supported_image_formats": sorted(SUPPORTED_IMAGE_MIME_TYPES),
