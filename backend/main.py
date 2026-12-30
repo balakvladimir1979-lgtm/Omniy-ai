@@ -5152,7 +5152,7 @@ def evaluate_post_correction_structured_checks(
 def persist_kernel_run(run_id: str, status: str, trace: list[dict[str, object]], result: str = "",
                        *, worker_id: str) -> None:
     """Persist progress only while this worker still owns the live run lease."""
-    if status not in {"running", "completed", "failed"}:
+    if not isinstance(status, str) or status not in ("running", "completed", "failed"):
         raise ValueError("Kernel persistence status must be running, completed, or failed")
     if not worker_id or not worker_id.strip():
         raise ValueError("A nonblank worker identity is required to persist a kernel run")

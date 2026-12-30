@@ -1474,7 +1474,7 @@ def test_kernel_persistence_requires_worker_identity_before_database_access(monk
         main.asyncio.run(main.run_closed_kernel("run-123", "task", [], " "))
 
 
-@pytest.mark.parametrize("status", ["queued", "cancelled", "complete", "", None])
+@pytest.mark.parametrize("status", ["queued", "cancelled", "complete", "", None, [], {}])
 def test_kernel_persistence_rejects_nonterminal_or_unknown_status_before_database_access(monkeypatch, status):
     def unexpected_connection():
         raise AssertionError("database must not be accessed for an invalid kernel status")
