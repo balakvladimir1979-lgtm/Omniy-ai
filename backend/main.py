@@ -6295,7 +6295,7 @@ def kernel_run_diagnostics(trace: object, run_status: str = "") -> dict[str, obj
             or (
                 isinstance(latest_post_correction_audit.get("structured_checks"), dict)
                 and latest_post_correction_audit["structured_checks"].get("status") == "completed"
-                and not latest_post_correction_audit["structured_checks"].get("requires_attention")
+                and latest_post_correction_audit["structured_checks"].get("requires_attention") is False
             )
         )
     )
