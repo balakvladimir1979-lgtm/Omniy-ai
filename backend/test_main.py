@@ -8478,3 +8478,72 @@ def test_kernel_idempotency_race_returns_winning_runs_persisted_trace(monkeypatc
     assert response.json()["run_id"] == existing["id"]
     assert response.json()["deduplicated"] is True
     assert response.json()["steps"] == existing["trace"]
+
+
+def test_closed_kernel_passes_validated_plan_to_audit_and_final_synthesis(monkeypatch):
+    persisted = []
+    prompts = []
+    plan = {
+        "objective": "Подтвердить ключевые утверждения задачи",
+        "steps": [{
+            "id": "verify",
+            "action": "Сверить утверждения с независимыми доказательствами",
+            "depends_on": [],
+            "acceptance_criteria": ["Для каждого утверждения указано подтверждение или пробел"],
+        }],
+        "acceptance_criteria": ["Факты отделены от выводов"],
+        "risks": ["Недостаток независимых источников"],
+    }
+    monkeypatch.setattr(main, "retrieve_relevant_memories", lambda task, limit=6: [])
+    monkeypatch.setattr(main, "retrieve_relevant_learning_lessons", lambda task, limit=6: [])
+
+    async def fake_team(request, http_request, dependency, progress_callback=None):
+        return {
+            "stages": [
+                {"agent": "coordinator", "status": "completed", "model": "test-model", "reply": "План команды"},
+                {"agent": "researcher", "status": "completed", "model": "test-model", "reply": "Свидетельства команды"},
+            ],
+            "completed_agents": ["coordinator", "researcher"],
+            "failed_agents": [],
+            "partial": False,
+            "planning": {"status": "valid", "plan": plan, "error": ""},
+        }
+
+    async def fake_route(messages, instructions, max_tokens, **kwargs):
+        prompt = messages[0]["content"]
+        prompts.append(prompt)
+        if "Проведи независимый аудит результата внутренней команды OMNIA" in prompt:
+            assert "Подтвердить ключевые утверждения задачи" in prompt
+            assert "Для каждого утверждения указано подтверждение или пробел" in prompt
+            return (
+                "СТАТУС: ПРОВЕРЕНО\\n"
+                "НЕЗАКРЫТЫЕ ЗАМЕЧАНИЯ: 0\\n"
+                "НЕПОДТВЕРЖДЁННЫЕ УТВЕРЖДЕНИЯ: 0\\n"
+                "Критических пробелов нет.",
+                "audit-model",
+            )
+        if "Подготовь окончательный ответ" in prompt:
+            assert "Подтвердить ключевые утверждения задачи" in prompt
+            return "Итоговый ответ с учётом плана.", "final-model"
+        raise AssertionError("Unexpected kernel model call")
+
+    monkeypatch.setattr(main, "_run_team_impl", fake_team)
+    monkeypatch.setattr(main, "route_ai_request", fake_route)
+    monkeypatch.setattr(
+        main, "persist_kernel_run",
+        lambda run_id, status, trace, result="", worker_id=None:
+            persisted.append((status, trace, result, worker_id)),
+    )
+
+    main.asyncio.run(main.run_closed_kernel(
+        "run-plan-audit-contract", "Проверь утверждения", [], "worker-plan"
+    ))
+
+    status, trace, result, worker = persisted[-1]
+    planning = next(item for item in trace if item["step"] == "planning_and_specialists")
+    assert status == "completed"
+    assert worker == "worker-plan"
+    assert planning["plan_status"] == "valid"
+    assert planning["plan"] == plan
+    assert result == "Итоговый ответ с учётом плана."
+    assert any("Для каждого утверждения указано подтверждение или пробел" in prompt for prompt in prompts)
