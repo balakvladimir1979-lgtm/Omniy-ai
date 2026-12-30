@@ -23,7 +23,11 @@ class RankingMetrics(TypedDict):
 
 def _validated_ids(values: Iterable[int], *, field: str) -> list[int]:
     result: list[int] = []
-    for value in values:
+    try:
+        iterator = iter(values)
+    except TypeError as exc:
+        raise ValueError(f"{field} must be an iterable of positive integer IDs") from exc
+    for value in iterator:
         if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
             raise ValueError(f"{field} must contain positive integer IDs")
         result.append(value)
@@ -92,6 +96,8 @@ def evaluate_ranking_suite(
     """
     if not isinstance(cases, Sequence) or isinstance(cases, (str, bytes)) or not cases:
         raise ValueError("cases must be a non-empty sequence")
+    if len(cases) > 10000:
+        raise ValueError("cases exceeds the maximum benchmark suite size (10000)")
     reports: dict[str, RankingMetrics] = {}
     for case in cases:
         if not isinstance(case, dict):
