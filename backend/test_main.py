@@ -3378,8 +3378,9 @@ def test_closed_kernel_hands_saved_checkpoints_to_team_after_recovery(monkeypatc
     monkeypatch.setattr(main, "retrieve_relevant_memories", lambda task, limit=6: [])
     monkeypatch.setattr(main, "retrieve_relevant_learning_lessons", lambda task, limit=6: [])
 
-    async def fake_team(request, http_request, dependency, progress_callback=None, resume_checkpoints=None, plan_progress_callback=None):
+    async def fake_team(request, http_request, dependency, progress_callback=None, resume_checkpoints=None, plan_progress_callback=None, resume_plan_execution=None):
         captured["checkpoints"] = resume_checkpoints
+        captured["plan_execution"] = resume_plan_execution
         return {
             "stages": [
                 {"agent": "coordinator", "status": "completed", "model": "saved-model",
@@ -3411,6 +3412,7 @@ def test_closed_kernel_hands_saved_checkpoints_to_team_after_recovery(monkeypatc
 
     saved_trace = [
         {"step": "accepted", "status": "completed"},
+        {"step": "planning_and_specialists", "status": "running", "plan_execution": {"version": 1, "objective": "saved plan", "steps": []}},
         {"step": "agent_checkpoint", "agent": "coordinator", "status": "completed",
          "model": "saved-model", "reply": "Сохранённый план"},
         {"step": "agent_checkpoint", "agent": "researcher", "status": "completed",
@@ -3424,6 +3426,7 @@ def test_closed_kernel_hands_saved_checkpoints_to_team_after_recovery(monkeypatc
 
     assert captured["checkpoints"]["coordinator"]["reply"] == "Сохранённый план"
     assert captured["checkpoints"]["researcher"]["reply"] == "Сохранённое исследование"
+    assert captured["plan_execution"]["objective"] == "saved plan"
     assert any(step.get("step") == "recovery" and step.get("status") == "resumed"
                for step in persisted[-1][1])
     assert persisted[-1][0] == "completed"
@@ -3822,6 +3825,8 @@ def test_kernel_persists_each_agent_checkpoint_without_changing_http_team_contra
     assert 'resume_checkpoints: dict[str, dict[str, object]] | None = None' in source
     assert 'await progress_callback(dict(result))' in source
     assert '"plan_progress_callback": save_plan_execution_state' in source
+    assert "restore_plan_execution" in source
+    assert 'team_kwargs["resume_plan_execution"] = resume_plan_execution' in source
     assert '"step":"agent_checkpoint"' in source
     assert "async def persist_kernel_run_async" in source
     assert "async def persist_progress" in source
