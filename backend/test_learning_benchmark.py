@@ -221,3 +221,9 @@ def test_suite_evaluation_enforces_a_bounded_case_count():
     cases = [_suite_case(f"q{i}", [i + 1], [i + 1]) for i in range(10001)]
     with pytest.raises(ValueError, match="maximum benchmark suite size"):
         evaluate_ranking_suite(cases)
+
+
+def test_paired_suite_comparison_rejects_thresholds_that_overflow_float_conversion():
+    cases = [_suite_case("q1", [1], [1])]
+    with pytest.raises(ValueError, match="finite non-negative"):
+        compare_ranking_suites(cases, cases, min_mean_ndcg_improvement=10 ** 10000)
