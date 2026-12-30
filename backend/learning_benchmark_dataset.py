@@ -14,6 +14,7 @@ from typing import TypedDict
 
 MAX_DATASET_CASES = 1000
 MAX_QUERY_LENGTH = 1200
+MAX_POSTGRES_BIGINT = 9_223_372_036_854_775_807
 
 
 class BenchmarkCase(TypedDict):
@@ -81,7 +82,7 @@ def load_benchmark_dataset(payload: object) -> BenchmarkDataset:
         relevant_ids: list[int] = []
         seen_relevant_ids: set[int] = set()
         for relevant_id in raw_relevant_ids:
-            if not isinstance(relevant_id, int) or isinstance(relevant_id, bool) or relevant_id <= 0:
+            if not isinstance(relevant_id, int) or isinstance(relevant_id, bool) or not 1 <= relevant_id <= MAX_POSTGRES_BIGINT:
                 raise ValueError(f"case {query_id} relevant_ids must contain positive integer IDs")
             if relevant_id in seen_relevant_ids:
                 raise ValueError(f"case {query_id} contains duplicate relevant IDs")
