@@ -4111,6 +4111,27 @@ def test_model_capability_registry_reports_only_supported_current_capabilities(m
     assert "embeddings" in free_router["not_claimed"]
 
 
+def test_tools_status_exposes_capability_profiles_for_the_same_configured_models(monkeypatch):
+    providers = [
+        {"id": "gemini", "name": "Google Gemini", "model": "gemini-3.8-flash"},
+        {"id": "groq", "name": "Groq", "model": "openai/gpt-oss-120b"},
+    ]
+    monkeypatch.setattr(main, "available_providers", lambda: providers)
+
+    status = main.build_tools_status()
+
+    assert [item["provider_id"] for item in status["model_capability_registry"]] == [
+        "gemini", "groq"
+    ]
+    assert status["model_capability_registry"][0]["model"] == "gemini-3.8-flash"
+    assert "image_understanding" in status["model_capability_registry"][0]["capabilities"]
+    assert status["model_capability_registry"][1]["capabilities"] == ["text_generation"]
+    assert status["model_capability_registry_scope"] == (
+        "configured_adapter_and_model_family_capabilities_not_live_probed_not_quality_benchmarked"
+    )
+    assert "embeddings" in status["model_capability_registry"][0]["not_claimed"]
+
+
 def test_model_capability_contract_does_not_treat_provider_name_as_audio_or_embedding_support():
     profile = main.model_capability_profile({
         "id": "gemini", "name": "Google Gemini", "model": "gemini-3.8-flash"
