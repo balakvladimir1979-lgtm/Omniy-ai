@@ -3191,6 +3191,15 @@ def list_memory_evidence(
     return {"items":[{**row,"created_at":row["created_at"].isoformat()} for row in rows],
             "policy":"submitted_evidence_is_not_verification"}
 
+def _load_memory_evidence_for_inspection(memory_id: int, evidence_id: int):
+    with memory_connection() as conn:
+        return conn.execute(
+            "SELECT id,memory_id,source_name,evidence_url,evidence_summary,evidence_status "
+            "FROM omnia_memory_evidence WHERE memory_id=%s AND id=%s",
+            (memory_id, evidence_id),
+        ).fetchone()
+
+
 @app.get("/v1/memory/{memory_id}/evidence/{evidence_id}/inspect")
 async def inspect_memory_evidence_source(
     memory_id: Annotated[int, PathParam(gt=0, le=MAX_POSTGRES_BIGINT)],
@@ -3198,12 +3207,7 @@ async def inspect_memory_evidence_source(
     _: None = Depends(require_creator_session),
 ) -> dict[str, object]:
     """Read a submitted HTTPS source safely; page content remains untrusted and is not verification."""
-    with memory_connection() as conn:
-        evidence = conn.execute(
-            "SELECT id,memory_id,source_name,evidence_url,evidence_summary,evidence_status "
-            "FROM omnia_memory_evidence WHERE memory_id=%s AND id=%s",
-            (memory_id, evidence_id),
-        ).fetchone()
+    evidence = await asyncio.to_thread(_load_memory_evidence_for_inspection, memory_id, evidence_id)
     if not evidence:
         raise HTTPException(status_code=404, detail="Memory evidence not found")
     normalized_url = canonical_evidence_url(evidence["evidence_url"])
@@ -3706,6 +3710,13 @@ def sanitize_user_facing_reply(value: str) -> str:
     return "\n".join(cleaned).strip()
 
 
+def _save_chat_history_exchange(user_content: str, assistant_content: str) -> None:
+    with history_connection() as conn:
+        conn.execute("INSERT INTO omnia_chat_messages (role, content) VALUES (%s, %s)", ("user", user_content))
+        conn.execute("INSERT INTO omnia_chat_messages (role, content) VALUES (%s, %s)", ("assistant", assistant_content))
+        conn.execute("DELETE FROM omnia_chat_messages WHERE id < (SELECT id FROM omnia_chat_messages ORDER BY id DESC OFFSET 499 LIMIT 1)")
+
+
 @app.post("/v1/chat", response_model=ChatResponse)
 async def chat(request: ChatRequest, http_request: Request, _: None = Depends(require_session)) -> ChatResponse:
     enforce_rate_limit(client_key(http_request, "chat"), CHAT_RATE_LIMIT, 60)
@@ -3862,9 +3873,8 @@ async def chat(request: ChatRequest, http_request: Request, _: None = Depends(re
     learning_feedback_status = "not_applicable"
     try:
         if is_creator_correction(last_user_text):
-            learning_feedback_status = (
-                "proposal_saved" if record_creator_correction(last_user_text) else "not_saved"
-            )
+            correction_saved = await asyncio.to_thread(record_creator_correction, last_user_text)
+            learning_feedback_status = "proposal_saved" if correction_saved else "not_saved"
     except Exception as feedback_error:
         learning_feedback_status = "degraded"
         import logging
@@ -3875,10 +3885,7 @@ async def chat(request: ChatRequest, http_request: Request, _: None = Depends(re
     try:
         last_user_message = next((item for item in reversed(request.messages) if item.role == "user"), None)
         if last_user_message:
-            with history_connection() as conn:
-                conn.execute("INSERT INTO omnia_chat_messages (role, content) VALUES (%s, %s)", ("user", last_user_message.content))
-                conn.execute("INSERT INTO omnia_chat_messages (role, content) VALUES (%s, %s)", ("assistant", reply))
-                conn.execute("DELETE FROM omnia_chat_messages WHERE id < (SELECT id FROM omnia_chat_messages ORDER BY id DESC OFFSET 499 LIMIT 1)")
+            await asyncio.to_thread(_save_chat_history_exchange, last_user_message.content, reply)
             history_saved = True
     except Exception:
         history_saved = False
@@ -4030,15 +4037,19 @@ async def analyze_image(request: ImageAnalysisRequest, http_request: Request, _:
         used_model = vision_model + " + web-research:unavailable"
     history_saved = False
     try:
-        with history_connection() as conn:
-            conn.execute("INSERT INTO omnia_chat_messages (role, content) VALUES (%s, %s)", ("user", request.prompt[:8000]))
-            conn.execute("INSERT INTO omnia_chat_messages (role, content) VALUES (%s, %s)", ("assistant", reply))
-            conn.execute("DELETE FROM omnia_chat_messages WHERE id < (SELECT id FROM omnia_chat_messages ORDER BY id DESC OFFSET 499 LIMIT 1)")
+        await asyncio.to_thread(_save_chat_history_exchange, request.prompt[:8000], reply)
         history_saved = True
     except Exception:
         history_saved = False
 
-    context_saved = save_active_object_context(request.prompt, reply, used_model, __import__("hashlib").sha256(raw).hexdigest(), raw)
+    context_saved = await asyncio.to_thread(
+        save_active_object_context,
+        request.prompt,
+        reply,
+        used_model,
+        __import__("hashlib").sha256(raw).hexdigest(),
+        raw,
+    )
     return {"reply": reply, "model": used_model, "history_saved": history_saved, "object_context_saved": context_saved}
 
 
@@ -6548,19 +6559,47 @@ def release_reminder_claims(conn, worker_id: str, reminder_ids: list[int]) -> in
     return len(rows)
 
 
+def _claim_due_reminders_for_worker(worker_id: str) -> list[dict[str, object]]:
+    with reminder_connection() as conn:
+        conn.execute("DELETE FROM omnia_reminders WHERE sent_at < NOW() - INTERVAL '30 days'")
+        return claim_due_reminders(conn, worker_id)
+
+
+def _load_push_subscriptions() -> list[dict[str, object]]:
+    with push_connection() as conn:
+        return conn.execute("SELECT endpoint, p256dh, auth FROM omnia_push_subscriptions").fetchall()
+
+
+def _release_worker_reminder_claims(worker_id: str, reminder_ids: list[int]) -> int:
+    with reminder_connection() as conn:
+        return release_reminder_claims(conn, worker_id, reminder_ids)
+
+
+def _delete_stale_push_subscriptions(endpoints: list[str]) -> None:
+    if not endpoints:
+        return
+    with push_connection() as conn:
+        conn.executemany("DELETE FROM omnia_push_subscriptions WHERE endpoint = %s", [(endpoint,) for endpoint in endpoints])
+
+
+def _complete_worker_reminder_delivery(reminder_id: int, worker_id: str) -> bool:
+    with reminder_connection() as conn:
+        return complete_reminder_delivery(conn, reminder_id, worker_id)
+
+
 async def reminder_worker():
     while True:
         try:
             if push_configured():
-                with reminder_connection() as conn:
-                    conn.execute("DELETE FROM omnia_reminders WHERE sent_at < NOW() - INTERVAL '30 days'")
-                    pending = claim_due_reminders(conn, REMINDER_WORKER_ID)
+                pending = await asyncio.to_thread(_claim_due_reminders_for_worker, REMINDER_WORKER_ID)
                 if pending:
-                    with push_connection() as conn:
-                        subscriptions = conn.execute("SELECT endpoint, p256dh, auth FROM omnia_push_subscriptions").fetchall()
+                    subscriptions = await asyncio.to_thread(_load_push_subscriptions)
                     if not subscriptions:
-                        with reminder_connection() as conn:
-                            release_reminder_claims(conn, REMINDER_WORKER_ID, [item["id"] for item in pending])
+                        await asyncio.to_thread(
+                            _release_worker_reminder_claims,
+                            REMINDER_WORKER_ID,
+                            [item["id"] for item in pending],
+                        )
                     if subscriptions:
                         for reminder in pending:
                             delivered = 0
@@ -6588,11 +6627,13 @@ async def reminder_worker():
                                 except Exception:
                                     continue
                             if stale:
-                                with push_connection() as conn:
-                                    conn.executemany("DELETE FROM omnia_push_subscriptions WHERE endpoint = %s", [(endpoint,) for endpoint in stale])
+                                await asyncio.to_thread(_delete_stale_push_subscriptions, stale)
                             if delivered:
-                                with reminder_connection() as conn:
-                                    complete_reminder_delivery(conn, reminder["id"], REMINDER_WORKER_ID)
+                                await asyncio.to_thread(
+                                    _complete_worker_reminder_delivery,
+                                    reminder["id"],
+                                    REMINDER_WORKER_ID,
+                                )
         except Exception:
             pass
         await asyncio.sleep(20)
@@ -6704,19 +6745,28 @@ def push_status(_: None = Depends(require_session)) -> dict[str, object]:
     return {"configured": True, "subscriptions": count}
 
 
+def _upsert_push_subscription(endpoint: str, p256dh: str, auth: str) -> None:
+    with push_connection() as conn:
+        conn.execute(
+            """INSERT INTO omnia_push_subscriptions (endpoint, p256dh, auth)
+               VALUES (%s, %s, %s)
+               ON CONFLICT (endpoint) DO UPDATE SET p256dh=EXCLUDED.p256dh, auth=EXCLUDED.auth""",
+            (endpoint, p256dh, auth),
+        )
+
+
 @app.post("/v1/push/subscribe")
 async def push_subscribe(request: PushSubscriptionRequest, _: None = Depends(require_session)) -> dict[str, bool]:
     if not push_configured():
         raise HTTPException(status_code=503, detail="Web push is not configured")
     if not await is_safe_push_endpoint(request.endpoint):
         raise HTTPException(status_code=422, detail="Push endpoint host is not an approved public push service")
-    with push_connection() as conn:
-        conn.execute(
-            """INSERT INTO omnia_push_subscriptions (endpoint, p256dh, auth)
-               VALUES (%s, %s, %s)
-               ON CONFLICT (endpoint) DO UPDATE SET p256dh=EXCLUDED.p256dh, auth=EXCLUDED.auth""",
-            (request.endpoint, request.keys["p256dh"], request.keys["auth"]),
-        )
+    await asyncio.to_thread(
+        _upsert_push_subscription,
+        request.endpoint,
+        request.keys["p256dh"],
+        request.keys["auth"],
+    )
     return {"subscribed": True}
 
 
@@ -6731,8 +6781,7 @@ def push_unsubscribe(request: PushEndpointRequest, _: None = Depends(require_ses
 async def push_test(_: None = Depends(require_session)) -> dict[str, int]:
     if not push_configured():
         raise HTTPException(status_code=503, detail="Web push is not configured")
-    with push_connection() as conn:
-        rows = conn.execute("SELECT endpoint, p256dh, auth FROM omnia_push_subscriptions").fetchall()
+    rows = await asyncio.to_thread(_load_push_subscriptions)
     if not rows:
         raise HTTPException(status_code=404, detail="No push subscriptions found")
     sent = 0
@@ -6757,8 +6806,7 @@ async def push_test(_: None = Depends(require_session)) -> dict[str, int]:
         except Exception:
             continue
     if stale:
-        with push_connection() as conn:
-            conn.executemany("DELETE FROM omnia_push_subscriptions WHERE endpoint = %s", [(endpoint,) for endpoint in stale])
+        await asyncio.to_thread(_delete_stale_push_subscriptions, stale)
     if sent == 0:
         raise HTTPException(status_code=502, detail="Push provider did not accept the test notification")
     return {"sent": sent, "removed_stale": len(stale)}
