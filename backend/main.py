@@ -4052,13 +4052,12 @@ class TeamRequest(BaseModel):
 
 
 def select_team_specialists(task: str, coordinator_plan: str = "") -> list[tuple[str, str]]:
-    """Select domain experts from the task and the coordinator's bounded plan.
+    """Select domain experts only from the original user task.
 
-    The plan is treated only as an additional routing hint, never as executable
-    instructions. The original task remains the source of truth.
+    Coordinator plans are untrusted model output and cannot expand the task
+    scope or trigger unrelated specialist roles.
     """
-    routing_text = str(task or "") + "\n" + str(coordinator_plan or "")[:4000]
-    task_lower = routing_text.casefold()
+    task_lower = str(task or "").casefold()
     specs = [
         ("researcher", "Найди независимые источники и подтверждения; отделяй проверенные сведения от гипотез."),
     ]
