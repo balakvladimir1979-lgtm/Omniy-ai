@@ -685,9 +685,14 @@ def test_creator_can_approve_and_revoke_only_verified_passing_strategy():
     assert history.json()["status"] == "revoked"
     assert [item["decision"] for item in history.json()["items"]] == ["approve", "revoke"]
 
-    with pytest.raises(Exception, match="immutable"):
-        with main.learning_connection() as conn:
-            conn.execute("DELETE FROM omnia_learning_strategy_decisions")
+    for statement in (
+        "UPDATE omnia_learning_strategy_decisions SET reason = reason",
+        "DELETE FROM omnia_learning_strategy_decisions",
+        "TRUNCATE omnia_learning_strategy_decisions",
+    ):
+        with pytest.raises(Exception, match="immutable"):
+            with main.learning_connection() as conn:
+                conn.execute(statement)
 
 
 def test_strategy_approval_rejects_failed_or_unverified_benchmark_evidence():
