@@ -5,7 +5,9 @@ not learn parameters or establish that the supplied graph is causally correct.
 """
 from __future__ import annotations
 
+import hashlib
 import itertools
+import json
 import math
 from typing import Any
 
@@ -158,6 +160,45 @@ def infer_binary_causal_probability(
     if log_denominator == log_zero:
         raise CausalInferenceError("Evidence has zero probability under the supplied model and interventions")
 
+    canonical_cpts = []
+    for node in sorted(nodes):
+        canonical_rows = [
+            {
+                "when": {
+                    parent: state
+                    for parent, state in zip(parents[node], parent_assignment)
+                },
+                "probability_true": cpt_by_node[node][parent_assignment],
+            }
+            for parent_assignment in sorted(cpt_by_node[node])
+        ]
+        canonical_cpts.append({"node": node, "rows": canonical_rows})
+    model_payload = {
+        "schema": "omnia-binary-causal-model-v1",
+        "nodes": sorted(nodes),
+        "edges": [list(edge) for edge in sorted(tuple(edge) for edge in edges)],
+        "cpts": canonical_cpts,
+    }
+    model_fingerprint = hashlib.sha256(
+        json.dumps(
+            model_payload, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8")
+    ).hexdigest()
+    inference_payload = {
+        "schema": "omnia-binary-causal-inference-v1",
+        "model_fingerprint": model_fingerprint,
+        "target": target,
+        "evidence": observed,
+        "interventions": forced,
+    }
+    inference_fingerprint = hashlib.sha256(
+        json.dumps(
+            inference_payload, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8")
+    ).hexdigest()
+
     # Log-sum-exp preserves posterior ratios when the evidence probability is
     # smaller than the minimum representable floating-point value.
     probability_true = (
@@ -169,6 +210,9 @@ def infer_binary_causal_probability(
     evidence_probability = math.exp(evidence_log_probability)
     return {
         "status": "exact_binary_inference",
+        "inference_version": "omnia-binary-causal-inference-v1",
+        "model_fingerprint": model_fingerprint,
+        "inference_fingerprint": inference_fingerprint,
         "target": target,
         "probability_true": probability_true,
         "probability_false": 1.0 - probability_true,
@@ -212,6 +256,7 @@ def compare_binary_intervention_effect(
     )
     return {
         "status": "exact_intervention_effect_comparison",
+        "model_fingerprint": treated["model_fingerprint"],
         "target": target,
         "intervention_variable": intervention_variable,
         "risk_under_do_true": treated_risk,
