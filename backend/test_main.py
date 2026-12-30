@@ -739,7 +739,7 @@ def test_archaeology_historian_agent_is_registered():
 
 
 def test_object_scanner_route_is_registered():
-    paths = {route.path for route in main.app.routes}
+    paths = set(main.app.openapi()["paths"])
     assert "/v1/scan-object" in paths
 
 
