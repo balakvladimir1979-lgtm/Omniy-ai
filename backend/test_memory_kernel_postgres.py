@@ -376,6 +376,71 @@ def test_kernel_heartbeat_database_io_does_not_block_event_loop(monkeypatch):
     asyncio.run(exercise())
 
 
+def assert_kernel_adapter_keeps_event_loop_responsive(async_operation, monkeypatch, target):
+    started = Event()
+    release = Event()
+
+    def blocking_operation(*args, **kwargs):
+        started.set()
+        release.wait(timeout=3)
+        return None
+
+    monkeypatch.setattr(main, target, blocking_operation)
+
+    async def exercise():
+        loop = asyncio.get_running_loop()
+        scheduled_at = loop.time()
+        callback_times = []
+        loop.call_later(0.15, lambda: callback_times.append(loop.time()))
+        operation = asyncio.create_task(async_operation())
+        try:
+            assert await asyncio.wait_for(asyncio.to_thread(started.wait, 1), timeout=1)
+            await asyncio.sleep(0.25)
+            assert callback_times, f"{target} blocked the async event loop"
+            assert callback_times[0] - scheduled_at < 0.75
+        finally:
+            release.set()
+            operation.cancel()
+            await asyncio.gather(operation, return_exceptions=True)
+
+    asyncio.run(exercise())
+
+
+def test_kernel_progress_persistence_does_not_block_event_loop(monkeypatch):
+    assert_kernel_adapter_keeps_event_loop_responsive(
+        lambda: main.persist_kernel_run_async(
+            "kernel-test", "running", [], worker_id="worker-test"
+        ),
+        monkeypatch,
+        "persist_kernel_run",
+    )
+
+
+def test_kernel_memory_retrieval_does_not_block_event_loop(monkeypatch):
+    assert_kernel_adapter_keeps_event_loop_responsive(
+        lambda: main.retrieve_kernel_context_async("event loop responsiveness test"),
+        monkeypatch,
+        "retrieve_relevant_memories",
+    )
+
+
+def test_kernel_queue_claim_does_not_block_event_loop(monkeypatch):
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            return False
+
+    monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
+    monkeypatch.setattr(main, "recover_expired_kernel_runs", lambda conn: 0)
+    assert_kernel_adapter_keeps_event_loop_responsive(
+        lambda: main.claim_kernel_run_async("worker-test"),
+        monkeypatch,
+        "claim_kernel_run",
+    )
+
+
 def test_postgres_kernel_worker_lease_rejects_stale_owner_and_persists_owner_result():
     run_id = str(uuid.uuid4())
     with main.kernel_connection() as conn:
