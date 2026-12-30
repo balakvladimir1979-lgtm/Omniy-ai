@@ -252,3 +252,25 @@ def test_paired_comparison_enforces_relevance_id_limit_before_materialization():
             {"q1": [1]},
             {"q1": [1]},
         )
+
+
+def test_paired_comparison_bounds_aggregate_ranking_ids():
+    relevant = {f"q-{index}": [1] for index in range(11)}
+    baseline = {key: list(range(1, 10_001)) for key in relevant}
+    candidate = {key: [1] for key in relevant}
+    with pytest.raises(ValueError, match="baseline_ids exceeds the maximum aggregate"):
+        compare_ranking_sets(relevant, baseline, candidate)
+
+
+def test_paired_comparison_bounds_query_count_before_ranking_work():
+    relevant = {f"q-{index}": [1] for index in range(1001)}
+    rankings = {key: [1] for key in relevant}
+    with pytest.raises(ValueError, match="at most 1000 queries"):
+        compare_ranking_sets(relevant, rankings, rankings)
+
+
+def test_paired_comparison_bounds_each_query_ranking_size():
+    relevant = {"q1": [1]}
+    oversized = {"q1": list(range(1, 10_002))}
+    with pytest.raises(ValueError, match="maximum benchmark ID count (10000)"):
+        compare_ranking_sets(relevant, oversized, {"q1": [1]})
