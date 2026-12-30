@@ -3536,7 +3536,7 @@ def test_team_checkpoint_version_change_invalidates_cached_agent_outputs(monkeyp
 
 @pytest.mark.parametrize(
     "changed_dimension",
-    ["task", "memory", "provider", "provider_model", "provider_endpoint", "provider_kind", "actual_model", "reply_content", "reply_checkpoint_swap"],
+    ["task", "memory", "provider", "provider_model", "provider_endpoint", "provider_kind", "actual_model", "reply_content", "reply_checkpoint_swap", "output_budget"],
 )
 def test_team_invalidates_checkpoints_when_execution_inputs_change(monkeypatch, changed_dimension):
     import asyncio
@@ -3588,6 +3588,8 @@ def test_team_invalidates_checkpoints_when_execution_inputs_change(monkeypatch, 
             runtime_provider_config["base_url"] = "https://replacement.example/v1"
         elif changed_dimension == "provider_kind":
             runtime_provider_config["kind"] = "chat_completions"
+        elif changed_dimension == "output_budget":
+            monkeypatch.setattr(main, "MAX_OUTPUT_TOKENS", main.MAX_OUTPUT_TOKENS + 1)
         elif changed_dimension == "actual_model":
             checkpoints["coordinator"]["model"] = "unexpected-fallback-model"
         elif changed_dimension == "reply_content":
