@@ -1,0 +1,66 @@
+"""Pure validation tests for the creator-controlled benchmark API."""
+import pytest
+from pydantic import ValidationError
+
+from learning_benchmark_api import BenchmarkRunWrite
+
+
+def valid_payload():
+    return {
+        "dataset_id": "retrieval-v1",
+        "dataset_fingerprint": "a" * 64,
+        "strategy_id": "lexical",
+        "strategy_version": "1.0.0",
+        "baseline_by_query": {"q-1": [1, 2]},
+        "candidate_by_query": {"q-1": [1, 3]},
+    }
+
+
+def test_benchmark_run_accepts_bounded_valid_payload():
+    request = BenchmarkRunWrite(**valid_payload())
+    assert request.k == 10
+    assert request.max_regression == 0.0
+
+
+@pytest.mark.parametrize("bad_k", [True, 1.5, "10", 0, 101])
+def test_benchmark_run_rejects_invalid_k(bad_k):
+    payload = valid_payload()
+    payload["k"] = bad_k
+    with pytest.raises(ValidationError):
+        BenchmarkRunWrite(**payload)
+
+
+@pytest.mark.parametrize("bad_id", [True, 1.5, "4", 0, -1])
+def test_benchmark_run_rejects_non_positive_or_non_integer_rank_ids(bad_id):
+    payload = valid_payload()
+    payload["candidate_by_query"] = {"q-1": [bad_id]}
+    with pytest.raises(ValidationError):
+        BenchmarkRunWrite(**payload)
+
+
+@pytest.mark.parametrize("bad_tolerance", [float("nan"), float("inf"), -0.1, 1.1])
+def test_benchmark_run_rejects_invalid_regression_tolerance(bad_tolerance):
+    payload = valid_payload()
+    payload["max_regression"] = bad_tolerance
+    with pytest.raises(ValidationError):
+        BenchmarkRunWrite(**payload)
+
+
+def test_benchmark_run_rejects_blank_or_overlong_query_ids():
+    for query_id in [" ", "x" * 121]:
+        payload = valid_payload()
+        payload["baseline_by_query"] = {query_id: [1]}
+        with pytest.raises(ValidationError, match="query IDs"):
+            BenchmarkRunWrite(**payload)
+
+
+def test_benchmark_run_rejects_excessive_rankings_and_query_counts():
+    payload = valid_payload()
+    payload["candidate_by_query"] = {"q-1": list(range(1, 10002))}
+    with pytest.raises(ValidationError):
+        BenchmarkRunWrite(**payload)
+
+    payload = valid_payload()
+    payload["baseline_by_query"] = {f"q-{index}": [1] for index in range(1001)}
+    with pytest.raises(ValidationError):
+        BenchmarkRunWrite(**payload)

@@ -37,6 +37,7 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel, Field, model_validator
 from omnia_logic import LogicSyntaxError, evaluate_argument
 from omnia_causal import CausalGraphError, validate_causal_graph
+from learning_benchmark_api import build_learning_benchmark_router
 from PIL import Image, ImageEnhance, ImageFilter, ImageOps
 try:
     from pillow_heif import register_heif_opener
@@ -1791,6 +1792,9 @@ def learning_connection():
             except Exception:
                 pass
         raise HTTPException(status_code=503,detail="Persistent learning store is unavailable") from exc
+
+
+app.include_router(build_learning_benchmark_router(learning_connection, require_creator_session))
 
 
 @app.get("/v1/learning/proposals")

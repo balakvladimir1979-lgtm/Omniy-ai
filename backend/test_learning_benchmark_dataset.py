@@ -129,3 +129,11 @@ def test_dataset_trims_identifiers_and_provenance():
     assert loaded["dataset_id"] == "curated-set"
     assert loaded["cases"][0]["query_id"] == "coin-identification"
     assert loaded["cases"][0]["annotation_basis"] == "manual review"
+
+
+def test_dataset_rejects_query_ids_that_collide_after_trimming():
+    source = valid_dataset()
+    source["cases"][0]["query_id"] = "duplicate-query"
+    source["cases"][1]["query_id"] = " duplicate-query "
+    with pytest.raises(ValueError, match="duplicate query_id after normalization"):
+        load_benchmark_dataset(source)
