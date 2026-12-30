@@ -8971,3 +8971,35 @@ def test_health_preserves_push_configuration_status(monkeypatch):
     assert response.status_code == 200
     assert response.json()["push_configured"] is True
     assert response.json()["push_storage_ready"] is False
+
+
+def test_async_database_routes_offload_sync_postgres_operations():
+    import inspect
+
+    checks = {
+        main.inspect_memory_evidence_source: "_load_memory_evidence_for_inspection",
+        main.chat: "_save_chat_history_exchange",
+        main.analyze_image: "_save_chat_history_exchange",
+        main.push_subscribe: "_upsert_push_subscription",
+        main.push_test: "_load_push_subscriptions",
+        main.reminder_worker: "_claim_due_reminders_for_worker",
+    }
+    for endpoint, helper in checks.items():
+        source = inspect.getsource(endpoint)
+        assert "asyncio.to_thread" in source
+        assert helper in source
+
+
+def test_reminder_worker_database_helpers_are_synchronous_and_bounded():
+    import inspect
+
+    for helper in (
+        main._claim_due_reminders_for_worker,
+        main._load_push_subscriptions,
+        main._release_worker_reminder_claims,
+        main._delete_stale_push_subscriptions,
+        main._complete_worker_reminder_delivery,
+    ):
+        source = inspect.getsource(helper)
+        assert "with " in source
+        assert "connection()" in source
