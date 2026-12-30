@@ -8676,3 +8676,13 @@ def test_kernel_diagnostics_warns_when_plan_execution_is_partial():
 def test_docker_image_copies_dependency_aware_plan_executor():
     dockerfile = (main.Path(main.__file__).resolve().parent.parent / "Dockerfile").read_text(encoding="utf-8")
     assert "COPY backend/omnia_plan_executor.py ./omnia_plan_executor.py" in dockerfile
+
+
+
+def test_kernel_binds_plan_acceptance_audit_to_durable_execution_outputs():
+    import inspect
+
+    source = inspect.getsource(main.run_closed_kernel)
+    assert "bind_plan_audit_to_execution_evidence(" in source
+    assert 'plan_result.get("execution")' in source
+    assert 'plan_execution_status in {"completed", "partial"}' in source
