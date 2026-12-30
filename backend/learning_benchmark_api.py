@@ -251,16 +251,18 @@ def build_learning_benchmark_router(
             serialized_result = json.dumps(
                 result, ensure_ascii=False, sort_keys=True, separators=(",", ":")
             )
+            result_fingerprint = _fingerprint_json(result)
             row = conn.execute(
                 """
                 INSERT INTO omnia_learning_benchmark_runs
-                    (dataset_row_id, strategy_row_id, strategy_id, strategy_version, k, max_regression, result, passed)
-                VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s)
+                    (dataset_row_id, strategy_row_id, strategy_id, strategy_version, k,
+                     max_regression, result, result_fingerprint, passed)
+                VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s)
                 RETURNING id, strategy_id, strategy_version, k, passed, created_at
                 """,
                 (
                     dataset_row["id"], strategy_row["id"], request.strategy_id, request.strategy_version,
-                    request.k, request.max_regression, serialized_result, result["passed"],
+                    request.k, request.max_regression, serialized_result, result_fingerprint, result["passed"],
                 ),
             ).fetchone()
         return {
@@ -268,6 +270,7 @@ def build_learning_benchmark_router(
             "result": result,
             "activation_policy": "benchmark_only_creator_approval_and_separate_versioned_deployment",
             "strategy_fingerprint": strategy_row["fingerprint"].strip(),
+            "result_fingerprint": result_fingerprint,
         }
 
     @router.post("/v1/learning/benchmarks/runs")
@@ -415,7 +418,7 @@ def build_learning_benchmark_router(
                 """
                 SELECT r.id, d.dataset_id, d.fingerprint AS dataset_fingerprint,
                        r.strategy_id, r.strategy_version, s.fingerprint AS strategy_fingerprint,
-                       r.k, r.passed, r.result, r.created_at
+                       r.k, r.passed, r.result, r.result_fingerprint, r.created_at
                 FROM omnia_learning_benchmark_runs r
                 JOIN omnia_learning_benchmark_datasets d ON d.id = r.dataset_row_id
                 LEFT JOIN omnia_learning_benchmark_strategies s ON s.id = r.strategy_row_id
@@ -425,6 +428,7 @@ def build_learning_benchmark_router(
         return {"items": [
             {**row,
              "strategy_fingerprint": row["strategy_fingerprint"].strip() if row["strategy_fingerprint"] else None,
+             "result_fingerprint": row["result_fingerprint"].strip() if row["result_fingerprint"] else None,
              "created_at": row["created_at"].isoformat()}
             for row in rows
         ]}
