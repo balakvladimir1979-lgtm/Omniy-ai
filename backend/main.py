@@ -3797,7 +3797,7 @@ async def chat(request: ChatRequest, http_request: Request, _: None = Depends(re
     if memory_context_status == "degraded":
         reply = (
             reply.rstrip()
-            + "\\n\\n⚠️ Контекст памяти OMNIA загружен не полностью: часть записей, связей, свидетельств или одобренных уроков могла быть пропущена. Важные выводы следует сверить с исходными данными."
+            + "\n\n⚠️ Контекст памяти OMNIA загружен не полностью: часть записей, связей, свидетельств или одобренных уроков могла быть пропущена. Важные выводы следует сверить с исходными данными."
         )
     learning_feedback_status = "not_applicable"
     try:
