@@ -4261,6 +4261,8 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
             result = {"agent": agent_name, "reply": "", "model": "",
                       "status": "failed", "error": reason}
         result["checkpoint_fingerprint"] = checkpoint_fingerprint
+        checkpoint_reply = str(result.get("reply") or "")[:4500]
+        result["reply_sha256"] = hashlib.sha256(checkpoint_reply.encode("utf-8")).hexdigest() if checkpoint_reply else ""
         if progress_callback is not None:
             # In the durable kernel, a checkpoint failure must stop the run:
             # otherwise the final result could claim success while losing an
@@ -4871,7 +4873,7 @@ async def run_closed_kernel(
                 "model": str(agent_result.get("model") or ""),
                 "summary": str(agent_result.get("reply") or agent_result.get("error") or "")[:1800],
                 "reply": checkpoint_reply,
-                "reply_sha256": hashlib.sha256(checkpoint_reply.encode("utf-8")).hexdigest() if checkpoint_reply else "",
+                "reply_sha256": str(agent_result.get("reply_sha256") or ""),
                 "error": str(agent_result.get("error") or "")[:500],
                 "checkpoint_fingerprint": str(agent_result.get("checkpoint_fingerprint") or ""),
                 "saved_at": datetime.now(timezone.utc).isoformat(),
