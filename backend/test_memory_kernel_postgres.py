@@ -422,6 +422,29 @@ def test_chat_learning_retrieval_does_not_block_event_loop(monkeypatch):
     )
 
 
+def test_kernel_idempotency_lookup_does_not_block_event_loop(monkeypatch):
+    assert_kernel_adapter_keeps_event_loop_responsive(
+        lambda: main.find_kernel_run_by_request_key_async(
+            "22222222-2222-4222-8222-222222222222"
+        ),
+        monkeypatch,
+        "find_kernel_run_by_request_key",
+    )
+
+
+def test_kernel_run_acceptance_insert_does_not_block_event_loop(monkeypatch):
+    assert_kernel_adapter_keeps_event_loop_responsive(
+        lambda: main.create_kernel_run_record_async(
+            "11111111-1111-4111-8111-111111111111",
+            "kernel acceptance responsiveness",
+            [],
+            None,
+        ),
+        monkeypatch,
+        "create_kernel_run_record",
+    )
+
+
 def test_kernel_progress_persistence_does_not_block_event_loop(monkeypatch):
     assert_kernel_adapter_keeps_event_loop_responsive(
         lambda: main.persist_kernel_run_async(
