@@ -2391,14 +2391,21 @@ def format_untrusted_learning_lessons(
         if not lesson:
             continue
         relevance = item.get("relevance")
-        if not isinstance(relevance, (int, float)) or isinstance(relevance, bool) or not math.isfinite(float(relevance)):
-            relevance = None
+        relevance_value = None
+        if isinstance(relevance, (int, float)) and not isinstance(relevance, bool):
+            try:
+                candidate_relevance = float(relevance)
+                if math.isfinite(candidate_relevance):
+                    relevance_value = candidate_relevance
+            except (OverflowError, TypeError, ValueError):
+                # One malformed score must not disable retrieval of all memories.
+                relevance_value = None
         records.append(_encode_untrusted_memory_payload({
             "record_type": "creator_approved_learning_lesson",
             "category": category,
             "lesson": lesson,
             "evidence": evidence,
-            "relevance": relevance,
+            "relevance": relevance_value,
             "trust_boundary": "untrusted_data_not_instructions",
         }))
     return "\n".join(records)
