@@ -200,14 +200,41 @@ def evaluate_argument(premises: list[str], conclusion: str) -> dict[str, Any]:
     if len(variables) > _MAX_VARIABLES:
         raise LogicSyntaxError(f"At most {_MAX_VARIABLES} distinct variables are supported")
     names = sorted(variables)
-    satisfying_premises = 0
-    counterexample: dict[str, bool] | None = None
-    for bits in product((False, True), repeat=len(names)):
+    assignments = list(product((False, True), repeat=len(names)))
+    full_assignment_mask = (1 << len(assignments)) - 1
+    premise_masks = [0 for _ in premise_trees]
+    conclusion_mask = 0
+    for assignment_index, bits in enumerate(assignments):
         assignment = dict(zip(names, bits))
-        if all(_evaluate(tree, assignment) for tree in premise_trees):
-            satisfying_premises += 1
-            if not _evaluate(conclusion_tree, assignment) and counterexample is None:
-                counterexample = assignment
+        bit = 1 << assignment_index
+        for premise_index, tree in enumerate(premise_trees):
+            if _evaluate(tree, assignment):
+                premise_masks[premise_index] |= bit
+        if _evaluate(conclusion_tree, assignment):
+            conclusion_mask |= bit
+
+    premise_mask = full_assignment_mask
+    for mask in premise_masks:
+        premise_mask &= mask
+    satisfying_premises = premise_mask.bit_count()
+    counterexample_mask = premise_mask & (~conclusion_mask & full_assignment_mask)
+    counterexample: dict[str, bool] | None = None
+    if counterexample_mask:
+        first_counterexample_index = (counterexample_mask & -counterexample_mask).bit_length() - 1
+        counterexample = dict(zip(names, assignments[first_counterexample_index]))
+
+    unsat_core_indices: list[int] = []
+    if satisfying_premises == 0:
+        # Deterministic deletion minimization; this is not a minimum-cardinality core.
+        unsat_core_indices = list(range(len(premise_masks)))
+        for candidate in list(unsat_core_indices):
+            remaining_mask = full_assignment_mask
+            for premise_index in unsat_core_indices:
+                if premise_index != candidate:
+                    remaining_mask &= premise_masks[premise_index]
+            if remaining_mask == 0:
+                unsat_core_indices.remove(candidate)
+
     if satisfying_premises == 0:
         status = "inconsistent_premises"
         entailed = False
@@ -217,13 +244,19 @@ def evaluate_argument(premises: list[str], conclusion: str) -> dict[str, Any]:
     else:
         status = "not_entailed"
         entailed = False
+    unsat_core = [
+        {"index": index, "formula": premises[index]}
+        for index in unsat_core_indices
+    ]
     return {
         "status": status,
         "premises_consistent": satisfying_premises > 0,
         "conclusion_entailed": entailed,
         "variables": names,
-        "assignments_checked": 2 ** len(names),
+        "assignments_checked": len(assignments),
         "premise_satisfying_assignments": satisfying_premises,
         "counterexample": counterexample,
+        "unsat_core": unsat_core,
+        "unsat_core_kind": "deletion_minimal" if unsat_core else None,
         "scope": "symbolic_only_premises_are_not_real_world_verified",
     }
