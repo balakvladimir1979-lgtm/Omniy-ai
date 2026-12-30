@@ -14,6 +14,8 @@ from typing import TypedDict
 
 MAX_DATASET_CASES = 1000
 MAX_QUERY_LENGTH = 1200
+MAX_RELEVANT_IDS_PER_CASE = 10_000
+MAX_TOTAL_RELEVANT_IDS = 100_000
 MAX_POSTGRES_BIGINT = 9_223_372_036_854_775_807
 
 
@@ -58,6 +60,7 @@ def load_benchmark_dataset(payload: object) -> BenchmarkDataset:
 
     cases: list[BenchmarkCase] = []
     seen_query_ids: set[str] = set()
+    total_relevant_ids = 0
     for index, raw_case in enumerate(raw_cases):
         if not isinstance(raw_case, Mapping) or set(raw_case) != {
             "query_id", "query", "relevant_ids", "annotation_basis"
@@ -79,6 +82,15 @@ def load_benchmark_dataset(payload: object) -> BenchmarkDataset:
         raw_relevant_ids = raw_case["relevant_ids"]
         if not isinstance(raw_relevant_ids, list) or not raw_relevant_ids:
             raise ValueError(f"case {query_id} relevant_ids must be a non-empty list")
+        if len(raw_relevant_ids) > MAX_RELEVANT_IDS_PER_CASE:
+            raise ValueError(
+                f"case {query_id} cannot contain more than {MAX_RELEVANT_IDS_PER_CASE} relevant IDs"
+            )
+        total_relevant_ids += len(raw_relevant_ids)
+        if total_relevant_ids > MAX_TOTAL_RELEVANT_IDS:
+            raise ValueError(
+                f"dataset cannot contain more than {MAX_TOTAL_RELEVANT_IDS} relevant IDs in total"
+            )
         relevant_ids: list[int] = []
         seen_relevant_ids: set[int] = set()
         for relevant_id in raw_relevant_ids:
