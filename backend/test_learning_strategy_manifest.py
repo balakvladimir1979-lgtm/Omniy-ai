@@ -110,4 +110,4 @@ def test_manifest_rejects_integer_weight_that_overflows_float_conversion():
 
     with pytest.raises(ValueError, match="coverage_weight must be a finite number"):
         load_learning_strategy_manifest(source)
-\n
+
