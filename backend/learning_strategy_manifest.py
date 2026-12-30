@@ -36,14 +36,15 @@ class LearningStrategyManifest(TypedDict):
 
 
 def _bounded_number(value: object, field: str) -> float:
-    if (
-        not isinstance(value, (int, float))
-        or isinstance(value, bool)
-        or not math.isfinite(value)
-        or not 0 <= value <= 1
-    ):
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
         raise ValueError(f"{field} must be a finite number from 0 to 1")
-    return float(value)
+    try:
+        numeric = float(value)
+    except (OverflowError, TypeError, ValueError) as exc:
+        raise ValueError(f"{field} must be a finite number from 0 to 1") from exc
+    if not math.isfinite(numeric) or not 0 <= numeric <= 1:
+        raise ValueError(f"{field} must be a finite number from 0 to 1")
+    return numeric
 
 
 def load_learning_strategy_manifest(payload: object) -> LearningStrategyManifest:
