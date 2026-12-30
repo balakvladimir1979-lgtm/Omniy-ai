@@ -504,3 +504,42 @@ def test_global_audit_evidence_cannot_be_stitched_across_step_outputs():
     assert result["criteria"][0]["status"] == "uncertain"
     assert result["status"] == "needs_attention"
     assert result["execution_evidence"]["status"] == "insufficient"
+
+
+@pytest.mark.parametrize(
+    "summary_status, requires_attention, criterion_status",
+    [
+        ("passed", False, "uncertain"),
+        ("passed", False, "not_satisfied"),
+        ("needs_attention", True, "satisfied"),
+        ("passed", True, "satisfied"),
+        ("needs_attention", False, "uncertain"),
+    ],
+)
+def test_execution_provenance_gate_rejects_inconsistent_audit_summary(
+    summary_status, requires_attention, criterion_status
+):
+    from omnia_planning import bind_plan_audit_to_execution_evidence
+
+    plan, audit, execution = _execution_backed_audit_fixture()
+    audit["status"] = summary_status
+    audit["requires_attention"] = requires_attention
+    audit["steps"][0]["criteria"][0]["status"] = criterion_status
+
+    result = bind_plan_audit_to_execution_evidence(audit, plan, execution)
+
+    assert result["status"] == "not_verifiable"
+    assert result["requires_attention"] is True
+    assert result["error"] == "plan_audit_summary_inconsistent"
+
+
+def test_execution_provenance_gate_rejects_missing_attention_flag():
+    from omnia_planning import bind_plan_audit_to_execution_evidence
+
+    plan, audit, execution = _execution_backed_audit_fixture()
+    audit.pop("requires_attention")
+
+    result = bind_plan_audit_to_execution_evidence(audit, plan, execution)
+
+    assert result["status"] == "not_verifiable"
+    assert result["error"] == "plan_audit_summary_inconsistent"
