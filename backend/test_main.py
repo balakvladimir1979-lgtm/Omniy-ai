@@ -3383,7 +3383,7 @@ def test_team_invalidates_checkpoints_when_execution_inputs_change(monkeypatch, 
 def test_team_recomputes_analyst_when_any_specialist_checkpoint_is_missing(monkeypatch):
     import asyncio
 
-    monkeypatch.setattr(main, "available_providers", lambda: [{"id": "test-provider"}])
+    monkeypatch.setattr(main, "available_providers", lambda: [{"id": "test-provider", "model": "test-provider:test-model"}])
     monkeypatch.setattr(
         main,
         "select_team_specialists",
@@ -3397,15 +3397,15 @@ def test_team_recomputes_analyst_when_any_specialist_checkpoint_is_missing(monke
     async def first_route(messages, instructions, max_tokens, **kwargs):
         prompt = messages[0]["content"]
         if "Текущий этап: Составь план" in prompt:
-            return "Сохранённый план", "test-model"
+            return "Сохранённый план", "test-provider:test-model"
         if "Текущий этап: engineer-task" in prompt:
-            return "Сохранённая инженерная проверка", "test-model"
+            return "Сохранённая инженерная проверка", "test-provider:test-model"
         if "Текущий этап: Сверь результаты" in prompt:
-            return "Сохранённый анализ", "test-model"
+            return "Сохранённый анализ", "test-provider:test-model"
         raise AssertionError("unexpected initial provider prompt")
 
     async def first_research(messages, instructions, max_tokens, preferred_provider=None):
-        return "Сохранённое исследование", "test-model"
+        return "Сохранённое исследование", "test-provider:test-model"
 
     async def save_checkpoint(item):
         checkpoints[item["agent"]] = dict(item)
