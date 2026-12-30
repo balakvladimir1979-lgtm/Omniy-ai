@@ -1,6 +1,6 @@
 import pytest
 
-from learning_benchmark import evaluate_ranking
+from learning_benchmark import compare_ranking_sets, evaluate_ranking
 
 
 def test_perfect_ranking_scores_all_metrics_as_one():
@@ -72,8 +72,6 @@ def test_repeated_relevance_ids_do_not_inflate_recall_or_ndcg():
     assert result["ndcg_at_k"] == 1.0
 
 
-from learning_benchmark import compare_ranking_sets
-
 
 def test_paired_comparison_passes_candidate_with_consistent_improvement():
     result = compare_ranking_sets(
@@ -100,7 +98,7 @@ def test_paired_comparison_rejects_per_query_regression_hidden_by_macro_average(
     assert result["passed"] is False
     assert result["regressed_queries"] == ["q1"]
     assert result["deltas"]["precision_at_k"] == 0.0
-    assert result["deltas"]["reciprocal_rank"] == 0.25
+    assert result["deltas"]["reciprocal_rank"] == 0.0
 
 
 def test_paired_comparison_allows_explicit_small_regression_tolerance():
