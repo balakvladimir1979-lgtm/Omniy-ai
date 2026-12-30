@@ -6138,7 +6138,8 @@ def test_memory_prompt_safely_serializes_malformed_relation_confidence():
         ],
     })
 
-    assert rendered.count('"confidence":null') == 4
+    # Four invalid relation scores plus the absent top-level provenance score.
+    assert rendered.count('"confidence":null') == 5
     assert '"confidence":0.4' in rendered
 
 
