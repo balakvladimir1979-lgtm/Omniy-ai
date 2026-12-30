@@ -98,6 +98,8 @@ def restore_plan_execution(plan: object, saved_state: object) -> tuple[dict[str,
                 return fresh, "rejected_corrupt_state"
             if status == "completed" and (not result.strip() or error):
                 return fresh, "rejected_corrupt_state"
+            if status == "failed" and not error.strip():
+                return fresh, "rejected_corrupt_state"
             if status != "completed" and result:
                 return fresh, "rejected_corrupt_state"
             if status != "failed" and error:
@@ -275,6 +277,7 @@ def _assert_state_consistent(state: dict[str, Any]) -> None:
             or len(error) > 1000
             or (status == "completed" and (not result.strip() or error))
             or (status != "completed" and result)
+            or (status == "failed" and not error.strip())
             or (status != "failed" and error)
         ):
             raise ValueError("execution_state_step_payload_invalid")
@@ -337,7 +340,11 @@ def finish_plan_step(
         raise ValueError("execution_result_invalid")
     if outcome == "completed" and not result.strip():
         raise ValueError("execution_result_invalid")
-    if not isinstance(error, str) or len(error) > 1000:
+    if (
+        not isinstance(error, str)
+        or len(error) > 1000
+        or (outcome == "failed" and not error.strip())
+    ):
         raise ValueError("execution_error_invalid")
     updated = deepcopy(state)
     _assert_state_consistent(updated)
