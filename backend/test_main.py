@@ -8915,13 +8915,11 @@ def test_kernel_memory_normalizer_bounds_record_count_and_total_context():
 
 
 def test_kernel_memory_normalizer_reports_item_and_total_character_truncation():
-    normalized, reasons = main.normalize_kernel_memory_input([
-        "x" * 2000,
-        "y" * 11000,
-    ])
+    normalized, reasons = main.normalize_kernel_memory_input(
+        ["x" * 2000] + [f"{index}" + "y" * 1499 for index in range(9)]
+    )
 
-    assert len(normalized) == 2
+    assert len(normalized) == 8
     assert len(normalized[0]) == 1500
-    assert len(normalized[1]) == 10500
-    assert sum(map(len, normalized)) <= 12000
+    assert sum(map(len, normalized)) == 12000
     assert reasons
