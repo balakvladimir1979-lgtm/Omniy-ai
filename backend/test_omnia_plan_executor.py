@@ -520,3 +520,42 @@ def test_plan_runner_does_not_report_inconsistent_snapshot_as_completed():
 
     with pytest.raises(ValueError, match="execution_state_status_inconsistent"):
         asyncio.run(execute_plan_steps(state, execute))
+
+
+@pytest.mark.parametrize(
+    "mutate,expected_error",
+    [
+        (
+            lambda state: state.update(unexpected="field"),
+            "execution_state_schema_invalid",
+        ),
+        (
+            lambda state: state["steps"][0].update(unexpected="field"),
+            "execution_state_step_invalid",
+        ),
+        (
+            lambda state: state["steps"][0].update(action=[]),
+            "execution_state_step_invalid",
+        ),
+        (
+            lambda state: state["steps"][1].update(depends_on=["verify"]),
+            "execution_state_dependency_invalid",
+        ),
+    ],
+)
+def test_scheduler_rejects_malformed_execution_state_schema(mutate, expected_error):
+    state = create_plan_execution(valid_payload())
+    mutate(state)
+
+    with pytest.raises(ValueError, match=expected_error):
+        ready_plan_step_ids(state)
+
+
+def test_scheduler_rejects_dependency_cycles_in_execution_state():
+    plan = valid_payload()
+    plan["steps"][0]["depends_on"] = ["verify"]
+    state = create_plan_execution(valid_payload())
+    state["steps"][0]["depends_on"] = ["verify"]
+
+    with pytest.raises(ValueError, match="execution_state_dependency_cycle"):
+        ready_plan_step_ids(state)
