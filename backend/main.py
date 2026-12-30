@@ -2876,14 +2876,22 @@ def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, obj
                     "WITH selected_ids AS ("
                     "SELECT UNNEST(%s::BIGINT[]) AS memory_id"
                     "), ranked_relations AS ("
-                    "SELECT r.id, ROW_NUMBER() OVER (PARTITION BY s.memory_id ORDER BY r.id DESC) AS memory_rank "
+                    "SELECT s.memory_id, r.id, "
+                    "ROW_NUMBER() OVER (PARTITION BY s.memory_id ORDER BY r.id DESC) AS memory_rank, "
+                    "COUNT(*) OVER (PARTITION BY s.memory_id) AS memory_relation_count "
                     "FROM selected_ids s JOIN omnia_memory_relations r "
                     "ON r.source_memory_id = s.memory_id OR r.target_memory_id = s.memory_id"
                     "), bounded_relations AS ("
                     "SELECT DISTINCT id FROM ranked_relations WHERE memory_rank <= 50"
+                    "), truncated_memory_ids AS ("
+                    "SELECT DISTINCT memory_id FROM ranked_relations WHERE memory_relation_count > 50"
                     ") "
                     "SELECT r.id,r.source_memory_id,r.target_memory_id,r.relation_type,"
-                    "r.confidence,r.rationale,r.created_by,src.text AS source_text,dst.text AS target_text "
+                    "r.confidence,r.rationale,r.created_by,src.text AS source_text,dst.text AS target_text, "
+                    "EXISTS (SELECT 1 FROM truncated_memory_ids t WHERE t.memory_id=r.source_memory_id) "
+                    "AS source_relations_truncated, "
+                    "EXISTS (SELECT 1 FROM truncated_memory_ids t WHERE t.memory_id=r.target_memory_id) "
+                    "AS target_relations_truncated "
                     "FROM omnia_memory_relations r "
                     "JOIN bounded_relations b ON b.id=r.id "
                     "JOIN omnia_memory src ON src.id=r.source_memory_id "
@@ -2904,6 +2912,8 @@ def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, obj
                 }
                 if source_id in by_id:
                     source_item = by_id[source_id]
+                    if relation.get("source_relations_truncated") is True:
+                        source_item["relations_status"] = "degraded"
                     source_item["relations"].append({
                         **edge, "direction": "outgoing",
                         "related_memory_id": target_id,
@@ -2915,6 +2925,8 @@ def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, obj
                             source_item["conflicts_with"].append(target_id)
                 if target_id in by_id:
                     target_item = by_id[target_id]
+                    if relation.get("target_relations_truncated") is True:
+                        target_item["relations_status"] = "degraded"
                     target_item["relations"].append({
                         **edge, "direction": "incoming",
                         "related_memory_id": source_id,
