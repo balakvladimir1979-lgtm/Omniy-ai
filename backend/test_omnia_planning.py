@@ -370,3 +370,100 @@ def test_execution_provenance_gate_rejects_malformed_step_criteria():
 
     assert result["status"] == "not_verifiable"
     assert result["error"] == "plan_audit_criterion_record_invalid"
+
+
+@pytest.mark.parametrize("location, malformed_status", [
+    ("global", []),
+    ("global", {}),
+    ("step", []),
+    ("step", {}),
+])
+def test_plan_acceptance_audit_rejects_unhashable_status_values(location, malformed_status):
+    from omnia_planning import PLAN_AUDIT_MARKER, extract_plan_acceptance_audit
+
+    plan = valid_payload()
+    audit = {
+        "criteria": [
+            {"criterion": criterion, "status": "satisfied", "evidence": "Общий результат подтверждён"}
+            for criterion in plan["acceptance_criteria"]
+        ],
+        "steps": [
+            {
+                "id": step["id"],
+                "criteria": [
+                    {"criterion": criterion, "status": "satisfied", "evidence": "Ссылка на результат этапа"}
+                    for criterion in step["acceptance_criteria"]
+                ],
+            }
+            for step in plan["steps"]
+        ],
+    }
+    if location == "global":
+        audit["criteria"][0]["status"] = malformed_status
+    else:
+        audit["steps"][0]["criteria"][0]["status"] = malformed_status
+
+    result = extract_plan_acceptance_audit(
+        PLAN_AUDIT_MARKER + json.dumps(audit, ensure_ascii=False), plan
+    )
+
+    assert result["status"] == "invalid"
+    assert result["requires_attention"] is True
+    assert result["error"] in {
+        "plan_audit_global_criterion_mismatch",
+        "plan_audit_criterion_mismatch",
+    }
+
+
+@pytest.mark.parametrize("malformed_status", [[], {}])
+def test_execution_provenance_gate_rejects_unhashable_audit_status(malformed_status):
+    from omnia_planning import bind_plan_audit_to_execution_evidence
+
+    plan = valid_payload()
+    audit = {
+        "status": malformed_status,
+        "criteria": [],
+        "steps": [],
+    }
+    execution = {"steps": []}
+
+    result = bind_plan_audit_to_execution_evidence(audit, plan, execution)
+
+    assert result["status"] == "not_verifiable"
+    assert result["error"] == "plan_audit_coverage_invalid"
+
+
+@pytest.mark.parametrize("malformed_status", [[], {}])
+def test_execution_provenance_gate_rejects_unhashable_criterion_status(malformed_status):
+    from omnia_planning import bind_plan_audit_to_execution_evidence
+
+    plan = valid_payload()
+    audit = {
+        "status": "passed",
+        "criteria": [
+            {"criterion": criterion, "status": "satisfied", "evidence": "Общий результат"}
+            for criterion in plan["acceptance_criteria"]
+        ],
+        "steps": [
+            {
+                "id": step["id"],
+                "criteria": [
+                    {"criterion": criterion, "status": "satisfied", "evidence": "Результат"}
+                    for criterion in step["acceptance_criteria"]
+                ],
+            }
+            for step in plan["steps"]
+        ],
+    }
+    audit["steps"][0]["criteria"][0]["status"] = malformed_status
+    execution = {
+        "steps": [
+            {"id": step["id"], "status": "completed", "result": "Результат"}
+            for step in plan["steps"]
+        ]
+    }
+
+    result = bind_plan_audit_to_execution_evidence(audit, plan, execution)
+
+    assert result["status"] == "not_verifiable"
+    assert result["error"] == "plan_audit_criterion_record_invalid"
