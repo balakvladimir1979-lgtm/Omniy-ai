@@ -5263,6 +5263,40 @@ def test_causal_intervention_effect_endpoint_returns_model_risk_comparison(monke
     assert "not_empirically_identified" in response.json()["scope"]
 
 
+def test_finite_discrete_causal_endpoint_requires_session_and_returns_distribution(monkeypatch):
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    payload = {
+        "nodes": ["Weather", "Traffic"],
+        "domains": {
+            "Weather": ["sunny", "rainy"],
+            "Traffic": ["heavy", "light"],
+        },
+        "edges": [["Weather", "Traffic"]],
+        "cpts": [
+            {"node": "Weather", "rows": [
+                {"when": {}, "probabilities": {"sunny": 0.7, "rainy": 0.3}},
+            ]},
+            {"node": "Traffic", "rows": [
+                {"when": {"Weather": "sunny"}, "probabilities": {"heavy": 0.2, "light": 0.8}},
+                {"when": {"Weather": "rainy"}, "probabilities": {"heavy": 0.8, "light": 0.2}},
+            ]},
+        ],
+        "target": "Traffic",
+        "evidence": {},
+        "interventions": {"Weather": "rainy"},
+    }
+    response = client.post("/v1/causal/infer-discrete", json=payload)
+    assert response.status_code == 401
+
+    token = main.serializer().dumps({"scope": "mobile-chat"})
+    headers = {"Authorization": "Bearer " + token}
+    response = client.post("/v1/causal/infer-discrete", headers=headers, json=payload)
+    assert response.status_code == 200
+    assert response.json()["status"] == "exact_finite_discrete_inference"
+    assert response.json()["distribution"]["heavy"] == pytest.approx(0.8)
+    assert response.json()["distribution"]["light"] == pytest.approx(0.2)
+
+
 def test_tools_status_reports_causal_graph_scope_without_claiming_effect_estimation():
     status = main.build_tools_status()
     assert status["causal_graph_validation"]["available"] is True
@@ -5280,6 +5314,8 @@ def test_tools_status_reports_causal_graph_scope_without_claiming_effect_estimat
     assert "not_learned_from_data" in status["causal_probability_inference"]["scope"]
     assert status["causal_intervention_effect_comparison"]["available"] is True
     assert status["causal_intervention_effect_comparison"]["endpoint"] == "/v1/causal/effect"
+    assert status["finite_discrete_causal_inference"]["available"] is True
+    assert status["finite_discrete_causal_inference"]["max_joint_assignments"] == 65536
 
 
 def test_post_correction_requires_fresh_structured_checks_when_initial_check_failed():
