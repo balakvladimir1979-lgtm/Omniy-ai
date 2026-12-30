@@ -6,6 +6,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY backend/main.py ./main.py
 COPY backend/omnia_logic.py ./omnia_logic.py
 COPY backend/omnia_planning.py ./omnia_planning.py
+COPY backend/omnia_plan_executor.py ./omnia_plan_executor.py
 COPY backend/omnia_causal.py ./omnia_causal.py
 COPY backend/omnia_probability.py ./omnia_probability.py
 COPY backend/omnia_discrete_probability.py ./omnia_discrete_probability.py
