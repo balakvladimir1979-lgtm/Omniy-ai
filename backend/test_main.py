@@ -6637,3 +6637,13 @@ def test_evidence_source_inspection_rejects_https_downgrade_redirects(monkeypatc
     assert requested == ["https://public.example/start"]
     assert result["page_status"] == "fetch_failed"
     assert result["fetch_error"] == "ValueError"
+
+
+
+def test_learning_retrieval_returns_no_results_for_zero_or_negative_limit_without_database_access(monkeypatch):
+    def unexpected_connection():
+        raise AssertionError("Non-positive learning retrieval limit must be rejected before database access")
+
+    monkeypatch.setattr(main, "learning_connection", unexpected_connection)
+    assert main.retrieve_relevant_learning_lessons("полезный урок", limit=0) == []
+    assert main.retrieve_relevant_learning_lessons("полезный урок", limit=-1) == []
