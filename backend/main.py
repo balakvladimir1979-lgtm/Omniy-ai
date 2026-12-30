@@ -4658,11 +4658,11 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
     return {
         "task": request.task, "stages": results, "final": final,
         "model": analyst.get("model") or (completed[0]["model"] if completed else ""),
-        "execution_mode": "resilient_coordinator_parallel_specialists_auditor",
+        "execution_mode": "resilient_coordinator_plan_scheduler_or_parallel_specialists_auditor",
         "completed_agents": [item["agent"] for item in completed],
         "failed_agents": [{"agent": item["agent"], "error": item["error"]} for item in failed],
         "partial": bool(failed),
-        "planning": {**planning, "execution_status": "descriptive_only"},
+        "planning": {**planning, "execution_status": planning.get("execution_status") or ("descriptive_only" if planning.get("status") == "valid" else "not_available")},
     }
 
 class KernelTaskRequest(BaseModel):
@@ -5354,7 +5354,12 @@ async def run_closed_kernel(
         planning_step["plan_execution_status"] = plan_execution_status
         if plan_result.get("status") == "valid" and isinstance(plan_result.get("plan"), dict):
             planning_step["plan"] = plan_result["plan"]
-            planning_step["detail"] = "План координатора прошёл только структурную проверку и передан независимому аудиту как свидетельство. Его этапы и зависимости пока не исполняются планировщиком; специалисты запускаются по исходной задаче."
+            if plan_execution_status == "completed":
+                planning_step["detail"] = "План прошёл структурную проверку и был исполнен диспетчером зависимостей; результаты этапов переданы независимому аудиту."
+            elif plan_execution_status == "partial":
+                planning_step["detail"] = "План прошёл структурную проверку, но исполнение завершилось частично; ошибки и заблокированные зависимости переданы независимому аудиту."
+            else:
+                planning_step["detail"] = "План координатора прошёл только структурную проверку и передан независимому аудиту как свидетельство. Его этапы и зависимости пока не исполняются планировщиком."
         else:
             planning_step["detail"] = "Этапы команды выполнены, но структурированный план координатора отсутствует или некорректен; независимый аудит должен явно учитывать этот пробел."
             planning_step["plan_error"] = str(plan_result.get("error") or plan_result.get("status") or "unknown")[:160]
@@ -5992,6 +5997,8 @@ def kernel_run_diagnostics(trace: object, run_status: str = "") -> dict[str, obj
             warnings.append("Структурированный план координатора не прошёл проверку; критерии полноты задачи могли быть неполными.")
         elif name == "planning_and_specialists" and step.get("plan_execution_status") == "descriptive_only":
             warnings.append("План координатора проверен только по структуре; его этапы и зависимости пока не исполняются отдельным планировщиком.")
+        elif name == "planning_and_specialists" and step.get("plan_execution_status") == "partial":
+            warnings.append("План координатора исполнен частично; часть этапов завершилась ошибкой или заблокирована зависимостями.")
         elif name == "memory_retrieval" and status == "degraded":
             detail = str(step.get("detail") or "").strip()
             warnings.append(
