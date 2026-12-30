@@ -1,0 +1,210 @@
+import pytest
+
+from omnia_discrete_probability import (
+    DiscreteCausalInferenceError,
+    infer_finite_discrete_causal_probability,
+)
+
+
+NODES = ["Weather", "Traffic"]
+DOMAINS = {
+    "Weather": ["sunny", "rainy"],
+    "Traffic": ["heavy", "light"],
+}
+EDGES = [("Weather", "Traffic")]
+CPTS = [
+    {
+        "node": "Weather",
+        "rows": [{
+            "when": {},
+            "probabilities": {"sunny": 0.7, "rainy": 0.3},
+        }],
+    },
+    {
+        "node": "Traffic",
+        "rows": [
+            {
+                "when": {"Weather": "sunny"},
+                "probabilities": {"heavy": 0.2, "light": 0.8},
+            },
+            {
+                "when": {"Weather": "rainy"},
+                "probabilities": {"heavy": 0.8, "light": 0.2},
+            },
+        ],
+    },
+]
+
+
+def test_exact_finite_discrete_inference_returns_target_distribution():
+    result = infer_finite_discrete_causal_probability(
+        NODES, DOMAINS, EDGES, CPTS, "Traffic"
+    )
+
+    assert result["status"] == "exact_finite_discrete_inference"
+    assert result["distribution"]["heavy"] == pytest.approx(0.38)
+    assert result["distribution"]["light"] == pytest.approx(0.62)
+    assert sum(result["distribution"].values()) == pytest.approx(1.0)
+    assert result["joint_assignment_space"] == 4
+
+
+def test_observational_evidence_updates_discrete_parent_posterior():
+    result = infer_finite_discrete_causal_probability(
+        NODES, DOMAINS, EDGES, CPTS, "Weather", evidence={"Traffic": "heavy"}
+    )
+
+    assert result["distribution"]["rainy"] == pytest.approx(0.24 / 0.38)
+    assert result["distribution"]["sunny"] == pytest.approx(0.14 / 0.38)
+    assert result["evidence_probability_under_intervention"] == pytest.approx(0.38)
+
+
+def test_discrete_do_intervention_replaces_the_parent_mechanism():
+    result = infer_finite_discrete_causal_probability(
+        NODES, DOMAINS, EDGES, CPTS, "Traffic",
+        interventions={"Weather": "rainy"},
+    )
+
+    assert result["distribution"]["heavy"] == pytest.approx(0.8)
+    assert result["distribution"]["light"] == pytest.approx(0.2)
+
+
+def test_discrete_inference_rejects_cpt_probabilities_that_do_not_sum_to_one():
+    invalid = [
+        CPTS[0],
+        {
+            "node": "Traffic",
+            "rows": [
+                {"when": {"Weather": "sunny"}, "probabilities": {"heavy": 0.2, "light": 0.7}},
+                {"when": {"Weather": "rainy"}, "probabilities": {"heavy": 0.8, "light": 0.2}},
+            ],
+        },
+    ]
+    with pytest.raises(DiscreteCausalInferenceError, match="sum to 1"):
+        infer_finite_discrete_causal_probability(NODES, DOMAINS, EDGES, invalid, "Traffic")
+
+
+def test_discrete_inference_rejects_incomplete_and_duplicate_cpt_parent_rows():
+    incomplete = [
+        CPTS[0],
+        {"node": "Traffic", "rows": [CPTS[1]["rows"][0]]},
+    ]
+    with pytest.raises(DiscreteCausalInferenceError, match="incomplete"):
+        infer_finite_discrete_causal_probability(NODES, DOMAINS, EDGES, incomplete, "Traffic")
+
+    duplicate = [
+        CPTS[0],
+        {"node": "Traffic", "rows": [CPTS[1]["rows"][0], CPTS[1]["rows"][0]]},
+    ]
+    with pytest.raises(DiscreteCausalInferenceError, match="duplicate"):
+        infer_finite_discrete_causal_probability(NODES, DOMAINS, EDGES, duplicate, "Traffic")
+
+
+def test_discrete_inference_rejects_unknown_parent_states_and_target_states():
+    invalid = [
+        CPTS[0],
+        {
+            "node": "Traffic",
+            "rows": [
+                {"when": {"Weather": "storm"}, "probabilities": {"heavy": 0.2, "light": 0.8}},
+                CPTS[1]["rows"][1],
+            ],
+        },
+    ]
+    with pytest.raises(DiscreteCausalInferenceError, match="unknown state"):
+        infer_finite_discrete_causal_probability(NODES, DOMAINS, EDGES, invalid, "Traffic")
+
+    with pytest.raises(DiscreteCausalInferenceError, match="outside the variable domain"):
+        infer_finite_discrete_causal_probability(
+            NODES, DOMAINS, EDGES, CPTS, "Traffic", evidence={"Weather": "storm"}
+        )
+
+
+def test_discrete_inference_rejects_intervention_evidence_conflicts_and_impossible_evidence():
+    with pytest.raises(DiscreteCausalInferenceError, match="conflicts"):
+        infer_finite_discrete_causal_probability(
+            NODES, DOMAINS, EDGES, CPTS, "Traffic",
+            evidence={"Weather": "sunny"},
+            interventions={"Weather": "rainy"},
+        )
+
+    deterministic = [
+        {
+            "node": "Weather",
+            "rows": [{"when": {}, "probabilities": {"sunny": 1.0, "rainy": 0.0}}],
+        },
+        {
+            "node": "Traffic",
+            "rows": [
+                {"when": {"Weather": "sunny"}, "probabilities": {"heavy": 1.0, "light": 0.0}},
+                {"when": {"Weather": "rainy"}, "probabilities": {"heavy": 0.0, "light": 1.0}},
+            ],
+        },
+    ]
+    with pytest.raises(DiscreteCausalInferenceError, match="zero probability"):
+        infer_finite_discrete_causal_probability(
+            NODES, DOMAINS, EDGES, deterministic, "Weather",
+            evidence={"Traffic": "light"},
+        )
+
+
+def test_discrete_inference_rejects_joint_state_spaces_over_limit():
+    nodes = [f"V{index}" for index in range(12)]
+    domains = {node: ["a", "b", "c", "d"] for node in nodes}
+    cpts = [
+        {
+            "node": node,
+            "rows": [{
+                "when": {},
+                "probabilities": {"a": 0.25, "b": 0.25, "c": 0.25, "d": 0.25},
+            }],
+        }
+        for node in nodes
+    ]
+    with pytest.raises(DiscreteCausalInferenceError, match="assignment limit"):
+        infer_finite_discrete_causal_probability(nodes, domains, [], cpts, nodes[0])
+
+
+def test_discrete_inference_uses_log_space_for_rare_evidence():
+    nodes = [f"X{index}" for index in range(12)]
+    domains = {node: ["false", "true"] for node in nodes}
+    cpts = []
+    for node in nodes:
+        probability_true = 0.3 if node == "X0" else 1e-100
+        cpts.append({
+            "node": node,
+            "rows": [{
+                "when": {},
+                "probabilities": {
+                    "false": 1.0 - probability_true,
+                    "true": probability_true,
+                },
+            }],
+        })
+    evidence = {node: "true" for node in nodes[1:]}
+
+    result = infer_finite_discrete_causal_probability(
+        nodes, domains, [], cpts, "X0", evidence=evidence
+    )
+
+    assert result["distribution"]["true"] == pytest.approx(0.3)
+    assert result["evidence_probability_under_intervention"] == 0.0
+    assert result["evidence_log_probability_under_intervention"] < -700
+
+
+def test_discrete_model_fingerprint_is_stable_under_reordered_inputs():
+    first = infer_finite_discrete_causal_probability(
+        NODES, DOMAINS, EDGES, CPTS, "Traffic"
+    )
+    reordered = infer_finite_discrete_causal_probability(
+        ["Traffic", "Weather"],
+        {"Traffic": ["light", "heavy"], "Weather": ["rainy", "sunny"]},
+        EDGES,
+        [
+            {"node": "Traffic", "rows": list(reversed(CPTS[1]["rows"]))},
+            CPTS[0],
+        ],
+        "Traffic",
+    )
+
+    assert first["model_fingerprint"] == reordered["model_fingerprint"]
+    assert first["inference_fingerprint"] == reordered["inference_fingerprint"]
