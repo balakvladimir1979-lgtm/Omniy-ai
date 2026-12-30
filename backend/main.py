@@ -4152,11 +4152,13 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
                        separators=(",", ":")).encode("utf-8")
         ).hexdigest()
         cached = (resume_checkpoints or {}).get(agent_name) if allow_cached else None
+        expected_route_model = (
+            f"{preferred}:{preferred_provider_config.get('model')}"
+            if preferred_provider_config.get("model") else ""
+        )
         cached_model_matches_route = (
-            not preferred_provider_config.get("model")
-            or str(cached.get("model") or "").startswith(
-                str(preferred_provider_config.get("model") or "")
-            )
+            not expected_route_model
+            or str(cached.get("model") or "") == expected_route_model
         ) if isinstance(cached, dict) else False
         if (cached and cached.get("status") == "completed"
                 and str(cached.get("reply") or "").strip()
