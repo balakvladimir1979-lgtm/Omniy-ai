@@ -7827,7 +7827,7 @@ def test_learning_retrieval_applies_validated_strategy_parameters(monkeypatch):
     result = main.retrieve_relevant_learning_lessons(
         "проверять память", limit=12, strategy_manifest=manifest
     )
-    assert captured["params"][9] == 7
+    assert captured["params"][9] == 8
     assert "LIMIT %s" in captured["query"]
     assert result == []
 
@@ -8084,3 +8084,66 @@ def test_kernel_diagnostics_exposes_partial_memory_retrieval_detail():
     ], "completed")
     assert diagnostics["partial"] is True
     assert any("более 200 совпадений" in warning for warning in diagnostics["warnings"])
+
+
+@pytest.mark.parametrize(("candidate_count", "expected_truncated"), [(7, False), (8, True)])
+def test_learning_retrieval_reports_candidate_window_truncation(monkeypatch, candidate_count, expected_truncated):
+    rows = [
+        {
+            "id": index + 1,
+            "category": "reasoning",
+            "lesson": "quartz telescope calibration",
+            "evidence": "cross-check the calibration record",
+            "full_text_score": 0.5,
+            "russian_full_text_score": 0.0,
+            "english_full_text_score": 0.0,
+        }
+        for index in range(candidate_count)
+    ]
+
+    class Result:
+        def fetchall(self):
+            return rows
+
+    class Connection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            assert "LIMIT %s" in query
+            assert params[-1] == 8
+            return Result()
+
+    manifest = {
+        "schema_version": 1,
+        "strategy_id": "candidate-window-test",
+        "version": "1.0.0",
+        "description": "Test bounded lesson retrieval visibility",
+        "retrieval_mode": "postgres_fts",
+        "parameters": {
+            "candidate_limit": 7,
+            "result_limit": 12,
+            "coverage_weight": 0.55,
+            "density_weight": 0.20,
+            "full_text_weight": 0.25,
+            "minimum_score": 0.12,
+        },
+    }
+    monkeypatch.setattr(main, "learning_connection", lambda: Connection())
+    found = main.retrieve_relevant_learning_lessons(
+        "quartz telescope calibration", limit=6, strategy_manifest=manifest
+    )
+
+    assert len(found) == 6
+    assert all(item["candidate_window_truncated"] is expected_truncated for item in found)
+
+
+def test_learning_prompt_preserves_candidate_window_truncation_metadata():
+    rendered = main.format_untrusted_learning_lessons([{
+        "category": "reasoning",
+        "lesson": "Проверять исходные данные",
+        "evidence": "Регрессионный тест",
+        "candidate_window_truncated": True,
+    }])
+    assert '"candidate_window_truncated":true' in rendered
