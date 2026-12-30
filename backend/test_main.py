@@ -8812,3 +8812,31 @@ def test_memory_prompt_omits_out_of_range_conflict_reference_ids():
     assert '"conflicts_with":[2]' in rendered
     assert str(2 ** 63) not in rendered
     assert str(2 ** 80) not in rendered
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("agent", "a" * 121),
+        ("model", "m" * 241),
+    ],
+)
+def test_kernel_resume_rejects_oversized_checkpoint_metadata(field, value):
+    fingerprint = "f" * 64
+    reply = "Сохранённый проверенный ответ"
+    valid = {
+        "step": "agent_checkpoint",
+        "agent": "engineer",
+        "status": "completed",
+        "model": "provider:model",
+        "reply": reply,
+        "checkpoint_fingerprint": fingerprint,
+        "reply_sha256": main.hashlib.sha256(
+            (fingerprint + "\\0" + reply).encode()
+        ).hexdigest(),
+    }
+    malformed = {**valid, field: value}
+    selected = main.collect_resumable_agent_checkpoints([valid, malformed])
+
+    assert selected["engineer"]["reply"] == reply
+    assert len(selected) == 1
