@@ -254,3 +254,48 @@ def test_plan_runner_emits_durable_state_snapshots_for_each_transition():
         item["steps"][0]["status"] != "running"
         for item in snapshots[-1:]
     )
+
+
+
+def test_restore_plan_execution_validates_snapshot_and_replays_from_clean_state():
+    from omnia_plan_executor import restore_plan_execution
+
+    plan = valid_payload()
+    saved = create_plan_execution(plan)
+    saved = start_plan_step(saved, "collect")
+    saved = finish_plan_step(saved, "collect", outcome="completed", result="old output")
+    restored, status = restore_plan_execution(plan, saved)
+    assert status == "validated_replay"
+    assert restored == create_plan_execution(plan)
+    assert restored["steps"][0]["status"] == "ready"
+    assert restored["steps"][0]["result"] == ""
+
+
+@pytest.mark.parametrize("mutation", ["objective", "action", "dependencies", "criteria", "step_order"])
+def test_restore_plan_execution_rejects_plan_structure_mismatch(mutation):
+    from omnia_plan_executor import restore_plan_execution
+
+    plan = valid_payload()
+    saved = create_plan_execution(plan)
+    if mutation == "objective":
+        saved["objective"] = "different objective"
+    elif mutation == "action":
+        saved["steps"][0]["action"] = "different action"
+    elif mutation == "dependencies":
+        saved["steps"][1]["depends_on"] = []
+    elif mutation == "criteria":
+        saved["steps"][0]["acceptance_criteria"] = ["different criterion"]
+    else:
+        saved["steps"].reverse()
+    restored, status = restore_plan_execution(plan, saved)
+    assert status == "rejected_plan_mismatch"
+    assert restored == create_plan_execution(plan)
+
+
+@pytest.mark.parametrize("saved", [[], {"version": 1, "steps": "broken"}, {"version": 1, "steps": [{"id": "x"}]}])
+def test_restore_plan_execution_rejects_corrupt_snapshot(saved):
+    from omnia_plan_executor import restore_plan_execution
+
+    restored, status = restore_plan_execution(valid_payload(), saved)
+    assert status == "rejected_corrupt_state"
+    assert restored == create_plan_execution(valid_payload())
