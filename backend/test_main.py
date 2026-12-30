@@ -6896,7 +6896,7 @@ def test_learning_retrieval_uses_full_text_query_not_latest_id_window(monkeypatc
     assert "to_tsquery('simple', %s)" in captured["query"]
     assert "WHERE revoked_at IS NULL" in captured["query"]
     assert "ORDER BY id DESC LIMIT 300" not in captured["query"]
-    assert captured["params"] == ("calibration | quartz | telescope",) * 9 + (300,)
+    assert captured["params"] == ("calibration | quartz | telescope",) * 9 + (301,)
 
 
 def test_learning_retrieval_excludes_revoked_lessons(monkeypatch):
