@@ -222,6 +222,8 @@ def build_learning_benchmark_router(
     ) -> dict[str, object]:
         with connection_factory() as conn:
             ensure_benchmark_schema(conn)
+            ensure_strategy_schema(conn)
+            ensure_strategy_run_link(conn)
             rows = conn.execute(
                 """
                 SELECT r.id, d.dataset_id, d.fingerprint AS dataset_fingerprint,
