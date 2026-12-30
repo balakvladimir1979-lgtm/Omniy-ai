@@ -240,3 +240,24 @@ def test_inference_fingerprint_changes_with_evidence_but_model_fingerprint_does_
     assert first["model_fingerprint"] == second["model_fingerprint"]
     assert first["inference_fingerprint"] != second["inference_fingerprint"]
 
+def test_inference_rejects_integer_probabilities_that_overflow_float_conversion():
+    invalid = [
+        {
+            "node": "A",
+            "rows": [{"when": {}, "probability_true": 10 ** 10000}],
+        },
+        CPTS[1],
+    ]
+
+    with pytest.raises(CausalInferenceError, match="finite values from 0 to 1"):
+        infer_binary_causal_probability(NODES, EDGES, invalid, "B")
+
+
+def test_binary_intervention_comparison_rejects_malformed_node_identifiers_cleanly():
+    from omnia_probability import compare_binary_intervention_effect
+
+    with pytest.raises(CausalInferenceError, match="Node identifiers"):
+        compare_binary_intervention_effect(
+            ["A", ["B"]], [], [], "A", "A"
+        )
+
