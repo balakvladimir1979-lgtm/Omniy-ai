@@ -431,6 +431,39 @@ def bind_plan_audit_to_execution_evidence(
                 "scope": "verbatim_provenance_gate_not_semantic_proof",
             },
         }
+    audit_statuses = [item.get("status") if isinstance(item, dict) else None for item in raw_audit_criteria]
+    audit_statuses.extend(
+        criterion.get("status")
+        for step in raw_audit_steps if isinstance(step, dict)
+        for criterion in (step.get("criteria") if isinstance(step.get("criteria"), list) else [])
+        if isinstance(criterion, dict)
+    )
+    if any(status not in ("satisfied", "not_satisfied", "uncertain") for status in audit_statuses):
+        return {
+            **audit,
+            "status": "not_verifiable",
+            "requires_attention": True,
+            "error": "plan_audit_criterion_status_invalid",
+            "execution_evidence": {
+                "status": "not_verifiable",
+                "scope": "verbatim_provenance_gate_not_semantic_proof",
+            },
+        }
+    expected_attention = any(status != "satisfied" for status in audit_statuses)
+    if (
+        audit.get("status") != ("needs_attention" if expected_attention else "passed")
+        or audit.get("requires_attention") is not expected_attention
+    ):
+        return {
+            **audit,
+            "status": "not_verifiable",
+            "requires_attention": True,
+            "error": "plan_audit_summary_inconsistent",
+            "execution_evidence": {
+                "status": "not_verifiable",
+                "scope": "verbatim_provenance_gate_not_semantic_proof",
+            },
+        }
     for expected_step, audit_step in zip(expected_plan_steps, raw_audit_steps):
         if (
             not isinstance(audit_step, dict)
