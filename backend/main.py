@@ -2590,7 +2590,11 @@ def format_memory_for_prompt(item: dict[str, object]) -> str:
     raw_conflict_ids = item.get("conflicts_with", [])
     if isinstance(raw_conflict_ids, list):
         for raw_id in raw_conflict_ids[:32]:
-            if isinstance(raw_id, int) and not isinstance(raw_id, bool) and raw_id > 0:
+            if (
+                isinstance(raw_id, int)
+                and not isinstance(raw_id, bool)
+                and 0 < raw_id <= 9_223_372_036_854_775_807
+            ):
                 conflict_ids.append(raw_id)
     relations = []
     for relation in item.get("relations", [])[:8] if isinstance(item.get("relations"), list) else []:
