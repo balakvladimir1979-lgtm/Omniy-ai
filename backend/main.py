@@ -6043,6 +6043,8 @@ def build_tools_status() -> dict[str, object]:
         "chat": bool(providers),
         "model_router": True,
         "model_providers": providers,
+        "model_capability_registry": [model_capability_profile(item) for item in providers],
+        "model_capability_registry_scope": "configured_adapter_and_model_family_capabilities_not_live_probed_not_quality_benchmarked",
         "model_runtime_metrics": provider_runtime_snapshot(providers),
         "model_runtime_metrics_scope": (
             "process_local_observed_calls_not_live_health_probe_or_durable_history"
