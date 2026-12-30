@@ -923,3 +923,23 @@ def test_postgres_learning_retrieval_matches_russian_inflected_forms():
     assert results[0]["category"] == "collectibles"
     assert "Редкая монета" in results[0]["lesson"]
 
+def test_postgres_learning_retrieval_matches_english_inflected_forms():
+    with main.learning_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO omnia_learning_lessons(category, lesson, evidence)
+            VALUES (%s, %s, %s)
+            """,
+            (
+                "science",
+                "Optical calibration procedure",
+                "Use a verified calibration procedure for each instrument.",
+            ),
+        )
+
+    results = main.retrieve_relevant_learning_lessons("calibrations procedures", limit=5)
+
+    assert results
+    assert results[0]["category"] == "science"
+    assert "calibration" in results[0]["lesson"].casefold()
+
