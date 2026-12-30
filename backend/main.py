@@ -3395,7 +3395,7 @@ def kernel_queue_snapshot() -> dict[str, int]:
         ).fetchall()
         expired = conn.execute(
             "SELECT COUNT(*) AS count FROM omnia_kernel_runs "
-            "WHERE status='running' AND (lease_expires_at IS NULL OR lease_expires_at <= NOW())"
+            "WHERE status='running' AND (lease_expires_at IS NULL OR lease_expires_at <= clock_timestamp())"
         ).fetchone()
         failure_rows = conn.execute(
             "SELECT COALESCE(trace->-1->>'step','unknown') AS step, "
@@ -5155,7 +5155,7 @@ def persist_kernel_run(run_id: str, status: str, trace: list[dict[str, object]],
             "completed_at=CASE WHEN %s IN ('completed','failed') THEN NOW() ELSE NULL END,"
             "lease_owner=CASE WHEN %s IN ('completed','failed') THEN NULL ELSE lease_owner END,"
             "lease_expires_at=CASE WHEN %s IN ('completed','failed') THEN NULL ELSE lease_expires_at END "
-            "WHERE id=%s AND lease_owner=%s AND lease_expires_at > NOW()"
+            "WHERE id=%s AND lease_owner=%s AND lease_expires_at > clock_timestamp()"
         )
         params: tuple[object, ...] = (
             status, json.dumps(trace, ensure_ascii=False), result, status, status, status, run_id, worker_id
@@ -5840,8 +5840,8 @@ def refresh_kernel_lease(run_id: str, worker_id: str) -> bool:
     with kernel_connection() as conn:
         query = (
             "UPDATE omnia_kernel_runs SET updated_at=NOW(),"
-            "lease_expires_at=NOW() + INTERVAL '90 seconds' "
-            "WHERE id=%s AND status='running' AND lease_expires_at > NOW() "
+            "lease_expires_at=clock_timestamp() + INTERVAL '90 seconds' "
+            "WHERE id=%s AND status='running' AND lease_expires_at > clock_timestamp() "
             "AND lease_owner=%s"
         )
         params: tuple[object, ...] = (run_id, worker_id)
@@ -5977,7 +5977,7 @@ def recover_expired_kernel_runs(conn) -> int:
                         'detail','Достигнут лимит в 3 попытки; задача завершена без бесконечного перезапуска.'
                     )) ELSE trace END,
                 lease_owner=NULL,lease_expires_at=NULL
-            WHERE status='running' AND (lease_expires_at IS NULL OR lease_expires_at <= NOW())
+            WHERE status='running' AND (lease_expires_at IS NULL OR lease_expires_at <= clock_timestamp())
         """
     )
     return max(0, int(getattr(result, "rowcount", 0) or 0))
@@ -5994,7 +5994,7 @@ def claim_kernel_run(conn, worker_id: str):
         ") "
         "UPDATE omnia_kernel_runs AS jobs "
         "SET status='running',updated_at=NOW(),run_attempts=run_attempts+1,lease_owner=%s,"
-        "lease_expires_at=NOW() + INTERVAL '90 seconds' "
+        "lease_expires_at=clock_timestamp() + INTERVAL '90 seconds' "
         "FROM candidate WHERE jobs.id=candidate.id "
         "RETURNING jobs.id,jobs.task,jobs.memory,jobs.lease_owner,jobs.trace",
         (worker_id,),
@@ -6319,7 +6319,7 @@ def claim_due_reminders(conn, worker_id: str, limit: int = 10, lease_seconds: in
             FROM omnia_reminders
             WHERE sent_at IS NULL
               AND due_at <= NOW()
-              AND (delivery_lease_expires_at IS NULL OR delivery_lease_expires_at <= NOW())
+              AND (delivery_lease_expires_at IS NULL OR delivery_lease_expires_at <= clock_timestamp())
             ORDER BY due_at, id
             FOR UPDATE SKIP LOCKED
             LIMIT %s
