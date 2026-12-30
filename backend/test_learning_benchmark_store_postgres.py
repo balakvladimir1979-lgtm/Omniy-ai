@@ -20,6 +20,7 @@ pytestmark = pytest.mark.skipif(
 def isolated_benchmark_store():
     main.DATABASE_URL = DATABASE_URL
     main._learning_schema_ready = False
+    main._learning_schema_ready = False
     learning_benchmark_api._schema_ready = False
     learning_strategy_api._schema_ready = False
     learning_strategy_api._run_link_ready = False
@@ -901,3 +902,24 @@ def test_strategy_approval_rejects_manually_supplied_rankings_without_execution_
     assert activation.json()["detail"] == (
         "Activation requires fully verified server-side benchmark evidence"
     )
+
+def test_postgres_learning_retrieval_matches_russian_inflected_forms():
+    with main.learning_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO omnia_learning_lessons(category, lesson, evidence)
+            VALUES (%s, %s, %s)
+            """,
+            (
+                "collectibles",
+                "Редкая монета коллекционера",
+                "Сохранять сведения о редкой монете и её происхождении.",
+            ),
+        )
+
+    results = main.retrieve_relevant_learning_lessons("редкими монетами", limit=5)
+
+    assert results
+    assert results[0]["category"] == "collectibles"
+    assert "Редкая монета" in results[0]["lesson"]
+

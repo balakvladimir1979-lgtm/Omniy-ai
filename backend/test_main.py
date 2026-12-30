@@ -1034,6 +1034,36 @@ def test_memory_retrieval_uses_postgres_fulltext_and_keyword_ranking(monkeypatch
     assert items[0]["relevance"] > items[1]["relevance"]
 
 
+def test_learning_retrieval_keeps_russian_stemmed_matches_without_exact_token_overlap(monkeypatch):
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            assert "to_tsvector('russian', lesson || ' ' || evidence)" in query
+            assert "idx_omnia_learning_lessons_russian_fts" not in query
+            assert len(params) == 7
+
+            class Result:
+                def fetchall(self):
+                    return [{
+                        "id": 77,
+                        "category": "reasoning",
+                        "lesson": "Редкая монета",
+                        "evidence": "Сохранить сведения о редкой монете.",
+                        "created_at": None,
+                        "full_text_score": 0.0,
+                        "russian_full_text_score": 0.4,
+                    }]
+            return Result()
+
+    monkeypatch.setattr(main, "learning_connection", lambda: FakeConnection())
+    items = main.retrieve_relevant_learning_lessons("редкими монетами", limit=5)
+    assert [item["id"] for item in items] == [77]
+    assert items[0]["relevance"] == 0.32
+
+
 def test_learning_retrieval_ranks_matching_lessons_deterministically_and_honors_limit(monkeypatch):
     captured = {}
 
@@ -5782,7 +5812,7 @@ def test_learning_retrieval_uses_full_text_query_not_latest_id_window(monkeypatc
     assert "to_tsquery('simple', %s)" in captured["query"]
     assert "WHERE revoked_at IS NULL" in captured["query"]
     assert "ORDER BY id DESC LIMIT 300" not in captured["query"]
-    assert captured["params"] == ("calibration | quartz | telescope",) * 2 + (300,)
+    assert captured["params"] == ("calibration | quartz | telescope",) * 6 + (300,)
 
 
 def test_learning_retrieval_excludes_revoked_lessons(monkeypatch):
@@ -6713,7 +6743,7 @@ def test_learning_retrieval_applies_validated_strategy_parameters(monkeypatch):
     result = main.retrieve_relevant_learning_lessons(
         "проверять память", limit=12, strategy_manifest=manifest
     )
-    assert captured["params"][2] == 7
+    assert captured["params"][6] == 7
     assert "LIMIT %s" in captured["query"]
     assert result == []
 
