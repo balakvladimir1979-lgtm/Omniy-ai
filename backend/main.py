@@ -1342,7 +1342,7 @@ class ChatResponse(BaseModel):
     model: str
     history_saved: bool = False
     memory_context_status: Literal["completed", "degraded"] = "completed"
-    learning_feedback_status: Literal["not_applicable", "saved", "not_saved", "degraded"] = "not_applicable"
+    learning_feedback_status: Literal["not_applicable", "proposal_saved", "not_saved", "degraded"] = "not_applicable"
 
 
 async def require_session(authorization: str | None = Header(default=None)) -> None:
@@ -3623,7 +3623,7 @@ async def chat(request: ChatRequest, http_request: Request, _: None = Depends(re
     try:
         if is_creator_correction(last_user_text):
             learning_feedback_status = (
-                "saved" if record_creator_correction(last_user_text) else "not_saved"
+                "proposal_saved" if record_creator_correction(last_user_text) else "not_saved"
             )
     except Exception as feedback_error:
         learning_feedback_status = "degraded"
