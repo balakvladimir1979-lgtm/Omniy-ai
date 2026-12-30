@@ -1,6 +1,7 @@
 """Creator-controlled API and durable storage for offline retrieval benchmarks."""
 from __future__ import annotations
 
+import hashlib
 import json
 from threading import Lock
 from typing import Annotated, Callable
@@ -20,6 +21,11 @@ RankingList = Annotated[list[PositiveRankId], Field(max_length=10000)]
 
 _schema_lock = Lock()
 _schema_ready = False
+
+
+def _fingerprint_json(value: object) -> str:
+    canonical = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def ensure_benchmark_schema(conn) -> None:
@@ -56,10 +62,15 @@ def ensure_benchmark_schema(conn) -> None:
                 k INTEGER NOT NULL CHECK (k BETWEEN 1 AND 100),
                 max_regression DOUBLE PRECISION NOT NULL CHECK (max_regression BETWEEN 0 AND 1),
                 result JSONB NOT NULL,
+                result_fingerprint CHAR(64) CHECK (result_fingerprint IS NULL OR result_fingerprint ~ '^[0-9a-f]{64}$'),
                 passed BOOLEAN NOT NULL,
                 created_by TEXT NOT NULL DEFAULT 'creator',
                 created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
             )
+        """)
+        conn.execute("""
+            ALTER TABLE omnia_learning_benchmark_runs
+            ADD COLUMN IF NOT EXISTS result_fingerprint CHAR(64)
         """)
         conn.execute("""
             CREATE INDEX IF NOT EXISTS idx_omnia_learning_benchmark_runs_recent
@@ -240,16 +251,18 @@ def build_learning_benchmark_router(
             serialized_result = json.dumps(
                 result, ensure_ascii=False, sort_keys=True, separators=(",", ":")
             )
+            result_fingerprint = _fingerprint_json(result)
             row = conn.execute(
                 """
                 INSERT INTO omnia_learning_benchmark_runs
-                    (dataset_row_id, strategy_row_id, strategy_id, strategy_version, k, max_regression, result, passed)
-                VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s)
+                    (dataset_row_id, strategy_row_id, strategy_id, strategy_version, k,
+                     max_regression, result, result_fingerprint, passed)
+                VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s)
                 RETURNING id, strategy_id, strategy_version, k, passed, created_at
                 """,
                 (
                     dataset_row["id"], strategy_row["id"], request.strategy_id, request.strategy_version,
-                    request.k, request.max_regression, serialized_result, result["passed"],
+                    request.k, request.max_regression, serialized_result, result_fingerprint, result["passed"],
                 ),
             ).fetchone()
         return {
@@ -257,6 +270,7 @@ def build_learning_benchmark_router(
             "result": result,
             "activation_policy": "benchmark_only_creator_approval_and_separate_versioned_deployment",
             "strategy_fingerprint": strategy_row["fingerprint"].strip(),
+            "result_fingerprint": result_fingerprint,
         }
 
     @router.post("/v1/learning/benchmarks/runs")
@@ -404,7 +418,7 @@ def build_learning_benchmark_router(
                 """
                 SELECT r.id, d.dataset_id, d.fingerprint AS dataset_fingerprint,
                        r.strategy_id, r.strategy_version, s.fingerprint AS strategy_fingerprint,
-                       r.k, r.passed, r.result, r.created_at
+                       r.k, r.passed, r.result, r.result_fingerprint, r.created_at
                 FROM omnia_learning_benchmark_runs r
                 JOIN omnia_learning_benchmark_datasets d ON d.id = r.dataset_row_id
                 LEFT JOIN omnia_learning_benchmark_strategies s ON s.id = r.strategy_row_id
@@ -414,6 +428,7 @@ def build_learning_benchmark_router(
         return {"items": [
             {**row,
              "strategy_fingerprint": row["strategy_fingerprint"].strip() if row["strategy_fingerprint"] else None,
+             "result_fingerprint": row["result_fingerprint"].strip() if row["result_fingerprint"] else None,
              "created_at": row["created_at"].isoformat()}
             for row in rows
         ]}
@@ -432,7 +447,7 @@ def build_learning_benchmark_router(
                 """
                 SELECT
                     r.id, r.strategy_id, r.strategy_version, r.k, r.max_regression,
-                    r.passed, r.result, r.created_at,
+                    r.passed, r.result, r.result_fingerprint, r.created_at,
                     d.dataset_id, d.schema_version AS dataset_schema_version,
                     d.fingerprint AS dataset_fingerprint, d.content AS dataset_content,
                     s.fingerprint AS strategy_fingerprint, s.manifest AS strategy_manifest
@@ -495,6 +510,96 @@ def build_learning_benchmark_router(
                 status_code=500, detail="Stored strategy reference is incomplete"
             )
 
+        stored_result_fingerprint = (
+            row["result_fingerprint"].strip() if row["result_fingerprint"] else None
+        )
+        result_verified = None
+        if stored_result_fingerprint is not None:
+            try:
+                actual_result_fingerprint = _fingerprint_json(row["result"])
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(
+                    status_code=500, detail="Stored benchmark result cannot be fingerprinted"
+                ) from exc
+            if actual_result_fingerprint != stored_result_fingerprint:
+                raise HTTPException(
+                    status_code=500, detail="Stored benchmark result fingerprint mismatch"
+                )
+            result_verified = True
+
+        execution_verified = None
+        result_payload = row["result"]
+        if not isinstance(result_payload, dict):
+            raise HTTPException(status_code=500, detail="Stored benchmark result has an invalid shape")
+        if result_payload.get("passed") is not row["passed"]:
+            raise HTTPException(status_code=500, detail="Stored benchmark pass status does not match its result")
+        execution = result_payload.get("execution")
+        if execution is not None:
+            if not isinstance(execution, dict) or execution.get("mode") != "server_side_retrieval":
+                raise HTTPException(status_code=500, detail="Stored benchmark execution metadata is invalid")
+            if result_verified is not True:
+                raise HTTPException(status_code=500, detail="Server-side benchmark result is missing its integrity fingerprint")
+            baseline_ref = execution.get("baseline_strategy")
+            candidate_ref = execution.get("candidate_strategy")
+            baseline_by_query = execution.get("baseline_by_query")
+            candidate_by_query = execution.get("candidate_by_query")
+            if (
+                not isinstance(baseline_ref, dict)
+                or not isinstance(candidate_ref, dict)
+                or not isinstance(baseline_by_query, dict)
+                or not isinstance(candidate_by_query, dict)
+                or strategy is None
+            ):
+                raise HTTPException(status_code=500, detail="Stored benchmark execution metadata is incomplete")
+            if (
+                candidate_ref.get("strategy_id") != row["strategy_id"]
+                or candidate_ref.get("version") != row["strategy_version"]
+                or candidate_ref.get("fingerprint") != strategy["fingerprint"]
+            ):
+                raise HTTPException(status_code=500, detail="Stored candidate strategy reference mismatch")
+
+            with connection_factory() as conn:
+                ensure_strategy_schema(conn)
+                baseline_row = conn.execute(
+                    """
+                    SELECT strategy_id, version, fingerprint, manifest
+                    FROM omnia_learning_benchmark_strategies
+                    WHERE strategy_id = %s AND version = %s
+                    """,
+                    (baseline_ref.get("strategy_id"), baseline_ref.get("version")),
+                ).fetchone()
+            if not baseline_row:
+                raise HTTPException(status_code=500, detail="Stored baseline strategy reference is missing")
+            try:
+                baseline_manifest = load_learning_strategy_manifest(baseline_row["manifest"])
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(status_code=500, detail="Stored baseline strategy manifest is invalid") from exc
+            if (
+                baseline_manifest["fingerprint"] != baseline_row["fingerprint"].strip()
+                or baseline_ref.get("fingerprint") != baseline_manifest["fingerprint"]
+                or baseline_manifest["strategy_id"] != baseline_row["strategy_id"]
+                or baseline_manifest["version"] != baseline_row["version"]
+            ):
+                raise HTTPException(status_code=500, detail="Stored baseline strategy fingerprint or identity mismatch")
+
+            relevant_by_query = {
+                case["query_id"]: case["relevant_ids"] for case in verified_dataset["cases"]
+            }
+            try:
+                recomputed = compare_ranking_sets(
+                    relevant_by_query,
+                    baseline_by_query,
+                    candidate_by_query,
+                    k=row["k"],
+                    max_regression=row["max_regression"],
+                )
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(status_code=500, detail="Stored retrieval rankings failed validation") from exc
+            recomputed["execution"] = execution
+            if recomputed != result_payload:
+                raise HTTPException(status_code=500, detail="Stored benchmark metrics do not match recorded retrieval rankings")
+            execution_verified = True
+
         return {
             "item": {
                 "id": row["id"],
@@ -504,6 +609,7 @@ def build_learning_benchmark_router(
                 "max_regression": row["max_regression"],
                 "passed": row["passed"],
                 "result": row["result"],
+                "result_fingerprint": stored_result_fingerprint,
                 "created_at": row["created_at"].isoformat(),
             },
             "dataset": {
@@ -516,7 +622,10 @@ def build_learning_benchmark_router(
             "integrity": {
                 "dataset_verified": True,
                 "strategy_verified": strategy_verified,
+                "result_verified": result_verified,
+                "execution_verified": execution_verified,
                 "legacy_strategy_reference": strategy_verified is None,
+                "legacy_result_reference": result_verified is None,
             },
         }
 

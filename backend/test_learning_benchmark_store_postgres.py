@@ -125,7 +125,10 @@ def test_postgres_benchmark_runs_persist_metrics_and_failed_regressions():
     assert detail.json()["integrity"] == {
         "dataset_verified": True,
         "strategy_verified": True,
+        "result_verified": True,
+        "execution_verified": None,
         "legacy_strategy_reference": False,
+        "legacy_result_reference": False,
     }
     assert detail.json()["dataset"]["fingerprint"] == dataset["fingerprint"]
     assert detail.json()["strategy"]["fingerprint"] == strategy.json()["item"]["fingerprint"]
@@ -156,6 +159,7 @@ def test_postgres_benchmark_runs_persist_metrics_and_failed_regressions():
     assert history[0]["strategy_version"] == "1.1.0"
     assert history[0]["result"]["regressed_queries"] == ["q-002"]
     assert len(history[0]["strategy_fingerprint"]) == 64
+    assert len(history[0]["result_fingerprint"]) == 64
 
 
 def test_postgres_benchmark_strategy_is_immutable_and_idempotent():
@@ -299,7 +303,7 @@ def test_postgres_benchmark_run_detail_supports_legacy_runs_without_strategy_lin
             """
             INSERT INTO omnia_learning_benchmark_runs
                 (dataset_row_id, strategy_id, strategy_version, k, max_regression, result, passed)
-            VALUES (%s, 'legacy-strategy', '0.9.0', 10, 0.0, '{}'::jsonb, TRUE)
+            VALUES (%s, 'legacy-strategy', '0.9.0', 10, 0.0, '{"passed": true}'::jsonb, TRUE)
             RETURNING id
             """,
             (dataset_row["id"],),
@@ -310,7 +314,10 @@ def test_postgres_benchmark_run_detail_supports_legacy_runs_without_strategy_lin
     assert detail.json()["integrity"] == {
         "dataset_verified": True,
         "strategy_verified": None,
+        "result_verified": None,
+        "execution_verified": None,
         "legacy_strategy_reference": True,
+        "legacy_result_reference": True,
     }
 
 
@@ -421,7 +428,24 @@ def test_postgres_retrieval_benchmark_executes_live_baseline_and_candidate():
     )
     assert detail.status_code == 200
     assert detail.json()["integrity"]["strategy_verified"] is True
+    assert detail.json()["integrity"]["result_verified"] is True
+    assert detail.json()["integrity"]["execution_verified"] is True
+    assert len(detail.json()["item"]["result_fingerprint"]) == 64
     assert detail.json()["item"]["result"]["execution"]["candidate_strategy"]["fingerprint"] == candidate.json()["item"]["fingerprint"]
+
+    with main.learning_connection() as conn:
+        conn.execute(
+            """
+            UPDATE omnia_learning_benchmark_strategies
+            SET manifest = jsonb_set(manifest, '{description}', '"tampered baseline"'::jsonb)
+            WHERE strategy_id = 'lexical-postgres' AND version = '1.0.0'
+            """
+        )
+    tampered_baseline = client.get(
+        f"/v1/learning/benchmarks/runs/{executed.json()['item']['id']}"
+    )
+    assert tampered_baseline.status_code == 500
+    assert tampered_baseline.json()["detail"] == "Stored baseline strategy fingerprint or identity mismatch"
 
 
 def test_postgres_retrieval_benchmark_rejects_identical_baseline_and_candidate():
@@ -438,3 +462,37 @@ def test_postgres_retrieval_benchmark_rejects_identical_baseline_and_candidate()
         },
     )
     assert response.status_code == 422
+
+
+def test_postgres_benchmark_run_detail_detects_result_tampering():
+    client = TestClient(main.app)
+    dataset = client.post(
+        "/v1/learning/benchmarks/datasets", json={"dataset": sample_dataset()}
+    ).json()["item"]
+    client.post(
+        "/v1/learning/benchmarks/strategies", json={"manifest": sample_strategy()}
+    )
+    created = client.post(
+        "/v1/learning/benchmarks/runs",
+        json={
+            "dataset_id": dataset["dataset_id"],
+            "dataset_fingerprint": dataset["fingerprint"],
+            "strategy_id": "lexical-postgres",
+            "strategy_version": "1.0.0",
+            "baseline_by_query": {"q-001": [11], "q-002": [22]},
+            "candidate_by_query": {"q-001": [11], "q-002": [22]},
+        },
+    )
+    assert created.status_code == 200
+    with main.learning_connection() as conn:
+        conn.execute(
+            """
+            UPDATE omnia_learning_benchmark_runs
+            SET result = jsonb_set(result, '{passed}', 'false'::jsonb)
+            WHERE id = %s
+            """,
+            (created.json()["item"]["id"],),
+        )
+    detail = client.get(f"/v1/learning/benchmarks/runs/{created.json()['item']['id']}")
+    assert detail.status_code == 500
+    assert detail.json()["detail"] == "Stored benchmark result fingerprint mismatch"
