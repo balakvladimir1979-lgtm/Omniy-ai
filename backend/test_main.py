@@ -5236,6 +5236,33 @@ def test_causal_probability_endpoint_requires_session_and_supports_interventions
     assert rejected.status_code == 422
 
 
+def test_causal_intervention_effect_endpoint_returns_model_risk_comparison(monkeypatch):
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    payload = {
+        "nodes": ["A", "B"],
+        "edges": [["A", "B"]],
+        "cpts": [
+            {"node": "A", "rows": [{"when": {}, "probability_true": 0.2}]},
+            {"node": "B", "rows": [
+                {"when": {"A": False}, "probability_true": 0.1},
+                {"when": {"A": True}, "probability_true": 0.8},
+            ]},
+        ],
+        "target": "B",
+        "intervention_variable": "A",
+    }
+    response = client.post("/v1/causal/effect", json=payload)
+    assert response.status_code == 401
+
+    token = main.serializer().dumps({"scope": "mobile-chat"})
+    headers = {"Authorization": "Bearer " + token}
+    response = client.post("/v1/causal/effect", headers=headers, json=payload)
+    assert response.status_code == 200
+    assert response.json()["risk_difference_true_minus_false"] == pytest.approx(0.7)
+    assert response.json()["risk_ratio_true_over_false"] == pytest.approx(8.0)
+    assert "not_empirically_identified" in response.json()["scope"]
+
+
 def test_tools_status_reports_causal_graph_scope_without_claiming_effect_estimation():
     status = main.build_tools_status()
     assert status["causal_graph_validation"]["available"] is True
@@ -5251,6 +5278,8 @@ def test_tools_status_reports_causal_graph_scope_without_claiming_effect_estimat
     assert status["causal_probability_inference"]["max_nodes"] == 12
     assert status["causal_probability_inference"]["method"] == "exact_joint_enumeration_with_do_interventions"
     assert "not_learned_from_data" in status["causal_probability_inference"]["scope"]
+    assert status["causal_intervention_effect_comparison"]["available"] is True
+    assert status["causal_intervention_effect_comparison"]["endpoint"] == "/v1/causal/effect"
 
 
 def test_post_correction_requires_fresh_structured_checks_when_initial_check_failed():
