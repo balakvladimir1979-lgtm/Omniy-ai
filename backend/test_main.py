@@ -8877,6 +8877,7 @@ def test_kernel_trace_normalizer_bounds_history_and_ignores_non_object_items():
     trace = [{"index": index} for index in range(510)] + ["malformed"]
     normalized = main.normalize_kernel_trace(trace)
 
-    assert len(normalized) == main.MAX_KERNEL_TRACE_ITEMS
-    assert normalized[0] == {"index": 10}
+    # The last 500 raw entries include one malformed scalar, which is skipped.
+    assert len(normalized) == main.MAX_KERNEL_TRACE_ITEMS - 1
+    assert normalized[0] == {"index": 11}
     assert normalized[-1] == {"index": 509}
