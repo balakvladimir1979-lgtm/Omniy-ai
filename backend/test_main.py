@@ -3099,6 +3099,27 @@ def test_kernel_run_diagnostics_does_not_trust_legacy_post_audit_without_structu
     assert any("Независимый аудит выявил" in warning for warning in result["warnings"])
 
 
+def test_kernel_run_diagnostics_requires_explicit_false_for_structured_revalidation():
+    for structured_checks in (
+        {"status": "completed"},
+        {"status": "completed", "requires_attention": None},
+        {"status": "completed", "requires_attention": "false"},
+    ):
+        result = main.kernel_run_diagnostics([
+            {"step": "independent_audit", "status": "needs_attention"},
+            {"step": "deterministic_reasoning_checks", "status": "needs_attention"},
+            {"step": "targeted_correction", "status": "completed"},
+            {
+                "step": "post_correction_audit",
+                "status": "completed",
+                "structured_checks": structured_checks,
+            },
+            {"step": "final_synthesis", "status": "completed"},
+        ])
+        assert result["partial"] is True
+        assert any("Формальная логическая" in warning for warning in result["warnings"])
+
+
 def test_kernel_run_diagnostics_does_not_reuse_successful_audit_from_earlier_recovery_attempt():
     result = main.kernel_run_diagnostics([
         {"step": "independent_audit", "status": "needs_attention"},
