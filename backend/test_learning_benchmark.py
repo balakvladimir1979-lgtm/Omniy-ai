@@ -229,3 +229,15 @@ def test_paired_suite_comparison_rejects_thresholds_that_overflow_float_conversi
     cases = [_suite_case("q1", [1], [1])]
     with pytest.raises(ValueError, match="finite non-negative"):
         compare_ranking_suites(cases, cases, min_mean_ndcg_improvement=10 ** 10000)
+
+
+def test_paired_suite_comparison_normalizes_one_shot_relevance_iterables():
+    baseline = [_suite_case("q1", iter([1]), [99])]
+    candidate = [_suite_case("q1", iter([1]), [1])]
+    result = compare_ranking_suites(baseline, candidate, k=2)
+    assert result["candidate_passes_evaluation_gate"] is True
+
+
+def test_ranking_rejects_oversized_id_collections():
+    with pytest.raises(ValueError, match="maximum benchmark ID count"):
+        evaluate_ranking([1], [1] * 100001)
