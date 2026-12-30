@@ -100,3 +100,17 @@ def test_topological_order_contains_every_node_once():
     assert set(result["topological_order"]) == set(nodes)
     assert len(positions) == len(nodes)
     assert all(positions[cause] < positions[effect] for cause, effect in edges)
+
+
+def test_exact_maximum_edge_count_is_accepted():
+    nodes = [f"N{i}" for i in range(24)]
+    edges = [
+        (nodes[left], nodes[right])
+        for left in range(len(nodes))
+        for right in range(left + 1, len(nodes))
+    ][:256]
+
+    result = validate_causal_graph(nodes, edges, "N0", "N23")
+
+    assert result["edge_count"] == 256
+    assert result["directed_path_exists"] is True
