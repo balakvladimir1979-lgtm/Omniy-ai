@@ -113,8 +113,12 @@ def load_learning_strategy_manifest(payload: object) -> LearningStrategyManifest
         name: _bounded_number(raw_parameters[name], name)
         for name in ("coverage_weight", "density_weight", "full_text_weight")
     }
-    if not math.isclose(sum(weights.values()), 1.0, rel_tol=0.0, abs_tol=1e-6):
+    weight_total = math.fsum(weights.values())
+    if not math.isclose(weight_total, 1.0, rel_tol=0.0, abs_tol=1e-6):
         raise ValueError("ranking weights must sum to 1")
+    # Tolerated decimal/binary rounding drift must not alter the intended
+    # normalized weighting scale or produce unstable strategy fingerprints.
+    weights = {name: weight / weight_total for name, weight in weights.items()}
 
     parameters: StrategyParameters = {
         "candidate_limit": candidate_limit,

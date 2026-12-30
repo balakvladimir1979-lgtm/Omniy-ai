@@ -86,6 +86,19 @@ def test_manifest_rejects_invalid_weights(bad_weight):
         load_learning_strategy_manifest(source)
 
 
+def test_manifest_normalizes_weights_within_float_tolerance():
+    source = valid_manifest()
+    source["parameters"]["coverage_weight"] = 0.5500002
+
+    result = load_learning_strategy_manifest(source)
+    weights = result["parameters"]
+
+    assert sum(weights[name] for name in (
+        "coverage_weight", "density_weight", "full_text_weight"
+    )) == pytest.approx(1.0)
+    assert weights["coverage_weight"] == pytest.approx(0.5500002 / 1.0000002)
+
+
 def test_manifest_requires_weights_to_sum_to_one():
     source = valid_manifest()
     source["parameters"]["density_weight"] = 0.3
