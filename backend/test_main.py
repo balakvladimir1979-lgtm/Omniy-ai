@@ -5497,6 +5497,65 @@ def test_kernel_structured_discrete_causal_model_runs_exact_inference():
     assert check["distribution"]["heavy"] == pytest.approx(0.8)
 
 
+def test_kernel_structured_discrete_intervention_effect_compares_user_supplied_states():
+    payload = {
+        "causal_discrete_intervention_effect": {
+            "nodes": ["Weather", "Traffic"],
+            "domains": {
+                "Weather": ["sunny", "rainy"],
+                "Traffic": ["heavy", "light"],
+            },
+            "edges": [["Weather", "Traffic"]],
+            "cpts": [
+                {"node": "Weather", "rows": [
+                    {"when": {}, "probabilities": {"sunny": 0.7, "rainy": 0.3}},
+                ]},
+                {"node": "Traffic", "rows": [
+                    {"when": {"Weather": "sunny"}, "probabilities": {"heavy": 0.2, "light": 0.8}},
+                    {"when": {"Weather": "rainy"}, "probabilities": {"heavy": 0.8, "light": 0.2}},
+                ]},
+            ],
+            "target": "Traffic",
+            "intervention_variable": "Weather",
+            "baseline_state": "sunny",
+            "intervention_state": "rainy",
+        }
+    }
+    result = main.evaluate_kernel_structured_checks(
+        "OMNIA_STRUCTURED_CHECKS_JSON: " + json.dumps(payload)
+    )
+
+    assert result["status"] == "completed"
+    check = result["checks"]["causal_discrete_intervention_effect"]
+    assert check["status"] == "exact_finite_discrete_intervention_comparison"
+    assert check["state_effects"]["heavy"]["probability_difference"] == pytest.approx(0.6)
+
+
+def test_kernel_structured_discrete_intervention_effect_rejects_observational_conditioning():
+    payload = {
+        "causal_discrete_intervention_effect": {
+            "nodes": ["A"],
+            "domains": {"A": ["off", "on"]},
+            "edges": [],
+            "cpts": [{"node": "A", "rows": [
+                {"when": {}, "probabilities": {"off": 0.5, "on": 0.5}},
+            ]}],
+            "target": "A",
+            "intervention_variable": "A",
+            "baseline_state": "off",
+            "intervention_state": "on",
+            "evidence": {"A": "off"},
+        }
+    }
+    result = main.evaluate_kernel_structured_checks(
+        "OMNIA_STRUCTURED_CHECKS_JSON: " + json.dumps(payload)
+    )
+
+    assert result["status"] == "needs_attention"
+    assert result["requires_attention"] is True
+    assert result["checks"]["causal_discrete_intervention_effect"]["status"] == "invalid"
+
+
 def test_kernel_structured_causal_probability_model_runs_exact_inference():
     payload = {
         "causal_probability_model": {
@@ -5643,6 +5702,8 @@ def test_closed_kernel_uses_symbolic_counterexample_to_force_correction(monkeypa
     )
     assert "Никогда не придумывай вероятности" in audit_prompt
     assert "Не выдумывай категории, состояния или вероятности" in audit_prompt
+    assert "causal_discrete_intervention_effect" in audit_prompt
+    assert "сравнение должно быть безусловным" in audit_prompt
 
 
 def test_kernel_diagnostics_warns_when_deterministic_reasoning_finds_gaps():
