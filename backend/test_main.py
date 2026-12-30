@@ -8593,7 +8593,7 @@ def test_team_executes_validated_plan_steps_in_dependency_order(monkeypatch):
         prompts.append(prompt)
         if "Текущий этап: Составь план" in prompt:
             return plan_reply, "plan-provider:plan-model"
-        if "Текущий этап: Проверь результаты" in prompt:
+        if "Текущий этап: Сверь результаты" in prompt:
             return "Итоговый аудит плана", "plan-provider:plan-model"
         if "Текущий этап: Проверь техническую реализацию" in prompt:
             assert "Свидетельства собраны" in prompt
