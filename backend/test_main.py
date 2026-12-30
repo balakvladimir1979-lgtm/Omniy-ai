@@ -5111,6 +5111,63 @@ def test_kernel_structured_reasoning_checks_are_deterministic_and_fail_closed():
     assert omitted["requires_attention"] is False
 
 
+def test_kernel_structured_d_separation_check_compares_expected_independence():
+    independent = main.evaluate_kernel_structured_checks(
+        "OMNIA_STRUCTURED_CHECKS_JSON: "
+        + json.dumps({
+            "causal_d_separation": {
+                "nodes": ["A", "B", "C"],
+                "edges": [["A", "C"], ["B", "C"]],
+                "sources": ["A"],
+                "outcomes": ["B"],
+                "conditioned": [],
+                "expected_d_separated": True,
+            }
+        })
+    )
+    assert independent["status"] == "completed"
+    check = independent["checks"]["causal_d_separation"]
+    assert check["status"] == "d_separated"
+    assert check["expectation_matches"] is True
+
+    incorrect_expectation = main.evaluate_kernel_structured_checks(
+        "OMNIA_STRUCTURED_CHECKS_JSON: "
+        + json.dumps({
+            "causal_d_separation": {
+                "nodes": ["A", "B", "C"],
+                "edges": [["A", "C"], ["B", "C"]],
+                "sources": ["A"],
+                "outcomes": ["B"],
+                "conditioned": ["C"],
+                "expected_d_separated": True,
+            }
+        })
+    )
+    assert incorrect_expectation["status"] == "needs_attention"
+    assert incorrect_expectation["requires_attention"] is True
+    assert incorrect_expectation["checks"]["causal_d_separation"]["status"] == "not_d_separated"
+    assert incorrect_expectation["checks"]["causal_d_separation"]["expectation_matches"] is False
+
+
+def test_kernel_structured_d_separation_rejects_invalid_formalization():
+    result = main.evaluate_kernel_structured_checks(
+        "OMNIA_STRUCTURED_CHECKS_JSON: "
+        + json.dumps({
+            "causal_d_separation": {
+                "nodes": ["A", "B"],
+                "edges": [["A", "B"]],
+                "sources": ["A"],
+                "outcomes": ["B"],
+                "conditioned": ["A"],
+                "expected_d_separated": False,
+            }
+        })
+    )
+    assert result["status"] == "needs_attention"
+    assert result["requires_attention"] is True
+    assert result["checks"]["causal_d_separation"]["status"] == "invalid"
+
+
 def test_closed_kernel_uses_symbolic_counterexample_to_force_correction(monkeypatch):
     prompts = []
     persisted = []
