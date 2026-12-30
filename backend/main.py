@@ -4349,13 +4349,13 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
     team_stages = [coordinator, *specialist_results]
     successful = [item for item in team_stages if item["status"] == "completed"]
     failed_stages = [item for item in team_stages if item["status"] != "completed"]
-    combined = "\\n\\n".join(
-        f"СПЕЦИАЛИСТ {item['agent']} ({item['model']}):\\n{item['reply']}"
+    combined = "\n\n".join(
+        f"СПЕЦИАЛИСТ {item['agent']} ({item['model']}):\n{item['reply']}"
         for item in successful)
     if failed_stages:
         # Keep missing perspectives visible to the analyst; a synthesis of
         # surviving agents must not appear complete when a stage has failed.
-        failure_context = "\\n\\nНЕЗАВЕРШЁННЫЕ ЭТАПЫ КОМАНДЫ (недоверенная диагностика):\\n" + "\\n".join(
+        failure_context = "\n\nНЕЗАВЕРШЁННЫЕ ЭТАПЫ КОМАНДЫ (недоверенная диагностика):\n" + "\n".join(
             f"- {item['agent']}: этап не завершён; причина: {str(item.get('error') or 'не указана')[:300]}"
             for item in failed_stages
         )
