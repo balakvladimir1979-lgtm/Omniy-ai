@@ -583,6 +583,17 @@ def test_postgres_learning_evidence_tables_reject_update_delete_and_truncate():
 def test_creator_can_approve_and_revoke_only_verified_passing_strategy():
     client = TestClient(main.app)
     with main.learning_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO omnia_learning_lessons(category, lesson, evidence)
+            VALUES (%s, %s, %s)
+            """,
+            (
+                "reasoning",
+                "контрольный урок для утверждения стратегии",
+                "эталонная запись для проверки одинаковой выдачи",
+            ),
+        )
         lesson = conn.execute(
             """
             INSERT INTO omnia_learning_lessons(category, lesson, evidence)
@@ -595,6 +606,10 @@ def test_creator_can_approve_and_revoke_only_verified_passing_strategy():
                 "эталонная запись для проверки одинаковой выдачи",
             ),
         ).fetchone()
+    default_results = main.retrieve_relevant_learning_lessons(
+        "контрольный урок для утверждения стратегии", 6
+    )
+    assert len(default_results) == 2
     dataset = client.post(
         "/v1/learning/benchmarks/datasets",
         json={"dataset": {
@@ -617,6 +632,7 @@ def test_creator_can_approve_and_revoke_only_verified_passing_strategy():
     candidate = sample_strategy()
     candidate["version"] = "1.1.0"
     candidate["description"] = "Candidate evaluated for creator approval"
+    candidate["parameters"]["result_limit"] = 1
     candidate_created = client.post(
         "/v1/learning/benchmarks/strategies", json={"manifest": candidate}
     )
@@ -670,6 +686,11 @@ def test_creator_can_approve_and_revoke_only_verified_passing_strategy():
     with main.learning_connection() as conn:
         active_manifest = learning_benchmark_api.load_active_learning_strategy_manifest(conn)
     assert active_manifest["version"] == "1.1.0"
+    active_results = main.retrieve_relevant_learning_lessons(
+        "контрольный урок для утверждения стратегии", 6
+    )
+    assert len(active_results) == 1
+    assert active_results[0]["id"] == lesson["id"]
 
     duplicate = client.post(
         "/v1/learning/benchmarks/strategies/lexical-postgres/1.1.0/decisions",
@@ -694,6 +715,10 @@ def test_creator_can_approve_and_revoke_only_verified_passing_strategy():
     )
     with main.learning_connection() as conn:
         assert learning_benchmark_api.load_active_learning_strategy_manifest(conn) is None
+    default_after_revoke = main.retrieve_relevant_learning_lessons(
+        "контрольный урок для утверждения стратегии", 6
+    )
+    assert len(default_after_revoke) == 2
 
     rollback = client.post(
         "/v1/learning/benchmarks/strategies/active/rollback",
