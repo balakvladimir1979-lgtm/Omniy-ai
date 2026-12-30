@@ -5812,7 +5812,7 @@ def test_learning_retrieval_uses_full_text_query_not_latest_id_window(monkeypatc
     assert "to_tsquery('simple', %s)" in captured["query"]
     assert "WHERE revoked_at IS NULL" in captured["query"]
     assert "ORDER BY id DESC LIMIT 300" not in captured["query"]
-    assert captured["params"] == ("calibration | quartz | telescope",) * 2 + (300,)
+    assert captured["params"] == ("calibration | quartz | telescope",) * 6 + (300,)
 
 
 def test_learning_retrieval_excludes_revoked_lessons(monkeypatch):
@@ -6743,7 +6743,7 @@ def test_learning_retrieval_applies_validated_strategy_parameters(monkeypatch):
     result = main.retrieve_relevant_learning_lessons(
         "проверять память", limit=12, strategy_manifest=manifest
     )
-    assert captured["params"][2] == 7
+    assert captured["params"][6] == 7
     assert "LIMIT %s" in captured["query"]
     assert result == []
 
