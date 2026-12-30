@@ -19,7 +19,7 @@ from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from pathlib import Path
 from threading import Lock
-from typing import Literal
+from typing import Annotated, Literal
 from zipfile import ZipFile, BadZipFile
 from xml.etree import ElementTree as ET
 
@@ -1487,8 +1487,12 @@ class MemoryEvidenceWrite(BaseModel):
         return self
 
 
+MAX_POSTGRES_BIGINT = 9_223_372_036_854_775_807
+PostgresBigIntId = Annotated[StrictInt, Field(gt=0, le=MAX_POSTGRES_BIGINT)]
+
+
 class MemoryRelationWrite(BaseModel):
-    target_memory_id: int = Field(gt=0)
+    target_memory_id: PostgresBigIntId
     relation_type: Literal["supports", "contradicts", "derived_from", "related_to", "supersedes"]
     confidence: float | None = Field(default=None, ge=0.0, le=1.0)
     rationale: str = Field(min_length=10, max_length=1200)
@@ -1503,7 +1507,7 @@ class MemoryRelationWrite(BaseModel):
 
 class MemoryVerificationDecision(BaseModel):
     verification_status: Literal["corroborated", "verified"]
-    evidence_ids: list[int] = Field(min_length=2, max_length=20)
+    evidence_ids: list[PostgresBigIntId] = Field(min_length=2, max_length=20)
     rationale: str = Field(min_length=20, max_length=2000)
 
     @model_validator(mode="after")
