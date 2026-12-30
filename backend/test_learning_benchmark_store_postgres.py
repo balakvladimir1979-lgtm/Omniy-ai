@@ -156,6 +156,7 @@ def test_postgres_benchmark_runs_persist_metrics_and_failed_regressions():
     assert history[0]["strategy_version"] == "1.1.0"
     assert history[0]["result"]["regressed_queries"] == ["q-002"]
     assert len(history[0]["strategy_fingerprint"]) == 64
+    assert len(history[0]["result_fingerprint"]) == 64
 
 
 def test_postgres_benchmark_strategy_is_immutable_and_idempotent():
@@ -310,7 +311,10 @@ def test_postgres_benchmark_run_detail_supports_legacy_runs_without_strategy_lin
     assert detail.json()["integrity"] == {
         "dataset_verified": True,
         "strategy_verified": None,
+        "result_verified": None,
+        "execution_verified": None,
         "legacy_strategy_reference": True,
+        "legacy_result_reference": True,
     }
 
 
@@ -421,6 +425,9 @@ def test_postgres_retrieval_benchmark_executes_live_baseline_and_candidate():
     )
     assert detail.status_code == 200
     assert detail.json()["integrity"]["strategy_verified"] is True
+    assert detail.json()["integrity"]["result_verified"] is True
+    assert detail.json()["integrity"]["execution_verified"] is True
+    assert len(detail.json()["item"]["result_fingerprint"]) == 64
     assert detail.json()["item"]["result"]["execution"]["candidate_strategy"]["fingerprint"] == candidate.json()["item"]["fingerprint"]
 
 
