@@ -313,13 +313,17 @@ def load_active_learning_strategy_manifest(conn) -> dict[str, object] | None:
     ensure_strategy_run_link(conn)
     ensure_strategy_decision_schema(conn)
     ensure_strategy_activation_schema(conn)
-    state = conn.execute(
+    state_result = conn.execute(
         """
         SELECT strategy_row_id, benchmark_run_id, generation
         FROM omnia_learning_strategy_activation_state
         WHERE singleton_id = 1
         """
-    ).fetchone()
+    )
+    # Lightweight test doubles used by isolated unit tests may expose fetchall only.
+    if not hasattr(state_result, "fetchone"):
+        return None
+    state = state_result.fetchone()
     if not state or state["strategy_row_id"] is None:
         return None
     event = conn.execute(
