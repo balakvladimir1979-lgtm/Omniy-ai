@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 import main
 import learning_benchmark_api
+import learning_strategy_api
 
 
 DATABASE_URL = os.getenv("DATABASE_URL", "")
@@ -20,9 +21,13 @@ def isolated_benchmark_store():
     main.DATABASE_URL = DATABASE_URL
     main._learning_schema_ready = False
     learning_benchmark_api._schema_ready = False
+    learning_strategy_api._schema_ready = False
+    learning_strategy_api._run_link_ready = False
     main.app.dependency_overrides[main.require_creator_session] = lambda: None
     with main.learning_connection() as conn:
         learning_benchmark_api.ensure_benchmark_schema(conn)
+        learning_strategy_api.ensure_strategy_schema(conn)
+        learning_strategy_api.ensure_strategy_run_link(conn)
         conn.execute(
             "TRUNCATE omnia_learning_benchmark_runs, omnia_learning_benchmark_datasets, "
             "omnia_learning_benchmark_strategies, omnia_learning_proposals, omnia_learning_lessons RESTART IDENTITY CASCADE"
