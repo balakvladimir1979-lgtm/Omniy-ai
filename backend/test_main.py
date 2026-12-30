@@ -8557,3 +8557,89 @@ def test_kernel_diagnostics_discloses_descriptive_only_coordinator_plan():
     ])
     assert result["partial"] is True
     assert any("не исполняются отдельным планировщиком" in item for item in result["warnings"])
+
+
+
+def test_team_executes_validated_plan_steps_in_dependency_order(monkeypatch):
+    import asyncio
+    import json
+
+    provider = {"id": "plan-provider", "model": "plan-model"}
+    monkeypatch.setattr(main, "available_providers", lambda: [provider])
+    monkeypatch.setattr(
+        main, "select_team_specialists",
+        lambda task, coordinator_plan="": [
+            ("researcher", "Найди независимые подтверждения"),
+            ("engineer", "Проверь техническую реализацию"),
+        ],
+    )
+    plan = {
+        "objective": "Проверить утверждение поэтапно",
+        "steps": [
+            {"id": "research", "action": "Собрать проверяемые свидетельства",
+             "depends_on": [], "acceptance_criteria": ["Свидетельства собраны"]},
+            {"id": "verify", "action": "Проверить вывод по свидетельствам",
+             "depends_on": ["research"], "acceptance_criteria": ["Вывод проверен"]},
+        ],
+        "acceptance_criteria": ["Итог обоснован"],
+        "risks": [],
+    }
+    plan_reply = "План координатора\\nOMNIA_PLAN_JSON:\\n" + json.dumps(plan, ensure_ascii=False)
+    prompts = []
+    checkpoints = []
+
+    async def fake_route(messages, instructions, max_tokens, **kwargs):
+        prompt = messages[0]["content"]
+        prompts.append(prompt)
+        if "Текущий этап: Составь план" in prompt:
+            return plan_reply, "plan-provider:plan-model"
+        if "Текущий этап: Проверь результаты" in prompt:
+            return "Итоговый аудит плана", "plan-provider:plan-model"
+        if "Текущий этап: Проверь техническую реализацию" in prompt:
+            assert "Свидетельства собраны" in prompt
+            return "Техническая проверка завершена", "plan-provider:plan-model"
+        raise AssertionError("unexpected text-only stage")
+
+    async def fake_research(messages, instructions, max_tokens, preferred_provider=None):
+        prompt = messages[0]["content"]
+        prompts.append(prompt)
+        assert "Текущий этап: Найди независимые подтверждения" in prompt
+        return "Независимые свидетельства собраны", "plan-provider:plan-model+ddgs-readable-source-fetch"
+
+    async def save_checkpoint(item):
+        checkpoints.append(dict(item))
+
+    async def scenario():
+        result = await main._run_team_impl(
+            main.TeamRequest(task="Проверь утверждение поэтапно"),
+            None,
+            None,
+            progress_callback=save_checkpoint,
+        )
+        assert result["planning"]["status"] == "valid"
+        assert result["planning"]["execution_status"] == "completed"
+        assert [step["status"] for step in result["planning"]["execution"]["steps"]] == [
+            "completed", "completed"
+        ]
+        assert [item["agent"] for item in result["stages"]] == [
+            "coordinator", "plan_step:research", "plan_step:verify", "analyst"
+        ]
+        assert [item["agent"] for item in checkpoints] == [
+            "coordinator", "plan_step:research", "plan_step:verify", "analyst"
+        ]
+        verify_prompt = next(prompt for prompt in prompts if "Текущий этап: Проверь техническую реализацию" in prompt)
+        assert "Независимые свидетельства собраны" in verify_prompt
+
+    monkeypatch.setattr(main, "route_ai_request", fake_route)
+    monkeypatch.setattr(main, "route_with_web_research", fake_research)
+    asyncio.run(scenario())
+
+
+
+def test_kernel_diagnostics_warns_when_plan_execution_is_partial():
+    result = main.kernel_run_diagnostics([
+        {"step": "planning_and_specialists", "status": "completed",
+         "plan_status": "valid", "plan_execution_status": "partial"},
+    ])
+    assert result["partial"] is True
+    assert any("исполнен частично" in item for item in result["warnings"])
