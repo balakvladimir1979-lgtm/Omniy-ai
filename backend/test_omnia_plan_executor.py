@@ -153,3 +153,18 @@ def test_plan_runner_continues_independent_branch_after_dependency_failure():
     assert calls == ["collect", "independent"]
     assert outputs["collect"]["status"] == "failed"
     assert state["status"] == "failed"
+
+
+
+def test_plan_runner_aborts_when_durable_checkpoint_callback_raises():
+    import asyncio
+    from omnia_plan_executor import execute_plan_steps
+
+    calls = []
+    async def execute(step, dependencies):
+        calls.append(step["id"])
+        raise RuntimeError("checkpoint persistence failed")
+
+    with pytest.raises(RuntimeError, match="checkpoint persistence failed"):
+        asyncio.run(execute_plan_steps(create_plan_execution(valid_payload()), execute))
+    assert calls == ["collect"]
