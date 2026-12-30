@@ -195,6 +195,8 @@ def check_d_separation(
         "conditioned",
         allow_empty=True,
     )
+    if set(source_nodes) & set(outcome_nodes):
+        raise CausalGraphError("Sources and outcomes must be disjoint node groups")
     if set(conditioned_nodes) & (set(source_nodes) | set(outcome_nodes)):
         raise CausalGraphError("Conditioned nodes must not overlap sources or outcomes")
 
