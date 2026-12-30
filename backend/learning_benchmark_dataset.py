@@ -96,7 +96,7 @@ def load_benchmark_dataset(payload: object) -> BenchmarkDataset:
             raise ValueError(f"case {query_id} requires a concise annotation_basis")
 
         cases.append({
-            "query_id": query_id,
+            "query_id": query_id.strip(),
             "query": query.strip(),
             "relevant_ids": sorted(relevant_ids),
             "annotation_basis": annotation_basis.strip(),
