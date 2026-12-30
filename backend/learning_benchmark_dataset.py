@@ -66,8 +66,9 @@ def load_benchmark_dataset(payload: object) -> BenchmarkDataset:
         query_id = raw_case["query_id"]
         if not isinstance(query_id, str) or not query_id.strip() or len(query_id) > 120:
             raise ValueError(f"case {index} query_id must be a non-empty string of at most 120 characters")
+        query_id = query_id.strip()
         if query_id in seen_query_ids:
-            raise ValueError(f"duplicate query_id: {query_id}")
+            raise ValueError(f"duplicate query_id after normalization: {query_id}")
         seen_query_ids.add(query_id)
 
         query = raw_case["query"]
