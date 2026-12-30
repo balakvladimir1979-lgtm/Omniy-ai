@@ -137,8 +137,11 @@ def extract_coordinator_plan(reply: str) -> dict[str, Any]:
     if marker_count != 1:
         return {"status": "invalid", "plan": None, "error": "multiple_plan_markers"}
 
-    raw = text.split(PLAN_MARKER, 1)[1].strip()
-    if not raw or len(raw) > MAX_PLAN_CHARS:
+    raw_source = text.split(PLAN_MARKER, 1)[1]
+    if len(raw_source) > MAX_PLAN_CHARS:
+        return {"status": "invalid", "plan": None, "error": "plan_payload_size_invalid"}
+    raw = raw_source.strip()
+    if not raw:
         return {"status": "invalid", "plan": None, "error": "plan_payload_size_invalid"}
     try:
         decoder = json.JSONDecoder(object_pairs_hook=_unique_object)
