@@ -1,3 +1,5 @@
+import math
+
 import pytest
 
 from omnia_probability import CausalInferenceError, infer_binary_causal_probability
@@ -260,4 +262,22 @@ def test_binary_intervention_comparison_rejects_malformed_node_identifiers_clean
         compare_binary_intervention_effect(
             ["A", ["B"]], [], [], "A", "A"
         )
+
+def test_log_evidence_probability_preserves_small_deviation_from_one():
+    probability_true = 1.0 - 1e-13
+    model = [
+        {
+            "node": "A",
+            "rows": [{"when": {}, "probability_true": probability_true}],
+        }
+    ]
+
+    result = infer_binary_causal_probability(
+        ["A"], [], model, "A", evidence={"A": True}
+    )
+
+    assert result["evidence_log_probability_under_intervention"] < 0.0
+    assert result["evidence_log_probability_under_intervention"] == pytest.approx(
+        math.log(probability_true), abs=1e-15
+    )
 
