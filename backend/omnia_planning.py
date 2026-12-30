@@ -286,7 +286,7 @@ def extract_plan_acceptance_audit(reply: str, plan: object) -> dict[str, Any]:
                 "criteria": normalized_plan_criteria,
             }
         status = raw_criterion["status"]
-        if criterion != expected_criterion or status not in {"satisfied", "not_satisfied", "uncertain"}:
+        if criterion != expected_criterion or not isinstance(status, str) or status not in ("satisfied", "not_satisfied", "uncertain"):
             return {
                 "status": "invalid",
                 "requires_attention": True,
@@ -349,9 +349,9 @@ def extract_plan_acceptance_audit(reply: str, plan: object) -> dict[str, Any]:
                     "steps": normalized_steps,
                 }
             status = raw_criterion["status"]
-            if criterion != expected_criterion or status not in {
+            if criterion != expected_criterion or not isinstance(status, str) or status not in (
                 "satisfied", "not_satisfied", "uncertain"
-            }:
+            ):
                 return {
                     "status": "invalid",
                     "requires_attention": True,
@@ -415,7 +415,7 @@ def bind_plan_audit_to_execution_evidence(
     expected_plan_criteria = validated["acceptance_criteria"]
     expected_plan_steps = validated["steps"]
     if (
-        audit.get("status") not in {"passed", "needs_attention"}
+        not isinstance(audit.get("status"), str) or audit.get("status") not in ("passed", "needs_attention")
         or not isinstance(raw_audit_criteria, list)
         or len(raw_audit_criteria) != len(expected_plan_criteria)
         or not isinstance(raw_audit_steps, list)
@@ -451,7 +451,7 @@ def bind_plan_audit_to_execution_evidence(
         for criterion in audit_step["criteria"]:
             if (
                 not isinstance(criterion, dict)
-                or criterion.get("status") not in {"satisfied", "not_satisfied", "uncertain"}
+                or not isinstance(criterion.get("status"), str) or criterion.get("status") not in ("satisfied", "not_satisfied", "uncertain")
                 or not isinstance(criterion.get("evidence"), str)
             ):
                 return {
