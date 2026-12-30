@@ -183,3 +183,46 @@ def infer_binary_causal_probability(
             "not_learned_from_data; causal_validity_and_parameter_calibration_not_verified"
         ),
     }
+
+def compare_binary_intervention_effect(
+    nodes: list[str],
+    edges: list[tuple[str, str]],
+    cpts: list[dict[str, Any]],
+    target: str,
+    intervention_variable: str,
+) -> dict[str, Any]:
+    """Compare target risk under do(X=True) and do(X=False), without conditioning."""
+    if not isinstance(intervention_variable, str) or intervention_variable not in set(nodes):
+        raise CausalInferenceError("intervention_variable must be a declared variable")
+    treated = infer_binary_causal_probability(
+        nodes, edges, cpts, target, interventions={intervention_variable: True}
+    )
+    baseline = infer_binary_causal_probability(
+        nodes, edges, cpts, target, interventions={intervention_variable: False}
+    )
+    treated_risk = float(treated["probability_true"])
+    baseline_risk = float(baseline["probability_true"])
+    risk_difference = treated_risk - baseline_risk
+    risk_ratio = treated_risk / baseline_risk if baseline_risk > 0.0 else None
+    direction = (
+        "increased" if risk_difference > 0.0
+        else "decreased" if risk_difference < 0.0
+        else "unchanged"
+    )
+    return {
+        "status": "exact_intervention_effect_comparison",
+        "target": target,
+        "intervention_variable": intervention_variable,
+        "risk_under_do_true": round(treated_risk, 12),
+        "risk_under_do_false": round(baseline_risk, 12),
+        "risk_difference_true_minus_false": round(risk_difference, 12),
+        "risk_ratio_true_over_false": round(risk_ratio, 12) if risk_ratio is not None else None,
+        "effect_direction": direction,
+        "risk_ratio_status": "defined" if risk_ratio is not None else "undefined_zero_baseline_risk",
+        "scope": (
+            "exact_intervention_comparison_within_user_supplied_binary_dag_and_cpts; "
+            "unconditional_population_model_comparison_not_empirically_identified; "
+            "causal_validity_and_parameter_calibration_not_verified"
+        ),
+    }
+
