@@ -5479,6 +5479,11 @@ def refresh_kernel_lease(run_id: str, worker_id: str) -> bool:
         return rowcount == 1
 
 
+async def refresh_kernel_lease_async(run_id: str, worker_id: str) -> bool:
+    """Run synchronous PostgreSQL lease I/O without blocking the async event loop."""
+    return await asyncio.to_thread(refresh_kernel_lease, run_id, worker_id)
+
+
 async def kernel_run_heartbeat(run_id: str, worker_id: str, lease_safety_window: float = 75.0) -> None:
     """Keep a live lease; stop before expiry if PostgreSQL cannot confirm renewal."""
     import logging
@@ -5489,7 +5494,7 @@ async def kernel_run_heartbeat(run_id: str, worker_id: str, lease_safety_window:
     while True:
         await asyncio.sleep(retry_delay)
         try:
-            if not refresh_kernel_lease(run_id, worker_id):
+            if not await refresh_kernel_lease_async(run_id, worker_id):
                 raise KernelLeaseLost(f"Kernel worker lease lost for run {run_id}")
             last_confirmed_at = loop.time()
             retry_delay = 30

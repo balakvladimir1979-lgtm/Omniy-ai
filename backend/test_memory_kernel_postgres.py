@@ -2,6 +2,7 @@
 
 Run only against an isolated, disposable PostgreSQL database (CI service container).
 """
+import asyncio
 import os
 import uuid
 import time
@@ -342,6 +343,37 @@ def test_postgres_memory_evidence_rejection_persists_audit_and_blocks_delete():
     with pytest.raises(main.HTTPException) as blocked:
         main.delete_memory(memory_id, None)
     assert blocked.value.status_code == 409
+
+
+def test_kernel_heartbeat_database_io_does_not_block_event_loop(monkeypatch):
+    started = Event()
+    release = Event()
+
+    def blocking_refresh(run_id, worker_id):
+        started.set()
+        return release.wait(timeout=3)
+
+    monkeypatch.setattr(main, "refresh_kernel_lease", blocking_refresh)
+
+    async def exercise():
+        loop = asyncio.get_running_loop()
+        scheduled_at = loop.time()
+        callback_times = []
+        loop.call_later(0.15, lambda: callback_times.append(loop.time()))
+        heartbeat = asyncio.create_task(
+            main.refresh_kernel_lease_async("heartbeat-event-loop-test", "worker-test")
+        )
+        try:
+            assert await asyncio.wait_for(asyncio.to_thread(started.wait, 1), timeout=1)
+            await asyncio.sleep(0.25)
+            assert callback_times, "event loop timer was starved by synchronous database I/O"
+            assert callback_times[0] - scheduled_at < 0.75
+        finally:
+            release.set()
+            heartbeat.cancel()
+            await asyncio.gather(heartbeat, return_exceptions=True)
+
+    asyncio.run(exercise())
 
 
 def test_postgres_kernel_worker_lease_rejects_stale_owner_and_persists_owner_result():
