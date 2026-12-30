@@ -8645,3 +8645,9 @@ def test_kernel_diagnostics_warns_when_plan_execution_is_partial():
     ])
     assert result["partial"] is True
     assert any("исполнен частично" in item for item in result["warnings"])
+
+
+
+def test_docker_image_copies_dependency_aware_plan_executor():
+    dockerfile = (main.Path(main.__file__).resolve().parent.parent / "Dockerfile").read_text(encoding="utf-8")
+    assert "COPY backend/omnia_plan_executor.py ./omnia_plan_executor.py" in dockerfile
