@@ -2966,6 +2966,25 @@ def test_kernel_run_diagnostics_does_not_trust_legacy_post_audit_without_structu
     assert any("Независимый аудит выявил" in warning for warning in result["warnings"])
 
 
+def test_kernel_run_diagnostics_does_not_reuse_successful_audit_from_earlier_recovery_attempt():
+    result = main.kernel_run_diagnostics([
+        {"step": "independent_audit", "status": "needs_attention"},
+        {"step": "targeted_correction", "status": "completed"},
+        {
+            "step": "post_correction_audit",
+            "status": "completed",
+            "structured_checks": {"status": "completed", "requires_attention": False},
+        },
+        # A later recovered attempt has a newer audit that did not complete.
+        {"step": "independent_audit", "status": "failed"},
+        {"step": "targeted_correction", "status": "blocked"},
+        {"step": "post_correction_audit", "status": "failed"},
+    ])
+    assert result["partial"] is True
+    assert any("Повторный аудит" in warning for warning in result["warnings"])
+    assert any("Независимый аудит не завершён" in warning for warning in result["warnings"])
+
+
 def test_kernel_run_diagnostics_reports_failed_correction_and_audit():
     result = main.kernel_run_diagnostics([
         {"step": "independent_audit", "status": "failed"},
