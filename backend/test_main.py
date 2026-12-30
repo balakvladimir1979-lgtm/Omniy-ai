@@ -6248,7 +6248,7 @@ def test_memory_route_identifiers_are_bounded_to_postgres_bigint():
             if parameter.get("name") == parameter_name
         ]
         assert parameters
-        assert all(parameter["schema"]["minimum"] == 1 for parameter in parameters)
+        assert all(parameter["schema"]["exclusiveMinimum"] == 0 for parameter in parameters)
         assert all(
             parameter["schema"]["maximum"] == 9_223_372_036_854_775_807
             for parameter in parameters
