@@ -479,3 +479,44 @@ def test_plan_runner_rejects_unhashable_executor_status():
 
     with pytest.raises(ValueError, match="plan_step_executor_result_invalid"):
         asyncio.run(execute_plan_steps(create_plan_execution(valid_payload()), execute))
+
+
+@pytest.mark.parametrize(
+    "mutate,expected_error",
+    [
+        (
+            lambda state: state.update(status="completed"),
+            "execution_state_status_inconsistent",
+        ),
+        (
+            lambda state: state["steps"][1].update(status="ready"),
+            "execution_state_dependency_status_invalid",
+        ),
+        (
+            lambda state: state["steps"][0].update(status="completed", result=""),
+            "execution_state_step_payload_invalid",
+        ),
+    ],
+)
+def test_scheduler_rejects_internally_inconsistent_execution_snapshots(
+    mutate, expected_error
+):
+    state = create_plan_execution(valid_payload())
+    mutate(state)
+
+    with pytest.raises(ValueError, match=expected_error):
+        ready_plan_step_ids(state)
+
+
+def test_plan_runner_does_not_report_inconsistent_snapshot_as_completed():
+    import asyncio
+    from omnia_plan_executor import execute_plan_steps
+
+    state = create_plan_execution(valid_payload())
+    state["status"] = "completed"
+
+    async def execute(step, dependencies):
+        return {"status": "completed", "reply": "must not execute"}
+
+    with pytest.raises(ValueError, match="execution_state_status_inconsistent"):
+        asyncio.run(execute_plan_steps(state, execute))
