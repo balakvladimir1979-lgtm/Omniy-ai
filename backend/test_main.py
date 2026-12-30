@@ -8787,3 +8787,15 @@ def test_kernel_run_diagnostics_tolerates_malformed_trace_status_types():
     assert isinstance(result, dict)
     assert isinstance(result.get("partial"), bool)
     assert isinstance(result.get("warnings"), list)
+
+
+
+def test_kernel_run_diagnostics_tolerates_malformed_failed_agent_metadata():
+    result = main.kernel_run_diagnostics([
+        {"step": "memory_retrieval", "status": "completed"},
+        {"step": "planning_and_specialists", "status": "completed",
+         "partial": True, "failed_agents": 17},
+    ], "completed")
+
+    assert result["partial"] is True
+    assert any("Не все специалисты завершили работу" in item for item in result["warnings"])

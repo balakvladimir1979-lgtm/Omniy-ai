@@ -6161,7 +6161,11 @@ def kernel_run_diagnostics(trace: object, run_status: str = "") -> dict[str, obj
         name = str(step.get("step") or "")
         status = str(step.get("status") or "")
         if name == "planning_and_specialists" and (step.get("partial") or step.get("failed_agents")):
-            agents = [str(item) for item in (step.get("failed_agents") or []) if str(item).strip()]
+            raw_failed_agents = step.get("failed_agents")
+            agents = (
+                [str(item) for item in raw_failed_agents[:20] if str(item).strip()]
+                if isinstance(raw_failed_agents, list) else []
+            )
             warnings.append(
                 "Не все специалисты завершили работу" +
                 (": " + ", ".join(agents) if agents else "")
