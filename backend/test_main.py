@@ -9107,13 +9107,15 @@ def test_reminder_worker_database_helpers_are_synchronous_and_bounded():
 
 
 def test_memory_retrieval_reports_candidate_truncation_when_no_results_survive_ranking(monkeypatch):
+    from datetime import datetime, timezone
+
     class Result:
         def fetchall(self):
             return [
                 {
                     "id": index,
                     "text": "unrelated stored wording",
-                    "created_at": main.datetime.datetime(2026, 1, 1, tzinfo=main.datetime.timezone.utc),
+                    "created_at": datetime(2026, 1, 1, tzinfo=timezone.utc),
                     "simple_full_text_score": 0.0,
                     "russian_full_text_score": 0.0,
                     "english_full_text_score": 0.0,
@@ -9140,6 +9142,8 @@ def test_memory_retrieval_reports_candidate_truncation_when_no_results_survive_r
 
 
 def test_learning_retrieval_reports_candidate_truncation_when_no_results_survive_ranking(monkeypatch):
+    monkeypatch.setattr(main, "DATABASE_URL", "")
+
     class Result:
         def fetchall(self):
             return [
@@ -9165,20 +9169,7 @@ def test_learning_retrieval_reports_candidate_truncation_when_no_results_survive
             return Result()
 
     monkeypatch.setattr(main, "learning_connection", lambda: Connection())
-    found = main.retrieve_relevant_learning_lessons(
-        "distinctive query terms", limit=6,
-        strategy_manifest={
-            "version": 1,
-            "parameters": {
-                "candidate_limit": 300,
-                "result_limit": 12,
-                "coverage_weight": 0.55,
-                "density_weight": 0.20,
-                "full_text_weight": 0.25,
-                "minimum_score": 0.12,
-            },
-        },
-    )
+    found = main.retrieve_relevant_learning_lessons("distinctive query terms", limit=6)
 
     assert found == []
     assert found.candidate_window_truncated is True
