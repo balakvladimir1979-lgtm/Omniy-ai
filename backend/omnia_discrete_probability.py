@@ -135,7 +135,7 @@ def infer_finite_discrete_causal_probability(
                     raise DiscreteCausalInferenceError("CPT probabilities must be numeric")
                 try:
                     probability = float(probability)
-                except (OverflowError, ValueError) as exc:
+                except (OverflowError, TypeError, ValueError) as exc:
                     raise DiscreteCausalInferenceError(
                         "CPT probabilities must be finite values from 0 to 1"
                     ) from exc
