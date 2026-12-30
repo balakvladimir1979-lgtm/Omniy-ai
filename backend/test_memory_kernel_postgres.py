@@ -155,6 +155,35 @@ def test_postgres_memory_search_matches_russian_inflected_forms():
     assert any(item["id"] == saved["id"] for item in found)
 
 
+def test_postgres_memory_delete_is_blocked_by_submitted_evidence():
+    saved = main.save_memory(
+        main.MemoryWrite(
+            text="A memory item with submitted evidence must not be silently deleted",
+            memory_kind="fact",
+            confidence=0.7,
+            task_id="postgres-memory-delete-submitted-evidence",
+        ),
+        None,
+    )
+    memory_id = saved["item"]["id"]
+    evidence = main.submit_memory_evidence(
+        memory_id,
+        main.MemoryEvidenceWrite(
+            source_name="Pending catalog",
+            evidence_url="https://example.org/pending-catalog-record",
+            evidence_summary="Submitted evidence awaiting independent review.",
+        ),
+        None,
+    )
+    assert evidence["item"]["evidence_status"] == "submitted"
+
+    with pytest.raises(main.HTTPException) as blocked:
+        main.delete_memory(memory_id, None)
+    assert blocked.value.status_code == 409
+    assert "evidence" in blocked.value.detail.casefold()
+    assert any(item["id"] == memory_id for item in main.list_memory(None)["items"])
+
+
 def test_postgres_memory_evidence_verification_and_immutable_audit_round_trip():
     saved = main.save_memory(
         main.MemoryWrite(
