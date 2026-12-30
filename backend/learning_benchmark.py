@@ -133,7 +133,9 @@ def compare_ranking_sets(
     )
     per_query: dict[str, dict[str, RankingMetrics]] = {}
     for query_id in sorted(query_ids):
-        relevant_ids = list(relevant_by_query[query_id])
+        relevant_ids = _validated_ids(
+            relevant_by_query[query_id], field="relevant_ids"
+        )
         per_query[query_id] = {
             "baseline": evaluate_ranking(relevant_ids, baseline_by_query[query_id], k=k),
             "candidate": evaluate_ranking(relevant_ids, candidate_by_query[query_id], k=k),
