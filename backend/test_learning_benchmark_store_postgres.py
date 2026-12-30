@@ -516,3 +516,41 @@ def test_postgres_benchmark_run_detail_detects_result_tampering():
     detail = client.get(f"/v1/learning/benchmarks/runs/{created.json()['item']['id']}")
     assert detail.status_code == 500
     assert detail.json()["detail"] == "Stored benchmark result fingerprint mismatch"
+
+
+def test_postgres_learning_evidence_tables_reject_update_delete_and_truncate():
+    client = TestClient(main.app)
+    dataset = client.post(
+        "/v1/learning/benchmarks/datasets", json={"dataset": sample_dataset()}
+    ).json()["item"]
+    client.post(
+        "/v1/learning/benchmarks/strategies", json={"manifest": sample_strategy()}
+    )
+    run = client.post(
+        "/v1/learning/benchmarks/runs",
+        json={
+            "dataset_id": dataset["dataset_id"],
+            "dataset_fingerprint": dataset["fingerprint"],
+            "strategy_id": "lexical-postgres",
+            "strategy_version": "1.0.0",
+            "baseline_by_query": {"q-001": [11], "q-002": [22]},
+            "candidate_by_query": {"q-001": [11], "q-002": [22]},
+        },
+    )
+    assert run.status_code == 200
+
+    statements = [
+        "UPDATE omnia_learning_benchmark_datasets SET created_by = created_by",
+        "DELETE FROM omnia_learning_benchmark_datasets",
+        "TRUNCATE omnia_learning_benchmark_datasets",
+        "UPDATE omnia_learning_benchmark_strategies SET created_by = created_by",
+        "DELETE FROM omnia_learning_benchmark_strategies",
+        "TRUNCATE omnia_learning_benchmark_strategies",
+        "UPDATE omnia_learning_benchmark_runs SET created_by = created_by",
+        "DELETE FROM omnia_learning_benchmark_runs",
+        "TRUNCATE omnia_learning_benchmark_runs",
+    ]
+    for statement in statements:
+        with pytest.raises(Exception, match="immutable"):
+            with main.learning_connection() as conn:
+                conn.execute(statement)
