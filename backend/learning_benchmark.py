@@ -24,7 +24,7 @@ class RankingMetrics(TypedDict):
 def _validated_ids(values: Iterable[int], *, field: str) -> list[int]:
     result: list[int] = []
     for value in values:
-        if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+        if not isinstance(value, int) or isinstance(value, bool) or not 1 <= value <= MAX_POSTGRES_BIGINT:
             raise ValueError(f"{field} must contain positive integer IDs")
         result.append(value)
     return result
