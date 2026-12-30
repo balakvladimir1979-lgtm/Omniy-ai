@@ -6353,6 +6353,7 @@ def test_memory_with_graph_relations_cannot_be_deleted(monkeypatch):
             if "SELECT id FROM omnia_memory WHERE" in query: return Result({"id": 7})
             if "SELECT id FROM omnia_memory_verification_events" in query: return Result()
             if "SELECT id FROM omnia_memory_evidence_review_events" in query: return Result()
+            if "SELECT id FROM omnia_memory_evidence WHERE" in query: return Result()
             if "SELECT id FROM omnia_memory_relations" in query: return Result({"id": 22})
             raise AssertionError("Linked memory must not be deleted")
     monkeypatch.setattr(main, "memory_connection", lambda: Connection())
