@@ -5385,6 +5385,57 @@ def test_kernel_structured_d_separation_check_compares_expected_independence():
     assert incorrect_expectation["checks"]["causal_d_separation"]["expectation_matches"] is False
 
 
+def test_kernel_structured_causal_probability_model_runs_exact_inference():
+    payload = {
+        "causal_probability_model": {
+            "nodes": ["A", "B"],
+            "edges": [["A", "B"]],
+            "cpts": [
+                {"node": "A", "rows": [{"when": {}, "probability_true": 0.2}]},
+                {"node": "B", "rows": [
+                    {"when": {"A": False}, "probability_true": 0.1},
+                    {"when": {"A": True}, "probability_true": 0.8},
+                ]},
+            ],
+            "target": "B",
+            "interventions": {"A": True},
+        }
+    }
+    result = main.evaluate_kernel_structured_checks(
+        "OMNIA_STRUCTURED_CHECKS_JSON: " + json.dumps(payload)
+    )
+
+    assert result["status"] == "completed"
+    check = result["checks"]["causal_probability_model"]
+    assert check["status"] == "exact_binary_inference"
+    assert check["probability_true"] == pytest.approx(0.8)
+    assert check["interventions"] == {"A": True}
+
+
+def test_kernel_structured_causal_probability_model_fails_closed_on_incomplete_cpt():
+    payload = {
+        "causal_probability_model": {
+            "nodes": ["A", "B"],
+            "edges": [["A", "B"]],
+            "cpts": [
+                {"node": "A", "rows": [{"when": {}, "probability_true": 0.2}]},
+                {"node": "B", "rows": [
+                    {"when": {"A": False}, "probability_true": 0.1},
+                ]},
+            ],
+            "target": "B",
+        }
+    }
+    result = main.evaluate_kernel_structured_checks(
+        "OMNIA_STRUCTURED_CHECKS_JSON: " + json.dumps(payload)
+    )
+
+    assert result["status"] == "needs_attention"
+    assert result["requires_attention"] is True
+    assert result["checks"]["causal_probability_model"]["status"] == "invalid"
+    assert "incomplete" in result["checks"]["causal_probability_model"]["error"]
+
+
 def test_kernel_structured_d_separation_rejects_invalid_formalization():
     result = main.evaluate_kernel_structured_checks(
         "OMNIA_STRUCTURED_CHECKS_JSON: "
@@ -5446,6 +5497,11 @@ def test_closed_kernel_uses_symbolic_counterexample_to_force_correction(monkeypa
     assert symbolic["status"] == "needs_attention"
     assert correction["status"] == "completed"
     assert any("ДЕТЕРМИНИРОВАННЫЕ ПРОВЕРКИ ФОРМАЛИЗАЦИИ" in prompt for prompt, _ in prompts)
+    audit_prompt = next(
+        prompt for prompt, instructions in prompts
+        if "независимый аудитор ядра omnia" in instructions.casefold()
+    )
+    assert "Никогда не придумывай вероятности" in audit_prompt
 
 
 def test_kernel_diagnostics_warns_when_deterministic_reasoning_finds_gaps():
