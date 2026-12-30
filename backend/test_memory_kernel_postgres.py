@@ -155,6 +155,62 @@ def test_postgres_memory_search_matches_russian_inflected_forms():
     assert any(item["id"] == saved["id"] for item in found)
 
 
+
+def test_memory_retention_skips_parent_locked_during_evidence_submission():
+    with main.memory_connection() as conn:
+        target = conn.execute(
+            "INSERT INTO omnia_memory(text) VALUES(%s) RETURNING id",
+            ("Old memory protected by concurrent evidence submission",),
+        ).fetchone()
+        memory_id = target["id"]
+        for index in range(200):
+            conn.execute(
+                "INSERT INTO omnia_memory(text) VALUES(%s)",
+                (f"Retention filler memory {index}",),
+            )
+
+    started = Event()
+
+    def save_new_memory():
+        started.set()
+        return main.save_memory(
+            main.MemoryWrite(
+                text="New memory triggers bounded retention pruning",
+                memory_kind="note",
+                confidence=0.5,
+                task_id="memory-retention-concurrent-evidence",
+            ),
+            None,
+        )
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        with main.memory_connection() as conn:
+            conn.execute(
+                "SELECT id FROM omnia_memory WHERE id=%s FOR KEY SHARE",
+                (memory_id,),
+            ).fetchone()
+            future = executor.submit(save_new_memory)
+            assert started.wait(timeout=3)
+            # Retention must skip the locked parent rather than wait and then
+            # cascade-delete evidence committed by the writer holding this lock.
+            saved = future.result(timeout=5)
+            assert saved["item"]["id"]
+            conn.execute(
+                "INSERT INTO omnia_memory_evidence"
+                "(memory_id,source_name,evidence_url,evidence_summary,submitted_by,evidence_status) "
+                "VALUES(%s,'Concurrent source','https://example.org/retention-race',"
+                "'Evidence committed while retention is pruning','creator','submitted')",
+                (memory_id,),
+            )
+
+    with main.memory_connection() as conn:
+        retained = conn.execute("SELECT id FROM omnia_memory WHERE id=%s", (memory_id,)).fetchone()
+    assert retained is not None
+    evidence = main.list_memory_evidence(memory_id, None)
+    assert len(evidence["items"]) == 1
+    assert evidence["items"][0]["evidence_status"] == "submitted"
+
+
 def test_postgres_memory_delete_is_blocked_by_submitted_evidence():
     saved = main.save_memory(
         main.MemoryWrite(
@@ -181,6 +237,8 @@ def test_postgres_memory_delete_is_blocked_by_submitted_evidence():
         main.delete_memory(memory_id, None)
     assert blocked.value.status_code == 409
     assert "evidence" in blocked.value.detail.casefold()
+    assert "retained" in blocked.value.detail.casefold()
+    assert "remove or reassign" not in blocked.value.detail.casefold()
     assert any(item["id"] == memory_id for item in main.list_memory(None)["items"])
 
 

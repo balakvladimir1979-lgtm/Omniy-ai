@@ -2881,14 +2881,23 @@ def save_memory(request: MemoryWrite, _: None = Depends(require_session)) -> dic
             (row["id"], request.memory_kind, "user_input",
              request.confidence, request.task_id.strip() if request.task_id else None),
         )
+        # Lock each pruning candidate before checking/deleting it. Evidence and
+        # relation writers lock the parent memory row first; SKIP LOCKED prevents
+        # retention from waiting on an in-flight writer and then cascading away
+        # records that were committed while this DELETE statement was waiting.
         conn.execute(
-            "DELETE FROM omnia_memory m WHERE m.id < "
-            "(SELECT id FROM omnia_memory ORDER BY id DESC OFFSET 199 LIMIT 1) "
-            "AND NOT EXISTS (SELECT 1 FROM omnia_memory_verification_events v WHERE v.memory_id=m.id) "
-            "AND NOT EXISTS (SELECT 1 FROM omnia_memory_evidence_review_events rv WHERE rv.memory_id=m.id) "
-            "AND NOT EXISTS (SELECT 1 FROM omnia_memory_evidence e WHERE e.memory_id=m.id) "
-            "AND NOT EXISTS (SELECT 1 FROM omnia_memory_relations r "
-            "WHERE r.source_memory_id=m.id OR r.target_memory_id=m.id)"
+            "WITH retention_boundary AS ("
+            " SELECT id FROM omnia_memory ORDER BY id DESC OFFSET 199 LIMIT 1"
+            "), candidates AS ("
+            " SELECT m.id FROM omnia_memory m,retention_boundary b "
+            " WHERE m.id < b.id "
+            " AND NOT EXISTS (SELECT 1 FROM omnia_memory_verification_events v WHERE v.memory_id=m.id) "
+            " AND NOT EXISTS (SELECT 1 FROM omnia_memory_evidence_review_events rv WHERE rv.memory_id=m.id) "
+            " AND NOT EXISTS (SELECT 1 FROM omnia_memory_evidence e WHERE e.memory_id=m.id) "
+            " AND NOT EXISTS (SELECT 1 FROM omnia_memory_relations r "
+            " WHERE r.source_memory_id=m.id OR r.target_memory_id=m.id) "
+            " ORDER BY m.id FOR UPDATE OF m SKIP LOCKED"
+            ") DELETE FROM omnia_memory m USING candidates c WHERE m.id=c.id"
         )
     return {"item": {
         "id": row["id"], "text": row["text"], "created_at": row["created_at"].isoformat(),
@@ -3311,7 +3320,7 @@ def delete_memory(memory_id: Annotated[int, PathParam(gt=0, le=MAX_POSTGRES_BIGI
         if evidence:
             raise HTTPException(
                 status_code=409,
-                detail="Memory item has submitted evidence; remove or reassign its evidence before deletion",
+                detail="Memory item has evidence records; evidence history is retained and the memory item cannot be deleted",
             )
         relation = conn.execute(
             "SELECT id FROM omnia_memory_relations "
