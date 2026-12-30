@@ -1,0 +1,208 @@
+"""Creator-controlled API and durable storage for offline retrieval benchmarks."""
+from __future__ import annotations
+
+import json
+from threading import Lock
+from typing import Callable
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field, model_validator
+
+from learning_benchmark import compare_ranking_sets
+from learning_benchmark_dataset import load_benchmark_dataset
+
+
+_schema_lock = Lock()
+_schema_ready = False
+
+
+def ensure_benchmark_schema(conn) -> None:
+    """Create benchmark history tables once per process, safely across workers."""
+    global _schema_ready
+    if _schema_ready:
+        return
+    with _schema_lock:
+        if _schema_ready:
+            return
+        conn.execute("SELECT pg_advisory_xact_lock(1330790734, 4)")
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS omnia_learning_benchmark_datasets (
+                id BIGSERIAL PRIMARY KEY,
+                dataset_id TEXT NOT NULL,
+                schema_version INTEGER NOT NULL CHECK (schema_version = 1),
+                fingerprint CHAR(64) NOT NULL CHECK (fingerprint ~ '^[0-9a-f]{64}$'),
+                content JSONB NOT NULL,
+                created_by TEXT NOT NULL DEFAULT 'creator',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                UNIQUE (dataset_id, fingerprint)
+            )
+        """)
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_omnia_learning_benchmark_datasets_recent
+            ON omnia_learning_benchmark_datasets(id DESC)
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS omnia_learning_benchmark_runs (
+                id BIGSERIAL PRIMARY KEY,
+                dataset_row_id BIGINT NOT NULL REFERENCES omnia_learning_benchmark_datasets(id) ON DELETE RESTRICT,
+                strategy_id TEXT NOT NULL,
+                strategy_version TEXT NOT NULL,
+                k INTEGER NOT NULL CHECK (k BETWEEN 1 AND 100),
+                max_regression DOUBLE PRECISION NOT NULL CHECK (max_regression BETWEEN 0 AND 1),
+                result JSONB NOT NULL,
+                passed BOOLEAN NOT NULL,
+                created_by TEXT NOT NULL DEFAULT 'creator',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """)
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_omnia_learning_benchmark_runs_recent
+            ON omnia_learning_benchmark_runs(id DESC)
+        """)
+        _schema_ready = True
+
+
+class BenchmarkDatasetWrite(BaseModel):
+    dataset: dict[str, object]
+
+
+class BenchmarkRunWrite(BaseModel):
+    dataset_id: str = Field(min_length=1, max_length=120)
+    dataset_fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
+    strategy_id: str = Field(min_length=1, max_length=120)
+    strategy_version: str = Field(min_length=1, max_length=120)
+    baseline_by_query: dict[str, list[int]]
+    candidate_by_query: dict[str, list[int]]
+    k: int = Field(default=10, ge=1, le=100)
+    max_regression: float = Field(default=0.0, ge=0.0, le=1.0)
+
+    @model_validator(mode="after")
+    def validate_strategy_identity(self):
+        self.dataset_id = self.dataset_id.strip()
+        self.strategy_id = self.strategy_id.strip()
+        self.strategy_version = self.strategy_version.strip()
+        if not self.dataset_id or not self.strategy_id or not self.strategy_version:
+            raise ValueError("dataset and strategy identifiers must not be blank")
+        return self
+
+
+def build_learning_benchmark_router(
+    connection_factory: Callable,
+    creator_dependency: Callable,
+) -> APIRouter:
+    router = APIRouter()
+
+    @router.post("/v1/learning/benchmarks/datasets")
+    def create_dataset(
+        request: BenchmarkDatasetWrite,
+        _: None = Depends(creator_dependency),
+    ) -> dict[str, object]:
+        try:
+            dataset = load_benchmark_dataset(request.dataset)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        content = json.dumps(dataset, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        with connection_factory() as conn:
+            ensure_benchmark_schema(conn)
+            conn.execute(
+                """
+                INSERT INTO omnia_learning_benchmark_datasets
+                    (dataset_id, schema_version, fingerprint, content)
+                VALUES (%s, %s, %s, %s::jsonb)
+                ON CONFLICT (dataset_id, fingerprint) DO NOTHING
+                """,
+                (dataset["dataset_id"], dataset["schema_version"], dataset["fingerprint"], content),
+            )
+            row = conn.execute(
+                """
+                SELECT id, dataset_id, schema_version, fingerprint, created_at
+                FROM omnia_learning_benchmark_datasets
+                WHERE dataset_id = %s AND fingerprint = %s
+                """,
+                (dataset["dataset_id"], dataset["fingerprint"]),
+            ).fetchone()
+        return {"item": {**row, "created_at": row["created_at"].isoformat()}}
+
+    @router.get("/v1/learning/benchmarks/datasets")
+    def list_datasets(
+        _: None = Depends(creator_dependency),
+    ) -> dict[str, object]:
+        with connection_factory() as conn:
+            ensure_benchmark_schema(conn)
+            rows = conn.execute(
+                """
+                SELECT id, dataset_id, schema_version, fingerprint, created_at
+                FROM omnia_learning_benchmark_datasets ORDER BY id DESC LIMIT 100
+                """
+            ).fetchall()
+        return {"items": [{**row, "created_at": row["created_at"].isoformat()} for row in rows]}
+
+    @router.post("/v1/learning/benchmarks/runs")
+    def create_run(
+        request: BenchmarkRunWrite,
+        _: None = Depends(creator_dependency),
+    ) -> dict[str, object]:
+        with connection_factory() as conn:
+            ensure_benchmark_schema(conn)
+            dataset_row = conn.execute(
+                """
+                SELECT id, content FROM omnia_learning_benchmark_datasets
+                WHERE dataset_id = %s AND fingerprint = %s
+                """,
+                (request.dataset_id, request.dataset_fingerprint),
+            ).fetchone()
+            if not dataset_row:
+                raise HTTPException(status_code=404, detail="Benchmark dataset version not found")
+            dataset = dataset_row["content"]
+            relevant_by_query = {
+                case["query_id"]: case["relevant_ids"] for case in dataset["cases"]
+            }
+            try:
+                result = compare_ranking_sets(
+                    relevant_by_query,
+                    request.baseline_by_query,
+                    request.candidate_by_query,
+                    k=request.k,
+                    max_regression=request.max_regression,
+                )
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            serialized_result = json.dumps(
+                result, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+            )
+            row = conn.execute(
+                """
+                INSERT INTO omnia_learning_benchmark_runs
+                    (dataset_row_id, strategy_id, strategy_version, k, max_regression, result, passed)
+                VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s)
+                RETURNING id, strategy_id, strategy_version, k, passed, created_at
+                """,
+                (
+                    dataset_row["id"], request.strategy_id, request.strategy_version,
+                    request.k, request.max_regression, serialized_result, result["passed"],
+                ),
+            ).fetchone()
+        return {
+            "item": {**row, "created_at": row["created_at"].isoformat()},
+            "result": result,
+            "activation_policy": "benchmark_only_creator_approval_and_separate_versioned_deployment",
+        }
+
+    @router.get("/v1/learning/benchmarks/runs")
+    def list_runs(
+        _: None = Depends(creator_dependency),
+    ) -> dict[str, object]:
+        with connection_factory() as conn:
+            ensure_benchmark_schema(conn)
+            rows = conn.execute(
+                """
+                SELECT r.id, d.dataset_id, d.fingerprint AS dataset_fingerprint,
+                       r.strategy_id, r.strategy_version, r.k, r.passed, r.result, r.created_at
+                FROM omnia_learning_benchmark_runs r
+                JOIN omnia_learning_benchmark_datasets d ON d.id = r.dataset_row_id
+                ORDER BY r.id DESC LIMIT 100
+                """
+            ).fetchall()
+        return {"items": [{**row, "created_at": row["created_at"].isoformat()} for row in rows]}
+
+    return router
