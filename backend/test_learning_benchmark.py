@@ -70,3 +70,66 @@ def test_repeated_relevance_ids_do_not_inflate_recall_or_ndcg():
     assert result["relevant_count"] == 2
     assert result["recall_at_k"] == 1.0
     assert result["ndcg_at_k"] == 1.0
+
+
+def _case(query_id, relevant, retrieved):
+    return {
+        "query_id": query_id,
+        "relevant_ids": relevant,
+        "retrieved_ids": retrieved,
+    }
+
+
+def test_suite_evaluation_returns_macro_and_per_query_metrics():
+    report = evaluate_ranking_suite(
+        [_case("q1", [1], [1]), _case("q2", [2], [99])], k=2
+    )
+    assert report["query_count"] == 2
+    assert report["macro_metrics"]["recall_at_k"] == 0.5
+    assert report["macro_metrics"]["ndcg_at_k"] == 0.5
+    assert set(report["per_query"]) == {"q1", "q2"}
+
+
+def test_suite_evaluation_rejects_empty_duplicate_and_malformed_cases():
+    with pytest.raises(ValueError, match="non-empty"):
+        evaluate_ranking_suite([])
+    with pytest.raises(ValueError, match="unique"):
+        evaluate_ranking_suite([_case("q", [1], [1]), _case("q", [1], [1])])
+    with pytest.raises(ValueError, match="query_id"):
+        evaluate_ranking_suite([_case(" ", [1], [1])])
+
+
+def test_paired_suite_comparison_passes_non_regressing_candidate():
+    baseline = [_case("q1", [1], [99]), _case("q2", [2], [2])]
+    candidate = [_case("q1", [1], [1]), _case("q2", [2], [2])]
+    result = compare_ranking_suites(baseline, candidate, k=2)
+    assert result["candidate_passes_evaluation_gate"] is True
+    assert result["mean_ndcg_delta"] == 0.5
+    assert result["activation"].startswith("not_performed")
+
+
+def test_paired_suite_comparison_rejects_candidate_with_query_regression():
+    baseline = [_case("q1", [1], [1]), _case("q2", [2], [2])]
+    candidate = [_case("q1", [1], [99]), _case("q2", [2], [2])]
+    result = compare_ranking_suites(baseline, candidate, k=2)
+    assert result["candidate_passes_evaluation_gate"] is False
+    assert result["worst_query_recall_delta"] == -1.0
+
+
+def test_paired_suite_comparison_requires_identical_queries_and_labels():
+    with pytest.raises(ValueError, match="identical query IDs"):
+        compare_ranking_suites([_case("q1", [1], [1])], [_case("q2", [1], [1])])
+    with pytest.raises(ValueError, match="relevance labels"):
+        compare_ranking_suites([_case("q1", [1], [1])], [_case("q1", [2], [1])])
+
+
+@pytest.mark.parametrize(
+    "threshold",
+    [-1, float("nan"), float("inf"), True, "0.1"],
+)
+def test_paired_suite_comparison_rejects_invalid_thresholds(threshold):
+    cases = [_case("q1", [1], [1])]
+    with pytest.raises(ValueError, match="finite non-negative"):
+        compare_ranking_suites(
+            cases, cases, min_mean_ndcg_improvement=threshold
+        )
