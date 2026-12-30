@@ -423,7 +423,7 @@ def build_learning_benchmark_router(
                 """
                 SELECT r.id, d.dataset_id, d.fingerprint AS dataset_fingerprint,
                        r.strategy_id, r.strategy_version, s.fingerprint AS strategy_fingerprint,
-                       r.k, r.passed, r.result, r.created_at
+                       r.k, r.passed, r.result, r.result_fingerprint, r.created_at
                 FROM omnia_learning_benchmark_runs r
                 JOIN omnia_learning_benchmark_datasets d ON d.id = r.dataset_row_id
                 LEFT JOIN omnia_learning_benchmark_strategies s ON s.id = r.strategy_row_id
@@ -433,6 +433,7 @@ def build_learning_benchmark_router(
         return {"items": [
             {**row,
              "strategy_fingerprint": row["strategy_fingerprint"].strip() if row["strategy_fingerprint"] else None,
+             "result_fingerprint": row["result_fingerprint"].strip() if row["result_fingerprint"] else None,
              "created_at": row["created_at"].isoformat()}
             for row in rows
         ]}
