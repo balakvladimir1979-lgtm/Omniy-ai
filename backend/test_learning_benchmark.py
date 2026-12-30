@@ -1,6 +1,6 @@
 import pytest
 
-from learning_benchmark import evaluate_ranking
+from learning_benchmark import compare_ranking_sets, evaluate_ranking
 
 
 def test_perfect_ranking_scores_all_metrics_as_one():
@@ -70,3 +70,71 @@ def test_repeated_relevance_ids_do_not_inflate_recall_or_ndcg():
     assert result["relevant_count"] == 2
     assert result["recall_at_k"] == 1.0
     assert result["ndcg_at_k"] == 1.0
+
+
+
+def test_paired_comparison_passes_candidate_with_consistent_improvement():
+    result = compare_ranking_sets(
+        {"q2": [2], "q1": [1]},
+        {"q1": [9, 1], "q2": [9, 2]},
+        {"q1": [1, 9], "q2": [2, 9]},
+        k=2,
+    )
+    assert result["passed"] is True
+    assert result["regressed_queries"] == []
+    assert result["deltas"]["precision_at_k"] == 0.0
+    assert result["deltas"]["reciprocal_rank"] > 0
+    assert result["deltas"]["ndcg_at_k"] > 0
+    assert list(result["per_query"]) == ["q1", "q2"]
+
+
+def test_paired_comparison_rejects_per_query_regression_hidden_by_macro_average():
+    result = compare_ranking_sets(
+        {"q1": [1], "q2": [2]},
+        {"q1": [1], "q2": [9, 2]},
+        {"q1": [9, 1], "q2": [2]},
+        k=2,
+    )
+    assert result["passed"] is False
+    assert result["regressed_queries"] == ["q1"]
+    assert result["deltas"]["precision_at_k"] == 0.0
+    assert result["deltas"]["reciprocal_rank"] == 0.0
+
+
+def test_paired_comparison_allows_explicit_small_regression_tolerance():
+    result = compare_ranking_sets(
+        {"q1": [1]},
+        {"q1": [1]},
+        {"q1": [9, 1]},
+        k=2,
+        max_regression=0.5,
+    )
+    assert result["passed"] is True
+    assert result["regressed_queries"] == []
+
+
+@pytest.mark.parametrize(
+    "relevant, baseline, candidate",
+    [
+        ({}, {}, {}),
+        ({"q1": [1]}, {}, {"q1": [1]}),
+        ({"q1": [1]}, {"q1": [1]}, {"q2": [1]}),
+        ({"": [1]}, {"": [1]}, {"": [1]}),
+    ],
+)
+def test_paired_comparison_rejects_mismatched_or_invalid_query_sets(
+    relevant, baseline, candidate
+):
+    with pytest.raises(ValueError):
+        compare_ranking_sets(relevant, baseline, candidate)
+
+
+@pytest.mark.parametrize("tolerance", [-0.1, 1.1, float("nan"), float("inf"), True])
+def test_paired_comparison_rejects_invalid_regression_tolerance(tolerance):
+    with pytest.raises(ValueError, match="max_regression"):
+        compare_ranking_sets(
+            {"q1": [1]},
+            {"q1": [1]},
+            {"q1": [1]},
+            max_regression=tolerance,
+        )
