@@ -4615,6 +4615,118 @@ def test_creator_approved_learning_lessons_are_not_described_as_independently_ve
 
 
 
+def test_memory_evidence_review_history_requires_creator_session():
+    response = client.get("/v1/memory/1/evidence-review-events")
+    assert response.status_code == 401
+
+
+def test_memory_evidence_review_history_is_readable_and_bounded(monkeypatch):
+    from datetime import datetime, timezone
+
+    class FakeResult:
+        def __init__(self, row=None, rows=None):
+            self.row, self.rows = row, rows or []
+        def fetchone(self): return self.row
+        def fetchall(self): return self.rows
+
+    class FakeConnection:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, query, params=None):
+            if "SELECT id FROM omnia_memory WHERE" in query:
+                return FakeResult({"id": 7})
+            if "FROM omnia_memory_evidence_review_events r" in query:
+                assert "LIMIT 100" in query
+                return FakeResult(rows=[{
+                    "id": 41, "memory_id": 7, "evidence_id": 11,
+                    "reviewer_id": "creator", "previous_status": "submitted",
+                    "new_status": "rejected", "rationale": "Источник противоречит каталогу",
+                    "created_at": datetime(2026, 12, 30, tzinfo=timezone.utc),
+                    "source_name": "Каталог", "evidence_url": "https://example.org/item",
+                }])
+            raise AssertionError("Unexpected SQL: " + query)
+
+    monkeypatch.setattr(main, "memory_connection", lambda: FakeConnection())
+    result = main.list_memory_evidence_review_events(7, None)
+    assert result["count"] == 1
+    assert result["items"][0]["new_status"] == "rejected"
+    assert result["items"][0]["rationale"] == "Источник противоречит каталогу"
+    assert result["policy"] == "append_only_evidence_review_audit"
+
+
+def test_memory_evidence_rejection_requires_creator_session():
+    response = client.post(
+        "/v1/memory/1/evidence/2/reject",
+        json={"rationale": "Источник содержит неподтверждённые сведения"},
+    )
+    assert response.status_code == 401
+
+
+def test_memory_evidence_rejection_requires_nonblank_rationale():
+    with pytest.raises(ValidationError):
+        main.MemoryEvidenceRejection(rationale="          ")
+
+
+def test_memory_evidence_rejection_records_immutable_audit(monkeypatch):
+    from datetime import datetime, timezone
+
+    captured = []
+
+    class FakeResult:
+        def __init__(self, row=None): self.row = row
+        def fetchone(self): return self.row
+
+    class FakeConnection:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, query, params=None):
+            captured.append((query, params))
+            if "SELECT id FROM omnia_memory WHERE" in query:
+                assert "FOR UPDATE" in query
+                return FakeResult({"id": 7})
+            if "SELECT id,evidence_status FROM omnia_memory_evidence" in query:
+                assert "FOR UPDATE" in query
+                return FakeResult({"id": 11, "evidence_status": "submitted"})
+            if "INSERT INTO omnia_memory_evidence_review_events" in query:
+                return FakeResult({
+                    "id": 41,
+                    "created_at": datetime(2026, 12, 30, tzinfo=timezone.utc),
+                })
+            if "UPDATE omnia_memory_evidence SET evidence_status='rejected'" in query:
+                return FakeResult()
+            raise AssertionError("Unexpected SQL: " + query)
+
+    monkeypatch.setattr(main, "memory_connection", lambda: FakeConnection())
+    result = main.reject_memory_evidence(
+        7, 11, main.MemoryEvidenceRejection(rationale="Источник противоречит первичным данным"), None
+    )
+    assert result["evidence_status"] == "rejected"
+    assert result["review_event_id"] == 41
+    assert any("UPDATE omnia_memory_evidence" in query for query, _ in captured)
+    assert any("INSERT INTO omnia_memory_evidence_review_events" in query for query, _ in captured)
+
+
+def test_memory_evidence_rejection_cannot_rewrite_reviewed_evidence(monkeypatch):
+    class FakeResult:
+        def __init__(self, row=None): self.row = row
+        def fetchone(self): return self.row
+    class FakeConnection:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, query, params=None):
+            if "SELECT id FROM omnia_memory WHERE" in query:
+                return FakeResult({"id": 7})
+            if "SELECT id,evidence_status FROM omnia_memory_evidence" in query:
+                return FakeResult({"id": 11, "evidence_status": "reviewed"})
+            raise AssertionError("Reviewed evidence must not be changed")
+    monkeypatch.setattr(main, "memory_connection", lambda: FakeConnection())
+    with pytest.raises(main.HTTPException) as exc:
+        main.reject_memory_evidence(
+            7, 11, main.MemoryEvidenceRejection(rationale="Нужно отклонить после проверки"), None
+        )
+    assert exc.value.status_code == 409
+
+
 def test_memory_evidence_endpoint_requires_creator_session():
     assert client.post("/v1/memory/1/evidence", json={
         "source_name": "Каталог",
@@ -4695,6 +4807,8 @@ def test_verified_memory_cannot_be_deleted_and_audit_is_preserved(monkeypatch):
                 return FakeResult({"id": 7})
             if "SELECT id FROM omnia_memory_verification_events" in query:
                 return FakeResult({"id": 31})
+            if "SELECT id FROM omnia_memory_evidence_review_events" in query:
+                return FakeResult()
             raise AssertionError("Verified memory must not be deleted")
     monkeypatch.setattr(main, "memory_connection", lambda: FakeConnection())
     with pytest.raises(main.HTTPException) as exc:
@@ -4717,6 +4831,7 @@ def test_memory_retention_cleanup_preserves_items_with_verification_events():
     assert "v.memory_id=m.id" in source
     assert "omnia_memory_evidence" in source
     assert "e.memory_id=m.id" in source
+    assert "omnia_memory_evidence_review_events" in source
 
 
 def test_memory_verifier_token_cannot_access_standard_creator_api(monkeypatch):
@@ -6237,6 +6352,7 @@ def test_memory_with_graph_relations_cannot_be_deleted(monkeypatch):
         def execute(self, query, params=None):
             if "SELECT id FROM omnia_memory WHERE" in query: return Result({"id": 7})
             if "SELECT id FROM omnia_memory_verification_events" in query: return Result()
+            if "SELECT id FROM omnia_memory_evidence_review_events" in query: return Result()
             if "SELECT id FROM omnia_memory_relations" in query: return Result({"id": 22})
             raise AssertionError("Linked memory must not be deleted")
     monkeypatch.setattr(main, "memory_connection", lambda: Connection())
