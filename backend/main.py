@@ -2083,6 +2083,12 @@ def record_creator_correction(text: str) -> bool:
     if not is_creator_correction(issue):
         return False
     with learning_connection() as conn:
+        # Serialize the duplicate check across application replicas. A process-local
+        # lock would not prevent two workers from inserting the same pending feedback.
+        conn.execute(
+            "SELECT pg_advisory_xact_lock(1330790734, hashtext(%s))",
+            (issue,),
+        )
         duplicate=conn.execute(
             "SELECT id FROM omnia_learning_proposals WHERE status='pending' AND observed_issue=%s ORDER BY id DESC LIMIT 1",
             (issue,)

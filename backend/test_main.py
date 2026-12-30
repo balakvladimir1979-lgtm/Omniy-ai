@@ -1034,6 +1034,46 @@ def test_creator_corrections_are_detected_for_supervised_learning():
     assert not main.is_creator_correction("Доброе утро, как дела?")
 
 
+@pytest.mark.parametrize("duplicate_exists", [False, True])
+def test_record_creator_correction_serializes_cross_worker_deduplication(monkeypatch, duplicate_exists):
+    calls = []
+
+    class Result:
+        def __init__(self, row=None):
+            self.row = row
+
+        def fetchone(self):
+            return self.row
+
+    class Connection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, query, params=None):
+            if "pg_advisory_xact_lock" in query:
+                calls.append(("lock", params))
+                return Result()
+            if "SELECT id FROM omnia_learning_proposals" in query:
+                calls.append(("lookup", params))
+                return Result({"id": 9} if duplicate_exists else None)
+            if "INSERT INTO omnia_learning_proposals" in query:
+                calls.append(("insert", params))
+                return Result()
+            raise AssertionError("Unexpected learning feedback query")
+
+    monkeypatch.setattr(main, "learning_connection", lambda: Connection())
+    issue = "Исправь, повторная проверка выявила ошибку"
+    result = main.record_creator_correction(issue)
+
+    assert result is (not duplicate_exists)
+    assert [item[0] for item in calls] == (
+        ["lock", "lookup"] if duplicate_exists else ["lock", "lookup", "insert"]
+    )
+    assert calls[0][1] == (issue,)
+
 
 def test_memory_search_reports_exact_lexical_and_russian_fts_method(monkeypatch):
     monkeypatch.setattr(main, "retrieve_relevant_memories", lambda query, limit=8: [])
