@@ -972,8 +972,8 @@ def test_schema_readiness_cache_recovers_after_transaction_rollback():
     with main.learning_connection() as conn:
         conn.execute(f"SET search_path TO {schema_name}")
         assert conn.execute(
-            "SELECT to_regclass('omnia_learning_benchmark_datasets')"
-        ).fetchone()[0] is None
+            "SELECT to_regclass('omnia_learning_benchmark_datasets') AS relation"
+        ).fetchone()["relation"] is None
         learning_benchmark_api.ensure_benchmark_schema(conn)
         learning_strategy_api.ensure_strategy_schema(conn)
         learning_strategy_api.ensure_strategy_run_link(conn)
@@ -991,7 +991,9 @@ def test_schema_readiness_cache_recovers_after_transaction_rollback():
             "omnia_learning_strategy_activation_events",
             "idx_omnia_learning_benchmark_runs_strategy",
         ):
-            assert conn.execute("SELECT to_regclass(%s)", (relation,)).fetchone()[0] is not None
+            assert conn.execute(
+                "SELECT to_regclass(%s) AS relation", (relation,)
+            ).fetchone()["relation"] is not None
         conn.execute(f"DROP SCHEMA {schema_name} CASCADE")
 
     learning_benchmark_api._schema_ready = False
