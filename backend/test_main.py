@@ -2527,7 +2527,8 @@ def test_chat_reports_degraded_status_when_persistent_memory_retrieval_fails(mon
         main.chat(request, SimpleNamespace(client=SimpleNamespace(host="test")), None)
     )
 
-    assert response.reply == "Ответ без долговременной памяти."
+    assert response.reply.startswith("Ответ без долговременной памяти.")
+    assert "Контекст памяти OMNIA загружен не полностью" in response.reply
     assert response.memory_context_status == "degraded"
     assert response.history_saved is True
 
