@@ -183,14 +183,12 @@ async def execute_plan_steps(
         current = start_plan_step(current, step_id)
         if on_state_change is not None:
             await on_state_change(deepcopy(current))
-        try:
-            result = await execute_step(step, dependencies)
-            if not isinstance(result, dict) or result.get("status") not in {"completed", "failed"}:
-                raise ValueError("plan_step_executor_result_invalid")
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            result = {"status": "failed", "reply": "", "error": str(exc)[:1000]}
+        # Provider/agent failures must be returned as status=failed by the
+        # agent adapter. Exceptions escaping it include durable checkpoint
+        # persistence failures and must abort the whole kernel run.
+        result = await execute_step(step, dependencies)
+        if not isinstance(result, dict) or result.get("status") not in {"completed", "failed"}:
+            raise ValueError("plan_step_executor_result_invalid")
         outcome = str(result["status"])
         reply = str(result.get("reply") or "")[:6000]
         error = str(result.get("error") or "")[:1000]
