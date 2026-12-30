@@ -5723,7 +5723,7 @@ def kernel_run_diagnostics(trace: object, run_status: str = "") -> dict[str, obj
     # successful audit must never mask a later failed or inconclusive audit.
     latest_post_correction_audit = next(
         (
-            step for step in reversed(steps)
+            step for step in reversed(current_steps)
             if isinstance(step, dict) and step.get("step") == "post_correction_audit"
         ),
         None,
