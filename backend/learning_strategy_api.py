@@ -6,6 +6,7 @@ from threading import Lock
 from typing import Callable
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
 
 from learning_strategy_manifest import load_learning_strategy_manifest
 
@@ -13,6 +14,10 @@ from learning_strategy_manifest import load_learning_strategy_manifest
 _schema_lock = Lock()
 _schema_ready = False
 _run_link_ready = False
+
+
+class BenchmarkStrategyWrite(BaseModel):
+    manifest: dict[str, object]
 
 
 def ensure_strategy_schema(conn) -> None:
@@ -71,12 +76,11 @@ def build_learning_strategy_router(
 
     @router.post("/v1/learning/benchmarks/strategies")
     def create_strategy(
-        request: dict,
+        request: BenchmarkStrategyWrite,
         _: None = Depends(creator_dependency),
     ) -> dict[str, object]:
-        payload = request.get("manifest") if isinstance(request, dict) else None
         try:
-            manifest = load_learning_strategy_manifest(payload)
+            manifest = load_learning_strategy_manifest(request.manifest)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
