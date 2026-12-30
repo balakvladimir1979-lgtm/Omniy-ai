@@ -23,19 +23,22 @@ def isolated_benchmark_store():
     learning_benchmark_api._schema_ready = False
     learning_strategy_api._schema_ready = False
     learning_strategy_api._run_link_ready = False
+    learning_benchmark_api._decision_schema_ready = False
     main.app.dependency_overrides[main.require_creator_session] = lambda: None
     with main.learning_connection() as conn:
         learning_benchmark_api.ensure_benchmark_schema(conn)
         learning_strategy_api.ensure_strategy_schema(conn)
         learning_strategy_api.ensure_strategy_run_link(conn)
+        learning_benchmark_api.ensure_strategy_decision_schema(conn)
         for table_name in (
+            "omnia_learning_strategy_decisions",
             "omnia_learning_benchmark_runs",
             "omnia_learning_benchmark_datasets",
             "omnia_learning_benchmark_strategies",
         ):
             conn.execute(f"ALTER TABLE {table_name} DISABLE TRIGGER USER")
         conn.execute(
-            "TRUNCATE omnia_learning_benchmark_runs, omnia_learning_benchmark_datasets, "
+            "TRUNCATE omnia_learning_strategy_decisions, omnia_learning_benchmark_runs, omnia_learning_benchmark_datasets, "
             "omnia_learning_benchmark_strategies, omnia_learning_proposals, omnia_learning_lessons RESTART IDENTITY CASCADE"
         )
         for table_name in (
