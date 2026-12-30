@@ -37,7 +37,7 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel, Field, model_validator
 from omnia_logic import LogicSyntaxError, evaluate_argument
 from omnia_causal import CausalGraphError, validate_causal_graph
-from learning_benchmark_api import build_learning_benchmark_router
+from learning_benchmark_api import build_learning_benchmark_router, load_active_learning_strategy_manifest
 from learning_strategy_api import build_learning_strategy_router
 from learning_strategy_manifest import load_learning_strategy_manifest
 from PIL import Image, ImageEnhance, ImageFilter, ImageOps
@@ -1914,6 +1914,16 @@ def retrieve_relevant_learning_lessons(
         return []
     tsquery = " | ".join(sorted(terms))
     with learning_connection() as conn:
+        if strategy_manifest is None and DATABASE_URL and hasattr(conn, "cursor"):
+            try:
+                active_manifest = load_active_learning_strategy_manifest(conn)
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(
+                    status_code=503,
+                    detail="Active learning strategy failed integrity validation",
+                ) from exc
+            if active_manifest is not None:
+                parameters = active_manifest["parameters"]
         rows = conn.execute(
             "SELECT id,category,lesson,evidence,created_at, "
             "ts_rank_cd(to_tsvector('simple', lesson || ' ' || evidence), to_tsquery('simple', %s)) AS full_text_score "

@@ -22,6 +22,7 @@ RankingList = Annotated[list[PositiveRankId], Field(max_length=10000)]
 _schema_lock = Lock()
 _schema_ready = False
 _decision_schema_ready = False
+_activation_schema_ready = False
 
 
 def _fingerprint_json(value: object) -> str:
@@ -127,6 +128,29 @@ class BenchmarkRunWrite(BaseModel):
                 raise ValueError(f"{field_name} query IDs must contain 1 to 120 non-whitespace characters")
         return self
 
+class StrategyActivationWrite(BaseModel):
+    benchmark_run_id: PositiveRankId
+    reason: str = Field(min_length=1, max_length=500)
+
+    @model_validator(mode="after")
+    def normalize_reason(self):
+        self.reason = self.reason.strip()
+        if not self.reason:
+            raise ValueError("reason must not be blank")
+        return self
+
+
+class StrategyRollbackWrite(BaseModel):
+    reason: str = Field(min_length=1, max_length=500)
+
+    @model_validator(mode="after")
+    def normalize_reason(self):
+        self.reason = self.reason.strip()
+        if not self.reason:
+            raise ValueError("reason must not be blank")
+        return self
+
+
 class StrategyDecisionWrite(BaseModel):
     decision: Literal["approve", "reject", "revoke"]
     benchmark_run_id: PositiveRankId
@@ -214,6 +238,143 @@ class BenchmarkRetrievalRunWrite(BaseModel):
         ):
             raise ValueError("baseline and candidate strategy versions must be different")
         return self
+
+
+def ensure_strategy_activation_schema(conn) -> None:
+    """Create a singleton active pointer and an immutable activation/rollback journal."""
+    global _activation_schema_ready
+    if _activation_schema_ready:
+        return
+    with _schema_lock:
+        if _activation_schema_ready:
+            return
+        conn.execute("SELECT pg_advisory_xact_lock(1330790734, 8)")
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS omnia_learning_strategy_activation_state (
+                singleton_id SMALLINT PRIMARY KEY CHECK (singleton_id = 1),
+                strategy_row_id BIGINT
+                    REFERENCES omnia_learning_benchmark_strategies(id) ON DELETE RESTRICT,
+                benchmark_run_id BIGINT
+                    REFERENCES omnia_learning_benchmark_runs(id) ON DELETE RESTRICT,
+                generation BIGINT NOT NULL DEFAULT 0 CHECK (generation >= 0),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                CHECK ((strategy_row_id IS NULL) = (benchmark_run_id IS NULL))
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS omnia_learning_strategy_activation_events (
+                id BIGSERIAL PRIMARY KEY,
+                action TEXT NOT NULL CHECK (action IN ('activate', 'rollback')),
+                from_strategy_row_id BIGINT
+                    REFERENCES omnia_learning_benchmark_strategies(id) ON DELETE RESTRICT,
+                from_benchmark_run_id BIGINT
+                    REFERENCES omnia_learning_benchmark_runs(id) ON DELETE RESTRICT,
+                to_strategy_row_id BIGINT
+                    REFERENCES omnia_learning_benchmark_strategies(id) ON DELETE RESTRICT,
+                to_benchmark_run_id BIGINT
+                    REFERENCES omnia_learning_benchmark_runs(id) ON DELETE RESTRICT,
+                reason TEXT NOT NULL CHECK (length(reason) BETWEEN 1 AND 500),
+                created_by TEXT NOT NULL DEFAULT 'creator',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                CHECK ((from_strategy_row_id IS NULL) = (from_benchmark_run_id IS NULL)),
+                CHECK ((to_strategy_row_id IS NULL) = (to_benchmark_run_id IS NULL))
+            )
+        """)
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_omnia_learning_strategy_activation_events_recent
+            ON omnia_learning_strategy_activation_events(id DESC)
+        """)
+        conn.execute("""
+            CREATE OR REPLACE FUNCTION omnia_reject_strategy_activation_event_mutation()
+            RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                RAISE EXCEPTION 'strategy activation events are immutable';
+            END;
+            $$
+        """)
+        conn.execute("""
+            DROP TRIGGER IF EXISTS omnia_learning_strategy_activation_events_immutable
+            ON omnia_learning_strategy_activation_events
+        """)
+        conn.execute("""
+            CREATE TRIGGER omnia_learning_strategy_activation_events_immutable
+            BEFORE UPDATE OR DELETE OR TRUNCATE
+            ON omnia_learning_strategy_activation_events
+            FOR EACH STATEMENT
+            EXECUTE FUNCTION omnia_reject_strategy_activation_event_mutation()
+        """)
+        _activation_schema_ready = True
+
+
+def load_active_learning_strategy_manifest(conn) -> dict[str, object] | None:
+    """Return only a currently approved, journal-matched strategy; otherwise use defaults."""
+    ensure_benchmark_schema(conn)
+    ensure_strategy_schema(conn)
+    ensure_strategy_run_link(conn)
+    ensure_strategy_decision_schema(conn)
+    ensure_strategy_activation_schema(conn)
+    state_result = conn.execute(
+        """
+        SELECT strategy_row_id, benchmark_run_id, generation
+        FROM omnia_learning_strategy_activation_state
+        WHERE singleton_id = 1
+        """
+    )
+    # Lightweight test doubles used by isolated unit tests may expose fetchall only.
+    if not hasattr(state_result, "fetchone"):
+        return None
+    state = state_result.fetchone()
+    if not state or state["strategy_row_id"] is None:
+        return None
+    event = conn.execute(
+        """
+        SELECT to_strategy_row_id, to_benchmark_run_id
+        FROM omnia_learning_strategy_activation_events
+        ORDER BY id DESC LIMIT 1
+        """
+    ).fetchone()
+    if (
+        not event
+        or event["to_strategy_row_id"] != state["strategy_row_id"]
+        or event["to_benchmark_run_id"] != state["benchmark_run_id"]
+    ):
+        return None
+    decision = conn.execute(
+        """
+        SELECT decision, benchmark_run_id
+        FROM omnia_learning_strategy_decisions
+        WHERE strategy_row_id = %s
+        ORDER BY id DESC LIMIT 1
+        """,
+        (state["strategy_row_id"],),
+    ).fetchone()
+    if (
+        not decision
+        or decision["decision"] != "approve"
+        or decision["benchmark_run_id"] != state["benchmark_run_id"]
+    ):
+        return None
+    row = conn.execute(
+        """
+        SELECT strategy_id, version, fingerprint, manifest
+        FROM omnia_learning_benchmark_strategies
+        WHERE id = %s
+        """,
+        (state["strategy_row_id"],),
+    ).fetchone()
+    if not row:
+        return None
+    try:
+        manifest = load_learning_strategy_manifest(row["manifest"])
+    except (TypeError, ValueError) as exc:
+        raise ValueError("active strategy manifest failed integrity validation") from exc
+    if (
+        manifest["fingerprint"] != row["fingerprint"].strip()
+        or manifest["strategy_id"] != row["strategy_id"]
+        or manifest["version"] != row["version"]
+    ):
+        raise ValueError("active strategy fingerprint or identity mismatch")
+    return manifest
 
 
 def build_learning_benchmark_router(
@@ -861,6 +1022,228 @@ def build_learning_benchmark_router(
             ),
             "items": items,
             "activation_policy": "creator_approval_is_audit_only_and_does_not_activate_live_retrieval",
+        }
+
+    @router.post("/v1/learning/benchmarks/strategies/{strategy_id}/{version}/activate")
+    def activate_strategy(
+        strategy_id: str,
+        version: str,
+        request: StrategyActivationWrite,
+        _: None = Depends(creator_dependency),
+    ) -> dict[str, object]:
+        strategy_id = strategy_id.strip()
+        version = version.strip()
+        if not strategy_id or not version:
+            raise HTTPException(status_code=422, detail="strategy identity must not be blank")
+        verified_run = get_run(run_id=request.benchmark_run_id, _=None)
+        integrity = verified_run["integrity"]
+        run_item = verified_run["item"]
+        if run_item["strategy_id"] != strategy_id or run_item["strategy_version"] != version:
+            raise HTTPException(status_code=409, detail="Benchmark run does not belong to this strategy version")
+        if run_item["passed"] is not True:
+            raise HTTPException(status_code=409, detail="Only a passing benchmark can activate a strategy")
+        if any(integrity[key] is not True for key in (
+            "dataset_verified", "strategy_verified", "result_verified", "execution_verified"
+        )):
+            raise HTTPException(status_code=409, detail="Activation requires fully verified server-side benchmark evidence")
+
+        with connection_factory() as conn:
+            ensure_benchmark_schema(conn)
+            ensure_strategy_schema(conn)
+            ensure_strategy_run_link(conn)
+            ensure_strategy_decision_schema(conn)
+            ensure_strategy_activation_schema(conn)
+            conn.execute("SELECT pg_advisory_xact_lock(1330790734, 9)")
+            strategy_row = conn.execute(
+                """
+                SELECT id, fingerprint FROM omnia_learning_benchmark_strategies
+                WHERE strategy_id = %s AND version = %s
+                FOR UPDATE
+                """,
+                (strategy_id, version),
+            ).fetchone()
+            if not strategy_row:
+                raise HTTPException(status_code=404, detail="Benchmark strategy version not found")
+            if strategy_row["fingerprint"].strip() != verified_run["strategy"]["fingerprint"]:
+                raise HTTPException(status_code=409, detail="Strategy fingerprint changed after benchmark verification")
+            approval = conn.execute(
+                """
+                SELECT decision, benchmark_run_id
+                FROM omnia_learning_strategy_decisions
+                WHERE strategy_row_id = %s
+                ORDER BY id DESC LIMIT 1
+                """,
+                (strategy_row["id"],),
+            ).fetchone()
+            if (
+                not approval
+                or approval["decision"] != "approve"
+                or approval["benchmark_run_id"] != request.benchmark_run_id
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail="Strategy activation requires a current creator approval for this exact benchmark run",
+                )
+            conn.execute(
+                """
+                INSERT INTO omnia_learning_strategy_activation_state(singleton_id)
+                VALUES (1) ON CONFLICT (singleton_id) DO NOTHING
+                """
+            )
+            state = conn.execute(
+                """
+                SELECT strategy_row_id, benchmark_run_id, generation
+                FROM omnia_learning_strategy_activation_state
+                WHERE singleton_id = 1 FOR UPDATE
+                """
+            ).fetchone()
+            if (
+                state["strategy_row_id"] == strategy_row["id"]
+                and state["benchmark_run_id"] == request.benchmark_run_id
+            ):
+                raise HTTPException(status_code=409, detail="This strategy version is already active")
+            conn.execute(
+                """
+                UPDATE omnia_learning_strategy_activation_state
+                SET strategy_row_id = %s, benchmark_run_id = %s,
+                    generation = generation + 1, updated_at = NOW()
+                WHERE singleton_id = 1
+                """,
+                (strategy_row["id"], request.benchmark_run_id),
+            )
+            conn.execute(
+                """
+                INSERT INTO omnia_learning_strategy_activation_events
+                    (action, from_strategy_row_id, from_benchmark_run_id,
+                     to_strategy_row_id, to_benchmark_run_id, reason)
+                VALUES ('activate', %s, %s, %s, %s, %s)
+                """,
+                (
+                    state["strategy_row_id"], state["benchmark_run_id"],
+                    strategy_row["id"], request.benchmark_run_id, request.reason,
+                ),
+            )
+            generation = state["generation"] + 1
+        return {
+            "strategy_id": strategy_id,
+            "version": version,
+            "status": "active",
+            "generation": generation,
+            "benchmark_run_id": request.benchmark_run_id,
+            "message": "Approved strategy activated for live retrieval; rollback to defaults is available.",
+        }
+
+    @router.post("/v1/learning/benchmarks/strategies/active/rollback")
+    def rollback_active_strategy(
+        request: StrategyRollbackWrite,
+        _: None = Depends(creator_dependency),
+    ) -> dict[str, object]:
+        with connection_factory() as conn:
+            ensure_benchmark_schema(conn)
+            ensure_strategy_schema(conn)
+            ensure_strategy_run_link(conn)
+            ensure_strategy_decision_schema(conn)
+            ensure_strategy_activation_schema(conn)
+            conn.execute("SELECT pg_advisory_xact_lock(1330790734, 9)")
+            conn.execute(
+                """
+                INSERT INTO omnia_learning_strategy_activation_state(singleton_id)
+                VALUES (1) ON CONFLICT (singleton_id) DO NOTHING
+                """
+            )
+            state = conn.execute(
+                """
+                SELECT strategy_row_id, benchmark_run_id, generation
+                FROM omnia_learning_strategy_activation_state
+                WHERE singleton_id = 1 FOR UPDATE
+                """
+            ).fetchone()
+            if state["strategy_row_id"] is None:
+                raise HTTPException(status_code=409, detail="No active strategy to roll back")
+            conn.execute(
+                """
+                UPDATE omnia_learning_strategy_activation_state
+                SET strategy_row_id = NULL, benchmark_run_id = NULL,
+                    generation = generation + 1, updated_at = NOW()
+                WHERE singleton_id = 1
+                """
+            )
+            conn.execute(
+                """
+                INSERT INTO omnia_learning_strategy_activation_events
+                    (action, from_strategy_row_id, from_benchmark_run_id,
+                     to_strategy_row_id, to_benchmark_run_id, reason)
+                VALUES ('rollback', %s, %s, NULL, NULL, %s)
+                """,
+                (state["strategy_row_id"], state["benchmark_run_id"], request.reason),
+            )
+            generation = state["generation"] + 1
+        return {
+            "status": "defaults_restored",
+            "generation": generation,
+            "message": "Live retrieval has returned to its built-in default strategy.",
+        }
+
+    @router.get("/v1/learning/benchmarks/strategies/active")
+    def get_active_strategy(
+        _: None = Depends(creator_dependency),
+    ) -> dict[str, object]:
+        with connection_factory() as conn:
+            manifest = load_active_learning_strategy_manifest(conn)
+            state = conn.execute(
+                """
+                SELECT strategy_row_id, benchmark_run_id, generation, updated_at
+                FROM omnia_learning_strategy_activation_state
+                WHERE singleton_id = 1
+                """
+            ).fetchone()
+            if not state or state["strategy_row_id"] is None:
+                return {"status": "defaults", "strategy": None}
+            if manifest is None:
+                return {
+                    "status": "approval_or_activation_integrity_invalid_fallback_to_defaults",
+                    "strategy": None,
+                    "generation": state["generation"],
+                }
+            return {
+                "status": "active",
+                "strategy": {
+                    "strategy_id": manifest["strategy_id"],
+                    "version": manifest["version"],
+                    "fingerprint": manifest["fingerprint"],
+                },
+                "benchmark_run_id": state["benchmark_run_id"],
+                "generation": state["generation"],
+                "updated_at": state["updated_at"].isoformat(),
+            }
+
+    @router.get("/v1/learning/benchmarks/strategies/activation-history")
+    def list_strategy_activation_history(
+        _: None = Depends(creator_dependency),
+    ) -> dict[str, object]:
+        with connection_factory() as conn:
+            ensure_benchmark_schema(conn)
+            ensure_strategy_schema(conn)
+            ensure_strategy_run_link(conn)
+            ensure_strategy_decision_schema(conn)
+            ensure_strategy_activation_schema(conn)
+            rows = conn.execute(
+                """
+                SELECT e.id, e.action, e.from_benchmark_run_id, e.to_benchmark_run_id,
+                       e.reason, e.created_by, e.created_at,
+                       fs.strategy_id AS from_strategy_id, fs.version AS from_version,
+                       ts.strategy_id AS to_strategy_id, ts.version AS to_version
+                FROM omnia_learning_strategy_activation_events e
+                LEFT JOIN omnia_learning_benchmark_strategies fs ON fs.id = e.from_strategy_row_id
+                LEFT JOIN omnia_learning_benchmark_strategies ts ON ts.id = e.to_strategy_row_id
+                ORDER BY e.id DESC LIMIT 100
+                """
+            ).fetchall()
+        return {
+            "items": [
+                {**row, "created_at": row["created_at"].isoformat()}
+                for row in rows
+            ]
         }
 
     return router

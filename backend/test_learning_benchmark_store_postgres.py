@@ -24,13 +24,16 @@ def isolated_benchmark_store():
     learning_strategy_api._schema_ready = False
     learning_strategy_api._run_link_ready = False
     learning_benchmark_api._decision_schema_ready = False
+    learning_benchmark_api._activation_schema_ready = False
     main.app.dependency_overrides[main.require_creator_session] = lambda: None
     with main.learning_connection() as conn:
         learning_benchmark_api.ensure_benchmark_schema(conn)
         learning_strategy_api.ensure_strategy_schema(conn)
         learning_strategy_api.ensure_strategy_run_link(conn)
         learning_benchmark_api.ensure_strategy_decision_schema(conn)
+        learning_benchmark_api.ensure_strategy_activation_schema(conn)
         for table_name in (
+            "omnia_learning_strategy_activation_events",
             "omnia_learning_strategy_decisions",
             "omnia_learning_benchmark_runs",
             "omnia_learning_benchmark_datasets",
@@ -38,10 +41,11 @@ def isolated_benchmark_store():
         ):
             conn.execute(f"ALTER TABLE {table_name} DISABLE TRIGGER USER")
         conn.execute(
-            "TRUNCATE omnia_learning_strategy_decisions, omnia_learning_benchmark_runs, omnia_learning_benchmark_datasets, "
+            "TRUNCATE omnia_learning_strategy_activation_events, omnia_learning_strategy_activation_state, omnia_learning_strategy_decisions, omnia_learning_benchmark_runs, omnia_learning_benchmark_datasets, "
             "omnia_learning_benchmark_strategies, omnia_learning_proposals, omnia_learning_lessons RESTART IDENTITY CASCADE"
         )
         for table_name in (
+            "omnia_learning_strategy_activation_events",
             "omnia_learning_strategy_decisions",
             "omnia_learning_benchmark_runs",
             "omnia_learning_benchmark_datasets",
@@ -51,6 +55,7 @@ def isolated_benchmark_store():
     yield
     with main.learning_connection() as conn:
         for table_name in (
+            "omnia_learning_strategy_activation_events",
             "omnia_learning_strategy_decisions",
             "omnia_learning_benchmark_runs",
             "omnia_learning_benchmark_datasets",
@@ -58,10 +63,11 @@ def isolated_benchmark_store():
         ):
             conn.execute(f"ALTER TABLE {table_name} DISABLE TRIGGER USER")
         conn.execute(
-            "TRUNCATE omnia_learning_strategy_decisions, omnia_learning_benchmark_runs, omnia_learning_benchmark_datasets, "
+            "TRUNCATE omnia_learning_strategy_activation_events, omnia_learning_strategy_activation_state, omnia_learning_strategy_decisions, omnia_learning_benchmark_runs, omnia_learning_benchmark_datasets, "
             "omnia_learning_benchmark_strategies, omnia_learning_proposals, omnia_learning_lessons RESTART IDENTITY CASCADE"
         )
         for table_name in (
+            "omnia_learning_strategy_activation_events",
             "omnia_learning_strategy_decisions",
             "omnia_learning_benchmark_runs",
             "omnia_learning_benchmark_datasets",
@@ -577,6 +583,17 @@ def test_postgres_learning_evidence_tables_reject_update_delete_and_truncate():
 def test_creator_can_approve_and_revoke_only_verified_passing_strategy():
     client = TestClient(main.app)
     with main.learning_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO omnia_learning_lessons(category, lesson, evidence)
+            VALUES (%s, %s, %s)
+            """,
+            (
+                "reasoning",
+                "контрольный урок для утверждения стратегии",
+                "эталонная запись для проверки одинаковой выдачи",
+            ),
+        )
         lesson = conn.execute(
             """
             INSERT INTO omnia_learning_lessons(category, lesson, evidence)
@@ -589,6 +606,10 @@ def test_creator_can_approve_and_revoke_only_verified_passing_strategy():
                 "эталонная запись для проверки одинаковой выдачи",
             ),
         ).fetchone()
+    default_results = main.retrieve_relevant_learning_lessons(
+        "контрольный урок для утверждения стратегии", 6
+    )
+    assert len(default_results) == 2
     dataset = client.post(
         "/v1/learning/benchmarks/datasets",
         json={"dataset": {
@@ -611,6 +632,7 @@ def test_creator_can_approve_and_revoke_only_verified_passing_strategy():
     candidate = sample_strategy()
     candidate["version"] = "1.1.0"
     candidate["description"] = "Candidate evaluated for creator approval"
+    candidate["parameters"]["result_limit"] = 1
     candidate_created = client.post(
         "/v1/learning/benchmarks/strategies", json={"manifest": candidate}
     )
@@ -633,6 +655,14 @@ def test_creator_can_approve_and_revoke_only_verified_passing_strategy():
     assert run.status_code == 200
     assert run.json()["result"]["passed"] is True
     run_id = run.json()["item"]["id"]
+    activation_before_approval = client.post(
+        "/v1/learning/benchmarks/strategies/lexical-postgres/1.1.0/activate",
+        json={"benchmark_run_id": run_id, "reason": "Без утверждения активация запрещена."},
+    )
+    assert activation_before_approval.status_code == 409
+    assert activation_before_approval.json()["detail"] == (
+        "Strategy activation requires a current creator approval for this exact benchmark run"
+    )
 
     approval = client.post(
         "/v1/learning/benchmarks/strategies/lexical-postgres/1.1.0/decisions",
@@ -647,6 +677,33 @@ def test_creator_can_approve_and_revoke_only_verified_passing_strategy():
     assert approval.json()["activation_policy"] == (
         "creator_approval_is_audit_only_and_does_not_activate_live_retrieval"
     )
+
+    activation = client.post(
+        "/v1/learning/benchmarks/strategies/lexical-postgres/1.1.0/activate",
+        json={
+            "benchmark_run_id": run_id,
+            "reason": "Создатель отдельно разрешил запуск проверенной версии.",
+        },
+    )
+    assert activation.status_code == 200
+    assert activation.json()["status"] == "active"
+    duplicate_activation = client.post(
+        "/v1/learning/benchmarks/strategies/lexical-postgres/1.1.0/activate",
+        json={"benchmark_run_id": run_id, "reason": "Повторная активация запрещена."},
+    )
+    assert duplicate_activation.status_code == 409
+    active_state = client.get("/v1/learning/benchmarks/strategies/active")
+    assert active_state.status_code == 200
+    assert active_state.json()["status"] == "active"
+    assert active_state.json()["strategy"]["version"] == "1.1.0"
+    with main.learning_connection() as conn:
+        active_manifest = learning_benchmark_api.load_active_learning_strategy_manifest(conn)
+    assert active_manifest["version"] == "1.1.0"
+    active_results = main.retrieve_relevant_learning_lessons(
+        "контрольный урок для утверждения стратегии", 6
+    )
+    assert len(active_results) == 1
+    assert active_results[0]["id"] == lesson["id"]
 
     duplicate = client.post(
         "/v1/learning/benchmarks/strategies/lexical-postgres/1.1.0/decisions",
@@ -664,6 +721,38 @@ def test_creator_can_approve_and_revoke_only_verified_passing_strategy():
     )
     assert revoked.status_code == 200
     assert revoked.json()["status"] == "revoked"
+    revoked_active_state = client.get("/v1/learning/benchmarks/strategies/active")
+    assert revoked_active_state.status_code == 200
+    assert revoked_active_state.json()["status"] == (
+        "approval_or_activation_integrity_invalid_fallback_to_defaults"
+    )
+    with main.learning_connection() as conn:
+        assert learning_benchmark_api.load_active_learning_strategy_manifest(conn) is None
+    default_after_revoke = main.retrieve_relevant_learning_lessons(
+        "контрольный урок для утверждения стратегии", 6
+    )
+    assert len(default_after_revoke) == 2
+
+    rollback = client.post(
+        "/v1/learning/benchmarks/strategies/active/rollback",
+        json={"reason": "Отзыв разрешения требует возврата к встроенной стратегии."},
+    )
+    assert rollback.status_code == 200
+    assert rollback.json()["status"] == "defaults_restored"
+    assert client.get("/v1/learning/benchmarks/strategies/active").json()["status"] == "defaults"
+    duplicate_rollback = client.post(
+        "/v1/learning/benchmarks/strategies/active/rollback",
+        json={"reason": "Повторный откат при уже активных настройках по умолчанию."},
+    )
+    assert duplicate_rollback.status_code == 409
+    for statement in (
+        "UPDATE omnia_learning_strategy_activation_events SET reason = reason",
+        "DELETE FROM omnia_learning_strategy_activation_events",
+        "TRUNCATE omnia_learning_strategy_activation_events",
+    ):
+        with pytest.raises(Exception, match="immutable"):
+            with main.learning_connection() as conn:
+                conn.execute(statement)
 
     stale_reapproval = client.post(
         "/v1/learning/benchmarks/strategies/lexical-postgres/1.1.0/decisions",
@@ -758,6 +847,15 @@ def test_strategy_approval_rejects_failed_or_unverified_benchmark_evidence():
     assert failed_approval.json()["detail"] == (
         "A strategy cannot be approved from a benchmark that failed its regression guard"
     )
+    failed_activation = client.post(
+        "/v1/learning/benchmarks/strategies/lexical-postgres/1.2.0/activate",
+        json={
+            "benchmark_run_id": run.json()["item"]["id"],
+            "reason": "Проваленное испытание не должно активироваться.",
+        },
+    )
+    assert failed_activation.status_code == 409
+    assert failed_activation.json()["detail"] == "Only a passing benchmark can activate a strategy"
 
 
 def test_strategy_approval_rejects_manually_supplied_rankings_without_execution_proof():
@@ -791,4 +889,15 @@ def test_strategy_approval_rejects_manually_supplied_rankings_without_execution_
     assert approval.status_code == 409
     assert approval.json()["detail"] == (
         "Strategy governance requires fully verified server-side retrieval benchmark evidence"
+    )
+    activation = client.post(
+        "/v1/learning/benchmarks/strategies/lexical-postgres/1.0.0/activate",
+        json={
+            "benchmark_run_id": run.json()["item"]["id"],
+            "reason": "Ручное ранжирование не может активировать стратегию.",
+        },
+    )
+    assert activation.status_code == 409
+    assert activation.json()["detail"] == (
+        "Activation requires fully verified server-side benchmark evidence"
     )
