@@ -8202,6 +8202,7 @@ def test_chat_marks_memory_context_degraded_when_candidate_window_is_truncated(m
         main.chat(request, SimpleNamespace(client=SimpleNamespace(host="test")), None)
     )
     assert response.memory_context_status == "degraded"
+    assert "Контекст памяти OMNIA загружен не полностью" in response.reply
 
 
 def test_direct_team_marks_memory_context_degraded_when_lesson_window_is_truncated(monkeypatch):
