@@ -133,3 +133,15 @@ def test_paired_suite_comparison_rejects_invalid_thresholds(threshold):
         compare_ranking_suites(
             cases, cases, min_mean_ndcg_improvement=threshold
         )
+
+
+@pytest.mark.parametrize("bad_ids", [None, 123, {}])
+def test_ranking_rejects_non_iterable_id_collections(bad_ids):
+    with pytest.raises(ValueError, match="iterable"):
+        evaluate_ranking(bad_ids, [1])
+
+
+def test_suite_evaluation_enforces_a_bounded_case_count():
+    cases = [_case(f"q{i}", [i + 1], [i + 1]) for i in range(10001)]
+    with pytest.raises(ValueError, match="maximum benchmark suite size"):
+        evaluate_ranking_suite(cases)
