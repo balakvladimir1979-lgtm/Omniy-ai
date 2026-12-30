@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 from threading import Lock
-from typing import Annotated, Callable
+from typing import Annotated, Callable, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path
 from pydantic import BaseModel, Field, FiniteFloat, StrictInt, model_validator
@@ -21,6 +21,7 @@ RankingList = Annotated[list[PositiveRankId], Field(max_length=10000)]
 
 _schema_lock = Lock()
 _schema_ready = False
+_decision_schema_ready = False
 
 
 def _fingerprint_json(value: object) -> str:
@@ -125,6 +126,67 @@ class BenchmarkRunWrite(BaseModel):
             if any(not query_id.strip() or len(query_id) > 120 for query_id in rankings):
                 raise ValueError(f"{field_name} query IDs must contain 1 to 120 non-whitespace characters")
         return self
+
+class StrategyDecisionWrite(BaseModel):
+    decision: Literal["approve", "reject", "revoke"]
+    benchmark_run_id: PositiveRankId
+    reason: str = Field(min_length=1, max_length=500)
+
+    @model_validator(mode="after")
+    def normalize_reason(self):
+        self.reason = self.reason.strip()
+        if not self.reason:
+            raise ValueError("reason must not be blank")
+        return self
+
+
+def ensure_strategy_decision_schema(conn) -> None:
+    """Create an append-only creator decision log after strategy/run tables exist."""
+    global _decision_schema_ready
+    if _decision_schema_ready:
+        return
+    with _schema_lock:
+        if _decision_schema_ready:
+            return
+        conn.execute("SELECT pg_advisory_xact_lock(1330790734, 7)")
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS omnia_learning_strategy_decisions (
+                id BIGSERIAL PRIMARY KEY,
+                strategy_row_id BIGINT NOT NULL
+                    REFERENCES omnia_learning_benchmark_strategies(id) ON DELETE RESTRICT,
+                benchmark_run_id BIGINT NOT NULL
+                    REFERENCES omnia_learning_benchmark_runs(id) ON DELETE RESTRICT,
+                decision TEXT NOT NULL CHECK (decision IN ('approve', 'reject', 'revoke')),
+                reason TEXT NOT NULL CHECK (length(reason) BETWEEN 1 AND 500),
+                created_by TEXT NOT NULL DEFAULT 'creator',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """)
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_omnia_learning_strategy_decisions_recent
+            ON omnia_learning_strategy_decisions(strategy_row_id, id DESC)
+        """)
+        conn.execute("""
+            CREATE OR REPLACE FUNCTION omnia_reject_strategy_decision_mutation()
+            RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                RAISE EXCEPTION 'strategy governance decisions are immutable';
+            END;
+            $$
+        """)
+        conn.execute("""
+            DROP TRIGGER IF EXISTS omnia_learning_strategy_decisions_immutable
+            ON omnia_learning_strategy_decisions
+        """)
+        conn.execute("""
+            CREATE TRIGGER omnia_learning_strategy_decisions_immutable
+            BEFORE UPDATE OR DELETE OR TRUNCATE
+            ON omnia_learning_strategy_decisions
+            FOR EACH STATEMENT
+            EXECUTE FUNCTION omnia_reject_strategy_decision_mutation()
+        """)
+        _decision_schema_ready = True
+
 
 class BenchmarkRetrievalRunWrite(BaseModel):
     dataset_id: str = Field(min_length=1, max_length=120)
@@ -645,6 +707,160 @@ def build_learning_benchmark_router(
                 "legacy_strategy_reference": strategy_verified is None,
                 "legacy_result_reference": result_verified is None,
             },
+        }
+
+    @router.post("/v1/learning/benchmarks/strategies/{strategy_id}/{version}/decisions")
+    def record_strategy_decision(
+        strategy_id: str,
+        version: str,
+        request: StrategyDecisionWrite,
+        _: None = Depends(creator_dependency),
+    ) -> dict[str, object]:
+        strategy_id = strategy_id.strip()
+        version = version.strip()
+        if not strategy_id or not version:
+            raise HTTPException(status_code=422, detail="strategy identity must not be blank")
+
+        verified_run = get_run(run_id=request.benchmark_run_id, _=None)
+        run_item = verified_run["item"]
+        integrity = verified_run["integrity"]
+        if run_item["strategy_id"] != strategy_id or run_item["strategy_version"] != version:
+            raise HTTPException(status_code=409, detail="Benchmark run does not belong to this strategy version")
+        if (
+            integrity["dataset_verified"] is not True
+            or integrity["strategy_verified"] is not True
+            or integrity["result_verified"] is not True
+            or integrity["execution_verified"] is not True
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="Strategy governance requires fully verified server-side retrieval benchmark evidence",
+            )
+        if request.decision == "approve" and run_item["passed"] is not True:
+            raise HTTPException(
+                status_code=409,
+                detail="A strategy cannot be approved from a benchmark that failed its regression guard",
+            )
+
+        with connection_factory() as conn:
+            ensure_benchmark_schema(conn)
+            ensure_strategy_schema(conn)
+            ensure_strategy_run_link(conn)
+            ensure_strategy_decision_schema(conn)
+            strategy_row = conn.execute(
+                """
+                SELECT id, fingerprint FROM omnia_learning_benchmark_strategies
+                WHERE strategy_id = %s AND version = %s
+                FOR UPDATE
+                """,
+                (strategy_id, version),
+            ).fetchone()
+            if not strategy_row:
+                raise HTTPException(status_code=404, detail="Benchmark strategy version not found")
+            if strategy_row["fingerprint"].strip() != verified_run["strategy"]["fingerprint"]:
+                raise HTTPException(status_code=409, detail="Strategy fingerprint changed after benchmark verification")
+
+            latest = conn.execute(
+                """
+                SELECT decision, benchmark_run_id
+                FROM omnia_learning_strategy_decisions
+                WHERE strategy_row_id = %s
+                ORDER BY id DESC LIMIT 1
+                """,
+                (strategy_row["id"],),
+            ).fetchone()
+            current_decision = latest["decision"] if latest else None
+            current_status = {
+                "approve": "approved",
+                "reject": "rejected",
+                "revoke": "revoked",
+            }.get(current_decision, "unreviewed")
+            if request.decision == "approve" and current_status == "approved":
+                raise HTTPException(status_code=409, detail="Strategy version is already approved")
+            if request.decision == "reject" and current_status == "approved":
+                raise HTTPException(status_code=409, detail="Revoke the existing approval before recording a rejection")
+            if request.decision == "reject" and current_status == "rejected":
+                raise HTTPException(status_code=409, detail="Strategy version is already rejected")
+            if (
+                request.decision == "approve"
+                and current_status in {"rejected", "revoked"}
+                and latest["benchmark_run_id"] == request.benchmark_run_id
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail="A new verified benchmark run is required after rejection or revocation",
+                )
+            if request.decision == "revoke":
+                if current_status != "approved":
+                    raise HTTPException(status_code=409, detail="Only an approved strategy version can be revoked")
+                if latest["benchmark_run_id"] != request.benchmark_run_id:
+                    raise HTTPException(status_code=409, detail="Revocation must reference the benchmark run used for approval")
+
+            conn.execute(
+                """
+                INSERT INTO omnia_learning_strategy_decisions
+                    (strategy_row_id, benchmark_run_id, decision, reason)
+                VALUES (%s, %s, %s, %s)
+                """,
+                (strategy_row["id"], request.benchmark_run_id, request.decision, request.reason),
+            )
+            status = {
+                "approve": "approved",
+                "reject": "rejected",
+                "revoke": "revoked",
+            }[request.decision]
+            return {
+                "strategy_id": strategy_id,
+                "version": version,
+                "status": status,
+                "benchmark_run_id": request.benchmark_run_id,
+                "decision": request.decision,
+                "activation_policy": "creator_approval_is_audit_only_and_does_not_activate_live_retrieval",
+            }
+
+    @router.get("/v1/learning/benchmarks/strategies/{strategy_id}/{version}/decisions")
+    def list_strategy_decisions(
+        strategy_id: str,
+        version: str,
+        _: None = Depends(creator_dependency),
+    ) -> dict[str, object]:
+        with connection_factory() as conn:
+            ensure_benchmark_schema(conn)
+            ensure_strategy_schema(conn)
+            ensure_strategy_run_link(conn)
+            ensure_strategy_decision_schema(conn)
+            strategy_row = conn.execute(
+                """
+                SELECT id FROM omnia_learning_benchmark_strategies
+                WHERE strategy_id = %s AND version = %s
+                """,
+                (strategy_id.strip(), version.strip()),
+            ).fetchone()
+            if not strategy_row:
+                raise HTTPException(status_code=404, detail="Benchmark strategy version not found")
+            rows = conn.execute(
+                """
+                SELECT id, benchmark_run_id, decision, reason, created_by, created_at
+                FROM omnia_learning_strategy_decisions
+                WHERE strategy_row_id = %s
+                ORDER BY id ASC
+                """,
+                (strategy_row["id"],),
+            ).fetchall()
+        items = [
+            {**row, "created_at": row["created_at"].isoformat()}
+            for row in rows
+        ]
+        latest = items[-1] if items else None
+        return {
+            "strategy_id": strategy_id,
+            "version": version,
+            "status": (
+                {"approve": "approved", "reject": "rejected", "revoke": "revoked"}[latest["decision"]]
+                if latest else "unreviewed"
+            ),
+            "items": items,
+            "activation_policy": "creator_approval_is_audit_only_and_does_not_activate_live_retrieval",
         }
 
     return router
