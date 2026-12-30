@@ -1153,6 +1153,8 @@ MAX_OUTPUT_TOKENS = int(os.getenv("OMNIA_MAX_OUTPUT_TOKENS", "1200"))
 LOGIN_RATE_LIMIT = int(os.getenv("OMNIA_LOGIN_RATE_LIMIT", "5"))
 CHAT_RATE_LIMIT = int(os.getenv("OMNIA_CHAT_RATE_LIMIT", "30"))
 AGENT_RATE_LIMIT = int(os.getenv("OMNIA_AGENT_RATE_LIMIT", "10"))
+# Bump whenever agent execution semantics change in a way that makes prior outputs stale.
+TEAM_CHECKPOINT_VERSION = 6
 TEAM_RATE_LIMIT = int(os.getenv("OMNIA_TEAM_RATE_LIMIT", "3"))
 IMAGE_RATE_LIMIT = int(os.getenv("OMNIA_IMAGE_RATE_LIMIT", "5"))
 DIAGNOSTIC_RATE_LIMIT = int(os.getenv("OMNIA_DIAGNOSTIC_RATE_LIMIT", "3"))
@@ -4163,7 +4165,7 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
         preferred = preferred_provider_config["id"]
         provider_runtime_config = PROVIDER_CONFIG.get(preferred, {})
         fingerprint_payload = {
-            "version": 5,
+            "version": TEAM_CHECKPOINT_VERSION,
             "agent": agent_name,
             "provider_model": str(preferred_provider_config.get("model") or ""),
             "provider_kind": str(
