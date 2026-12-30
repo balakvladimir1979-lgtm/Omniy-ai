@@ -3414,9 +3414,13 @@ def test_closed_kernel_hands_saved_checkpoints_to_team_after_recovery(monkeypatc
         {"step": "accepted", "status": "completed"},
         {"step": "planning_and_specialists", "status": "running", "plan_execution": {"version": 1, "objective": "saved plan", "steps": []}},
         {"step": "agent_checkpoint", "agent": "coordinator", "status": "completed",
-         "model": "saved-model", "reply": "Сохранённый план"},
+         "model": "saved-model", "reply": "Сохранённый план",
+         "checkpoint_fingerprint": "a" * 64,
+         "reply_sha256": main.hashlib.sha256(("a" * 64 + "\\\\0" + "Сохранённый план").encode()).hexdigest()},
         {"step": "agent_checkpoint", "agent": "researcher", "status": "completed",
-         "model": "saved-research", "reply": "Сохранённое исследование"},
+         "model": "saved-research", "reply": "Сохранённое исследование",
+         "checkpoint_fingerprint": "b" * 64,
+         "reply_sha256": main.hashlib.sha256(("b" * 64 + "\\\\0" + "Сохранённое исследование").encode()).hexdigest()},
     ]
     main.asyncio.run(
         main.run_closed_kernel(
@@ -8686,3 +8690,47 @@ def test_kernel_binds_plan_acceptance_audit_to_durable_execution_outputs():
     assert "bind_plan_audit_to_execution_evidence(" in source
     assert 'plan_result.get("execution")' in source
     assert 'plan_execution_status in {"completed", "partial"}' in source
+
+
+
+def test_kernel_resume_uses_latest_integrity_valid_completed_checkpoint():
+    fingerprint = "c" * 64
+    reply = "Действительно сохранённый ответ"
+    valid = {
+        "step": "agent_checkpoint", "agent": "engineer", "status": "completed",
+        "model": "provider:model", "reply": reply,
+        "checkpoint_fingerprint": fingerprint,
+        "reply_sha256": main.hashlib.sha256((fingerprint + "\\\\0" + reply).encode()).hexdigest(),
+    }
+    newer_failed = {
+        "step": "agent_checkpoint", "agent": "engineer", "status": "failed",
+        "model": "", "reply": "", "checkpoint_fingerprint": "", "reply_sha256": "",
+    }
+    newer_corrupt = {
+        **valid, "reply": "Подменённый ответ",
+    }
+    selected = main.collect_resumable_agent_checkpoints(
+        [valid, newer_failed, newer_corrupt]
+    )
+    assert selected["engineer"]["reply"] == reply
+
+
+def test_kernel_resume_prefers_newest_valid_checkpoint_and_ignores_bad_records():
+    first_fingerprint = "d" * 64
+    second_fingerprint = "e" * 64
+    first_reply = "Первый ответ"
+    second_reply = "Более новый проверенный ответ"
+    first = {
+        "step": "agent_checkpoint", "agent": "analyst", "status": "completed",
+        "model": "provider:model", "reply": first_reply,
+        "checkpoint_fingerprint": first_fingerprint,
+        "reply_sha256": main.hashlib.sha256((first_fingerprint + "\\\\0" + first_reply).encode()).hexdigest(),
+    }
+    second = {
+        **first, "reply": second_reply,
+        "checkpoint_fingerprint": second_fingerprint,
+        "reply_sha256": main.hashlib.sha256((second_fingerprint + "\\\\0" + second_reply).encode()).hexdigest(),
+    }
+    malformed = {**second, "reply_sha256": "invalid"}
+    selected = main.collect_resumable_agent_checkpoints([first, second, malformed])
+    assert selected["analyst"]["reply"] == second_reply
