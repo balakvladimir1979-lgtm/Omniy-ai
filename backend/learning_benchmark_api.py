@@ -71,8 +71,8 @@ class BenchmarkRunWrite(BaseModel):
     dataset_fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
     strategy_id: str = Field(min_length=1, max_length=120)
     strategy_version: str = Field(min_length=1, max_length=120)
-    baseline_by_query: dict[str, Annotated[list[StrictInt], Field(max_length=10000)]] = Field(max_length=1000)
-    candidate_by_query: dict[str, Annotated[list[StrictInt], Field(max_length=10000)]] = Field(max_length=1000)
+    baseline_by_query: dict[str, Annotated[list[Annotated[StrictInt, Field(gt=0)], Field(max_length=10000)]]] = Field(max_length=1000)
+    candidate_by_query: dict[str, Annotated[list[Annotated[StrictInt, Field(gt=0)], Field(max_length=10000)]]] = Field(max_length=1000)
     k: StrictInt = Field(default=10, ge=1, le=100)
     max_regression: FiniteFloat = Field(default=0.0, ge=0.0, le=1.0)
 
