@@ -2540,6 +2540,12 @@ def test_kernel_supervisor_accepts_success_when_terminal_persist_races_heartbeat
     monkeypatch.setattr(main, "kernel_run_heartbeat", heartbeat_loses_after_terminal_persist)
     monkeypatch.setattr(main, "run_closed_kernel", completed_model_work)
 
+    async def wait_for_both(tasks, return_when):
+        await asyncio.gather(*tasks, return_exceptions=True)
+        return set(tasks), set()
+
+    monkeypatch.setattr(main.asyncio, "wait", wait_for_both)
+
     async def scenario():
         await main.run_kernel_task_with_lease("run-123", "task", [], "worker-1")
 
