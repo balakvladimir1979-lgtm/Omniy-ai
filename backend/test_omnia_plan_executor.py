@@ -299,3 +299,80 @@ def test_restore_plan_execution_rejects_corrupt_snapshot(saved):
     restored, status = restore_plan_execution(valid_payload(), saved)
     assert status == "rejected_corrupt_state"
     assert restored == create_plan_execution(valid_payload())
+
+
+
+def test_plan_runner_cancels_and_awaits_siblings_when_one_step_fails():
+    import asyncio
+    from omnia_plan_executor import execute_plan_steps
+
+    plan = valid_payload()
+    plan["steps"].append({
+        "id": "independent",
+        "action": "Независимый этап",
+        "depends_on": [],
+        "acceptance_criteria": ["Этап проверен"],
+    })
+    both_started = asyncio.Event()
+    sibling_cancelled = asyncio.Event()
+    started = 0
+
+    async def execute(step, dependencies):
+        nonlocal started
+        started += 1
+        if started == 2:
+            both_started.set()
+        if step["id"] == "collect":
+            await both_started.wait()
+            raise RuntimeError("provider failed")
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            sibling_cancelled.set()
+            raise
+
+    async def scenario():
+        with pytest.raises(RuntimeError, match="provider failed"):
+            await execute_plan_steps(create_plan_execution(plan), execute, max_concurrency=2)
+        assert sibling_cancelled.is_set()
+
+    asyncio.run(scenario())
+
+
+def test_plan_runner_cancels_and_awaits_all_steps_when_parent_is_cancelled():
+    import asyncio
+    from omnia_plan_executor import execute_plan_steps
+
+    plan = valid_payload()
+    plan["steps"].append({
+        "id": "independent",
+        "action": "Независимый этап",
+        "depends_on": [],
+        "acceptance_criteria": ["Этап проверен"],
+    })
+    both_started = asyncio.Event()
+    cancelled_steps = set()
+    started = 0
+
+    async def execute(step, dependencies):
+        nonlocal started
+        started += 1
+        if started == 2:
+            both_started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled_steps.add(step["id"])
+            raise
+
+    async def scenario():
+        runner = asyncio.create_task(
+            execute_plan_steps(create_plan_execution(plan), execute, max_concurrency=2)
+        )
+        await asyncio.wait_for(both_started.wait(), timeout=1)
+        runner.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await runner
+        assert cancelled_steps == {"collect", "independent"}
+
+    asyncio.run(scenario())
