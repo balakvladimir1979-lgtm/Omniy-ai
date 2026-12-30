@@ -467,3 +467,24 @@ def test_execution_provenance_gate_rejects_unhashable_criterion_status(malformed
 
     assert result["status"] == "not_verifiable"
     assert result["error"] == "plan_audit_criterion_record_invalid"
+
+
+@pytest.mark.parametrize("scope", ["global", "step"])
+def test_execution_provenance_gate_rejects_audit_criterion_identity_mismatch(scope):
+    from omnia_planning import bind_plan_audit_to_execution_evidence
+
+    plan, audit, execution = _execution_backed_audit_fixture()
+    if scope == "global":
+        audit["criteria"][0]["criterion"] = "A different acceptance criterion"
+    else:
+        audit["steps"][0]["criteria"][0]["criterion"] = "A different step criterion"
+
+    result = bind_plan_audit_to_execution_evidence(audit, plan, execution)
+
+    assert result["status"] == "not_verifiable"
+    assert result["requires_attention"] is True
+    assert result["error"] == (
+        "plan_audit_global_criterion_record_invalid"
+        if scope == "global"
+        else "plan_audit_criterion_record_invalid"
+    )
