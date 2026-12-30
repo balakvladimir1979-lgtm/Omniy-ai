@@ -55,19 +55,25 @@ def restore_plan_execution(plan: object, saved_state: object) -> tuple[dict[str,
         expected = create_plan_execution(plan)
         saved_steps = saved_state.get("steps")
         if (
+            isinstance(saved_state.get("version"), bool)
+            or not isinstance(saved_state.get("version"), int)
+            or not isinstance(saved_state.get("objective"), str)
+            or not isinstance(saved_state.get("acceptance_criteria"), list)
+            or not isinstance(saved_steps, list)
+        ):
+            return fresh, "rejected_corrupt_state"
+        if (
             saved_state.get("version") != expected["version"]
             or saved_state.get("objective") != expected["objective"]
             or saved_state.get("acceptance_criteria") != expected["acceptance_criteria"]
-            or not isinstance(saved_steps, list)
             or len(saved_steps) != len(expected["steps"])
         ):
             return fresh, "rejected_plan_mismatch"
         structural_fields = ("id", "action", "depends_on", "acceptance_criteria")
         for expected_step, saved_step in zip(expected["steps"], saved_steps):
-            if not isinstance(saved_step, dict) or any(
-                saved_step.get(field) != expected_step.get(field)
-                for field in structural_fields
-            ):
+            if not isinstance(saved_step, dict) or any(field not in saved_step for field in structural_fields):
+                return fresh, "rejected_corrupt_state"
+            if any(saved_step.get(field) != expected_step.get(field) for field in structural_fields):
                 return fresh, "rejected_plan_mismatch"
         allowed_statuses = {"pending", "ready", "running", "completed", "failed", "blocked"}
         if any(
