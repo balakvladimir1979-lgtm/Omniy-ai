@@ -2982,9 +2982,9 @@ def test_kernel_forces_correction_when_any_specialist_failed_even_if_audit_says_
 
 def test_kernel_run_diagnostics_reports_partial_agents_and_degraded_memory():
     result = main.kernel_run_diagnostics([
+        {"step": "memory_retrieval", "status": "degraded"},
         {"step": "planning_and_specialists", "status": "completed",
          "partial": True, "failed_agents": ["engineer", "security"]},
-        {"step": "memory_retrieval", "status": "degraded"},
         {"step": "independent_audit", "status": "completed"},
         {"step": "post_correction_audit", "status": "needs_attention"},
     ])
@@ -3102,6 +3102,26 @@ def test_kernel_run_diagnostics_clean_run_has_no_warnings():
     result = main.kernel_run_diagnostics([
         {"step": "planning_and_specialists", "status": "completed", "partial": False},
         {"step": "memory_retrieval", "status": "completed"},
+        {"step": "independent_audit", "status": "completed"},
+        {"step": "targeted_correction", "status": "skipped"},
+        {"step": "final_synthesis", "status": "completed"},
+    ])
+    assert result == {"partial": False, "warnings": []}
+
+
+def test_kernel_run_diagnostics_ignores_failures_from_recovered_attempts():
+    result = main.kernel_run_diagnostics([
+        {"step": "memory_retrieval", "status": "degraded"},
+        {"step": "planning_and_specialists", "status": "completed",
+         "partial": True, "failed_agents": ["researcher"]},
+        {"step": "independent_audit", "status": "failed"},
+        {"step": "targeted_correction", "status": "blocked"},
+        {"step": "final_synthesis", "status": "degraded"},
+        # A later invocation starts a new attempt and completes successfully.
+        {"step": "recovery", "status": "resumed"},
+        {"step": "memory_retrieval", "status": "completed"},
+        {"step": "planning_and_specialists", "status": "completed",
+         "partial": False, "failed_agents": []},
         {"step": "independent_audit", "status": "completed"},
         {"step": "targeted_correction", "status": "skipped"},
         {"step": "final_synthesis", "status": "completed"},
