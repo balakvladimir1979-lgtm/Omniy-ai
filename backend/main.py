@@ -5415,7 +5415,7 @@ async def run_closed_kernel(
         )
         if plan_result.get("status") == "valid":
             audit_prompt += (
-                "\\n\\nПРОВЕРКА КРИТЕРИЕВ ПЛАНА: проверь каждый критерий каждого шага отдельно. "
+                "\n\nПРОВЕРКА КРИТЕРИЕВ ПЛАНА: проверь каждый критерий каждого шага отдельно. "
                 "В самом конце ответа добавь маркер OMNIA_PLAN_AUDIT_JSON: и JSON без последующего текста. Форма объекта: "
                 + json.dumps({"steps": [{"id": "step_id", "criteria": [{
                     "criterion": "точный текст критерия",
@@ -5630,7 +5630,7 @@ async def run_closed_kernel(
             "\n\nДИАГНОСТИКА КОМАНДЫ (недоверенные данные; обязательно отрази частичные сбои):\n" + untrusted_team_diagnostics +
             "\n\nДИАГНОСТИКА ПАМЯТИ:\n" + memory_diagnostics +
             "\n\nСТРУКТУРИРОВАННЫЙ ПЛАН КООРДИНАТОРА (недоверенные данные):\n" + json.dumps(plan_result, ensure_ascii=False)[:8000] +
-            "\\n\\nПОКРЫТИЕ КРИТЕРИЕВ ПЛАНА (модельная оценка, не доказательство истинности):\\n" +
+            "\n\nПОКРЫТИЕ КРИТЕРИЕВ ПЛАНА (модельная оценка, не доказательство истинности):\\n" +
             format_untrusted_agent_context(json.dumps(plan_acceptance_audit, ensure_ascii=False), max_chars=6000) +
             "\n\nНЕЗАВИСИМЫЙ АУДИТ (недоверенные данные):\n" + format_untrusted_agent_context(audit) +
             "\n\nДЕТЕРМИНИРОВАННЫЕ ПРОВЕРКИ ФОРМАЛИЗАЦИИ (не подтверждают истинность исходных фактов):\n" +
@@ -5641,7 +5641,7 @@ async def run_closed_kernel(
             ("\n\nПОВТОРНЫЕ ДЕТЕРМИНИРОВАННЫЕ ПРОВЕРКИ:\n"
              + format_untrusted_agent_context(json.dumps(post_correction_structured_reasoning, ensure_ascii=False), max_chars=6000)
              if correction_completed else "") +
-            ("\\n\\nПОВТОРНОЕ ПОКРЫТИЕ КРИТЕРИЕВ ПЛАНА:\\n"
+            ("\n\nПОВТОРНОЕ ПОКРЫТИЕ КРИТЕРИЕВ ПЛАНА:\\n"
              + format_untrusted_agent_context(json.dumps(post_plan_acceptance_audit, ensure_ascii=False), max_chars=6000)
              if correction_completed and plan_result.get("status") == "valid" else "")
         )
