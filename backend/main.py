@@ -5198,14 +5198,41 @@ def evaluate_kernel_structured_checks(audit: str) -> dict[str, object]:
 def evaluate_post_correction_structured_checks(
     audit: str, previous_checks: dict[str, object],
 ) -> dict[str, object]:
-    """Require fresh deterministic evidence when the first audit found a formal-check failure."""
+    """Require every previously supplied formal check to be repeated after correction."""
     result = evaluate_kernel_structured_checks(audit)
-    if previous_checks.get("requires_attention") and result.get("status") == "not_provided":
+    if not previous_checks.get("requires_attention"):
+        return result
+
+    previous_check_items = previous_checks.get("checks")
+    if not isinstance(previous_check_items, dict) or not previous_check_items:
+        return {
+            "status": "needs_attention",
+            "checks": result.get("checks", {}),
+            "requires_attention": True,
+            "error": "previous_structured_checks_unusable_manual_review_required",
+            "scope": "model_formalization_unverified",
+        }
+
+    if result.get("status") == "not_provided":
         return {
             "status": "needs_attention",
             "checks": {},
             "requires_attention": True,
             "error": "required_structured_revalidation_missing",
+            "scope": "model_formalization_unverified",
+        }
+
+    current_check_items = result.get("checks")
+    if not isinstance(current_check_items, dict):
+        current_check_items = {}
+    omitted_checks = sorted(set(previous_check_items) - set(current_check_items))
+    if omitted_checks:
+        return {
+            "status": "needs_attention",
+            "checks": current_check_items,
+            "requires_attention": True,
+            "error": "required_structured_check_omitted_after_correction",
+            "missing_checks": omitted_checks,
             "scope": "model_formalization_unverified",
         }
     return result

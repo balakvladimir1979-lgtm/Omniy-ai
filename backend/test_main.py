@@ -5866,6 +5866,24 @@ def test_post_correction_requires_fresh_structured_checks_when_initial_check_fai
     assert revalidated["status"] == "completed"
     assert revalidated["requires_attention"] is False
 
+    omitted = main.evaluate_post_correction_structured_checks(
+        "OMNIA_STRUCTURED_CHECKS_JSON: "
+        '{"causal_graph":{"nodes":["A","B"],"edges":[["A","B"]],"source":"A","outcome":"B"}}',
+        previous,
+    )
+    assert omitted["status"] == "needs_attention"
+    assert omitted["requires_attention"] is True
+    assert omitted["error"] == "required_structured_check_omitted_after_correction"
+    assert omitted["missing_checks"] == ["logic"]
+
+    unusable_previous = main.evaluate_post_correction_structured_checks(
+        "OMNIA_STRUCTURED_CHECKS_JSON: "
+        '{"logic":{"premises":["A"],"conclusion":"A"}}',
+        {"status": "invalid", "requires_attention": True, "checks": {}},
+    )
+    assert unusable_previous["status"] == "needs_attention"
+    assert unusable_previous["error"] == "previous_structured_checks_unusable_manual_review_required"
+
 
 def test_kernel_structured_reasoning_checks_are_deterministic_and_fail_closed():
     valid = main.evaluate_kernel_structured_checks(
