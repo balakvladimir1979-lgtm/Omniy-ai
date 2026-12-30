@@ -3375,6 +3375,38 @@ def test_team_reuses_completed_agent_checkpoints_without_repeating_provider_call
 
 
 
+def test_team_checkpoint_version_change_invalidates_cached_agent_outputs(monkeypatch):
+    import asyncio
+
+    provider = {"id": "provider-versioned", "model": "model-v1"}
+    monkeypatch.setattr(main, "available_providers", lambda: [provider.copy()])
+    monkeypatch.setattr(main, "select_team_specialists", lambda task, coordinator_plan="": [])
+    checkpoints = {}
+
+    async def first_route(messages, instructions, max_tokens, **kwargs):
+        return "Первый ответ", "provider-versioned:model-v1"
+
+    async def save_checkpoint(item):
+        checkpoints[item["agent"]] = dict(item)
+
+    async def second_route(messages, instructions, max_tokens, **kwargs):
+        return "Ответ после обновления", "provider-versioned:model-v1"
+
+    async def scenario():
+        request = main.TeamRequest(task="Проверь версию контрольной точки")
+        await main._run_team_impl(request, None, None, progress_callback=save_checkpoint)
+        original_version = main.TEAM_CHECKPOINT_VERSION
+        monkeypatch.setattr(main, "TEAM_CHECKPOINT_VERSION", original_version + 1)
+        monkeypatch.setattr(main, "route_ai_request", second_route)
+        result = await main._run_team_impl(request, None, None, resume_checkpoints=checkpoints)
+        assert len(result["stages"]) == 2
+        assert all(item.get("resumed") is not True for item in result["stages"])
+        assert all(item["reply"] == "Ответ после обновления" for item in result["stages"])
+
+    monkeypatch.setattr(main, "route_ai_request", first_route)
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize(
     "changed_dimension",
     ["task", "memory", "provider", "provider_model", "provider_endpoint", "provider_kind", "actual_model", "reply_content", "reply_checkpoint_swap"],
