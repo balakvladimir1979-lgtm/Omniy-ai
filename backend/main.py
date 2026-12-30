@@ -1784,6 +1784,12 @@ def learning_connection():
                         "(to_tsvector('simple', lesson || ' ' || evidence)) "
                         "WHERE revoked_at IS NULL"
                     )
+                    conn.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_omnia_learning_lessons_russian_fts "
+                        "ON omnia_learning_lessons USING GIN "
+                        "(to_tsvector('russian', lesson || ' ' || evidence)) "
+                        "WHERE revoked_at IS NULL"
+                    )
                     conn.commit()
                     _learning_schema_ready = True
         return conn
@@ -1926,12 +1932,17 @@ def retrieve_relevant_learning_lessons(
                 parameters = active_manifest["parameters"]
         rows = conn.execute(
             "SELECT id,category,lesson,evidence,created_at, "
-            "ts_rank_cd(to_tsvector('simple', lesson || ' ' || evidence), to_tsquery('simple', %s)) AS full_text_score "
+            "ts_rank_cd(to_tsvector('simple', lesson || ' ' || evidence), to_tsquery('simple', %s)) AS full_text_score, "
+            "ts_rank_cd(to_tsvector('russian', lesson || ' ' || evidence), to_tsquery('russian', %s)) AS russian_full_text_score "
             "FROM omnia_learning_lessons "
             "WHERE revoked_at IS NULL "
-            "AND to_tsvector('simple', lesson || ' ' || evidence) @@ to_tsquery('simple', %s) "
-            "ORDER BY full_text_score DESC, id DESC LIMIT %s",
-            (tsquery, tsquery, parameters["candidate_limit"]),
+            "AND (to_tsvector('simple', lesson || ' ' || evidence) @@ to_tsquery('simple', %s) "
+            "OR to_tsvector('russian', lesson || ' ' || evidence) @@ to_tsquery('russian', %s)) "
+            "ORDER BY GREATEST("
+            "ts_rank_cd(to_tsvector('simple', lesson || ' ' || evidence), to_tsquery('simple', %s)), "
+            "ts_rank_cd(to_tsvector('russian', lesson || ' ' || evidence), to_tsquery('russian', %s))"
+            ") DESC, id DESC LIMIT %s",
+            (tsquery, tsquery, tsquery, tsquery, tsquery, tsquery, parameters["candidate_limit"]),
         ).fetchall()
 
     ranked = []
@@ -1943,17 +1954,27 @@ def retrieve_relevant_learning_lessons(
             if token not in stop
         }
         overlap = terms & words
+        full_text_score = float(row.get("full_text_score") or 0.0)
+        russian_full_text_score = float(row.get("russian_full_text_score") or 0.0)
+        best_full_text_score = max(full_text_score, russian_full_text_score)
         if overlap:
             coverage = len(overlap) / max(1, len(terms))
             density = len(overlap) / max(1, len(words))
-            full_text_score = float(row.get("full_text_score") or 0.0)
+            phrase_bonus = 0.35 if query.casefold() in (row["lesson"] + " " + row["evidence"]).casefold() else 0.0
             score = (
                 coverage * parameters["coverage_weight"]
                 + density * parameters["density_weight"]
-                + min(parameters["full_text_weight"], full_text_score * parameters["full_text_weight"])
+                + phrase_bonus
+                + min(parameters["full_text_weight"], best_full_text_score * parameters["full_text_weight"])
             )
-            if score >= parameters["minimum_score"]:
-                ranked.append((score, row))
+        elif russian_full_text_score > 0.0:
+            # Russian stemming may find inflected forms absent from raw token overlap.
+            # Keep morphology-only matches below direct lexical matches.
+            score = min(0.35, parameters["minimum_score"] + russian_full_text_score * 0.5)
+        else:
+            continue
+        if score >= parameters["minimum_score"]:
+            ranked.append((score, row))
     ranked.sort(key=lambda item: (item[0], item[1]["id"]), reverse=True)
     result_limit = min(limit, parameters["result_limit"], 12)
     return [
