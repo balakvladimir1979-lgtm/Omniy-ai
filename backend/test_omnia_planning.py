@@ -127,7 +127,7 @@ def test_plan_acceptance_audit_requires_exact_criterion_coverage():
         ]
     }
     result = extract_plan_acceptance_audit(
-        "Аудит завершён.\\nOMNIA_PLAN_AUDIT_JSON:\\n" + json.dumps(audit, ensure_ascii=False),
+        "Аудит завершён.\nOMNIA_PLAN_AUDIT_JSON:\n" + json.dumps(audit, ensure_ascii=False),
         plan,
     )
     assert result["status"] == "passed"
@@ -156,7 +156,7 @@ def test_plan_acceptance_audit_flags_unsatisfied_and_uncertain_criteria():
         ]
     }
     result = extract_plan_acceptance_audit(
-        "OMNIA_PLAN_AUDIT_JSON:\\n" + json.dumps(audit, ensure_ascii=False),
+        "OMNIA_PLAN_AUDIT_JSON:\n" + json.dumps(audit, ensure_ascii=False),
         plan,
     )
     assert result["status"] == "needs_attention"
@@ -169,7 +169,7 @@ def test_plan_acceptance_audit_fails_closed_when_criterion_is_missing():
     plan = valid_payload()
     audit = {"steps": [{"id": step["id"], "criteria": []} for step in plan["steps"]]}
     result = extract_plan_acceptance_audit(
-        "OMNIA_PLAN_AUDIT_JSON:\\n" + json.dumps(audit, ensure_ascii=False),
+        "OMNIA_PLAN_AUDIT_JSON:\n" + json.dumps(audit, ensure_ascii=False),
         plan,
     )
     assert result["status"] == "invalid"
@@ -198,7 +198,7 @@ def test_plan_acceptance_audit_requires_marker_and_rejects_trailing_text():
         ]
     }
     trailing = extract_plan_acceptance_audit(
-        "OMNIA_PLAN_AUDIT_JSON:\\n" + json.dumps(audit, ensure_ascii=False) + "\\nдополнительный текст",
+        "OMNIA_PLAN_AUDIT_JSON:\n" + json.dumps(audit, ensure_ascii=False) + "\nдополнительный текст",
         plan,
     )
     assert trailing["status"] == "invalid"
