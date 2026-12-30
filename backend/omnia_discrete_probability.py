@@ -267,3 +267,86 @@ def infer_finite_discrete_causal_probability(
             "not_learned_from_data; causal_validity_and_parameter_calibration_not_verified"
         ),
     }
+
+def compare_finite_discrete_intervention_effect(
+    nodes: list[str],
+    domains: dict[str, list[str]],
+    edges: list[tuple[str, str]],
+    cpts: list[dict[str, Any]],
+    target: str,
+    intervention_variable: str,
+    baseline_state: str,
+    intervention_state: str,
+) -> dict[str, Any]:
+    """Compare every target-state probability under two explicit interventions.
+
+    The comparison is unconditional: evidence is deliberately not accepted so
+    observed post-intervention variables cannot be mistaken for population effects.
+    """
+    if not isinstance(domains, dict) or intervention_variable not in domains:
+        raise DiscreteCausalInferenceError(
+            "intervention_variable must be a declared variable with a finite domain"
+        )
+    states = domains[intervention_variable]
+    if not isinstance(states, list) or baseline_state not in states or intervention_state not in states:
+        raise DiscreteCausalInferenceError(
+            "baseline_state and intervention_state must belong to the intervention variable domain"
+        )
+    if baseline_state == intervention_state:
+        raise DiscreteCausalInferenceError("baseline_state and intervention_state must be different")
+
+    treated = infer_finite_discrete_causal_probability(
+        nodes, domains, edges, cpts, target,
+        interventions={intervention_variable: intervention_state},
+    )
+    baseline = infer_finite_discrete_causal_probability(
+        nodes, domains, edges, cpts, target,
+        interventions={intervention_variable: baseline_state},
+    )
+    if treated["model_fingerprint"] != baseline["model_fingerprint"]:
+        raise DiscreteCausalInferenceError("Intervention comparisons must use the same canonical causal model")
+
+    state_effects = {}
+    for target_state in treated["distribution"]:
+        treated_probability = float(treated["distribution"][target_state])
+        baseline_probability = float(baseline["distribution"][target_state])
+        difference = treated_probability - baseline_probability
+        ratio = (
+            treated_probability / baseline_probability
+            if baseline_probability > 0.0 else None
+        )
+        ratio_finite = ratio is not None and math.isfinite(ratio)
+        state_effects[target_state] = {
+            "probability_under_intervention": treated_probability,
+            "probability_under_baseline": baseline_probability,
+            "probability_difference": difference,
+            "probability_ratio": ratio if ratio_finite else None,
+            "effect_direction": (
+                "increased" if difference > 0.0
+                else "decreased" if difference < 0.0
+                else "unchanged"
+            ),
+            "ratio_status": (
+                "defined" if ratio_finite
+                else "undefined_zero_baseline_probability" if baseline_probability == 0.0
+                else "overflow_outside_finite_float_range"
+            ),
+        }
+
+    return {
+        "status": "exact_finite_discrete_intervention_comparison",
+        "model_fingerprint": treated["model_fingerprint"],
+        "target": target,
+        "intervention_variable": intervention_variable,
+        "intervention_state": intervention_state,
+        "baseline_state": baseline_state,
+        "distribution_under_intervention": treated["distribution"],
+        "distribution_under_baseline": baseline["distribution"],
+        "state_effects": state_effects,
+        "conditioning": "unconditional_population_model_no_observational_evidence",
+        "scope": (
+            "exact_intervention_comparison_within_user_supplied_finite_discrete_dag_and_cpts; "
+            "not_empirically_identified; causal_validity_and_parameter_calibration_not_verified"
+        ),
+    }
+
