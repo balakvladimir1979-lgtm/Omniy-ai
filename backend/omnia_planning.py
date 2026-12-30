@@ -233,7 +233,7 @@ def extract_plan_acceptance_audit(reply: str, plan: object) -> dict[str, Any]:
             "steps": [],
         }
 
-    if not isinstance(payload, dict) or set(payload) != {"steps"}:
+    if not isinstance(payload, dict) or set(payload) != {"steps", "criteria"}:
         return {
             "status": "invalid",
             "requires_attention": True,
@@ -252,6 +252,53 @@ def extract_plan_acceptance_audit(reply: str, plan: object) -> dict[str, Any]:
 
     normalized_steps: list[dict[str, Any]] = []
     all_satisfied = True
+    raw_plan_criteria = payload["criteria"]
+    expected_plan_criteria = validated["acceptance_criteria"]
+    if not isinstance(raw_plan_criteria, list) or len(raw_plan_criteria) != len(expected_plan_criteria):
+        return {
+            "status": "invalid",
+            "requires_attention": True,
+            "error": "plan_audit_global_criteria_coverage_incomplete",
+            "steps": [],
+            "criteria": [],
+        }
+    normalized_plan_criteria: list[dict[str, str]] = []
+    for expected_criterion, raw_criterion in zip(expected_plan_criteria, raw_plan_criteria):
+        if not isinstance(raw_criterion, dict) or set(raw_criterion) != {
+            "criterion", "status", "evidence"
+        }:
+            return {
+                "status": "invalid",
+                "requires_attention": True,
+                "error": "plan_audit_global_criterion_fields_invalid",
+                "steps": normalized_steps,
+                "criteria": normalized_plan_criteria,
+            }
+        try:
+            criterion = _text(raw_criterion["criterion"], field="audited_global_criterion", maximum=500)
+            evidence = _text(raw_criterion["evidence"], field="audit_global_evidence", maximum=1000)
+        except ValueError as exc:
+            return {
+                "status": "invalid",
+                "requires_attention": True,
+                "error": str(exc)[:120],
+                "steps": normalized_steps,
+                "criteria": normalized_plan_criteria,
+            }
+        status = raw_criterion["status"]
+        if criterion != expected_criterion or status not in {"satisfied", "not_satisfied", "uncertain"}:
+            return {
+                "status": "invalid",
+                "requires_attention": True,
+                "error": "plan_audit_global_criterion_mismatch",
+                "steps": normalized_steps,
+                "criteria": normalized_plan_criteria,
+            }
+        if status != "satisfied":
+            all_satisfied = False
+        normalized_plan_criteria.append({
+            "criterion": criterion, "status": status, "evidence": evidence,
+        })
     for expected, raw_step in zip(expected_steps, raw_steps):
         if not isinstance(raw_step, dict) or set(raw_step) != {"id", "criteria"}:
             return {
@@ -328,5 +375,6 @@ def extract_plan_acceptance_audit(reply: str, plan: object) -> dict[str, Any]:
         "requires_attention": not all_satisfied,
         "error": "",
         "steps": normalized_steps,
+        "criteria": normalized_plan_criteria,
         "scope": "model_auditor_assessment_not_ground_truth",
     }
