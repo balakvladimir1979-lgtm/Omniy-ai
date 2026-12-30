@@ -6,7 +6,7 @@ configuration. It only measures a supplied ranking against curator-labelled IDs.
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import TypedDict
 
 
@@ -77,4 +77,88 @@ def evaluate_ranking(
         "recall_at_k": hits / len(relevant) if relevant else 0.0,
         "reciprocal_rank": 1.0 / first_relevant_rank if first_relevant_rank else 0.0,
         "ndcg_at_k": dcg / ideal_dcg if ideal_dcg else 0.0,
+    }
+
+
+def compare_ranking_sets(
+    relevant_by_query: "Mapping[str, Iterable[int]]",
+    baseline_by_query: "Mapping[str, Sequence[int]]",
+    candidate_by_query: "Mapping[str, Sequence[int]]",
+    *,
+    k: int = 10,
+    max_regression: float = 0.0,
+) -> dict[str, object]:
+    """Compare two retrieval strategies on the same labelled query set.
+
+    Metrics are macro-averaged across queries. The candidate passes only when
+    no per-query metric regresses by more than the configured tolerance.
+    Query IDs are processed in sorted order so output is reproducible.
+    """
+    if not isinstance(relevant_by_query, Mapping) or not isinstance(
+        baseline_by_query, Mapping
+    ) or not isinstance(candidate_by_query, Mapping):
+        raise ValueError("query rankings must be mappings")
+    query_ids = set(relevant_by_query)
+    if not query_ids or query_ids != set(baseline_by_query) or query_ids != set(
+        candidate_by_query
+    ):
+        raise ValueError("all strategies must contain the same non-empty query set")
+    if any(not isinstance(query_id, str) or not query_id.strip() for query_id in query_ids):
+        raise ValueError("query IDs must be non-empty strings")
+    if (
+        not isinstance(max_regression, (int, float))
+        or isinstance(max_regression, bool)
+        or not math.isfinite(max_regression)
+        or not 0 <= max_regression <= 1
+    ):
+        raise ValueError("max_regression must be a finite number from 0 to 1")
+
+    metric_names = (
+        "precision_at_k",
+        "recall_at_k",
+        "reciprocal_rank",
+        "ndcg_at_k",
+    )
+    per_query: dict[str, dict[str, RankingMetrics]] = {}
+    for query_id in sorted(query_ids):
+        relevant_ids = list(relevant_by_query[query_id])
+        per_query[query_id] = {
+            "baseline": evaluate_ranking(relevant_ids, baseline_by_query[query_id], k=k),
+            "candidate": evaluate_ranking(relevant_ids, candidate_by_query[query_id], k=k),
+        }
+
+    query_count = len(query_ids)
+    baseline_macro = {
+        name: sum(per_query[q]["baseline"][name] for q in sorted(query_ids))
+        / query_count
+        for name in metric_names
+    }
+    candidate_macro = {
+        name: sum(per_query[q]["candidate"][name] for q in sorted(query_ids))
+        / query_count
+        for name in metric_names
+    }
+    deltas = {
+        name: candidate_macro[name] - baseline_macro[name] for name in metric_names
+    }
+    regressed_queries = [
+        query_id
+        for query_id in sorted(query_ids)
+        if any(
+            per_query[query_id]["candidate"][name]
+            - per_query[query_id]["baseline"][name]
+            < -max_regression
+            for name in metric_names
+        )
+    ]
+    return {
+        "query_count": query_count,
+        "k": k,
+        "max_regression": float(max_regression),
+        "baseline": baseline_macro,
+        "candidate": candidate_macro,
+        "deltas": deltas,
+        "regressed_queries": regressed_queries,
+        "passed": not regressed_queries,
+        "per_query": per_query,
     }
