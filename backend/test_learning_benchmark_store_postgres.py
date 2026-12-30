@@ -572,3 +572,157 @@ def test_postgres_learning_evidence_tables_reject_update_delete_and_truncate():
         with pytest.raises(Exception, match="immutable"):
             with main.learning_connection() as conn:
                 conn.execute(statement)
+
+
+def test_creator_can_approve_and_revoke_only_verified_passing_strategy():
+    client = TestClient(main.app)
+    with main.learning_connection() as conn:
+        lesson = conn.execute(
+            """
+            INSERT INTO omnia_learning_lessons(category, lesson, evidence)
+            VALUES (%s, %s, %s)
+            RETURNING id
+            """,
+            (
+                "reasoning",
+                "контрольный урок для утверждения стратегии",
+                "эталонная запись для проверки одинаковой выдачи",
+            ),
+        ).fetchone()
+    dataset = client.post(
+        "/v1/learning/benchmarks/datasets",
+        json={"dataset": {
+            "schema_version": 1,
+            "dataset_id": "strategy-approval-v1",
+            "cases": [{
+                "query_id": "approval-q1",
+                "query": "контрольный урок для утверждения стратегии",
+                "relevant_ids": [lesson["id"]],
+                "annotation_basis": "Эталонная запись создана в изолированном PostgreSQL тесте.",
+            }],
+        }},
+    )
+    assert dataset.status_code == 200
+
+    baseline = sample_strategy()
+    baseline_created = client.post(
+        "/v1/learning/benchmarks/strategies", json={"manifest": baseline}
+    )
+    candidate = sample_strategy()
+    candidate["version"] = "1.1.0"
+    candidate["description"] = "Candidate evaluated for creator approval"
+    candidate_created = client.post(
+        "/v1/learning/benchmarks/strategies", json={"manifest": candidate}
+    )
+    assert baseline_created.status_code == 200
+    assert candidate_created.status_code == 200
+
+    run = client.post(
+        "/v1/learning/benchmarks/retrieval-runs",
+        json={
+            "dataset_id": dataset.json()["item"]["dataset_id"],
+            "dataset_fingerprint": dataset.json()["item"]["fingerprint"],
+            "baseline_strategy_id": "lexical-postgres",
+            "baseline_strategy_version": "1.0.0",
+            "candidate_strategy_id": "lexical-postgres",
+            "candidate_strategy_version": "1.1.0",
+            "k": 1,
+            "max_regression": 0.0,
+        },
+    )
+    assert run.status_code == 200
+    assert run.json()["result"]["passed"] is True
+    run_id = run.json()["item"]["id"]
+
+    approval = client.post(
+        "/v1/learning/benchmarks/strategies/lexical-postgres/1.1.0/decisions",
+        json={
+            "decision": "approve",
+            "benchmark_run_id": run_id,
+            "reason": "Проверка на эталонном наборе пройдена без регрессии.",
+        },
+    )
+    assert approval.status_code == 200
+    assert approval.json()["status"] == "approved"
+    assert approval.json()["activation_policy"] == (
+        "creator_approval_is_audit_only_and_does_not_activate_live_retrieval"
+    )
+
+    duplicate = client.post(
+        "/v1/learning/benchmarks/strategies/lexical-postgres/1.1.0/decisions",
+        json={"decision": "approve", "benchmark_run_id": run_id, "reason": "Повторное утверждение."},
+    )
+    assert duplicate.status_code == 409
+
+    revoked = client.post(
+        "/v1/learning/benchmarks/strategies/lexical-postgres/1.1.0/decisions",
+        json={
+            "decision": "revoke",
+            "benchmark_run_id": run_id,
+            "reason": "Создатель отозвал разрешение после дополнительной проверки.",
+        },
+    )
+    assert revoked.status_code == 200
+    assert revoked.json()["status"] == "revoked"
+
+    history = client.get(
+        "/v1/learning/benchmarks/strategies/lexical-postgres/1.1.0/decisions"
+    )
+    assert history.status_code == 200
+    assert history.json()["status"] == "revoked"
+    assert [item["decision"] for item in history.json()["items"]] == ["approve", "revoke"]
+
+    with pytest.raises(Exception, match="immutable"):
+        with main.learning_connection() as conn:
+            conn.execute("DELETE FROM omnia_learning_strategy_decisions")
+
+
+def test_strategy_approval_rejects_failed_or_unverified_benchmark_evidence():
+    client = TestClient(main.app)
+    dataset = client.post(
+        "/v1/learning/benchmarks/datasets",
+        json={"dataset": {
+            "schema_version": 1,
+            "dataset_id": "strategy-approval-fail-v1",
+            "cases": [{
+                "query_id": "approval-fail-q1",
+                "query": "несуществующий запрос для пустой выдачи",
+                "relevant_ids": [999999],
+                "annotation_basis": "Намеренно недостижимый эталон для проверки защитного отказа.",
+            }],
+        }},
+    )
+    assert dataset.status_code == 200
+    baseline = sample_strategy()
+    candidate = sample_strategy()
+    candidate["version"] = "1.2.0"
+    candidate["description"] = "Candidate that must fail approval"
+    client.post("/v1/learning/benchmarks/strategies", json={"manifest": baseline})
+    client.post("/v1/learning/benchmarks/strategies", json={"manifest": candidate})
+    run = client.post(
+        "/v1/learning/benchmarks/retrieval-runs",
+        json={
+            "dataset_id": dataset.json()["item"]["dataset_id"],
+            "dataset_fingerprint": dataset.json()["item"]["fingerprint"],
+            "baseline_strategy_id": "lexical-postgres",
+            "baseline_strategy_version": "1.0.0",
+            "candidate_strategy_id": "lexical-postgres",
+            "candidate_strategy_version": "1.2.0",
+            "k": 1,
+            "max_regression": 0.0,
+        },
+    )
+    assert run.status_code == 200
+    assert run.json()["result"]["passed"] is False
+    failed_approval = client.post(
+        "/v1/learning/benchmarks/strategies/lexical-postgres/1.2.0/decisions",
+        json={
+            "decision": "approve",
+            "benchmark_run_id": run.json()["item"]["id"],
+            "reason": "Эта заявка должна быть отклонена регрессионным барьером.",
+        },
+    )
+    assert failed_approval.status_code == 409
+    assert failed_approval.json()["detail"] == (
+        "A strategy cannot be approved from a benchmark that failed its regression guard"
+    )
