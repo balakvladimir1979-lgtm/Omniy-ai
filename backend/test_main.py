@@ -1089,7 +1089,7 @@ def test_learning_retrieval_keeps_english_stemmed_matches_without_exact_token_ov
             return Result()
 
     monkeypatch.setattr(main, "learning_connection", lambda: FakeConnection())
-    items = main.retrieve_relevant_learning_lessons("optical calibrations", limit=5)
+    items = main.retrieve_relevant_learning_lessons("calibrations procedures", limit=5)
     assert [item["id"] for item in items] == [78]
     assert items[0]["relevance"] == 0.32
 
