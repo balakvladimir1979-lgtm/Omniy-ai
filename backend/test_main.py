@@ -5039,11 +5039,50 @@ def test_causal_graph_endpoint_requires_creator_session_and_returns_result(monke
     assert malformed.status_code == 422
 
 
+def test_causal_d_separation_endpoint_requires_session_and_checks_conditioning(monkeypatch):
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    payload = {
+        "nodes": ["A", "B", "C"],
+        "edges": [["A", "C"], ["B", "C"]],
+        "sources": ["A"],
+        "outcomes": ["B"],
+        "conditioned": [],
+        "expected_d_separated": True,
+    }
+    response = client.post("/v1/causal/d-separation", json=payload)
+    assert response.status_code == 401
+    token = main.serializer().dumps({"scope": "mobile-chat"})
+    headers = {"Authorization": "Bearer " + token}
+    response = client.post("/v1/causal/d-separation", headers=headers, json=payload)
+    assert response.status_code == 200
+    assert response.json()["status"] == "d_separated"
+    assert response.json()["expectation_matches"] is True
+
+    payload["conditioned"] = ["C"]
+    payload["expected_d_separated"] = False
+    opened = client.post("/v1/causal/d-separation", headers=headers, json=payload)
+    assert opened.status_code == 200
+    assert opened.json()["status"] == "not_d_separated"
+    assert opened.json()["expectation_matches"] is True
+
+    malformed = client.post(
+        "/v1/causal/d-separation",
+        headers=headers,
+        json={**payload, "conditioned": ["A"]},
+    )
+    assert malformed.status_code == 422
+
+
 def test_tools_status_reports_causal_graph_scope_without_claiming_effect_estimation():
     status = main.build_tools_status()
     assert status["causal_graph_validation"]["available"] is True
     assert status["causal_graph_validation"]["max_nodes"] == 64
     assert "no_effect_estimation" in status["causal_graph_validation"]["scope"]
+    assert status["causal_d_separation"]["available"] is True
+    assert status["causal_d_separation"]["endpoint"] == "/v1/causal/d-separation"
+    assert status["causal_d_separation"]["method"] == "ancestral_moralization"
+    assert "not_real_world_causal_evidence" in status["causal_d_separation"]["scope"]
+    assert "causal_d_separation_checker" in status["kernel_tools"]
 
 
 def test_post_correction_requires_fresh_structured_checks_when_initial_check_failed():
