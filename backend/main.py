@@ -3675,7 +3675,7 @@ async def chat(request: ChatRequest, http_request: Request, _: None = Depends(re
     memory_context_records = []
     memory_context_status = "completed"
     try:
-        relevant_memory = retrieve_relevant_memories(last_user_text, limit=8)
+        relevant_memory = await retrieve_relevant_memories_async(last_user_text, limit=8)
         if relevant_memory:
             memory_context_records.extend(format_memory_for_prompt(item) for item in relevant_memory)
     except Exception as memory_error:
@@ -3686,7 +3686,7 @@ async def chat(request: ChatRequest, http_request: Request, _: None = Depends(re
             type(memory_error).__name__,
         )
     try:
-        learned = retrieve_relevant_learning_lessons(last_user_text, limit=6)
+        learned = await retrieve_relevant_learning_lessons_async(last_user_text, limit=6)
         if learned:
             learning_context = format_untrusted_learning_lessons(learned, max_items=6)
             if learning_context:
@@ -4262,7 +4262,7 @@ async def run_team(request: TeamRequest, http_request: Request, _: None = Depend
     memory_items = list(request.memory)
     memory_status = "completed"
     try:
-        remembered = retrieve_relevant_memories(request.task, limit=6)
+        remembered = await retrieve_relevant_memories_async(request.task, limit=6)
         memory_items.extend(format_memory_for_prompt(item) for item in remembered)
     except Exception as exc:
         memory_status = "degraded"
@@ -4271,7 +4271,7 @@ async def run_team(request: TeamRequest, http_request: Request, _: None = Depend
             "Persistent memory retrieval failed for direct team request: %s", type(exc).__name__
         )
     try:
-        learned = retrieve_relevant_learning_lessons(request.task, limit=6)
+        learned = await retrieve_relevant_learning_lessons_async(request.task, limit=6)
         learning_context = format_untrusted_learning_lessons(learned, max_items=6, max_item_chars=400)
         if learning_context:
             memory_items.extend(learning_context.splitlines())
@@ -5021,10 +5021,20 @@ async def persist_kernel_run_async(*args, **kwargs) -> None:
     await asyncio.to_thread(persist_kernel_run, *args, **kwargs)
 
 
+async def retrieve_relevant_memories_async(task: str, limit: int = 6):
+    """Retrieve long-term memory without blocking the async event loop."""
+    return await asyncio.to_thread(retrieve_relevant_memories, task, limit=limit)
+
+
+async def retrieve_relevant_learning_lessons_async(task: str, limit: int = 6):
+    """Retrieve approved learning lessons without blocking the async event loop."""
+    return await asyncio.to_thread(retrieve_relevant_learning_lessons, task, limit=limit)
+
+
 async def retrieve_kernel_context_async(task: str):
     """Retrieve persistent memory stores without blocking agent orchestration."""
-    remembered = await asyncio.to_thread(retrieve_relevant_memories, task, limit=6)
-    learned = await asyncio.to_thread(retrieve_relevant_learning_lessons, task, limit=6)
+    remembered = await retrieve_relevant_memories_async(task, limit=6)
+    learned = await retrieve_relevant_learning_lessons_async(task, limit=6)
     return remembered, learned
 
 

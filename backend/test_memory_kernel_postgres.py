@@ -406,6 +406,22 @@ def assert_kernel_adapter_keeps_event_loop_responsive(async_operation, monkeypat
     asyncio.run(exercise())
 
 
+def test_chat_memory_retrieval_does_not_block_event_loop(monkeypatch):
+    assert_kernel_adapter_keeps_event_loop_responsive(
+        lambda: main.retrieve_relevant_memories_async("chat memory responsiveness", limit=8),
+        monkeypatch,
+        "retrieve_relevant_memories",
+    )
+
+
+def test_chat_learning_retrieval_does_not_block_event_loop(monkeypatch):
+    assert_kernel_adapter_keeps_event_loop_responsive(
+        lambda: main.retrieve_relevant_learning_lessons_async("chat learning responsiveness", limit=6),
+        monkeypatch,
+        "retrieve_relevant_learning_lessons",
+    )
+
+
 def test_kernel_progress_persistence_does_not_block_event_loop(monkeypatch):
     assert_kernel_adapter_keeps_event_loop_responsive(
         lambda: main.persist_kernel_run_async(
