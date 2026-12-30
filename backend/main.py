@@ -4193,8 +4193,13 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
         cached_model = str(cached.get("model") or "") if isinstance(cached, dict) else ""
         cached_reply = cached.get("reply") if isinstance(cached, dict) else None
         cached_reply_digest = str(cached.get("reply_sha256") or "") if isinstance(cached, dict) else ""
+        cached_checkpoint_fingerprint = (
+            str(cached.get("checkpoint_fingerprint") or "") if isinstance(cached, dict) else ""
+        )
         expected_reply_digest = (
-            hashlib.sha256(cached_reply.encode("utf-8")).hexdigest()
+            hashlib.sha256(
+                (cached_checkpoint_fingerprint + "\\0" + cached_reply).encode("utf-8")
+            ).hexdigest()
             if isinstance(cached_reply, str) and cached_reply else ""
         )
         cached_reply_integrity_matches = (
@@ -4213,7 +4218,7 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
                 and cached_reply_integrity_matches
                 and cached_model_matches_route
                 and hmac.compare_digest(
-                    str(cached.get("checkpoint_fingerprint") or ""),
+                    cached_checkpoint_fingerprint,
                     checkpoint_fingerprint,
                 )):
             return {
@@ -4262,7 +4267,10 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
                       "status": "failed", "error": reason}
         result["checkpoint_fingerprint"] = checkpoint_fingerprint
         checkpoint_reply = str(result.get("reply") or "")[:4500]
-        result["reply_sha256"] = hashlib.sha256(checkpoint_reply.encode("utf-8")).hexdigest() if checkpoint_reply else ""
+        result["reply_sha256"] = (
+            hashlib.sha256((checkpoint_fingerprint + "\\0" + checkpoint_reply).encode("utf-8")).hexdigest()
+            if checkpoint_reply else ""
+        )
         if progress_callback is not None:
             # In the durable kernel, a checkpoint failure must stop the run:
             # otherwise the final result could claim success while losing an
