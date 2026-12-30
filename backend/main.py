@@ -3304,6 +3304,15 @@ def delete_memory(memory_id: Annotated[int, PathParam(gt=0, le=MAX_POSTGRES_BIGI
                 status_code=409,
                 detail="Memory item has immutable verification or evidence-review audit history and cannot be deleted",
             )
+        evidence = conn.execute(
+            "SELECT id FROM omnia_memory_evidence WHERE memory_id=%s LIMIT 1",
+            (memory_id,),
+        ).fetchone()
+        if evidence:
+            raise HTTPException(
+                status_code=409,
+                detail="Memory item has submitted evidence; remove or reassign its evidence before deletion",
+            )
         relation = conn.execute(
             "SELECT id FROM omnia_memory_relations "
             "WHERE source_memory_id=%s OR target_memory_id=%s LIMIT 1",
