@@ -379,7 +379,7 @@ def test_plan_runner_cancels_and_awaits_all_steps_when_parent_is_cancelled():
 
 
 
-@pytest.mark.parametrize("empty_result", ["", "   ", "\\n\\t"])
+@pytest.mark.parametrize("empty_result", ["", "   ", "\n\t"])
 def test_completed_plan_step_requires_nonempty_evidence(empty_result):
     state = create_plan_execution(valid_payload())
     state = start_plan_step(state, "collect")
