@@ -159,3 +159,99 @@ def validate_causal_graph(
         "ancestors_of_outcome": sorted(ancestors),
         "scope": "graph_structure_only_causal_edges_are_user_assumptions_no_effect_estimation",
     }
+
+def check_d_separation(
+    nodes: list[str],
+    edges: list[tuple[str, str]],
+    sources: list[str],
+    outcomes: list[str],
+    conditioned: list[str] | None = None,
+) -> dict[str, Any]:
+    """Check d-separation using ancestral moralization of a supplied causal DAG.
+
+    This is a graph-theoretic conditional-independence test only. It does not
+    validate whether the supplied causal edges are true in the real world.
+    """
+    if not isinstance(nodes, list) or not nodes:
+        raise CausalGraphError("Nodes must contain at least one declared identifier")
+    # Reuse the canonical DAG validator so malformed edges and cycles fail closed.
+    validate_causal_graph(nodes, edges, nodes[0], nodes[0])
+    node_set = set(nodes)
+
+    def validate_group(values: object, label: str, *, allow_empty: bool = False) -> list[str]:
+        if not isinstance(values, list) or (not allow_empty and not values):
+            qualifier = "a list" if allow_empty else "a non-empty list"
+            raise CausalGraphError(f"{label} must be {qualifier}")
+        if any(not isinstance(value, str) or value not in node_set for value in values):
+            raise CausalGraphError(f"Every {label} entry must be a declared node")
+        if len(set(values)) != len(values):
+            raise CausalGraphError(f"{label} entries must be unique")
+        return values
+
+    source_nodes = validate_group(sources, "sources")
+    outcome_nodes = validate_group(outcomes, "outcomes")
+    conditioned_nodes = validate_group(
+        [] if conditioned is None else conditioned,
+        "conditioned",
+        allow_empty=True,
+    )
+    if set(conditioned_nodes) & (set(source_nodes) | set(outcome_nodes)):
+        raise CausalGraphError("Conditioned nodes must not overlap sources or outcomes")
+
+    parents: dict[str, set[str]] = {node: set() for node in nodes}
+    children: dict[str, set[str]] = {node: set() for node in nodes}
+    for cause, effect in edges:
+        parents[effect].add(cause)
+        children[cause].add(effect)
+
+    # Only ancestors of X, Y, and Z can participate in the relevant paths.
+    ancestors = set(source_nodes) | set(outcome_nodes) | set(conditioned_nodes)
+    frontier = list(ancestors)
+    while frontier:
+        current = frontier.pop()
+        for parent in parents[current]:
+            if parent not in ancestors:
+                ancestors.add(parent)
+                frontier.append(parent)
+
+    # Moralize the ancestral subgraph: connect parents to children and marry
+    # every pair of parents of the same child (which opens conditioned colliders).
+    undirected: dict[str, set[str]] = {node: set() for node in ancestors}
+    for child in ancestors:
+        child_parents = sorted(parents[child] & ancestors)
+        for parent in child_parents:
+            undirected[parent].add(child)
+            undirected[child].add(parent)
+        for index, left in enumerate(child_parents):
+            for right in child_parents[index + 1:]:
+                undirected[left].add(right)
+                undirected[right].add(left)
+
+    blocked = set(conditioned_nodes)
+    starts = sorted(set(source_nodes) - blocked)
+    targets = set(outcome_nodes) - blocked
+    queue = deque((node, [node]) for node in starts)
+    visited = set(starts)
+    connecting_path: list[str] | None = None
+    while queue:
+        current, path = queue.popleft()
+        if current in targets:
+            connecting_path = path
+            break
+        for neighbor in sorted(undirected[current] - blocked):
+            if neighbor not in visited:
+                visited.add(neighbor)
+                queue.append((neighbor, path + [neighbor]))
+
+    separated = connecting_path is None
+    return {
+        "status": "d_separated" if separated else "not_d_separated",
+        "d_separated": separated,
+        "sources": sorted(source_nodes),
+        "outcomes": sorted(outcome_nodes),
+        "conditioned": sorted(conditioned_nodes),
+        "ancestral_node_count": len(ancestors),
+        "connecting_moral_path": connecting_path,
+        "scope": "graphical_conditional_independence_only_edges_are_user_assumptions_not_real_world_causal_evidence",
+    }
+
