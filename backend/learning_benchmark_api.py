@@ -751,6 +751,7 @@ def build_learning_benchmark_router(
                 """
                 SELECT id, fingerprint FROM omnia_learning_benchmark_strategies
                 WHERE strategy_id = %s AND version = %s
+                FOR UPDATE
                 """,
                 (strategy_id, version),
             ).fetchone()
