@@ -5016,6 +5016,18 @@ def kernel_failure_metadata(exc: Exception) -> dict[str, object]:
     return {"failure_code": "internal_error"}
 
 
+async def persist_kernel_run_async(*args, **kwargs) -> None:
+    """Persist kernel progress in a worker thread, preserving lease checks."""
+    await asyncio.to_thread(persist_kernel_run, *args, **kwargs)
+
+
+async def retrieve_kernel_context_async(task: str):
+    """Retrieve persistent memory stores without blocking agent orchestration."""
+    remembered = await asyncio.to_thread(retrieve_relevant_memories, task, limit=6)
+    learned = await asyncio.to_thread(retrieve_relevant_learning_lessons, task, limit=6)
+    return remembered, learned
+
+
 async def run_closed_kernel(
     run_id: str,
     task: str,
@@ -5043,12 +5055,23 @@ async def run_closed_kernel(
             "status":"resumed",
             "detail":"Продолжение задания с сохранённой истории; завершённые агенты будут переиспользованы.",
         })
+    persistence_lock = asyncio.Lock()
+
+    async def persist_progress(status: str, result: str = "") -> None:
+        # Serialize writes and freeze each trace snapshot before handing it to a
+        # worker thread; concurrent specialist callbacks must not overwrite a
+        # newer checkpoint with an older snapshot.
+        async with persistence_lock:
+            trace_snapshot = json.loads(json.dumps(trace, ensure_ascii=False))
+            await persist_kernel_run_async(
+                run_id, status, trace_snapshot, result, worker_id=worker_id
+            )
+
     memory_diagnostics = "Контекст долговременной памяти: извлечение завершено успешно."
     memory_state = "completed"
     try:
         try:
-            remembered = retrieve_relevant_memories(task, limit=6)
-            learned = retrieve_relevant_learning_lessons(task, limit=6)
+            remembered, learned = await retrieve_kernel_context_async(task)
             memory.extend(format_memory_for_prompt(item) for item in remembered)
             learning_context = format_untrusted_learning_lessons(learned, max_items=6, max_item_chars=400)
             if learning_context:
@@ -5068,7 +5091,7 @@ async def run_closed_kernel(
         trace.append({"step":"planning_and_specialists","status":"running",
                       "detail":"Координатор назначает специалистов; команда работает в отдельной задаче сервера."})
         planning_step = trace[-1]
-        persist_kernel_run(run_id, "running", trace, worker_id=worker_id)
+        await persist_progress("running")
         async def save_agent_checkpoint(agent_result: dict[str, object]) -> None:
             # Persist each completed specialist immediately, including failures,
             # so a worker restart does not erase the visible execution history.
@@ -5085,7 +5108,7 @@ async def run_closed_kernel(
                 "saved_at": datetime.now(timezone.utc).isoformat(),
             }
             trace.append({"step":"agent_checkpoint", **checkpoint})
-            persist_kernel_run(run_id, "running", trace, worker_id=worker_id)
+            await persist_progress("running")
 
         team_kwargs = {"progress_callback": save_agent_checkpoint}
         if resume_checkpoints:
@@ -5117,10 +5140,10 @@ async def run_closed_kernel(
         untrusted_team_diagnostics = format_untrusted_agent_context(team_diagnostics, max_chars=3000)
         planning_step["partial"] = bool(team.get("partial") or failed_agents)
         planning_step["failed_agents"] = [str(item.get("agent", "unknown")) for item in failed_agents]
-        persist_kernel_run(run_id, "running", trace, worker_id=worker_id)
+        await persist_progress("running")
         trace.append({"step":"independent_audit","status":"running",
                       "detail":"Отдельный проверяющий ищет противоречия, неподтверждённые выводы и незакрытые требования."})
-        persist_kernel_run(run_id, "running", trace, worker_id=worker_id)
+        await persist_progress("running")
         untrusted_evidence = format_untrusted_agent_context(evidence, max_chars=18000)
         audit_prompt = (
             "Проведи независимый аудит результата внутренней команды OMNIA. Исходная задача:\n" + task +
@@ -5193,7 +5216,7 @@ async def run_closed_kernel(
             "summary": json.dumps(structured_reasoning, ensure_ascii=False)[:6000],
             "detail": "Детерминированная проверка формальных посылок и причинного графа; формализация модели не является доказательством фактов.",
         })
-        persist_kernel_run(run_id, "running", trace, worker_id=worker_id)
+        await persist_progress("running")
         correction_text = ""
         correction_completed = False
         if not audit_available:
@@ -5204,7 +5227,7 @@ async def run_closed_kernel(
               or bool(team.get("partial") or failed_agents)):
             trace.append({"step":"targeted_correction","status":"running",
                           "detail":"Аудитор указал пробелы; выполняю один ограниченный проход исправления."})
-            persist_kernel_run(run_id, "running", trace, worker_id=worker_id)
+            await persist_progress("running")
             correction_prompt = (
                 "Исправь результат команды OMNIA строго по замечаниям независимого аудитора. "
                 "Не добавляй неподтверждённые сведения и не скрывай ограничения. "
@@ -5241,7 +5264,7 @@ async def run_closed_kernel(
         else:
             trace.append({"step":"targeted_correction","status":"skipped",
                           "detail":"Аудитор подтвердил результат; дополнительное исправление не требуется."})
-        persist_kernel_run(run_id, "running", trace, worker_id=worker_id)
+        await persist_progress("running")
         post_correction_audit = ""
         post_correction_audit_clear = False
         post_correction_structured_reasoning: dict[str, object] = {
@@ -5254,7 +5277,7 @@ async def run_closed_kernel(
                 "status":"running",
                 "detail":"Повторная проверка сверяет исправленный результат с исходной задачей и замечаниями.",
             })
-            persist_kernel_run(run_id, "running", trace, worker_id=worker_id)
+            await persist_progress("running")
             post_audit_prompt = (
                 "Проведи независимый аудит исправленного результата OMNIA после корректировки. "
                 "Проверь каждое исходное замечание и новые утверждения; не считай исправление доказанным только потому, "
@@ -5305,10 +5328,10 @@ async def run_closed_kernel(
                 post_correction_audit = (
                     "Повторная независимая проверка не завершена; исправленный результат нельзя считать полностью подтверждённым."
                 )
-            persist_kernel_run(run_id, "running", trace, worker_id=worker_id)
+            await persist_progress("running")
         trace.append({"step":"final_synthesis","status":"running",
                       "detail":"Финальный синтез учитывает команду, аудит, исправления и повторную проверку."})
-        persist_kernel_run(run_id, "running", trace, worker_id=worker_id)
+        await persist_progress("running")
         final_prompt = (
             "Подготовь окончательный ответ по исходной задаче. Используй результаты команды и аудит. "
             "Исправь найденные ошибки, не скрывай неустранённые пробелы. "
@@ -5360,7 +5383,7 @@ async def run_closed_kernel(
             trace[-1]["error"] = type(final_error).__name__
             trace[-1]["model"] = final_model
             trace[-1]["summary"] = final[:6000]
-        persist_kernel_run(run_id, "completed", trace, str(final or ""), worker_id=worker_id)
+        await persist_progress("completed", str(final or ""))
     except KernelLeaseLost:
         # Lease loss is a control-flow event, not a normal execution failure.
         # Propagate it so the supervisor can stop this worker without masking
@@ -5374,7 +5397,7 @@ async def run_closed_kernel(
         if failure.get("http_status") is not None:
             safe_failure += " (HTTP " + str(failure["http_status"]) + ")"
         try:
-            persist_kernel_run(run_id, "failed", trace, "Задача ядра завершилась ошибкой: " + safe_failure, worker_id=worker_id)
+            await persist_progress("failed", "Задача ядра завершилась ошибкой: " + safe_failure)
         except Exception:
             import logging
             logging.getLogger("omnia.kernel").exception("Could not persist failed kernel run %s", run_id)
@@ -5628,6 +5651,16 @@ def claim_kernel_run(conn, worker_id: str):
     ).fetchone()
 
 
+async def claim_kernel_run_async(worker_id: str):
+    """Recover and claim queued work without blocking the async event loop."""
+    def claim():
+        with kernel_connection() as conn:
+            recover_expired_kernel_runs(conn)
+            return claim_kernel_run(conn, worker_id)
+
+    return await asyncio.to_thread(claim)
+
+
 async def kernel_worker() -> None:
     """Claim persisted kernel jobs from PostgreSQL; queued work survives web-process restarts."""
     import logging
@@ -5636,9 +5669,7 @@ async def kernel_worker() -> None:
     worker_id = str(uuid.uuid4())
     while True:
         try:
-            with kernel_connection() as conn:
-                recover_expired_kernel_runs(conn)
-                row = claim_kernel_run(conn, worker_id)
+            row = await claim_kernel_run_async(worker_id)
             if row:
                 idle_delay = 2.0
                 run_id = str(row["id"])
