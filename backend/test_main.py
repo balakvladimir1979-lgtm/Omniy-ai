@@ -5412,6 +5412,34 @@ def test_kernel_structured_causal_probability_model_runs_exact_inference():
     assert check["interventions"] == {"A": True}
 
 
+def test_kernel_structured_causal_intervention_effect_runs_exact_comparison():
+    payload = {
+        "causal_intervention_effect": {
+            "nodes": ["A", "B"],
+            "edges": [["A", "B"]],
+            "cpts": [
+                {"node": "A", "rows": [{"when": {}, "probability_true": 0.2}]},
+                {"node": "B", "rows": [
+                    {"when": {"A": False}, "probability_true": 0.1},
+                    {"when": {"A": True}, "probability_true": 0.8},
+                ]},
+            ],
+            "target": "B",
+            "intervention_variable": "A",
+        }
+    }
+    result = main.evaluate_kernel_structured_checks(
+        "OMNIA_STRUCTURED_CHECKS_JSON: " + json.dumps(payload)
+    )
+
+    assert result["status"] == "completed"
+    check = result["checks"]["causal_intervention_effect"]
+    assert check["status"] == "exact_intervention_effect_comparison"
+    assert check["risk_difference_true_minus_false"] == pytest.approx(0.7)
+    assert check["risk_ratio_true_over_false"] == pytest.approx(8.0)
+    assert "not_empirically_identified" in check["scope"]
+
+
 def test_kernel_structured_causal_probability_model_fails_closed_on_incomplete_cpt():
     payload = {
         "causal_probability_model": {
