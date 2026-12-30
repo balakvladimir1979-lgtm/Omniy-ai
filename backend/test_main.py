@@ -8927,3 +8927,24 @@ def test_kernel_memory_normalizer_reports_item_and_total_character_truncation():
     assert len(normalized[0]) == 1500
     assert sum(map(len, normalized)) == 12000
     assert reasons
+
+
+def test_health_offloads_synchronous_database_probes_from_event_loop():
+    import inspect
+
+    source = inspect.getsource(main.health)
+    assert "await asyncio.to_thread(_health_database_snapshot)" in source
+    assert "with memory_connection()" not in source
+    assert "with history_connection()" not in source
+    assert "with reminder_connection()" not in source
+    assert "kernel_queue_snapshot()" not in source
+
+
+def test_health_database_snapshot_keeps_database_probes_in_sync_worker():
+    import inspect
+
+    source = inspect.getsource(main._health_database_snapshot)
+    assert "memory_connection()" in source
+    assert "history_connection()" in source
+    assert "reminder_connection()" in source
+    assert "kernel_queue_snapshot()" in source
