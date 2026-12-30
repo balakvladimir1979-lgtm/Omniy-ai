@@ -3794,6 +3794,11 @@ async def chat(request: ChatRequest, http_request: Request, _: None = Depends(re
             bounded_messages,
             instructions, MAX_OUTPUT_TOKENS, preferred_provider="gemini")
     reply = sanitize_user_facing_reply(reply)
+    if memory_context_status == "degraded":
+        reply = (
+            reply.rstrip()
+            + "\\n\\n⚠️ Контекст памяти OMNIA загружен не полностью: часть записей, связей, свидетельств или одобренных уроков могла быть пропущена. Важные выводы следует сверить с исходными данными."
+        )
     learning_feedback_status = "not_applicable"
     try:
         if is_creator_correction(last_user_text):
