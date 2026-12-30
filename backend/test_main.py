@@ -8147,3 +8147,90 @@ def test_learning_prompt_preserves_candidate_window_truncation_metadata():
         "candidate_window_truncated": True,
     }])
     assert '"candidate_window_truncated":true' in rendered
+
+
+def test_memory_retrieval_limit_reasons_cover_all_partial_subsystems():
+    reasons = main.memory_retrieval_limit_reasons(
+        [{
+            "candidate_window_truncated": True,
+            "conflict_analysis_truncated": True,
+            "relations_status": "degraded",
+            "evidence_status": "degraded",
+        }],
+        [{"candidate_window_truncated": True}],
+    )
+    assert len(reasons) == 5
+    assert any("граф связей" in reason for reason in reasons)
+    assert any("свидетельства памяти" in reason for reason in reasons)
+    assert any("одобренных уроков" in reason for reason in reasons)
+
+
+def test_chat_marks_memory_context_degraded_when_candidate_window_is_truncated(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(main, "enforce_rate_limit", lambda *args, **kwargs: None)
+    monkeypatch.setattr(main, "available_providers", lambda: [{"id": "gemini", "model": "chat-test"}])
+    monkeypatch.setattr(main, "get_active_object_context", lambda query="": None)
+    monkeypatch.setattr(main, "is_creator_correction", lambda text: False)
+
+    async def memory_results(*args, **kwargs):
+        return [{"id": 1, "text": "retrieved memory", "candidate_window_truncated": True}]
+
+    async def lesson_results(*args, **kwargs):
+        return []
+
+    async def fake_research(messages, instructions, max_tokens, **kwargs):
+        return "Ответ с учётом ограниченного контекста.", "chat-test"
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            return self
+
+    monkeypatch.setattr(main, "retrieve_relevant_memories_async", memory_results)
+    monkeypatch.setattr(main, "retrieve_relevant_learning_lessons_async", lesson_results)
+    monkeypatch.setattr(main, "route_with_web_research", fake_research)
+    monkeypatch.setattr(main, "history_connection", lambda: FakeConnection())
+
+    request = main.ChatRequest(messages=[
+        main.ChatMessage(role="user", content="Проверь сохранённую информацию")
+    ])
+    response = main.asyncio.run(
+        main.chat(request, SimpleNamespace(client=SimpleNamespace(host="test")), None)
+    )
+    assert response.memory_context_status == "degraded"
+
+
+def test_direct_team_marks_memory_context_degraded_when_lesson_window_is_truncated(monkeypatch):
+    from types import SimpleNamespace
+
+    async def memory_results(*args, **kwargs):
+        return []
+
+    async def lesson_results(*args, **kwargs):
+        return [{
+            "id": 1,
+            "category": "reasoning",
+            "lesson": "Проверять исходные данные",
+            "evidence": "Регрессионный тест",
+            "candidate_window_truncated": True,
+        }]
+
+    async def fake_team(request, http_request, dependency):
+        return {"reply": "Командный результат"}
+
+    monkeypatch.setattr(main, "retrieve_relevant_memories_async", memory_results)
+    monkeypatch.setattr(main, "retrieve_relevant_learning_lessons_async", lesson_results)
+    monkeypatch.setattr(main, "_run_team_impl", fake_team)
+
+    result = main.asyncio.run(
+        main.run_team(
+            main.TeamRequest(task="Проверь память OMNIA"),
+            SimpleNamespace(client=SimpleNamespace(host="test")),
+            None,
+        )
+    )
+    assert result["memory_context_status"] == "degraded"
