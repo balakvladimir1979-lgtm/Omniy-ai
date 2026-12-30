@@ -100,7 +100,12 @@ def infer_binary_causal_probability(
                 raise CausalInferenceError("CPT parent states must be booleans")
             if isinstance(probability, bool) or not isinstance(probability, (int, float)):
                 raise CausalInferenceError("CPT probabilities must be numeric")
-            probability = float(probability)
+            try:
+                probability = float(probability)
+            except (OverflowError, TypeError, ValueError) as exc:
+                raise CausalInferenceError(
+                    "CPT probabilities must be finite values from 0 to 1"
+                ) from exc
             if not math.isfinite(probability) or not 0.0 <= probability <= 1.0:
                 raise CausalInferenceError("CPT probabilities must be finite values from 0 to 1")
             key = tuple(conditions[parent] for parent in parents[node])
@@ -236,7 +241,11 @@ def compare_binary_intervention_effect(
     intervention_variable: str,
 ) -> dict[str, Any]:
     """Compare target risk under do(X=True) and do(X=False), without conditioning."""
-    if not isinstance(intervention_variable, str) or intervention_variable not in set(nodes):
+    if (
+        not isinstance(nodes, list)
+        or not isinstance(intervention_variable, str)
+        or intervention_variable not in nodes
+    ):
         raise CausalInferenceError("intervention_variable must be a declared variable")
     treated = infer_binary_causal_probability(
         nodes, edges, cpts, target, interventions={intervention_variable: True}
