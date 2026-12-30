@@ -3057,6 +3057,33 @@ def reject_memory_evidence(
     }
 
 
+@app.get("/v1/memory/{memory_id}/evidence-review-events")
+def list_memory_evidence_review_events(
+    memory_id: Annotated[int, PathParam(gt=0, le=MAX_POSTGRES_BIGINT)],
+    _: None = Depends(require_creator_session),
+) -> dict[str, object]:
+    """Expose the append-only rejection history to the creator."""
+    with memory_connection() as conn:
+        memory = conn.execute(
+            "SELECT id FROM omnia_memory WHERE id=%s", (memory_id,)
+        ).fetchone()
+        if not memory:
+            raise HTTPException(status_code=404, detail="Memory item not found")
+        rows = conn.execute(
+            "SELECT r.id,r.memory_id,r.evidence_id,r.reviewer_id,r.previous_status,"
+            "r.new_status,r.rationale,r.created_at,e.source_name,e.evidence_url "
+            "FROM omnia_memory_evidence_review_events r "
+            "JOIN omnia_memory_evidence e ON e.id=r.evidence_id "
+            "WHERE r.memory_id=%s ORDER BY r.id DESC LIMIT 100",
+            (memory_id,),
+        ).fetchall()
+    return {
+        "items": [{**row, "created_at": row["created_at"].isoformat()} for row in rows],
+        "count": len(rows),
+        "policy": "append_only_evidence_review_audit",
+    }
+
+
 @app.get("/v1/memory/{memory_id}/evidence")
 def list_memory_evidence(
     memory_id: Annotated[int, PathParam(gt=0, le=MAX_POSTGRES_BIGINT)],
