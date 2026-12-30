@@ -297,9 +297,9 @@ def test_postgres_benchmark_run_detail_detects_dataset_tampering():
     )
     assert created.status_code == 200
     with main.learning_connection() as conn:
+        conn.execute("ALTER TABLE omnia_learning_benchmark_datasets DISABLE TRIGGER USER")
         conn.execute(
             """
-            conn.execute("ALTER TABLE omnia_learning_benchmark_datasets DISABLE TRIGGER USER")
             UPDATE omnia_learning_benchmark_datasets
             SET content = jsonb_set(content, '{cases,0,relevant_ids}', '[999]'::jsonb)
             WHERE dataset_id = %s AND fingerprint = %s
@@ -369,9 +369,9 @@ def test_postgres_benchmark_run_detail_detects_strategy_tampering():
     )
     assert created.status_code == 200
     with main.learning_connection() as conn:
+        conn.execute("ALTER TABLE omnia_learning_benchmark_strategies DISABLE TRIGGER USER")
         conn.execute(
             """
-            conn.execute("ALTER TABLE omnia_learning_benchmark_strategies DISABLE TRIGGER USER")
             UPDATE omnia_learning_benchmark_strategies
             SET manifest = jsonb_set(manifest, '{description}', '"tampered"'::jsonb)
             WHERE strategy_id = 'lexical-postgres' AND version = '1.0.0'
@@ -462,9 +462,9 @@ def test_postgres_retrieval_benchmark_executes_live_baseline_and_candidate():
     assert detail.json()["item"]["result"]["execution"]["candidate_strategy"]["fingerprint"] == candidate.json()["item"]["fingerprint"]
 
     with main.learning_connection() as conn:
+        conn.execute("ALTER TABLE omnia_learning_benchmark_strategies DISABLE TRIGGER USER")
         conn.execute(
             """
-            conn.execute("ALTER TABLE omnia_learning_benchmark_strategies DISABLE TRIGGER USER")
             UPDATE omnia_learning_benchmark_strategies
             SET manifest = jsonb_set(manifest, '{description}', '"tampered baseline"'::jsonb)
             WHERE strategy_id = 'lexical-postgres' AND version = '1.0.0'
@@ -515,9 +515,9 @@ def test_postgres_benchmark_run_detail_detects_result_tampering():
     )
     assert created.status_code == 200
     with main.learning_connection() as conn:
+        conn.execute("ALTER TABLE omnia_learning_benchmark_runs DISABLE TRIGGER USER")
         conn.execute(
             """
-            conn.execute("ALTER TABLE omnia_learning_benchmark_runs DISABLE TRIGGER USER")
             UPDATE omnia_learning_benchmark_runs
             SET result = jsonb_set(result, '{passed}', 'false'::jsonb)
             WHERE id = %s
@@ -554,13 +554,13 @@ def test_postgres_learning_evidence_tables_reject_update_delete_and_truncate():
     statements = [
         "UPDATE omnia_learning_benchmark_datasets SET created_by = created_by",
         "DELETE FROM omnia_learning_benchmark_datasets",
-        "TRUNCATE omnia_learning_benchmark_datasets",
+        "TRUNCATE omnia_learning_benchmark_datasets CASCADE",
         "UPDATE omnia_learning_benchmark_strategies SET created_by = created_by",
         "DELETE FROM omnia_learning_benchmark_strategies",
-        "TRUNCATE omnia_learning_benchmark_strategies",
+        "TRUNCATE omnia_learning_benchmark_strategies CASCADE",
         "UPDATE omnia_learning_benchmark_runs SET created_by = created_by",
         "DELETE FROM omnia_learning_benchmark_runs",
-        "TRUNCATE omnia_learning_benchmark_runs",
+        "TRUNCATE omnia_learning_benchmark_runs CASCADE",
     ]
     for statement in statements:
         with pytest.raises(Exception, match="immutable"):
