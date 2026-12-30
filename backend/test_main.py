@@ -1034,6 +1034,49 @@ def test_memory_retrieval_uses_postgres_fulltext_and_keyword_ranking(monkeypatch
     assert items[0]["relevance"] > items[1]["relevance"]
 
 
+def test_learning_retrieval_ranks_matching_lessons_deterministically_and_honors_limit(monkeypatch):
+    captured = {}
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            captured["query"] = query
+            captured["params"] = params
+
+            class Result:
+                def fetchall(self):
+                    return [
+                        {"id": 10, "category": "reasoning",
+                         "lesson": "проверять память",
+                         "evidence": "проверять память перед ответом",
+                         "created_at": None, "full_text_score": 0.5},
+                        {"id": 11, "category": "reasoning",
+                         "lesson": "проверять память",
+                         "evidence": "проверять память перед ответом",
+                         "created_at": None, "full_text_score": 0.5},
+                        {"id": 12, "category": "memory",
+                         "lesson": "проверять память",
+                         "evidence": "проверять только память",
+                         "created_at": None, "full_text_score": 0.2},
+                    ]
+
+            return Result()
+
+    monkeypatch.setattr(main, "learning_connection", lambda: FakeConnection())
+    items = main.retrieve_relevant_learning_lessons("проверять память", limit=2)
+
+    assert "revoked_at IS NULL" in captured["query"]
+    assert "to_tsvector('simple', lesson || ' ' || evidence)" in captured["query"]
+    assert captured["params"][0] == captured["params"][1]
+    assert [item["id"] for item in items] == [11, 10]
+    assert items[0]["relevance"] == items[1]["relevance"]
+    assert all(0.0 <= item["relevance"] <= 1.0 for item in items)
+    assert len(items) == 2
+
+
 def test_learning_retrieval_rejects_oversized_internal_queries_without_database_access(monkeypatch):
     def unexpected_connection():
         raise AssertionError("Oversized learning query must be rejected before database access")
