@@ -5934,6 +5934,10 @@ async def run_closed_kernel(
             safe_failure += " (HTTP " + str(failure["http_status"]) + ")"
         try:
             await persist_progress("failed", "Задача ядра завершилась ошибкой: " + safe_failure)
+        except KernelLeaseLost:
+            # Lease loss remains authoritative even while recording an earlier
+            # execution failure; never report this stale worker as cleanly stopped.
+            raise
         except Exception:
             import logging
             logging.getLogger("omnia.kernel").exception("Could not persist failed kernel run %s", run_id)
