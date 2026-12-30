@@ -7,6 +7,7 @@ step through their separately authorized agent interface.
 from __future__ import annotations
 
 from copy import deepcopy
+import asyncio
 from typing import Any
 
 from omnia_planning import validate_plan_payload
@@ -145,3 +146,65 @@ def ready_plan_step_ids(state: object) -> list[str]:
         step["id"] for step in _step_map(state).values()
         if step.get("status") == "ready"
     ]
+
+
+
+async def execute_plan_steps(
+    state: object,
+    execute_step,
+    *,
+    on_state_change=None,
+) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
+    """Execute ready plan steps sequentially, persisting every state transition.
+
+    The callback receives a validated step and only the completed outputs of its
+    declared dependencies. It must return a dict with status=completed/failed.
+    Model-authored actions are data passed to the callback, never executable code.
+    """
+    if not isinstance(state, dict):
+        raise ValueError("execution_state_invalid")
+    current = deepcopy(state)
+    outputs: dict[str, dict[str, Any]] = {}
+    if on_state_change is not None:
+        await on_state_change(deepcopy(current))
+
+    while current.get("status") not in {"completed", "failed", "blocked"}:
+        ready = ready_plan_step_ids(current)
+        if not ready:
+            break
+        step_id = ready[0]
+        steps = _step_map(current)
+        step = deepcopy(steps[step_id])
+        dependencies = {
+            dependency: outputs[dependency]
+            for dependency in step["depends_on"]
+            if dependency in outputs
+        }
+        current = start_plan_step(current, step_id)
+        if on_state_change is not None:
+            await on_state_change(deepcopy(current))
+        try:
+            result = await execute_step(step, dependencies)
+            if not isinstance(result, dict) or result.get("status") not in {"completed", "failed"}:
+                raise ValueError("plan_step_executor_result_invalid")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            result = {"status": "failed", "reply": "", "error": str(exc)[:1000]}
+        outcome = str(result["status"])
+        reply = str(result.get("reply") or "")[:6000]
+        error = str(result.get("error") or "")[:1000]
+        current = finish_plan_step(
+            current, step_id, outcome=outcome,
+            result=reply if outcome == "completed" else "",
+            error=error if outcome == "failed" else "",
+        )
+        outputs[step_id] = {
+            "status": outcome,
+            "reply": reply if outcome == "completed" else "",
+            "error": error if outcome == "failed" else "",
+        }
+        if on_state_change is not None:
+            await on_state_change(deepcopy(current))
+
+    return current, outputs
