@@ -100,3 +100,56 @@ def test_execution_transitions_do_not_mutate_previous_snapshot():
     running = start_plan_step(original, "collect")
     assert original["steps"][0]["status"] == "ready"
     assert running["steps"][0]["status"] == "running"
+
+
+
+def test_plan_runner_executes_steps_in_dependency_order_and_passes_only_dependency_results():
+    import asyncio
+    from omnia_plan_executor import execute_plan_steps
+
+    plan = valid_payload()
+    plan["steps"].append({
+        "id": "independent",
+        "action": "Независимая ветка",
+        "depends_on": [],
+        "acceptance_criteria": ["Ветка проверена"],
+    })
+    calls = []
+    async def execute(step, dependencies):
+        calls.append((step["id"], dict(dependencies)))
+        return {"status": "completed", "reply": "result:" + step["id"]}
+
+    state, outputs = asyncio.run(execute_plan_steps(create_plan_execution(plan), execute))
+    assert state["status"] == "completed"
+    assert [item[0] for item in calls] == ["collect", "verify", "independent"]
+    assert calls[0][1] == {}
+    assert calls[1][1] == {"collect": {"status": "completed", "reply": "result:collect", "error": ""}}
+    assert calls[2][1] == {}
+    assert outputs["verify"]["reply"] == "result:verify"
+
+
+def test_plan_runner_continues_independent_branch_after_dependency_failure():
+    import asyncio
+    from omnia_plan_executor import execute_plan_steps
+
+    plan = valid_payload()
+    plan["steps"].append({
+        "id": "independent",
+        "action": "Независимая ветка",
+        "depends_on": [],
+        "acceptance_criteria": ["Ветка проверена"],
+    })
+    calls = []
+    async def execute(step, dependencies):
+        calls.append(step["id"])
+        if step["id"] == "collect":
+            return {"status": "failed", "error": "upstream unavailable"}
+        return {"status": "completed", "reply": "independent done"}
+
+    state, outputs = asyncio.run(execute_plan_steps(create_plan_execution(plan), execute))
+    statuses = {step["id"]: step["status"] for step in state["steps"]}
+    assert statuses["verify"] == "blocked"
+    assert statuses["independent"] == "completed"
+    assert calls == ["collect", "independent"]
+    assert outputs["collect"]["status"] == "failed"
+    assert state["status"] == "failed"
