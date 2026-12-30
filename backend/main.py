@@ -4192,9 +4192,21 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
         )
         cached_model = str(cached.get("model") or "") if isinstance(cached, dict) else ""
         cached_reply = cached.get("reply") if isinstance(cached, dict) else None
-        cached_reply_digest = str(cached.get("reply_sha256") or "") if isinstance(cached, dict) else ""
+        raw_cached_reply_digest = cached.get("reply_sha256") if isinstance(cached, dict) else None
+        cached_reply_digest = (
+            raw_cached_reply_digest
+            if isinstance(raw_cached_reply_digest, str)
+            and len(raw_cached_reply_digest) == 64
+            and re.fullmatch(r"[0-9a-f]{64}", raw_cached_reply_digest)
+            else ""
+        )
+        raw_cached_fingerprint = cached.get("checkpoint_fingerprint") if isinstance(cached, dict) else None
         cached_checkpoint_fingerprint = (
-            str(cached.get("checkpoint_fingerprint") or "") if isinstance(cached, dict) else ""
+            raw_cached_fingerprint
+            if isinstance(raw_cached_fingerprint, str)
+            and len(raw_cached_fingerprint) == 64
+            and re.fullmatch(r"[0-9a-f]{64}", raw_cached_fingerprint)
+            else ""
         )
         expected_reply_digest = (
             hashlib.sha256(
