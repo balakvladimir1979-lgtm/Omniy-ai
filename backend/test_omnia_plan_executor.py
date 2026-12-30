@@ -433,3 +433,49 @@ def test_plan_runner_rejects_empty_reply_marked_completed():
 
     with pytest.raises(ValueError, match="plan_step_executor_result_invalid"):
         asyncio.run(execute_plan_steps(create_plan_execution(valid_payload()), execute))
+
+
+@pytest.mark.parametrize("bad_field, bad_value, expected_error", [
+    ("status", [], "execution_state_step_status_invalid"),
+    ("depends_on", [[]], "execution_state_dependency_invalid"),
+])
+def test_scheduler_rejects_malformed_step_state_types(bad_field, bad_value, expected_error):
+    state = create_plan_execution(valid_payload())
+    state["steps"][0][bad_field] = bad_value
+
+    with pytest.raises(ValueError, match=expected_error):
+        ready_plan_step_ids(state)
+
+
+def test_scheduler_rejects_malformed_top_level_status():
+    state = create_plan_execution(valid_payload())
+    state["status"] = []
+
+    with pytest.raises(ValueError, match="execution_state_status_invalid"):
+        ready_plan_step_ids(state)
+
+
+def test_scheduler_rejects_non_text_step_identifier():
+    state = create_plan_execution(valid_payload())
+
+    with pytest.raises(ValueError, match="execution_step_unknown"):
+        start_plan_step(state, [])
+
+
+def test_scheduler_rejects_unhashable_step_outcome():
+    state = create_plan_execution(valid_payload())
+    state = start_plan_step(state, "collect")
+
+    with pytest.raises(ValueError, match="execution_outcome_invalid"):
+        finish_plan_step(state, "collect", outcome=[])
+
+
+def test_plan_runner_rejects_unhashable_executor_status():
+    import asyncio
+    from omnia_plan_executor import execute_plan_steps
+
+    async def execute(step, dependencies):
+        return {"status": [], "reply": "invalid"}
+
+    with pytest.raises(ValueError, match="plan_step_executor_result_invalid"):
+        asyncio.run(execute_plan_steps(create_plan_execution(valid_payload()), execute))
