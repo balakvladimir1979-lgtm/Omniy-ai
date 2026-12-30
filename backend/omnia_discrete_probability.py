@@ -37,8 +37,8 @@ def infer_finite_discrete_causal_probability(
         raise DiscreteCausalInferenceError(f"nodes must contain 1 to {_MAX_NODES} variables")
     if not isinstance(edges, list) or len(edges) > _MAX_EDGES:
         raise DiscreteCausalInferenceError(f"edges must contain at most {_MAX_EDGES} pairs")
-    if not isinstance(target, str) or target not in set(nodes):
-        raise DiscreteCausalInferenceError("target must be a declared variable")
+    # Validate node identifiers and graph structure before set-based membership
+    # checks; malformed unhashable node values must fail as domain errors.
     try:
         validate_causal_graph(nodes, edges, target, target)
     except CausalGraphError as exc:
