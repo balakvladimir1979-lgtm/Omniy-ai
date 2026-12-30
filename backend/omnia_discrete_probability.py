@@ -288,12 +288,23 @@ def compare_finite_discrete_intervention_effect(
     The comparison is unconditional: evidence is deliberately not accepted so
     observed post-intervention variables cannot be mistaken for population effects.
     """
-    if not isinstance(domains, dict) or intervention_variable not in domains:
+    if (
+        not isinstance(intervention_variable, str)
+        or not isinstance(domains, dict)
+        or intervention_variable not in domains
+    ):
         raise DiscreteCausalInferenceError(
             "intervention_variable must be a declared variable with a finite domain"
         )
     states = domains[intervention_variable]
-    if not isinstance(states, list) or baseline_state not in states or intervention_state not in states:
+    if (
+        not isinstance(states, list)
+        or any(not isinstance(state, str) for state in states)
+        or not isinstance(baseline_state, str)
+        or not isinstance(intervention_state, str)
+        or baseline_state not in states
+        or intervention_state not in states
+    ):
         raise DiscreteCausalInferenceError(
             "baseline_state and intervention_state must belong to the intervention variable domain"
         )
