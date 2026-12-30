@@ -129,3 +129,20 @@ def test_inference_rejects_unknown_cpt_parent_and_boolean_probability():
     ]
     with pytest.raises(CausalInferenceError, match="numeric"):
         infer_binary_causal_probability(NODES, EDGES, invalid_probability, "B")
+
+def test_log_domain_inference_handles_probabilities_below_float_product_range():
+    nodes = ["A", "B"]
+    cpts = [
+        {"node": "A", "rows": [{"when": {}, "probability_true": 0.25}]},
+        {"node": "B", "rows": [{"when": {}, "probability_true": 1e-300}]},
+    ]
+    result = infer_binary_causal_probability(
+        nodes, [], cpts, "A", evidence={"B": True}
+    )
+
+    assert result["probability_true"] == pytest.approx(0.25)
+    assert result["evidence_probability_under_intervention"] == 0.0
+    assert result["evidence_log_probability_under_intervention"] == pytest.approx(
+        __import__("math").log(1e-300)
+    )
+
