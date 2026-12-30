@@ -8372,7 +8372,7 @@ def test_kernel_run_reports_combined_retrieved_memory_budget_truncation(monkeypa
     prompts = []
 
     async def retrieved_context(*args, **kwargs):
-        return ([{"text": "retrieved-" + ("x" * 1500)} for _ in range(10)], [], [])
+        return ([{"text": f"retrieved-{index}-" + ("x" * 1500)} for index in range(10)], [], [])
 
     async def fake_team(*args, **kwargs):
         return {
