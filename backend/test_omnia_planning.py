@@ -242,7 +242,7 @@ def test_plan_acceptance_audit_requires_global_criteria_coverage():
         ],
     }
     result = extract_plan_acceptance_audit(
-        "OMNIA_PLAN_AUDIT_JSON:\\n" + json.dumps(audit, ensure_ascii=False),
+        "OMNIA_PLAN_AUDIT_JSON:\n" + json.dumps(audit, ensure_ascii=False),
         plan,
     )
     assert result["status"] == "invalid"
