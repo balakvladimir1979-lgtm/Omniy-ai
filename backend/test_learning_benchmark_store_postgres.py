@@ -665,6 +665,19 @@ def test_creator_can_approve_and_revoke_only_verified_passing_strategy():
     assert revoked.status_code == 200
     assert revoked.json()["status"] == "revoked"
 
+    stale_reapproval = client.post(
+        "/v1/learning/benchmarks/strategies/lexical-postgres/1.1.0/decisions",
+        json={
+            "decision": "approve",
+            "benchmark_run_id": run_id,
+            "reason": "Повторное утверждение на старом испытании запрещено.",
+        },
+    )
+    assert stale_reapproval.status_code == 409
+    assert stale_reapproval.json()["detail"] == (
+        "A new verified benchmark run is required after rejection or revocation"
+    )
+
     history = client.get(
         "/v1/learning/benchmarks/strategies/lexical-postgres/1.1.0/decisions"
     )
