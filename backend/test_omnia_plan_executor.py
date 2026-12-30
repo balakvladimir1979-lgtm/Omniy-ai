@@ -8,7 +8,20 @@ from omnia_plan_executor import (
     ready_plan_step_ids,
     start_plan_step,
 )
-from test_omnia_planning import valid_payload
+
+
+def valid_payload():
+    return {
+        "objective": "Проверить задачу",
+        "steps": [
+            {"id": "collect", "action": "Собрать данные", "depends_on": [],
+             "acceptance_criteria": ["Данные собраны"]},
+            {"id": "verify", "action": "Проверить данные", "depends_on": ["collect"],
+             "acceptance_criteria": ["Данные проверены"]},
+        ],
+        "acceptance_criteria": ["Результат обоснован"],
+        "risks": [],
+    }
 
 
 def test_plan_scheduler_releases_dependants_only_after_completion():
