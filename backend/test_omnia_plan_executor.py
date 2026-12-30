@@ -121,10 +121,11 @@ def test_plan_runner_executes_steps_in_dependency_order_and_passes_only_dependen
 
     state, outputs = asyncio.run(execute_plan_steps(create_plan_execution(plan), execute))
     assert state["status"] == "completed"
-    assert [item[0] for item in calls] == ["collect", "verify", "independent"]
-    assert calls[0][1] == {}
-    assert calls[1][1] == {"collect": {"status": "completed", "reply": "result:collect", "error": ""}}
-    assert calls[2][1] == {}
+    assert [item[0] for item in calls] == ["collect", "independent", "verify"]
+    calls_by_id = dict(calls)
+    assert calls_by_id["collect"] == {}
+    assert calls_by_id["verify"] == {"collect": {"status": "completed", "reply": "result:collect", "error": ""}}
+    assert calls_by_id["independent"] == {}
     assert outputs["verify"]["reply"] == "result:verify"
 
 
@@ -150,7 +151,7 @@ def test_plan_runner_continues_independent_branch_after_dependency_failure():
     statuses = {step["id"]: step["status"] for step in state["steps"]}
     assert statuses["verify"] == "blocked"
     assert statuses["independent"] == "completed"
-    assert calls == ["collect", "independent"]
+    assert set(calls) == {"collect", "independent"}
     assert outputs["collect"]["status"] == "failed"
     assert state["status"] == "failed"
 
@@ -168,3 +169,55 @@ def test_plan_runner_aborts_when_durable_checkpoint_callback_raises():
     with pytest.raises(RuntimeError, match="checkpoint persistence failed"):
         asyncio.run(execute_plan_steps(create_plan_execution(valid_payload()), execute))
     assert calls == ["collect"]
+
+
+
+def test_plan_runner_executes_independent_steps_concurrently_with_bounded_fanout():
+    import asyncio
+    from omnia_plan_executor import execute_plan_steps
+
+    plan = valid_payload()
+    plan["steps"].append({
+        "id": "independent",
+        "action": "Независимая ветка",
+        "depends_on": [],
+        "acceptance_criteria": ["Ветка проверена"],
+    })
+    active = 0
+    maximum_active = 0
+    both_started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def execute(step, dependencies):
+        nonlocal active, maximum_active
+        active += 1
+        maximum_active = max(maximum_active, active)
+        if active == 2:
+            both_started.set()
+        await release.wait()
+        active -= 1
+        return {"status": "completed", "reply": step["id"]}
+
+    async def scenario():
+        runner = asyncio.create_task(
+            execute_plan_steps(create_plan_execution(plan), execute, max_concurrency=2)
+        )
+        await asyncio.wait_for(both_started.wait(), timeout=1)
+        release.set()
+        return await runner
+
+    state, _ = asyncio.run(scenario())
+    assert maximum_active == 2
+    assert state["status"] == "completed"
+
+
+@pytest.mark.parametrize("limit", [0, 5, True, 1.5, "2"])
+def test_plan_runner_rejects_invalid_concurrency_limits(limit):
+    import asyncio
+    from omnia_plan_executor import execute_plan_steps
+
+    async def execute(step, dependencies):
+        return {"status": "completed", "reply": "ok"}
+
+    with pytest.raises(ValueError, match="execution_concurrency_invalid"):
+        asyncio.run(execute_plan_steps(create_plan_execution(valid_payload()), execute, max_concurrency=limit))
