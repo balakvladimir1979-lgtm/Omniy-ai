@@ -8490,6 +8490,11 @@ def test_closed_kernel_passes_validated_plan_to_audit_and_final_synthesis(monkey
             "action": "Сверить утверждения с независимыми доказательствами",
             "depends_on": [],
             "acceptance_criteria": ["Для каждого утверждения указано подтверждение или пробел"],
+        }, {
+            "id": "crosscheck",
+            "action": "Сверить вывод с независимыми источниками",
+            "depends_on": ["verify"],
+            "acceptance_criteria": ["Независимые источники указаны"],
         }],
         "acceptance_criteria": ["Факты отделены от выводов"],
         "risks": ["Недостаток независимых источников"],
@@ -8506,7 +8511,7 @@ def test_closed_kernel_passes_validated_plan_to_audit_and_final_synthesis(monkey
             "completed_agents": ["coordinator", "researcher"],
             "failed_agents": [],
             "partial": False,
-            "planning": {"status": "valid", "plan": plan, "error": "", "execution_status": "completed", "execution": {"version": 1, "status": "completed", "steps": [{"id": "verify", "status": "completed", "result": "Проверка завершена"}]}},
+            "planning": {"status": "valid", "plan": plan, "error": "", "execution_status": "completed", "execution": {"version": 1, "status": "completed", "steps": [{"id": "verify", "status": "completed", "result": "Проверка завершена"}, {"id": "crosscheck", "status": "completed", "result": "Источники сверены"}]}},
         }
 
     async def fake_route(messages, instructions, max_tokens, **kwargs):
@@ -8519,7 +8524,18 @@ def test_closed_kernel_passes_validated_plan_to_audit_and_final_synthesis(monkey
                 "СТАТУС: ПРОВЕРЕНО\n"
                 "НЕЗАКРЫТЫЕ ЗАМЕЧАНИЯ: 0\n"
                 "НЕПОДТВЕРЖДЁННЫЕ УТВЕРЖДЕНИЯ: 0\n"
-                "Критических пробелов нет.",
+                "Критических пробелов нет.\n"
+                "OMNIA_PLAN_AUDIT_JSON:\n"
+                + json.dumps({"criteria": [{"criterion": "Факты отделены от выводов", "status": "satisfied", "evidence": "Итог разделяет факты и выводы"}], "steps": [
+                    {"id": "verify", "criteria": [{
+                        "criterion": "Для каждого утверждения указано подтверждение или пробел",
+                        "status": "satisfied", "evidence": "Свидетельства команды",
+                    }]},
+                    {"id": "crosscheck", "criteria": [{
+                        "criterion": "Независимые источники указаны",
+                        "status": "satisfied", "evidence": "Независимые источники сверены",
+                    }]},
+                ]}, ensure_ascii=False),
                 "audit-model",
             )
         if "Подготовь окончательный ответ" in prompt:
@@ -8547,6 +8563,10 @@ def test_closed_kernel_passes_validated_plan_to_audit_and_final_synthesis(monkey
     assert planning["plan_execution_status"] == "completed"
     assert planning["plan_execution"]["status"] == "completed"
     assert planning["plan_execution"]["steps"][0]["result"] == "Проверка завершена"
+    audit_trace = next(item for item in trace if item["step"] == "independent_audit")
+    assert audit_trace["plan_acceptance_audit"]["status"] == "passed"
+    assert audit_trace["plan_acceptance_audit"]["criteria"][0]["criterion"] == "Факты отделены от выводов"
+    assert len(audit_trace["plan_acceptance_audit"]["steps"]) == 2
     assert planning["plan"] == plan
     assert result == "Итоговый ответ с учётом плана."
     assert any("Для каждого утверждения указано подтверждение или пробел" in prompt for prompt in prompts)
