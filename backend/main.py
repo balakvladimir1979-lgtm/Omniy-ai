@@ -4603,11 +4603,14 @@ def bound_kernel_memory_with_diagnostics(
     for item in items:
         if not isinstance(item, str):
             raise TypeError("Kernel memory items must be strings")
-        text = item.strip()
-        if not text or text in seen:
+        original = item.strip()
+        if not original:
             continue
-        seen.add(text)
-        normalized.append(text)
+        clipped = original[:max_item_chars]
+        if clipped in seen:
+            continue
+        seen.add(clipped)
+        normalized.append((original, clipped))
 
     reasons = []
     if len(normalized) > max_items:
@@ -4616,12 +4619,11 @@ def bound_kernel_memory_with_diagnostics(
         )
     bounded: list[str] = []
     remaining = max_total_chars
-    for index, original in enumerate(normalized[:max_items]):
+    for index, (original, text) in enumerate(normalized[:max_items]):
         if len(original) > max_item_chars:
             reasons.append(
                 f"запись контекста {index + 1} усечена до {max_item_chars} символов"
             )
-        text = original[:max_item_chars]
         if len(text) > remaining:
             reasons.append(
                 f"общий бюджет контекста {max_total_chars} символов исчерпан; оставшаяся часть пропущена"
@@ -4632,7 +4634,7 @@ def bound_kernel_memory_with_diagnostics(
         bounded.append(text)
         remaining -= len(text)
         if remaining <= 0:
-            if any(item.strip() for item in normalized[index + 1:max_items]):
+            if any(clipped for _, clipped in normalized[index + 1:max_items]):
                 reasons.append(
                     f"общий бюджет контекста {max_total_chars} символов исчерпан; оставшиеся записи пропущены"
                 )
