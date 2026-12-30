@@ -146,12 +146,7 @@ def build_learning_benchmark_router(
                 FROM omnia_learning_benchmark_datasets ORDER BY id DESC LIMIT 100
                 """
             ).fetchall()
-        return {"items": [
-            {**row,
-             "strategy_fingerprint": row["strategy_fingerprint"].strip() if row["strategy_fingerprint"] else None,
-             "created_at": row["created_at"].isoformat()}
-            for row in rows
-        ]}
+        return {"items": [{**row, "created_at": row["created_at"].isoformat()} for row in rows]}
 
     @router.post("/v1/learning/benchmarks/runs")
     def create_run(
