@@ -312,3 +312,37 @@ def test_postgres_benchmark_run_detail_supports_legacy_runs_without_strategy_lin
         "strategy_verified": None,
         "legacy_strategy_reference": True,
     }
+
+
+
+def test_postgres_benchmark_run_detail_detects_strategy_tampering():
+    client = TestClient(main.app)
+    dataset = client.post(
+        "/v1/learning/benchmarks/datasets", json={"dataset": sample_dataset()}
+    ).json()["item"]
+    client.post(
+        "/v1/learning/benchmarks/strategies", json={"manifest": sample_strategy()}
+    )
+    created = client.post(
+        "/v1/learning/benchmarks/runs",
+        json={
+            "dataset_id": dataset["dataset_id"],
+            "dataset_fingerprint": dataset["fingerprint"],
+            "strategy_id": "lexical-postgres",
+            "strategy_version": "1.0.0",
+            "baseline_by_query": {"q-001": [11], "q-002": [22]},
+            "candidate_by_query": {"q-001": [11], "q-002": [22]},
+        },
+    )
+    assert created.status_code == 200
+    with main.learning_connection() as conn:
+        conn.execute(
+            """
+            UPDATE omnia_learning_benchmark_strategies
+            SET manifest = jsonb_set(manifest, '{description}', '"tampered"'::jsonb)
+            WHERE strategy_id = 'lexical-postgres' AND version = '1.0.0'
+            """
+        )
+    detail = client.get(f"/v1/learning/benchmarks/runs/{created.json()['item']['id']}")
+    assert detail.status_code == 500
+    assert detail.json()["detail"] == "Stored strategy manifest fingerprint mismatch"
