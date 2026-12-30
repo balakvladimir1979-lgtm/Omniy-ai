@@ -74,7 +74,7 @@ def test_variable_limit_is_enforced_across_all_premises_and_conclusion():
 
 def test_combined_formula_length_limit_is_enforced():
     with pytest.raises(LogicSyntaxError, match="total length"):
-        evaluate_argument(["A" * 2000, "B" * 2000, "C" * 2000, "D" * 1000], "E")
+        evaluate_argument(["A" * 2000, "B" * 2000, "C" * 2000, "D" * 2000], "E")
 
 
 def test_premise_count_limit_is_enforced():
