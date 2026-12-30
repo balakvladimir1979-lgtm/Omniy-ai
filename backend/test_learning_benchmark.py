@@ -148,3 +148,10 @@ def test_paired_comparison_rejects_integer_tolerance_that_overflows_float_conver
             max_regression=10 ** 10000,
         )
 
+
+
+def test_ranking_metrics_reject_ids_outside_postgres_bigint_range():
+    with pytest.raises(ValueError, match="relevant_ids"):
+        evaluate_ranking([9_223_372_036_854_775_808], [1])
+    with pytest.raises(ValueError, match="retrieved_ids"):
+        evaluate_ranking([1], [9_223_372_036_854_775_808])
