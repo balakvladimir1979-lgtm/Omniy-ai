@@ -531,6 +531,8 @@ def build_learning_benchmark_router(
         result_payload = row["result"]
         if not isinstance(result_payload, dict):
             raise HTTPException(status_code=500, detail="Stored benchmark result has an invalid shape")
+        if result_payload.get("passed") is not row["passed"]:
+            raise HTTPException(status_code=500, detail="Stored benchmark pass status does not match its result")
         execution = result_payload.get("execution")
         if execution is not None:
             if not isinstance(execution, dict) or execution.get("mode") != "server_side_retrieval":
