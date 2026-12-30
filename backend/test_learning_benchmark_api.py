@@ -87,3 +87,12 @@ def test_strategy_governance_rejects_run_ids_outside_postgres_bigint_range(model
         payload["decision"] = "approve"
     with pytest.raises(ValidationError):
         model(**payload)
+
+
+def test_benchmark_run_rejects_excessive_aggregate_ranking_ids():
+    payload = valid_payload()
+    payload["baseline_by_query"] = {
+        f"q-{index}": list(range(1, 10_001)) for index in range(11)
+    }
+    with pytest.raises(ValidationError, match="100000 ranking IDs in total"):
+        BenchmarkRunWrite(**payload)

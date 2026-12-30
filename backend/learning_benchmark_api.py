@@ -146,6 +146,9 @@ class BenchmarkRunWrite(BaseModel):
         ):
             if any(not query_id.strip() or len(query_id) > 120 for query_id in rankings):
                 raise ValueError(f"{field_name} query IDs must contain 1 to 120 non-whitespace characters")
+            total_ids = sum(len(ids) for ids in rankings.values())
+            if total_ids > 100_000:
+                raise ValueError(f"{field_name} cannot contain more than 100000 ranking IDs in total")
         return self
 
 class StrategyActivationWrite(BaseModel):

@@ -11,6 +11,9 @@ from typing import TypedDict
 
 
 MAX_POSTGRES_BIGINT = 9_223_372_036_854_775_807
+MAX_BENCHMARK_QUERIES = 1000
+MAX_IDS_PER_QUERY = 10_000
+MAX_IDS_PER_RANKING_MAP = 100_000
 
 
 class RankingMetrics(TypedDict):
@@ -24,7 +27,9 @@ class RankingMetrics(TypedDict):
     ndcg_at_k: float
 
 
-def _validated_ids(values: Iterable[int], *, field: str) -> list[int]:
+def _validated_ids(
+    values: Iterable[int], *, field: str, max_count: int = 100_000
+) -> list[int]:
     if isinstance(values, (str, bytes, Mapping)):
         raise ValueError(f"{field} must be an iterable of positive integer IDs")
     try:
@@ -34,8 +39,8 @@ def _validated_ids(values: Iterable[int], *, field: str) -> list[int]:
 
     result: list[int] = []
     for value in iterator:
-        if len(result) >= 100_000:
-            raise ValueError(f"{field} exceeds the maximum benchmark ID count (100000)")
+        if len(result) >= max_count:
+            raise ValueError(f"{field} exceeds the maximum benchmark ID count ({max_count})")
         if not isinstance(value, int) or isinstance(value, bool) or not 1 <= value <= MAX_POSTGRES_BIGINT:
             raise ValueError(f"{field} must contain positive integer IDs")
         result.append(value)
@@ -110,12 +115,37 @@ def compare_ranking_sets(
     ) or not isinstance(candidate_by_query, Mapping):
         raise ValueError("query rankings must be mappings")
     query_ids = set(relevant_by_query)
-    if not query_ids or query_ids != set(baseline_by_query) or query_ids != set(
-        candidate_by_query
+    if (
+        not query_ids
+        or len(query_ids) > MAX_BENCHMARK_QUERIES
+        or query_ids != set(baseline_by_query)
+        or query_ids != set(candidate_by_query)
     ):
-        raise ValueError("all strategies must contain the same non-empty query set")
+        raise ValueError(
+            f"all strategies must contain the same non-empty query set of at most {MAX_BENCHMARK_QUERIES} queries"
+        )
     if any(not isinstance(query_id, str) or not query_id.strip() for query_id in query_ids):
         raise ValueError("query IDs must be non-empty strings")
+
+    bounded_rankings: dict[str, dict[str, list[int]]] = {}
+    for field, source in (
+        ("relevant_ids", relevant_by_query),
+        ("baseline_ids", baseline_by_query),
+        ("candidate_ids", candidate_by_query),
+    ):
+        normalized: dict[str, list[int]] = {}
+        total_ids = 0
+        for query_id in sorted(query_ids):
+            ids = _validated_ids(
+                source[query_id], field=field, max_count=MAX_IDS_PER_QUERY
+            )
+            total_ids += len(ids)
+            if total_ids > MAX_IDS_PER_RANKING_MAP:
+                raise ValueError(
+                    f"{field} exceeds the maximum aggregate benchmark ID count ({MAX_IDS_PER_RANKING_MAP})"
+                )
+            normalized[query_id] = ids
+        bounded_rankings[field] = normalized
     if not isinstance(max_regression, (int, float)) or isinstance(max_regression, bool):
         raise ValueError("max_regression must be a finite number from 0 to 1")
     try:
@@ -133,12 +163,10 @@ def compare_ranking_sets(
     )
     per_query: dict[str, dict[str, RankingMetrics]] = {}
     for query_id in sorted(query_ids):
-        relevant_ids = _validated_ids(
-            relevant_by_query[query_id], field="relevant_ids"
-        )
+        relevant_ids = bounded_rankings["relevant_ids"][query_id]
         per_query[query_id] = {
-            "baseline": evaluate_ranking(relevant_ids, baseline_by_query[query_id], k=k),
-            "candidate": evaluate_ranking(relevant_ids, candidate_by_query[query_id], k=k),
+            "baseline": evaluate_ranking(relevant_ids, bounded_rankings["baseline_ids"][query_id], k=k),
+            "candidate": evaluate_ranking(relevant_ids, bounded_rankings["candidate_ids"][query_id], k=k),
         }
 
     query_count = len(query_ids)
