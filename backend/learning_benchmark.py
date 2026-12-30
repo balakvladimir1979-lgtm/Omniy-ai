@@ -25,13 +25,21 @@ class RankingMetrics(TypedDict):
 
 
 def _validated_ids(values: Iterable[int], *, field: str) -> list[int]:
+    if isinstance(values, (str, bytes, Mapping)):
+        raise ValueError(f"{field} must be an iterable of positive integer IDs")
+    try:
+        iterator = iter(values)
+    except TypeError as exc:
+        raise ValueError(f"{field} must be an iterable of positive integer IDs") from exc
+
     result: list[int] = []
-    for value in values:
+    for value in iterator:
+        if len(result) >= 100_000:
+            raise ValueError(f"{field} exceeds the maximum benchmark ID count (100000)")
         if not isinstance(value, int) or isinstance(value, bool) or not 1 <= value <= MAX_POSTGRES_BIGINT:
             raise ValueError(f"{field} must contain positive integer IDs")
         result.append(value)
     return result
-
 
 def evaluate_ranking(
     relevant_ids: Iterable[int],
