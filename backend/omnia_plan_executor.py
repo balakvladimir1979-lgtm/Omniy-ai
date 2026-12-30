@@ -191,6 +191,47 @@ def _refresh_state(state: dict[str, Any]) -> None:
         state["status"] = "blocked"
 
 
+def _assert_state_consistent(state: dict[str, Any]) -> None:
+    """Reject snapshots whose step statuses contradict their dependency graph."""
+    steps = _step_map(state)
+    for step in steps.values():
+        status = step["status"]
+        result = step.get("result", "")
+        error = step.get("error", "")
+        if (
+            not isinstance(result, str)
+            or len(result) > 6000
+            or not isinstance(error, str)
+            or len(error) > 1000
+            or (status == "completed" and (not result.strip() or error))
+            or (status != "completed" and result)
+            or (status != "failed" and error)
+        ):
+            raise ValueError("execution_state_step_payload_invalid")
+        dependency_statuses = [steps[item]["status"] for item in step["depends_on"]]
+        if status in {"ready", "running", "completed"} and any(
+            dependency_status != "completed" for dependency_status in dependency_statuses
+        ):
+            raise ValueError("execution_state_dependency_status_invalid")
+        if status == "pending" and all(
+            dependency_status == "completed" for dependency_status in dependency_statuses
+        ):
+            raise ValueError("execution_state_pending_step_has_completed_dependencies")
+        if status == "blocked" and not any(
+            dependency_status in {"failed", "blocked"} for dependency_status in dependency_statuses
+        ):
+            raise ValueError("execution_state_blocked_step_has_no_failed_dependency")
+
+    normalized = deepcopy(state)
+    _refresh_state(normalized)
+    if (
+        normalized.get("status") != state.get("status")
+        or [step.get("status") for step in normalized.get("steps", [])]
+        != [step.get("status") for step in state.get("steps", [])]
+    ):
+        raise ValueError("execution_state_status_inconsistent")
+
+
 def start_plan_step(state: object, step_id: str) -> dict[str, Any]:
     """Move one dependency-ready step to running; reject out-of-order starts."""
     if not isinstance(state, dict):
@@ -198,6 +239,7 @@ def start_plan_step(state: object, step_id: str) -> dict[str, Any]:
     if not isinstance(step_id, str):
         raise ValueError("execution_step_unknown")
     updated = deepcopy(state)
+    _assert_state_consistent(updated)
     steps = _step_map(updated)
     step = steps.get(step_id)
     if step is None:
@@ -228,6 +270,7 @@ def finish_plan_step(
     if not isinstance(error, str) or len(error) > 1000:
         raise ValueError("execution_error_invalid")
     updated = deepcopy(state)
+    _assert_state_consistent(updated)
     steps = _step_map(updated)
     step = steps.get(step_id)
     if step is None:
@@ -245,6 +288,7 @@ def ready_plan_step_ids(state: object) -> list[str]:
     """Return currently runnable steps in their original plan order."""
     if not isinstance(state, dict):
         raise ValueError("execution_state_invalid")
+    _assert_state_consistent(state)
     return [
         step["id"] for step in _step_map(state).values()
         if step.get("status") == "ready"
@@ -273,7 +317,7 @@ async def execute_plan_steps(
     if isinstance(max_concurrency, bool) or not isinstance(max_concurrency, int) or not 1 <= max_concurrency <= 4:
         raise ValueError("execution_concurrency_invalid")
     current = deepcopy(state)
-    _step_map(current)
+    _assert_state_consistent(current)
     outputs: dict[str, dict[str, Any]] = {}
     if on_state_change is not None:
         await on_state_change(deepcopy(current))
