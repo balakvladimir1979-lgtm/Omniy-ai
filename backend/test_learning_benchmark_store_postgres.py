@@ -679,6 +679,19 @@ def test_creator_can_approve_and_revoke_only_verified_passing_strategy():
 
 def test_strategy_approval_rejects_failed_or_unverified_benchmark_evidence():
     client = TestClient(main.app)
+    with main.learning_connection() as conn:
+        lesson = conn.execute(
+            """
+            INSERT INTO omnia_learning_lessons(category, lesson, evidence)
+            VALUES (%s, %s, %s)
+            RETURNING id
+            """,
+            (
+                "reasoning",
+                "реальный эталон для проверки регрессии",
+                "эталон должен находиться базовой стратегией",
+            ),
+        ).fetchone()
     dataset = client.post(
         "/v1/learning/benchmarks/datasets",
         json={"dataset": {
@@ -686,9 +699,9 @@ def test_strategy_approval_rejects_failed_or_unverified_benchmark_evidence():
             "dataset_id": "strategy-approval-fail-v1",
             "cases": [{
                 "query_id": "approval-fail-q1",
-                "query": "несуществующий запрос для пустой выдачи",
-                "relevant_ids": [999999],
-                "annotation_basis": "Намеренно недостижимый эталон для проверки защитного отказа.",
+                "query": "реальный эталон для проверки регрессии",
+                "relevant_ids": [lesson["id"]],
+                "annotation_basis": "Эталонная запись создана в изолированном PostgreSQL тесте.",
             }],
         }},
     )
@@ -697,6 +710,7 @@ def test_strategy_approval_rejects_failed_or_unverified_benchmark_evidence():
     candidate = sample_strategy()
     candidate["version"] = "1.2.0"
     candidate["description"] = "Candidate that must fail approval"
+    candidate["parameters"]["minimum_score"] = 0.99
     client.post("/v1/learning/benchmarks/strategies", json={"manifest": baseline})
     client.post("/v1/learning/benchmarks/strategies", json={"manifest": candidate})
     run = client.post(
