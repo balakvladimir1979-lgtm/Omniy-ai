@@ -207,7 +207,7 @@ def test_memory_retention_skips_parent_locked_during_evidence_submission():
         retained = conn.execute("SELECT id FROM omnia_memory WHERE id=%s", (memory_id,)).fetchone()
     assert retained is not None
     evidence = main.list_memory_evidence(memory_id, None)
-    assert evidence["count"] == 1
+    assert len(evidence["items"]) == 1
     assert evidence["items"][0]["evidence_status"] == "submitted"
 
 
