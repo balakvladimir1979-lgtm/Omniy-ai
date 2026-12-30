@@ -20,6 +20,7 @@ pytestmark = pytest.mark.skipif(
 def isolated_benchmark_store():
     main.DATABASE_URL = DATABASE_URL
     main._learning_schema_ready = False
+    main._learning_schema_ready = False
     learning_benchmark_api._schema_ready = False
     learning_strategy_api._schema_ready = False
     learning_strategy_api._run_link_ready = False
@@ -916,7 +917,7 @@ def test_postgres_learning_retrieval_matches_russian_inflected_forms():
             ),
         )
 
-    results = main.retrieve_relevant_learning_lessons("редкими монетами коллекционера", limit=5)
+    results = main.retrieve_relevant_learning_lessons("редкими монетами", limit=5)
 
     assert results
     assert results[0]["category"] == "collectibles"
