@@ -2515,13 +2515,48 @@ def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, obj
             if morphology_score <= 0.0:
                 continue
             score = min(0.35, 0.12 + morphology_score * 0.5)
+            matching_languages = [
+                language
+                for language, value in (
+                    ("russian", russian_full_text_score),
+                    ("english", english_full_text_score),
+                )
+                if value > 0.0 and value == morphology_score
+            ]
+            breakdown = {
+                "match_type": "morphological_only",
+                "matching_languages": matching_languages,
+                "matched_term_count": 0,
+                "query_term_count": len(query_terms),
+                "memory_term_count": len(memory_terms),
+                "query_coverage": 0.0,
+                "term_density": 0.0,
+                "exact_phrase_match": False,
+                "full_text_rank": round(morphology_score, 6),
+                "score_formula": "min(0.35, 0.12 + max(language_fts_rank) * 0.5)",
+            }
         else:
             coverage = len(overlap) / max(1, len(query_terms))
             density = len(overlap) / max(1, len(memory_terms))
             phrase_bonus = 0.35 if query.casefold() in text_value.casefold() else 0.0
-            score = coverage * 0.55 + density * 0.20 + phrase_bonus + min(0.25, full_text_score * 0.25)
+            full_text_contribution = min(0.25, full_text_score * 0.25)
+            score = coverage * 0.55 + density * 0.20 + phrase_bonus + full_text_contribution
+            breakdown = {
+                "match_type": "direct_lexical",
+                "search_configurations": ["simple", "russian", "english"],
+                "matched_term_count": len(overlap),
+                "query_term_count": len(query_terms),
+                "memory_term_count": len(memory_terms),
+                "query_coverage": round(coverage, 6),
+                "term_density": round(density, 6),
+                "exact_phrase_match": phrase_bonus > 0.0,
+                "phrase_bonus": phrase_bonus,
+                "full_text_rank": round(full_text_score, 6),
+                "full_text_contribution": round(full_text_contribution, 6),
+                "score_formula": "coverage * 0.55 + density * 0.20 + phrase_bonus + min(0.25, full_text_rank * 0.25)",
+            }
         if score >= 0.12:
-            ranked.append((score, row))
+            ranked.append((score, row, breakdown))
     ranked.sort(key=lambda item: (item[0], item[1]["id"]), reverse=True)
     # Detect contradictions across the complete bounded candidate set before
     # truncating the response. Otherwise a conflicting memory just below the
@@ -2531,6 +2566,7 @@ def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, obj
             "id": row["id"], "text": row["text"],
             "created_at": row["created_at"].isoformat(),
             "relevance": round(score, 3),
+            "relevance_breakdown": breakdown,
             "provenance": {
                 "memory_kind": row.get("memory_kind") or "note",
                 "source": row.get("source") or "legacy_unattributed",
@@ -2539,7 +2575,7 @@ def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, obj
                 "verification_status": row.get("verification_status") or "unverified",
             },
         }
-        for score, row in ranked
+        for score, row, breakdown in ranked
     ]
     annotated = annotate_memory_conflicts(candidates)
     selected = annotated[:max(1, min(limit, 20))]
