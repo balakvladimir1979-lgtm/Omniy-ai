@@ -2859,7 +2859,7 @@ def delete_memory_relation(
 
 @app.get("/v1/memory/{memory_id}/relations")
 def list_memory_relations(
-    memory_id: int = PathParam(gt=0, le=MAX_POSTGRES_BIGINT),
+    memory_id: Annotated[int, PathParam(gt=0, le=MAX_POSTGRES_BIGINT)],
     _: None = Depends(require_creator_session),
 ) -> dict[str, object]:
     """Return bounded incoming and outgoing knowledge-graph edges with both memory texts."""
@@ -2886,7 +2886,7 @@ def list_memory_relations(
 
 @app.post("/v1/memory/{memory_id}/evidence")
 def submit_memory_evidence(
-    memory_id: int = PathParam(gt=0, le=MAX_POSTGRES_BIGINT),
+    memory_id: Annotated[int, PathParam(gt=0, le=MAX_POSTGRES_BIGINT)],
     request: MemoryEvidenceWrite,
     _: None = Depends(require_creator_session),
 ) -> dict[str, object]:
@@ -2923,7 +2923,7 @@ def submit_memory_evidence(
 
 @app.get("/v1/memory/{memory_id}/evidence")
 def list_memory_evidence(
-    memory_id: int = PathParam(gt=0, le=MAX_POSTGRES_BIGINT),
+    memory_id: Annotated[int, PathParam(gt=0, le=MAX_POSTGRES_BIGINT)],
     _: None = Depends(require_creator_session),
 ) -> dict[str, object]:
     with memory_connection() as conn:
@@ -2940,7 +2940,7 @@ def list_memory_evidence(
 
 @app.get("/v1/memory/{memory_id}/evidence/{evidence_id}/inspect")
 async def inspect_memory_evidence_source(
-    memory_id: int = PathParam(gt=0, le=MAX_POSTGRES_BIGINT),
+    memory_id: Annotated[int, PathParam(gt=0, le=MAX_POSTGRES_BIGINT)],
     evidence_id: Annotated[int, PathParam(gt=0, le=MAX_POSTGRES_BIGINT)],
     _: None = Depends(require_creator_session),
 ) -> dict[str, object]:
@@ -3025,7 +3025,7 @@ def canonical_evidence_url(value: str) -> str:
 
 @app.post("/v1/memory/{memory_id}/verification")
 def record_memory_verification(
-    memory_id: int = PathParam(gt=0, le=MAX_POSTGRES_BIGINT),
+    memory_id: Annotated[int, PathParam(gt=0, le=MAX_POSTGRES_BIGINT)],
     request: MemoryVerificationDecision,
     verifier_id: str = Depends(require_memory_verifier_session),
 ) -> dict[str, object]:
@@ -3094,7 +3094,7 @@ def record_memory_verification(
 
 @app.get("/v1/memory/{memory_id}/verification-events")
 def list_memory_verification_events(
-    memory_id: int = PathParam(gt=0, le=MAX_POSTGRES_BIGINT),
+    memory_id: Annotated[int, PathParam(gt=0, le=MAX_POSTGRES_BIGINT)],
     _: None = Depends(require_creator_session),
 ) -> dict[str, object]:
     """Expose the immutable verification audit trail to the creator."""
