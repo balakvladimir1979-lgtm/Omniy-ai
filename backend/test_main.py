@@ -1405,13 +1405,15 @@ def test_kernel_worker_bounds_crash_recovery_and_records_attempts():
     connection_source = inspect.getsource(main.kernel_connection)
     worker_source = inspect.getsource(main.kernel_worker)
     claim_source = inspect.getsource(main.claim_kernel_run)
+    claim_async_source = inspect.getsource(main.claim_kernel_run_async)
     recovery_source = inspect.getsource(main.recover_expired_kernel_runs)
     history_source = inspect.getsource(main.list_kernel_runs)
     assert "run_attempts INTEGER NOT NULL DEFAULT 0" in connection_source
     assert "ADD COLUMN IF NOT EXISTS run_attempts INTEGER NOT NULL DEFAULT 0" in connection_source
     assert "run_attempts >= 3 THEN 'failed' ELSE 'queued'" in recovery_source
     assert "lease_expires_at <= NOW()" in recovery_source
-    assert "claim_kernel_run(conn, worker_id)" in worker_source
+    assert "await claim_kernel_run_async(worker_id)" in worker_source
+    assert "claim_kernel_run(conn, worker_id)" in claim_async_source
     assert "row.get(\"trace\")" in worker_source
     assert "jobs.trace" in claim_source
     assert "run_attempts < 3" in claim_source
@@ -3749,7 +3751,11 @@ def test_kernel_persists_each_agent_checkpoint_without_changing_http_team_contra
     assert 'await progress_callback(dict(result))' in source
     assert 'team_kwargs = {"progress_callback": save_agent_checkpoint}' in source
     assert '"step":"agent_checkpoint"' in source
-    assert 'persist_kernel_run(run_id, "running", trace, worker_id=worker_id)' in source
+    assert "async def persist_kernel_run_async" in source
+    assert "async def persist_progress" in source
+    assert "async with persistence_lock" in source
+    assert "trace_snapshot = json.loads(json.dumps(trace, ensure_ascii=False))" in source
+    assert "await persist_kernel_run_async(" in source
 
 
 
