@@ -8944,7 +8944,7 @@ def test_kernel_run_diagnostics_warns_when_trace_history_is_malformed_or_truncat
         "corrupt-entry",
     ])
     assert malformed["partial"] is True
-    assert any("История выполнения ядра повреждена" in item for item in malformed["warnings"])
+    assert any("История ядра повреждена или усечена" in item for item in malformed["warnings"])
 
     oversized = main.kernel_run_diagnostics(
         [{"step": "accepted", "status": "completed"}]
