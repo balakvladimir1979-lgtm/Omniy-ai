@@ -3162,9 +3162,9 @@ def test_team_aborts_and_cancels_sibling_agents_when_checkpoint_persistence_fail
         async def fake_route(messages, instructions, max_tokens, **kwargs):
             prompt = messages[0]["content"]
             if "Текущий этап: Составь план" in prompt:
-                return "План", "test-model"
+                return "План", "test-provider:test-model"
             if "Текущий этап: researcher-task" in prompt:
-                return "Исследование", "test-model"
+                return "Исследование", "test-provider:test-model+ddgs-readable-source-fetch"
             if "Текущий этап: engineer-task" in prompt:
                 try:
                     await asyncio.Event().wait()
@@ -3254,7 +3254,10 @@ def test_closed_kernel_hands_saved_checkpoints_to_team_after_recovery(monkeypatc
 def test_team_reuses_completed_agent_checkpoints_without_repeating_provider_calls(monkeypatch):
     import asyncio
 
-    monkeypatch.setattr(main, "available_providers", lambda: [{"id": "test-provider"}])
+    monkeypatch.setattr(
+        main, "available_providers",
+        lambda: [{"id": "test-provider", "model": "test-model"}],
+    )
     monkeypatch.setattr(
         main,
         "select_team_specialists",
@@ -3271,9 +3274,9 @@ def test_team_reuses_completed_agent_checkpoints_without_repeating_provider_call
         if "Текущий этап: Составь план" in prompt:
             return "План", "test-model"
         if "Текущий этап: engineer-task" in prompt:
-            return "Инженерная проверка", "test-model"
+            return "Инженерная проверка", "test-provider:test-model"
         if "Текущий этап: Сверь результаты" in prompt:
-            return "Итоговый анализ", "test-model"
+            return "Итоговый анализ", "test-provider:test-model"
         raise AssertionError("unexpected provider prompt")
 
     async def first_research(messages, instructions, max_tokens, preferred_provider=None):
