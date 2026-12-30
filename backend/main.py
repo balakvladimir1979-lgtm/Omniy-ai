@@ -1503,6 +1503,17 @@ class MemoryEvidenceWrite(BaseModel):
         return self
 
 
+class MemoryEvidenceRejection(BaseModel):
+    rationale: str = Field(min_length=10, max_length=1000)
+
+    @model_validator(mode="after")
+    def require_nonblank_rationale(self):
+        self.rationale = self.rationale.strip()
+        if len(self.rationale) < 10:
+            raise ValueError("Rejection rationale must contain at least 10 non-whitespace characters")
+        return self
+
+
 MAX_POSTGRES_BIGINT = 9_223_372_036_854_775_807
 PostgresBigIntId = Annotated[StrictInt, Field(gt=0, le=MAX_POSTGRES_BIGINT)]
 
@@ -1853,6 +1864,41 @@ def memory_connection():
                         "CREATE INDEX IF NOT EXISTS idx_omnia_memory_evidence_memory "
                         "ON omnia_memory_evidence(memory_id, id DESC)"
                     )
+                    conn.execute("""
+                        CREATE TABLE IF NOT EXISTS omnia_memory_evidence_review_events (
+                            id BIGSERIAL PRIMARY KEY,
+                            memory_id BIGINT NOT NULL REFERENCES omnia_memory(id) ON DELETE RESTRICT,
+                            evidence_id BIGINT NOT NULL REFERENCES omnia_memory_evidence(id) ON DELETE RESTRICT,
+                            reviewer_id TEXT NOT NULL,
+                            previous_status TEXT NOT NULL CHECK (previous_status = 'submitted'),
+                            new_status TEXT NOT NULL CHECK (new_status = 'rejected'),
+                            rationale TEXT NOT NULL CHECK (length(rationale) BETWEEN 10 AND 1000),
+                            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                        )
+                    """)
+                    conn.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_omnia_memory_evidence_review_events_memory "
+                        "ON omnia_memory_evidence_review_events(memory_id, id DESC)"
+                    )
+                    conn.execute("""
+                        CREATE OR REPLACE FUNCTION omnia_reject_memory_evidence_review_mutation()
+                        RETURNS trigger LANGUAGE plpgsql AS $$
+                        BEGIN
+                            RAISE EXCEPTION 'memory evidence review events are immutable';
+                        END;
+                        $$
+                    """)
+                    conn.execute("""
+                        DROP TRIGGER IF EXISTS omnia_memory_evidence_review_events_immutable
+                        ON omnia_memory_evidence_review_events
+                    """)
+                    conn.execute("""
+                        CREATE TRIGGER omnia_memory_evidence_review_events_immutable
+                        BEFORE UPDATE OR DELETE OR TRUNCATE
+                        ON omnia_memory_evidence_review_events
+                        FOR EACH STATEMENT
+                        EXECUTE FUNCTION omnia_reject_memory_evidence_review_mutation()
+                    """)
                     conn.execute("""
                         CREATE TABLE IF NOT EXISTS omnia_memory_verification_events (
                             id BIGSERIAL PRIMARY KEY,
@@ -2839,6 +2885,7 @@ def save_memory(request: MemoryWrite, _: None = Depends(require_session)) -> dic
             "DELETE FROM omnia_memory m WHERE m.id < "
             "(SELECT id FROM omnia_memory ORDER BY id DESC OFFSET 199 LIMIT 1) "
             "AND NOT EXISTS (SELECT 1 FROM omnia_memory_verification_events v WHERE v.memory_id=m.id) "
+            "AND NOT EXISTS (SELECT 1 FROM omnia_memory_evidence_review_events rv WHERE rv.memory_id=m.id) "
             "AND NOT EXISTS (SELECT 1 FROM omnia_memory_evidence e WHERE e.memory_id=m.id) "
             "AND NOT EXISTS (SELECT 1 FROM omnia_memory_relations r "
             "WHERE r.source_memory_id=m.id OR r.target_memory_id=m.id)"
@@ -2961,6 +3008,52 @@ def submit_memory_evidence(
         "item": {**row, "created_at": row["created_at"].isoformat()},
         "verification_status": (provenance or {}).get("verification_status") or "unverified",
         "message": "Источник записан для последующей проверки. Само добавление ссылки не подтверждает факт и не меняет статус памяти.",
+    }
+
+
+@app.post("/v1/memory/{memory_id}/evidence/{evidence_id}/reject")
+def reject_memory_evidence(
+    memory_id: Annotated[int, PathParam(gt=0, le=MAX_POSTGRES_BIGINT)],
+    evidence_id: Annotated[int, PathParam(gt=0, le=MAX_POSTGRES_BIGINT)],
+    request: MemoryEvidenceRejection,
+    _: None = Depends(require_creator_session),
+) -> dict[str, object]:
+    """Reject a submitted source with an immutable creator audit record."""
+    with memory_connection() as conn:
+        memory = conn.execute(
+            "SELECT id FROM omnia_memory WHERE id=%s FOR UPDATE", (memory_id,)
+        ).fetchone()
+        if not memory:
+            raise HTTPException(status_code=404, detail="Memory item not found")
+        evidence = conn.execute(
+            "SELECT id,evidence_status FROM omnia_memory_evidence "
+            "WHERE id=%s AND memory_id=%s FOR UPDATE",
+            (evidence_id, memory_id),
+        ).fetchone()
+        if not evidence:
+            raise HTTPException(status_code=404, detail="Memory evidence not found")
+        if evidence["evidence_status"] != "submitted":
+            raise HTTPException(
+                status_code=409,
+                detail="Only submitted evidence can be rejected; reviewed evidence is part of the verification history",
+            )
+        conn.execute(
+            "UPDATE omnia_memory_evidence SET evidence_status='rejected' WHERE id=%s AND memory_id=%s",
+            (evidence_id, memory_id),
+        )
+        event = conn.execute(
+            "INSERT INTO omnia_memory_evidence_review_events "
+            "(memory_id,evidence_id,reviewer_id,previous_status,new_status,rationale) "
+            "VALUES(%s,%s,'creator','submitted','rejected',%s) RETURNING id,created_at",
+            (memory_id, evidence_id, request.rationale),
+        ).fetchone()
+    return {
+        "memory_id": memory_id,
+        "evidence_id": evidence_id,
+        "evidence_status": "rejected",
+        "review_event_id": event["id"],
+        "created_at": event["created_at"].isoformat(),
+        "message": "Источник отклонён; решение сохранено в неизменяемом журнале проверки.",
     }
 
 
@@ -3173,10 +3266,14 @@ def delete_memory(memory_id: Annotated[int, PathParam(gt=0, le=MAX_POSTGRES_BIGI
             "SELECT id FROM omnia_memory_verification_events WHERE memory_id=%s LIMIT 1",
             (memory_id,),
         ).fetchone()
-        if audit:
+        evidence_review = conn.execute(
+            "SELECT id FROM omnia_memory_evidence_review_events WHERE memory_id=%s LIMIT 1",
+            (memory_id,),
+        ).fetchone()
+        if audit or evidence_review:
             raise HTTPException(
                 status_code=409,
-                detail="Memory item has verification audit history and cannot be deleted",
+                detail="Memory item has immutable verification or evidence-review audit history and cannot be deleted",
             )
         relation = conn.execute(
             "SELECT id FROM omnia_memory_relations "
