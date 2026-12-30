@@ -558,6 +558,12 @@ def test_openrouter_model_pool_uses_one_server_key(monkeypatch):
 
 
 
+def test_kernel_tool_registry_does_not_label_readable_web_pages_as_verified_facts():
+    status = main.build_tools_status()
+    assert "source_backed_web_research" in status["kernel_tools"]
+    assert "verified_web_research" not in status["kernel_tools"]
+
+
 def test_tools_status_reports_agent_execution_mode_honestly(monkeypatch):
     monkeypatch.setattr(main, "API_KEY", "test-key")
     status = main.build_tools_status()
@@ -658,7 +664,7 @@ def test_research_route_uses_independent_search_results_and_any_model(monkeypatc
     ))
     assert reply == "Краткий проверенный ответ"
     assert "https://example.org/source" not in reply
-    assert model == "groq/test-model+ddgs-verified-fetch"
+    assert model == "groq/test-model+ddgs-readable-source-fetch"
 
 
 def test_should_search_query_skips_greetings_and_accepts_research():

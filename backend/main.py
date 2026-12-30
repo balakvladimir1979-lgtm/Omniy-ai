@@ -743,7 +743,7 @@ async def route_with_web_research(
         enriched, research_instructions, max_output_tokens,
         enable_web_search=False, preferred_provider=preferred_provider,
     )
-    return reply, model + "+ddgs-verified-fetch"
+    return reply, model + "+ddgs-readable-source-fetch"
 
 
 async def route_ai_request(messages, instructions, max_output_tokens, image_data_url=None, image_data_urls=None, enable_web_search=False, preferred_provider=None, request_timeout=25.0, max_provider_attempts=None, allowed_provider_ids=None):
@@ -5533,7 +5533,7 @@ def build_tools_status() -> dict[str, object]:
         "team_orchestration": bool(providers),
         "closed_agent_kernel": bool(providers and DATABASE_URL),
         "closed_agent_kernel_mode": "plan → specialist team → independent audit → correction → final" if providers and DATABASE_URL else "unavailable",
-        "kernel_tools": ["relevant_memory","memory_relation_graph","verified_web_research","specialist_agents","independent_audit","symbolic_logic_evaluator","causal_graph_validator"],
+        "kernel_tools": ["relevant_memory","memory_relation_graph","source_backed_web_research","specialist_agents","independent_audit","symbolic_logic_evaluator","causal_graph_validator"],
         "deterministic_symbolic_logic": {
             "available": True,
             "endpoint": "/v1/logic/evaluate",
