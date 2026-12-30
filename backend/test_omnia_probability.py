@@ -129,3 +129,27 @@ def test_inference_rejects_unknown_cpt_parent_and_boolean_probability():
     ]
     with pytest.raises(CausalInferenceError, match="numeric"):
         infer_binary_causal_probability(NODES, EDGES, invalid_probability, "B")
+
+def test_log_space_inference_preserves_posterior_for_underflowing_evidence():
+    nodes = [f"X{index}" for index in range(12)]
+    cpts = [
+        {
+            "node": node,
+            "rows": [{
+                "when": {},
+                "probability_true": 0.2 if node == "X0" else 1e-100,
+            }],
+        }
+        for node in nodes
+    ]
+    evidence = {node: True for node in nodes[1:]}
+
+    result = infer_binary_causal_probability(
+        nodes, [], cpts, "X0", evidence=evidence
+    )
+
+    assert result["probability_true"] == pytest.approx(0.2)
+    assert result["evidence_probability_under_intervention"] == 0.0
+    assert result["evidence_log_probability_under_intervention"] < -700
+    assert result["assignments_checked"] == 2
+
