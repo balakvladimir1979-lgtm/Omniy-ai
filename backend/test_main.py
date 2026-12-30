@@ -5297,6 +5297,47 @@ def test_finite_discrete_causal_endpoint_requires_session_and_returns_distributi
     assert response.json()["distribution"]["light"] == pytest.approx(0.2)
 
 
+def test_discrete_causal_intervention_effect_endpoint_requires_session_and_returns_state_effects(monkeypatch):
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    payload = {
+        "nodes": ["Weather", "Traffic"],
+        "domains": {
+            "Weather": ["sunny", "rainy"],
+            "Traffic": ["heavy", "light"],
+        },
+        "edges": [["Weather", "Traffic"]],
+        "cpts": [
+            {"node": "Weather", "rows": [
+                {"when": {}, "probabilities": {"sunny": 0.7, "rainy": 0.3}},
+            ]},
+            {"node": "Traffic", "rows": [
+                {"when": {"Weather": "sunny"}, "probabilities": {"heavy": 0.2, "light": 0.8}},
+                {"when": {"Weather": "rainy"}, "probabilities": {"heavy": 0.8, "light": 0.2}},
+            ]},
+        ],
+        "target": "Traffic",
+        "intervention_variable": "Weather",
+        "baseline_state": "sunny",
+        "intervention_state": "rainy",
+    }
+    response = client.post("/v1/causal/effect-discrete", json=payload)
+    assert response.status_code == 401
+
+    token = main.serializer().dumps({"scope": "mobile-chat"})
+    headers = {"Authorization": "Bearer " + token}
+    response = client.post("/v1/causal/effect-discrete", headers=headers, json=payload)
+    assert response.status_code == 200
+    result = response.json()
+    assert result["status"] == "exact_finite_discrete_intervention_comparison"
+    assert result["state_effects"]["heavy"]["probability_difference"] == pytest.approx(0.6)
+    assert result["state_effects"]["heavy"]["probability_ratio"] == pytest.approx(4.0)
+    assert result["conditioning"] == "unconditional_population_model_no_observational_evidence"
+
+    malformed = {**payload, "baseline_state": "rainy", "intervention_state": "rainy"}
+    rejected = client.post("/v1/causal/effect-discrete", headers=headers, json=malformed)
+    assert rejected.status_code == 422
+
+
 def test_tools_status_reports_causal_graph_scope_without_claiming_effect_estimation():
     status = main.build_tools_status()
     assert status["causal_graph_validation"]["available"] is True
@@ -5316,6 +5357,9 @@ def test_tools_status_reports_causal_graph_scope_without_claiming_effect_estimat
     assert status["causal_intervention_effect_comparison"]["endpoint"] == "/v1/causal/effect"
     assert status["finite_discrete_causal_inference"]["available"] is True
     assert status["finite_discrete_causal_inference"]["max_joint_assignments"] == 65536
+    assert status["finite_discrete_intervention_effect_comparison"]["available"] is True
+    assert status["finite_discrete_intervention_effect_comparison"]["endpoint"] == "/v1/causal/effect-discrete"
+    assert status["finite_discrete_intervention_effect_comparison"]["conditioning"] == "unconditional_population_model_no_observational_evidence"
 
 
 def test_post_correction_requires_fresh_structured_checks_when_initial_check_failed():

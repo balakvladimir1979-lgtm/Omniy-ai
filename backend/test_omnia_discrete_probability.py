@@ -3,6 +3,7 @@ import pytest
 from omnia_discrete_probability import (
     DiscreteCausalInferenceError,
     infer_finite_discrete_causal_probability,
+    compare_finite_discrete_intervention_effect,
 )
 
 
@@ -208,3 +209,48 @@ def test_discrete_model_fingerprint_is_stable_under_reordered_inputs():
 
     assert first["model_fingerprint"] == reordered["model_fingerprint"]
     assert first["inference_fingerprint"] == reordered["inference_fingerprint"]
+
+def test_discrete_intervention_effect_compares_each_target_state_unconditionally():
+    result = compare_finite_discrete_intervention_effect(
+        NODES, DOMAINS, EDGES, CPTS, "Traffic",
+        intervention_variable="Weather",
+        baseline_state="sunny",
+        intervention_state="rainy",
+    )
+
+    assert result["status"] == "exact_finite_discrete_intervention_comparison"
+    assert result["distribution_under_baseline"] == {"heavy": 0.2, "light": 0.8}
+    assert result["distribution_under_intervention"] == {"heavy": 0.8, "light": 0.2}
+    assert result["state_effects"]["heavy"]["probability_difference"] == pytest.approx(0.6)
+    assert result["state_effects"]["heavy"]["probability_ratio"] == pytest.approx(4.0)
+    assert result["state_effects"]["light"]["probability_difference"] == pytest.approx(-0.6)
+    assert result["state_effects"]["light"]["probability_ratio"] == pytest.approx(0.25)
+    assert result["conditioning"] == "unconditional_population_model_no_observational_evidence"
+
+
+def test_discrete_intervention_effect_marks_zero_baseline_ratio_undefined():
+    nodes = ["A"]
+    domains = {"A": ["off", "on"]}
+    cpts = [{
+        "node": "A",
+        "rows": [{"when": {}, "probabilities": {"off": 1.0, "on": 0.0}}],
+    }]
+    result = compare_finite_discrete_intervention_effect(
+        nodes, domains, [], cpts, "A", "A", "off", "on"
+    )
+
+    assert result["state_effects"]["on"]["probability_difference"] == pytest.approx(1.0)
+    assert result["state_effects"]["on"]["probability_ratio"] is None
+    assert result["state_effects"]["on"]["ratio_status"] == "undefined_zero_baseline_probability"
+
+
+def test_discrete_intervention_effect_rejects_identical_or_unknown_states():
+    with pytest.raises(DiscreteCausalInferenceError, match="different"):
+        compare_finite_discrete_intervention_effect(
+            NODES, DOMAINS, EDGES, CPTS, "Traffic", "Weather", "sunny", "sunny"
+        )
+    with pytest.raises(DiscreteCausalInferenceError, match="domain"):
+        compare_finite_discrete_intervention_effect(
+            NODES, DOMAINS, EDGES, CPTS, "Traffic", "Weather", "sunny", "storm"
+        )
+
