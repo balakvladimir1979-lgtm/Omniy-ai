@@ -1411,7 +1411,7 @@ def test_kernel_worker_bounds_crash_recovery_and_records_attempts():
     assert "run_attempts INTEGER NOT NULL DEFAULT 0" in connection_source
     assert "ADD COLUMN IF NOT EXISTS run_attempts INTEGER NOT NULL DEFAULT 0" in connection_source
     assert "run_attempts >= 3 THEN 'failed' ELSE 'queued'" in recovery_source
-    assert "lease_expires_at <= NOW()" in recovery_source
+    assert "lease_expires_at <= clock_timestamp()" in recovery_source
     assert "await claim_kernel_run_async(worker_id)" in worker_source
     assert "claim_kernel_run(conn, worker_id)" in claim_async_source
     assert "row.get(\"trace\")" in worker_source
@@ -1489,7 +1489,7 @@ def test_kernel_persistence_always_scopes_updates_to_live_worker_lease(monkeypat
             return FakeCursor()
     monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
     main.persist_kernel_run("run-123", "running", [], worker_id="worker-1")
-    assert "WHERE id=%s AND lease_owner=%s AND lease_expires_at > NOW()" in captured["query"]
+    assert "WHERE id=%s AND lease_owner=%s AND lease_expires_at > clock_timestamp()" in captured["query"]
     assert captured["params"][-2:] == ("run-123", "worker-1")
 
 
@@ -1529,8 +1529,8 @@ def test_kernel_lease_refresh_only_updates_running_jobs(monkeypatch):
 
     monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
     main.refresh_kernel_lease("run-123", "worker-1")
-    assert "WHERE id=%s AND status='running' AND lease_expires_at > NOW() AND lease_owner=%s" in captured["query"]
-    assert "lease_expires_at=NOW() + INTERVAL '90 seconds'" in captured["query"]
+    assert "WHERE id=%s AND status='running' AND lease_expires_at > clock_timestamp() AND lease_owner=%s" in captured["query"]
+    assert "lease_expires_at=clock_timestamp() + INTERVAL '90 seconds'" in captured["query"]
     assert captured["params"] == ("run-123", "worker-1")
 
 
@@ -2751,7 +2751,7 @@ def test_kernel_lease_refresh_reports_missing_owned_run(monkeypatch):
         def __exit__(self, *args):
             return False
         def execute(self, query, params=None):
-            assert "AND lease_expires_at > NOW() AND lease_owner=%s" in query
+            assert "AND lease_expires_at > clock_timestamp() AND lease_owner=%s" in query
             return FakeCursor()
     monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
     assert main.refresh_kernel_lease("run-123", "old-worker") is False
@@ -2822,7 +2822,7 @@ def test_kernel_persist_refuses_to_overwrite_after_lease_is_lost(monkeypatch):
         def __exit__(self, *args):
             return False
         def execute(self, query, params=None):
-            assert "AND lease_owner=%s AND lease_expires_at > NOW()" in query
+            assert "AND lease_owner=%s AND lease_expires_at > clock_timestamp()" in query
             assert params[-1] == "old-worker"
             return FakeCursor()
     monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
@@ -2924,7 +2924,7 @@ def test_kernel_queue_snapshot_reports_counts_without_task_content(monkeypatch):
             return False
         def execute(self, query, params=None):
             self.query = query
-            if "GROUP BY status" in query or "lease_expires_at IS NULL OR lease_expires_at <= NOW()" in query or "GROUP BY 1,2" in query:
+            if "GROUP BY status" in query or "lease_expires_at IS NULL OR lease_expires_at <= clock_timestamp()" in query or "GROUP BY 1,2" in query:
                 return self
             raise AssertionError("Unexpected queue health query")
         def fetchall(self):
@@ -7444,7 +7444,7 @@ def test_kernel_queue_snapshot_counts_null_and_expired_leases(monkeypatch):
             return False
         def execute(self, query, params=None):
             captured.append(query)
-            if "GROUP BY status" in query or "lease_expires_at IS NULL OR lease_expires_at <= NOW()" in query or "GROUP BY 1,2" in query:
+            if "GROUP BY status" in query or "lease_expires_at IS NULL OR lease_expires_at <= clock_timestamp()" in query or "GROUP BY 1,2" in query:
                 self.query = query
                 return self
             raise AssertionError("Unexpected queue health query")
@@ -7456,7 +7456,7 @@ def test_kernel_queue_snapshot_counts_null_and_expired_leases(monkeypatch):
     monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
     snapshot = main.kernel_queue_snapshot()
     assert snapshot["expired_leases"] == 2
-    assert any("lease_expires_at IS NULL OR lease_expires_at <= NOW()" in q for q in captured)
+    assert any("lease_expires_at IS NULL OR lease_expires_at <= clock_timestamp()" in q for q in captured)
 
 
 def test_kernel_lease_schema_has_expiry_lookup_index():
