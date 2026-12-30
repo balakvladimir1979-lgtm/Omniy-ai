@@ -157,3 +157,176 @@ def extract_coordinator_plan(reply: str) -> dict[str, Any]:
     except ValueError as exc:
         return {"status": "invalid", "plan": None, "error": str(exc)[:120]}
     return {"status": "valid", "plan": plan, "error": ""}
+
+
+
+PLAN_AUDIT_MARKER = "OMNIA_PLAN_AUDIT_JSON:"
+MAX_PLAN_AUDIT_CHARS = 12_000
+
+
+def extract_plan_acceptance_audit(reply: str, plan: object) -> dict[str, Any]:
+    """Require an exact criterion-by-criterion audit for every validated plan step.
+
+    This validates audit coverage and evidence fields, not the truth of the
+    auditor's claims. The audit remains a model assessment and must be reported
+    as such.
+    """
+    try:
+        validated = validate_plan_payload(plan)
+    except (TypeError, ValueError, RecursionError):
+        return {
+            "status": "invalid_plan",
+            "requires_attention": True,
+            "error": "source_plan_invalid",
+            "steps": [],
+        }
+
+    text = str(reply or "")
+    marker_count = text.count(PLAN_AUDIT_MARKER)
+    if marker_count == 0:
+        return {
+            "status": "not_provided",
+            "requires_attention": True,
+            "error": "plan_audit_marker_missing",
+            "steps": [],
+        }
+    if marker_count != 1:
+        return {
+            "status": "invalid",
+            "requires_attention": True,
+            "error": "multiple_plan_audit_markers",
+            "steps": [],
+        }
+
+    raw = text.split(PLAN_AUDIT_MARKER, 1)[1].strip()
+    if not raw or len(raw) > MAX_PLAN_AUDIT_CHARS:
+        return {
+            "status": "invalid",
+            "requires_attention": True,
+            "error": "plan_audit_payload_size_invalid",
+            "steps": [],
+        }
+    try:
+        decoder = json.JSONDecoder(object_pairs_hook=_unique_object)
+        payload, end = decoder.raw_decode(raw)
+        if raw[end:].strip():
+            raise ValueError("trailing_content_after_plan_audit")
+    except DuplicatePlanKey:
+        return {
+            "status": "invalid",
+            "requires_attention": True,
+            "error": "duplicate_json_key",
+            "steps": [],
+        }
+    except (json.JSONDecodeError, RecursionError):
+        return {
+            "status": "invalid",
+            "requires_attention": True,
+            "error": "malformed_plan_audit_json",
+            "steps": [],
+        }
+    except ValueError as exc:
+        return {
+            "status": "invalid",
+            "requires_attention": True,
+            "error": str(exc)[:120],
+            "steps": [],
+        }
+
+    if not isinstance(payload, dict) or set(payload) != {"steps"}:
+        return {
+            "status": "invalid",
+            "requires_attention": True,
+            "error": "plan_audit_fields_invalid",
+            "steps": [],
+        }
+    raw_steps = payload["steps"]
+    expected_steps = validated["steps"]
+    if not isinstance(raw_steps, list) or len(raw_steps) != len(expected_steps):
+        return {
+            "status": "invalid",
+            "requires_attention": True,
+            "error": "plan_audit_step_coverage_incomplete",
+            "steps": [],
+        }
+
+    normalized_steps: list[dict[str, Any]] = []
+    all_satisfied = True
+    for expected, raw_step in zip(expected_steps, raw_steps):
+        if not isinstance(raw_step, dict) or set(raw_step) != {"id", "criteria"}:
+            return {
+                "status": "invalid",
+                "requires_attention": True,
+                "error": "plan_audit_step_fields_invalid",
+                "steps": normalized_steps,
+            }
+        if raw_step["id"] != expected["id"]:
+            return {
+                "status": "invalid",
+                "requires_attention": True,
+                "error": "plan_audit_step_id_mismatch",
+                "steps": normalized_steps,
+            }
+        raw_criteria = raw_step["criteria"]
+        expected_criteria = expected["acceptance_criteria"]
+        if not isinstance(raw_criteria, list) or len(raw_criteria) != len(expected_criteria):
+            return {
+                "status": "invalid",
+                "requires_attention": True,
+                "error": "plan_audit_criteria_coverage_incomplete",
+                "steps": normalized_steps,
+            }
+        criteria_results: list[dict[str, str]] = []
+        for expected_criterion, raw_criterion in zip(expected_criteria, raw_criteria):
+            if not isinstance(raw_criterion, dict) or set(raw_criterion) != {
+                "criterion", "status", "evidence"
+            }:
+                return {
+                    "status": "invalid",
+                    "requires_attention": True,
+                    "error": "plan_audit_criterion_fields_invalid",
+                    "steps": normalized_steps,
+                }
+            try:
+                criterion = _text(
+                    raw_criterion["criterion"], field="audited_criterion", maximum=500
+                )
+                evidence = _text(
+                    raw_criterion["evidence"], field="audit_evidence", maximum=1000
+                )
+            except ValueError as exc:
+                return {
+                    "status": "invalid",
+                    "requires_attention": True,
+                    "error": str(exc)[:120],
+                    "steps": normalized_steps,
+                }
+            status = raw_criterion["status"]
+            if criterion != expected_criterion or status not in {
+                "satisfied", "not_satisfied", "uncertain"
+            }:
+                return {
+                    "status": "invalid",
+                    "requires_attention": True,
+                    "error": "plan_audit_criterion_mismatch",
+                    "steps": normalized_steps,
+                }
+            if status != "satisfied":
+                all_satisfied = False
+            criteria_results.append({
+                "criterion": criterion,
+                "status": status,
+                "evidence": evidence,
+            })
+        normalized_steps.append({
+            "id": expected["id"],
+            "criteria": criteria_results,
+        })
+
+    return {
+        "status": "passed" if all_satisfied else "needs_attention",
+        "requires_attention": not all_satisfied,
+        "error": "",
+        "steps": normalized_steps,
+        "scope": "model_auditor_assessment_not_ground_truth",
+    }
