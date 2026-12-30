@@ -102,7 +102,7 @@ def test_benchmark_run_rejects_excessive_aggregate_ranking_ids():
 def test_benchmark_run_rejects_boolean_regression_tolerance(bad_tolerance):
     payload = valid_payload()
     payload["max_regression"] = bad_tolerance
-    with pytest.raises(ValidationError, match="not a boolean"):
+    with pytest.raises(ValidationError, match="JSON number"):
         BenchmarkRunWrite(**payload)
 
 
@@ -119,5 +119,27 @@ def test_retrieval_benchmark_run_rejects_boolean_regression_tolerance(bad_tolera
         "candidate_strategy_version": "1.0.0",
         "max_regression": bad_tolerance,
     }
-    with pytest.raises(ValidationError, match="not a boolean"):
+    with pytest.raises(ValidationError, match="JSON number"):
         BenchmarkRetrievalRunWrite(**payload)
+
+
+@pytest.mark.parametrize("bad_tolerance", ["0.25", "1", True, False])
+def test_benchmark_apis_reject_non_numeric_json_regression_tolerance(bad_tolerance):
+    from learning_benchmark_api import BenchmarkRetrievalRunWrite
+
+    direct = valid_payload()
+    direct["max_regression"] = bad_tolerance
+    with pytest.raises(ValidationError, match="JSON number"):
+        BenchmarkRunWrite(**direct)
+
+    retrieval = {
+        "dataset_id": "retrieval-v1",
+        "dataset_fingerprint": "a" * 64,
+        "baseline_strategy_id": "lexical",
+        "baseline_strategy_version": "1.0.0",
+        "candidate_strategy_id": "semantic",
+        "candidate_strategy_version": "1.0.0",
+        "max_regression": bad_tolerance,
+    }
+    with pytest.raises(ValidationError, match="JSON number"):
+        BenchmarkRetrievalRunWrite(**retrieval)
