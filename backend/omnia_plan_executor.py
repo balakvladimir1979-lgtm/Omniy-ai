@@ -195,6 +195,8 @@ def start_plan_step(state: object, step_id: str) -> dict[str, Any]:
     """Move one dependency-ready step to running; reject out-of-order starts."""
     if not isinstance(state, dict):
         raise ValueError("execution_state_invalid")
+    if not isinstance(step_id, str):
+        raise ValueError("execution_step_unknown")
     updated = deepcopy(state)
     steps = _step_map(updated)
     step = steps.get(step_id)
@@ -269,6 +271,7 @@ async def execute_plan_steps(
     if isinstance(max_concurrency, bool) or not isinstance(max_concurrency, int) or not 1 <= max_concurrency <= 4:
         raise ValueError("execution_concurrency_invalid")
     current = deepcopy(state)
+    _step_map(current)
     outputs: dict[str, dict[str, Any]] = {}
     if on_state_change is not None:
         await on_state_change(deepcopy(current))
