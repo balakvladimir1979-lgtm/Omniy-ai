@@ -4357,7 +4357,8 @@ async def run_team(request: TeamRequest, http_request: Request, _: None = Depend
 
 
 async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = None, progress_callback=None,
-                        resume_checkpoints: dict[str, dict[str, object]] | None = None) -> dict[str, object]:
+                        resume_checkpoints: dict[str, dict[str, object]] | None = None,
+                        plan_progress_callback=None) -> dict[str, object]:
     """Run the full team resiliently: one provider/agent failure must not cancel other specialists."""
     if http_request is not None:
         enforce_rate_limit(client_key(http_request, "team"), TEAM_RATE_LIMIT, 600)
@@ -4601,7 +4602,8 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
             }
 
         plan_state, _plan_outputs = await execute_plan_steps(
-            plan_state, execute_and_record
+            plan_state, execute_and_record,
+            on_state_change=plan_progress_callback,
         )
         specialist_results = [
             plan_result_by_id[step["id"]]
@@ -5327,7 +5329,18 @@ async def run_closed_kernel(
             trace.append({"step":"agent_checkpoint", **checkpoint})
             await persist_progress("running")
 
-        team_kwargs = {"progress_callback": save_agent_checkpoint}
+        async def save_plan_execution_state(state: dict[str, object]) -> None:
+            # Persist every DAG transition, not only completed agent replies.
+            # The trace is updated before the durable write; a write failure
+            # propagates and aborts the kernel run rather than losing progress.
+            planning_step["plan_execution"] = state
+            planning_step["plan_execution_status"] = str(state.get("status") or "unknown")
+            await persist_progress("running")
+
+        team_kwargs = {
+            "progress_callback": save_agent_checkpoint,
+            "plan_progress_callback": save_plan_execution_state,
+        }
         if resume_checkpoints:
             team_kwargs["resume_checkpoints"] = resume_checkpoints
         team = await _run_team_impl(
