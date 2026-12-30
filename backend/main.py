@@ -1960,11 +1960,9 @@ def retrieve_relevant_learning_lessons(
         if overlap:
             coverage = len(overlap) / max(1, len(terms))
             density = len(overlap) / max(1, len(words))
-            phrase_bonus = 0.35 if query.casefold() in (row["lesson"] + " " + row["evidence"]).casefold() else 0.0
             score = (
                 coverage * parameters["coverage_weight"]
                 + density * parameters["density_weight"]
-                + phrase_bonus
                 + min(parameters["full_text_weight"], best_full_text_score * parameters["full_text_weight"])
             )
         elif russian_full_text_score > 0.0:
