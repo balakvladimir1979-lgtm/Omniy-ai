@@ -740,3 +740,37 @@ def test_strategy_approval_rejects_failed_or_unverified_benchmark_evidence():
     assert failed_approval.json()["detail"] == (
         "A strategy cannot be approved from a benchmark that failed its regression guard"
     )
+
+
+def test_strategy_approval_rejects_manually_supplied_rankings_without_execution_proof():
+    client = TestClient(main.app)
+    dataset = client.post(
+        "/v1/learning/benchmarks/datasets", json={"dataset": sample_dataset()}
+    ).json()["item"]
+    client.post(
+        "/v1/learning/benchmarks/strategies", json={"manifest": sample_strategy()}
+    )
+    run = client.post(
+        "/v1/learning/benchmarks/runs",
+        json={
+            "dataset_id": dataset["dataset_id"],
+            "dataset_fingerprint": dataset["fingerprint"],
+            "strategy_id": "lexical-postgres",
+            "strategy_version": "1.0.0",
+            "baseline_by_query": {"q-001": [11], "q-002": [22]},
+            "candidate_by_query": {"q-001": [11], "q-002": [22]},
+        },
+    )
+    assert run.status_code == 200
+    approval = client.post(
+        "/v1/learning/benchmarks/strategies/lexical-postgres/1.0.0/decisions",
+        json={
+            "decision": "approve",
+            "benchmark_run_id": run.json()["item"]["id"],
+            "reason": "Ручной список ранжирования не является доказательством исполнения.",
+        },
+    )
+    assert approval.status_code == 409
+    assert approval.json()["detail"] == (
+        "Strategy governance requires fully verified server-side retrieval benchmark evidence"
+    )
