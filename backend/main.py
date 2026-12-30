@@ -5272,7 +5272,7 @@ def collect_resumable_agent_checkpoints(trace: object) -> dict[str, dict[str, ob
         ):
             continue
         expected_digest = hashlib.sha256(
-            (fingerprint + "\\\\0" + reply).encode("utf-8")
+            (fingerprint + "\\0" + reply).encode("utf-8")
         ).hexdigest()
         if not hmac.compare_digest(digest, expected_digest):
             continue
