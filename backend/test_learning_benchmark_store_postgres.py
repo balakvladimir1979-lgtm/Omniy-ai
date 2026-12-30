@@ -943,3 +943,59 @@ def test_postgres_learning_retrieval_matches_english_inflected_forms():
     assert results[0]["category"] == "science"
     assert "calibration" in results[0]["lesson"].casefold()
 
+
+
+def test_schema_readiness_cache_recovers_after_transaction_rollback():
+    schema_name = "omnia_schema_rollback_test"
+    learning_benchmark_api._schema_ready = False
+    learning_strategy_api._schema_ready = False
+    learning_strategy_api._run_link_ready = False
+    learning_benchmark_api._decision_schema_ready = False
+    learning_benchmark_api._activation_schema_ready = False
+
+    with main.learning_connection() as conn:
+        conn.execute(f"DROP SCHEMA IF EXISTS {schema_name} CASCADE")
+        conn.execute(f"CREATE SCHEMA {schema_name}")
+
+    with pytest.raises(RuntimeError, match="force schema transaction rollback"):
+        with main.learning_connection() as conn:
+            conn.execute(f"SET search_path TO {schema_name}")
+            learning_benchmark_api.ensure_benchmark_schema(conn)
+            learning_strategy_api.ensure_strategy_schema(conn)
+            learning_strategy_api.ensure_strategy_run_link(conn)
+            learning_benchmark_api.ensure_strategy_decision_schema(conn)
+            learning_benchmark_api.ensure_strategy_activation_schema(conn)
+            raise RuntimeError("force schema transaction rollback")
+
+    # The process-local flags were set during the failed transaction, but none
+    # of the DDL should be visible from a new transaction.
+    with main.learning_connection() as conn:
+        conn.execute(f"SET search_path TO {schema_name}")
+        assert conn.execute(
+            "SELECT to_regclass('omnia_learning_benchmark_datasets')"
+        ).fetchone()[0] is None
+        learning_benchmark_api.ensure_benchmark_schema(conn)
+        learning_strategy_api.ensure_strategy_schema(conn)
+        learning_strategy_api.ensure_strategy_run_link(conn)
+        learning_benchmark_api.ensure_strategy_decision_schema(conn)
+        learning_benchmark_api.ensure_strategy_activation_schema(conn)
+
+    with main.learning_connection() as conn:
+        conn.execute(f"SET search_path TO {schema_name}")
+        for relation in (
+            "omnia_learning_benchmark_datasets",
+            "omnia_learning_benchmark_runs",
+            "omnia_learning_benchmark_strategies",
+            "omnia_learning_strategy_decisions",
+            "omnia_learning_strategy_activation_state",
+            "omnia_learning_strategy_activation_events",
+            "idx_omnia_learning_benchmark_runs_strategy",
+        ):
+            assert conn.execute("SELECT to_regclass(%s)", (relation,)).fetchone()[0] is not None
+        conn.execute(f"DROP SCHEMA {schema_name} CASCADE")
+
+    learning_benchmark_api._schema_ready = False
+    learning_strategy_api._schema_ready = False
+    learning_strategy_api._run_link_ready = False
+    learning_benchmark_api._decision_schema_ready = False
+    learning_benchmark_api._activation_schema_ready = False
