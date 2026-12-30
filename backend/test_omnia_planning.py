@@ -488,3 +488,19 @@ def test_execution_provenance_gate_rejects_audit_criterion_identity_mismatch(sco
         if scope == "global"
         else "plan_audit_criterion_record_invalid"
     )
+
+
+
+def test_global_audit_evidence_cannot_be_stitched_across_step_outputs():
+    from omnia_planning import bind_plan_audit_to_execution_evidence
+
+    plan, audit, execution = _execution_backed_audit_fixture()
+    audit["criteria"][0]["evidence"] = "left-right"
+    execution["steps"][0]["result"] = "left"
+    execution["steps"][1]["result"] = "right"
+
+    result = bind_plan_audit_to_execution_evidence(audit, plan, execution)
+
+    assert result["criteria"][0]["status"] == "uncertain"
+    assert result["status"] == "needs_attention"
+    assert result["execution_evidence"]["status"] == "insufficient"

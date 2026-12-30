@@ -535,14 +535,14 @@ def bind_plan_audit_to_execution_evidence(
         result_text[expected["id"]] = (
             result if record.get("status") == "completed" else ""
         )
-    all_results = "\\n".join(value for value in result_text.values() if value)
+    completed_results = [value for value in result_text.values() if value]
     updated = json.loads(json.dumps(audit, ensure_ascii=False))
     unsupported: list[dict[str, str]] = []
 
     for criterion in updated.get("criteria", []):
         if criterion.get("status") == "satisfied":
             evidence = criterion.get("evidence", "")
-            if not isinstance(evidence, str) or not evidence.strip() or evidence not in all_results:
+            if not isinstance(evidence, str) or not evidence.strip() or not any(evidence in result for result in completed_results):
                 criterion["status"] = "uncertain"
                 unsupported.append({
                     "scope": "global",
