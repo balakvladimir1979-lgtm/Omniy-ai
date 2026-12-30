@@ -4160,9 +4160,11 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
         )
         cached_model = str(cached.get("model") or "") if isinstance(cached, dict) else ""
         cached_model_matches_route = (
-            not expected_route_model
-            or cached_model == expected_route_model
-            or cached_model.startswith(expected_route_model + "+")
+            bool(expected_route_model)
+            and (
+                cached_model == expected_route_model
+                or cached_model.startswith(expected_route_model + "+")
+            )
         ) if isinstance(cached, dict) else False
         if (cached and cached.get("status") == "completed"
                 and str(cached.get("reply") or "").strip()
