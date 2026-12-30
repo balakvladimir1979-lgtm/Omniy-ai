@@ -287,12 +287,14 @@ def test_postgres_benchmark_run_detail_detects_dataset_tampering():
     with main.learning_connection() as conn:
         conn.execute(
             """
+            conn.execute("ALTER TABLE omnia_learning_benchmark_datasets DISABLE TRIGGER USER")
             UPDATE omnia_learning_benchmark_datasets
             SET content = jsonb_set(content, '{cases,0,relevant_ids}', '[999]'::jsonb)
             WHERE dataset_id = %s AND fingerprint = %s
             """,
             (dataset["dataset_id"], dataset["fingerprint"]),
         )
+        conn.execute("ALTER TABLE omnia_learning_benchmark_datasets ENABLE TRIGGER USER")
     detail = client.get(f"/v1/learning/benchmarks/runs/{created.json()['item']['id']}")
     assert detail.status_code == 500
     assert detail.json()["detail"] == "Stored benchmark dataset fingerprint or identity mismatch"
@@ -357,11 +359,13 @@ def test_postgres_benchmark_run_detail_detects_strategy_tampering():
     with main.learning_connection() as conn:
         conn.execute(
             """
+            conn.execute("ALTER TABLE omnia_learning_benchmark_strategies DISABLE TRIGGER USER")
             UPDATE omnia_learning_benchmark_strategies
             SET manifest = jsonb_set(manifest, '{description}', '"tampered"'::jsonb)
             WHERE strategy_id = 'lexical-postgres' AND version = '1.0.0'
             """
         )
+        conn.execute("ALTER TABLE omnia_learning_benchmark_strategies ENABLE TRIGGER USER")
     detail = client.get(f"/v1/learning/benchmarks/runs/{created.json()['item']['id']}")
     assert detail.status_code == 500
     assert detail.json()["detail"] == "Stored strategy manifest fingerprint or identity mismatch"
@@ -448,11 +452,13 @@ def test_postgres_retrieval_benchmark_executes_live_baseline_and_candidate():
     with main.learning_connection() as conn:
         conn.execute(
             """
+            conn.execute("ALTER TABLE omnia_learning_benchmark_strategies DISABLE TRIGGER USER")
             UPDATE omnia_learning_benchmark_strategies
             SET manifest = jsonb_set(manifest, '{description}', '"tampered baseline"'::jsonb)
             WHERE strategy_id = 'lexical-postgres' AND version = '1.0.0'
             """
         )
+        conn.execute("ALTER TABLE omnia_learning_benchmark_strategies ENABLE TRIGGER USER")
     tampered_baseline = client.get(
         f"/v1/learning/benchmarks/runs/{executed.json()['item']['id']}"
     )
@@ -499,12 +505,14 @@ def test_postgres_benchmark_run_detail_detects_result_tampering():
     with main.learning_connection() as conn:
         conn.execute(
             """
+            conn.execute("ALTER TABLE omnia_learning_benchmark_runs DISABLE TRIGGER USER")
             UPDATE omnia_learning_benchmark_runs
             SET result = jsonb_set(result, '{passed}', 'false'::jsonb)
             WHERE id = %s
             """,
             (created.json()["item"]["id"],),
         )
+        conn.execute("ALTER TABLE omnia_learning_benchmark_runs ENABLE TRIGGER USER")
     detail = client.get(f"/v1/learning/benchmarks/runs/{created.json()['item']['id']}")
     assert detail.status_code == 500
     assert detail.json()["detail"] == "Stored benchmark result fingerprint mismatch"
