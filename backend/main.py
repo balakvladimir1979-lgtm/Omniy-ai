@@ -34,9 +34,10 @@ import psycopg
 import httpx
 import httpcore
 from psycopg.rows import dict_row
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, StrictBool, StrictFloat, StrictInt, model_validator
 from omnia_logic import LogicSyntaxError, evaluate_argument
 from omnia_causal import CausalGraphError, check_d_separation, validate_causal_graph
+from omnia_probability import CausalInferenceError, infer_binary_causal_probability
 from learning_benchmark_api import build_learning_benchmark_router, load_active_learning_strategy_manifest
 from learning_strategy_api import build_learning_strategy_router
 from learning_strategy_manifest import load_learning_strategy_manifest
@@ -1376,6 +1377,25 @@ class CausalDSeparationRequest(BaseModel):
     outcomes: list[str] = Field(min_length=1, max_length=64)
     conditioned: list[str] = Field(default_factory=list, max_length=64)
     expected_d_separated: bool
+
+
+class CausalProbabilityRow(BaseModel):
+    when: dict[str, StrictBool]
+    probability_true: StrictFloat | StrictInt
+
+
+class CausalProbabilityTable(BaseModel):
+    node: str = Field(min_length=1, max_length=64)
+    rows: list[CausalProbabilityRow] = Field(min_length=1, max_length=64)
+
+
+class CausalInferenceRequest(BaseModel):
+    nodes: list[str] = Field(min_length=1, max_length=12)
+    edges: list[tuple[str, str]] = Field(default_factory=list, max_length=32)
+    cpts: list[CausalProbabilityTable] = Field(min_length=1, max_length=12)
+    target: str = Field(min_length=1, max_length=64)
+    evidence: dict[str, StrictBool] = Field(default_factory=dict)
+    interventions: dict[str, StrictBool] = Field(default_factory=dict)
 
 
 class LogicEvaluationRequest(BaseModel):
@@ -5861,7 +5881,7 @@ def build_tools_status() -> dict[str, object]:
         "team_orchestration": bool(providers),
         "closed_agent_kernel": bool(providers and DATABASE_URL),
         "closed_agent_kernel_mode": "plan → specialist team → independent audit → correction → final" if providers and DATABASE_URL else "unavailable",
-        "kernel_tools": ["relevant_memory","memory_relation_graph","source_backed_web_research","specialist_agents","independent_audit","symbolic_logic_evaluator","causal_graph_validator","causal_d_separation_checker"],
+        "kernel_tools": ["relevant_memory","memory_relation_graph","source_backed_web_research","specialist_agents","independent_audit","symbolic_logic_evaluator","causal_graph_validator","causal_d_separation_checker","exact_binary_causal_inference"],
         "deterministic_symbolic_logic": {
             "available": True,
             "endpoint": "/v1/logic/evaluate",
@@ -5884,6 +5904,16 @@ def build_tools_status() -> dict[str, object]:
             "max_edges": 256,
             "method": "ancestral_moralization",
             "scope": "graphical_conditional_independence_only_edges_are_user_assumptions_not_real_world_causal_evidence",
+        },
+        "causal_probability_inference": {
+            "available": True,
+            "endpoint": "/v1/causal/infer",
+            "variable_type": "binary",
+            "max_nodes": 12,
+            "max_edges": 32,
+            "max_parents_per_node": 6,
+            "method": "exact_joint_enumeration_with_do_interventions",
+            "scope": "exact_within_user_supplied_graph_and_cpts_not_learned_from_data_causal_validity_not_verified",
         },
         "kernel_external_side_effects": "disabled_creator_confirmation_required",
         "agent_execution_mode": "coordinator → parallel specialists (2 concurrent) → analyst" if providers else "unavailable",
@@ -5958,6 +5988,25 @@ async def evaluate_causal_d_separation(
         )
         return result
     except CausalGraphError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/v1/causal/infer")
+async def infer_causal_probability(
+    request: CausalInferenceRequest,
+    _: None = Depends(require_session),
+):
+    """Run exact inference within an explicitly supplied binary causal model."""
+    try:
+        return infer_binary_causal_probability(
+            request.nodes,
+            request.edges,
+            [table.model_dump() for table in request.cpts],
+            request.target,
+            request.evidence,
+            request.interventions,
+        )
+    except CausalInferenceError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
