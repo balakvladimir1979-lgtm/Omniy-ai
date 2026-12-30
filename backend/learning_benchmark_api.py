@@ -135,9 +135,11 @@ class BenchmarkRunWrite(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def reject_boolean_regression_tolerance(cls, value):
-        if isinstance(value, dict) and isinstance(value.get("max_regression"), bool):
-            raise ValueError("max_regression must be a finite numeric value, not a boolean")
+    def reject_non_numeric_regression_tolerance(cls, value):
+        if isinstance(value, dict) and "max_regression" in value:
+            tolerance = value["max_regression"]
+            if not isinstance(tolerance, (int, float)) or isinstance(tolerance, bool):
+                raise ValueError("max_regression must be a JSON number, not a string or boolean")
         return value
 
     @model_validator(mode="after")
@@ -259,9 +261,11 @@ class BenchmarkRetrievalRunWrite(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def reject_boolean_regression_tolerance(cls, value):
-        if isinstance(value, dict) and isinstance(value.get("max_regression"), bool):
-            raise ValueError("max_regression must be a finite numeric value, not a boolean")
+    def reject_non_numeric_regression_tolerance(cls, value):
+        if isinstance(value, dict) and "max_regression" in value:
+            tolerance = value["max_regression"]
+            if not isinstance(tolerance, (int, float)) or isinstance(tolerance, bool):
+                raise ValueError("max_regression must be a JSON number, not a string or boolean")
         return value
 
     @model_validator(mode="after")
