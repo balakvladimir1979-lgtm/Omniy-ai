@@ -561,7 +561,7 @@ def test_scheduler_rejects_dependency_cycles_in_execution_state():
         ready_plan_step_ids(state)
 
 
-@pytest.mark.parametrize("failure_reason", ["", "   ", "\\n\\t"])
+@pytest.mark.parametrize("failure_reason", ["", "   ", "\n\t"])
 def test_failed_plan_step_requires_a_nonblank_failure_reason(failure_reason):
     state = create_plan_execution(valid_payload())
     state = start_plan_step(state, "collect")
