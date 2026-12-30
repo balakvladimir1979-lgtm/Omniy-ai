@@ -123,6 +123,12 @@ def restore_plan_execution(plan: object, saved_state: object) -> tuple[dict[str,
 
 
 def _step_map(state: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    allowed_plan_statuses = {
+        "ready", "in_progress", "in_progress_with_failures",
+        "ready_with_failures", "completed", "failed", "blocked",
+    }
+    if not isinstance(state.get("status"), str) or state.get("status") not in allowed_plan_statuses:
+        raise ValueError("execution_state_status_invalid")
     steps = state.get("steps")
     if not isinstance(steps, list) or not steps:
         raise ValueError("execution_state_steps_invalid")
@@ -132,10 +138,16 @@ def _step_map(state: dict[str, Any]) -> dict[str, dict[str, Any]]:
             raise ValueError("execution_state_step_invalid")
         if step["id"] in result:
             raise ValueError("execution_state_duplicate_step")
+        status = step.get("status")
+        if not isinstance(status, str) or status not in {
+            "pending", "ready", "running", "completed", "failed", "blocked"
+        }:
+            raise ValueError("execution_state_step_status_invalid")
         result[step["id"]] = step
     for step in result.values():
         if not isinstance(step.get("depends_on"), list) or any(
-            dependency not in result for dependency in step["depends_on"]
+            not isinstance(dependency, str) or dependency not in result
+            for dependency in step["depends_on"]
         ):
             raise ValueError("execution_state_dependency_invalid")
     return result
@@ -203,7 +215,7 @@ def finish_plan_step(
     """Finish a running step and release dependants or block failed descendants."""
     if not isinstance(state, dict):
         raise ValueError("execution_state_invalid")
-    if outcome not in {"completed", "failed"}:
+    if not isinstance(outcome, str) or outcome not in {"completed", "failed"}:
         raise ValueError("execution_outcome_invalid")
     if not isinstance(result, str) or len(result) > 6000:
         raise ValueError("execution_result_invalid")
@@ -282,7 +294,11 @@ async def execute_plan_steps(
 
         async def run_one(step, dependencies):
             result = await execute_step(step, dependencies)
-            if not isinstance(result, dict) or result.get("status") not in {"completed", "failed"}:
+            if (
+                not isinstance(result, dict)
+                or not isinstance(result.get("status"), str)
+                or result.get("status") not in {"completed", "failed"}
+            ):
                 raise ValueError("plan_step_executor_result_invalid")
             outcome = result["status"]
             reply = result.get("reply") or ""
