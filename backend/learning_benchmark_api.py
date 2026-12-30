@@ -256,16 +256,18 @@ def build_learning_benchmark_router(
             serialized_result = json.dumps(
                 result, ensure_ascii=False, sort_keys=True, separators=(",", ":")
             )
+            result_fingerprint = _fingerprint_json(result)
             row = conn.execute(
                 """
                 INSERT INTO omnia_learning_benchmark_runs
-                    (dataset_row_id, strategy_row_id, strategy_id, strategy_version, k, max_regression, result, passed)
-                VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s)
+                    (dataset_row_id, strategy_row_id, strategy_id, strategy_version, k,
+                     max_regression, result, result_fingerprint, passed)
+                VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s)
                 RETURNING id, strategy_id, strategy_version, k, passed, created_at
                 """,
                 (
                     dataset_row["id"], strategy_row["id"], request.strategy_id, request.strategy_version,
-                    request.k, request.max_regression, serialized_result, result["passed"],
+                    request.k, request.max_regression, serialized_result, result_fingerprint, result["passed"],
                 ),
             ).fetchone()
         return {
@@ -273,6 +275,7 @@ def build_learning_benchmark_router(
             "result": result,
             "activation_policy": "benchmark_only_creator_approval_and_separate_versioned_deployment",
             "strategy_fingerprint": strategy_row["fingerprint"].strip(),
+            "result_fingerprint": result_fingerprint,
         }
 
     @router.post("/v1/learning/benchmarks/runs")
