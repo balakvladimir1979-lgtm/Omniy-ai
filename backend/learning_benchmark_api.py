@@ -780,6 +780,15 @@ def build_learning_benchmark_router(
                 raise HTTPException(status_code=409, detail="Revoke the existing approval before recording a rejection")
             if request.decision == "reject" and current_status == "rejected":
                 raise HTTPException(status_code=409, detail="Strategy version is already rejected")
+            if (
+                request.decision == "approve"
+                and current_status in {"rejected", "revoked"}
+                and latest["benchmark_run_id"] == request.benchmark_run_id
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail="A new verified benchmark run is required after rejection or revocation",
+                )
             if request.decision == "revoke":
                 if current_status != "approved":
                     raise HTTPException(status_code=409, detail="Only an approved strategy version can be revoked")
