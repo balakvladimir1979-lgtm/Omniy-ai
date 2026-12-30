@@ -9175,3 +9175,62 @@ def test_learning_retrieval_reports_candidate_truncation_when_no_results_survive
     assert found.candidate_window_truncated is True
     reasons = main.memory_retrieval_limit_reasons([], found)
     assert any("одобренных уроков" in reason for reason in reasons)
+
+
+def test_memory_relation_candidate_window_truncation_is_reported(monkeypatch):
+    from datetime import datetime, timezone
+
+    class Result:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def fetchall(self):
+            return self.rows
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, query, params=None):
+            if "FROM omnia_memory m LEFT JOIN" in query:
+                return Result([{
+                    "id": 10,
+                    "text": "Основная запись памяти",
+                    "created_at": datetime(2026, 12, 30, tzinfo=timezone.utc),
+                    "full_text_score": 0.9,
+                    "memory_kind": "note",
+                    "source": "user_input",
+                    "confidence": None,
+                    "task_id": None,
+                    "verification_status": "unverified",
+                }])
+            if "FROM omnia_memory_evidence" in query:
+                return Result([])
+            if "FROM omnia_memory_relations r" in query:
+                assert "COUNT(*) OVER (PARTITION BY s.memory_id)" in query
+                assert "truncated_memory_ids AS" in query
+                return Result([{
+                    "id": 77,
+                    "source_memory_id": 10,
+                    "target_memory_id": 11,
+                    "relation_type": "supports",
+                    "confidence": 0.8,
+                    "rationale": "Связь проверена сравнением записей.",
+                    "created_by": "creator",
+                    "source_text": "Основная запись памяти",
+                    "target_text": "Связанная запись памяти",
+                    "source_relations_truncated": True,
+                    "target_relations_truncated": False,
+                }])
+            raise AssertionError("Unexpected memory query")
+
+    monkeypatch.setattr(main, "memory_connection", lambda: FakeConnection())
+    items = main.retrieve_relevant_memories("основная запись памяти", limit=1)
+
+    assert len(items) == 1
+    assert items[0]["relations_status"] == "degraded"
+    reasons = main.memory_retrieval_limit_reasons(items)
+    assert any("граф связей" in reason for reason in reasons)
