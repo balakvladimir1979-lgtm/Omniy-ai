@@ -1082,6 +1082,10 @@ def test_memory_retrieval_uses_postgres_fulltext_and_keyword_ranking(monkeypatch
     assert len(items) == 2
     assert items[0]["id"] == 12
     assert items[0]["relevance"] > items[1]["relevance"]
+    assert items[0]["relevance_breakdown"]["match_type"] == "direct_lexical"
+    assert items[0]["relevance_breakdown"]["matched_term_count"] == 2
+    assert items[0]["relevance_breakdown"]["query_coverage"] == 1.0
+    assert items[0]["relevance_breakdown"]["score_formula"].startswith("coverage *")
 
 
 def test_memory_retrieval_keeps_english_stemmed_matches_without_exact_token_overlap(monkeypatch):
@@ -1124,6 +1128,9 @@ def test_memory_retrieval_keeps_english_stemmed_matches_without_exact_token_over
     assert len(captured["params"]) == 9
     assert [item["id"] for item in items] == [91]
     assert items[0]["relevance"] == 0.32
+    assert items[0]["relevance_breakdown"]["match_type"] == "morphological_only"
+    assert items[0]["relevance_breakdown"]["matching_languages"] == ["english"]
+    assert items[0]["relevance_breakdown"]["matched_term_count"] == 0
 
 
 def test_learning_retrieval_keeps_russian_stemmed_matches_without_exact_token_overlap(monkeypatch):
