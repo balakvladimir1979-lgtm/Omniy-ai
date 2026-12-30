@@ -1043,7 +1043,7 @@ def test_learning_retrieval_keeps_russian_stemmed_matches_without_exact_token_ov
         def execute(self, query, params=None):
             assert "to_tsvector('russian', lesson || ' ' || evidence)" in query
             assert "idx_omnia_learning_lessons_russian_fts" not in query
-            assert len(params) == 7
+            assert len(params) == 10
 
             class Result:
                 def fetchall(self):
@@ -1061,6 +1061,36 @@ def test_learning_retrieval_keeps_russian_stemmed_matches_without_exact_token_ov
     monkeypatch.setattr(main, "learning_connection", lambda: FakeConnection())
     items = main.retrieve_relevant_learning_lessons("редкими монетами", limit=5)
     assert [item["id"] for item in items] == [77]
+    assert items[0]["relevance"] == 0.32
+
+
+def test_learning_retrieval_keeps_english_stemmed_matches_without_exact_token_overlap(monkeypatch):
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            assert "to_tsvector('english', lesson || ' ' || evidence)" in query
+            assert len(params) == 10
+
+            class Result:
+                def fetchall(self):
+                    return [{
+                        "id": 78,
+                        "category": "science",
+                        "lesson": "Optical calibration procedure",
+                        "evidence": "Use a verified calibration procedure.",
+                        "created_at": None,
+                        "full_text_score": 0.0,
+                        "russian_full_text_score": 0.0,
+                        "english_full_text_score": 0.4,
+                    }]
+            return Result()
+
+    monkeypatch.setattr(main, "learning_connection", lambda: FakeConnection())
+    items = main.retrieve_relevant_learning_lessons("calibrations procedures", limit=5)
+    assert [item["id"] for item in items] == [78]
     assert items[0]["relevance"] == 0.32
 
 
@@ -5908,7 +5938,7 @@ def test_learning_retrieval_uses_full_text_query_not_latest_id_window(monkeypatc
     assert "to_tsquery('simple', %s)" in captured["query"]
     assert "WHERE revoked_at IS NULL" in captured["query"]
     assert "ORDER BY id DESC LIMIT 300" not in captured["query"]
-    assert captured["params"] == ("calibration | quartz | telescope",) * 6 + (300,)
+    assert captured["params"] == ("calibration | quartz | telescope",) * 9 + (300,)
 
 
 def test_learning_retrieval_excludes_revoked_lessons(monkeypatch):
@@ -6839,7 +6869,7 @@ def test_learning_retrieval_applies_validated_strategy_parameters(monkeypatch):
     result = main.retrieve_relevant_learning_lessons(
         "проверять память", limit=12, strategy_manifest=manifest
     )
-    assert captured["params"][6] == 7
+    assert captured["params"][9] == 7
     assert "LIMIT %s" in captured["query"]
     assert result == []
 
