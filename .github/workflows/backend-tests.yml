@@ -22,7 +22,7 @@ jobs:
           python -m pip install -r backend/requirements.txt pytest
       - name: Compile backend
         working-directory: backend
-        run: python -m py_compile main.py learning_benchmark.py learning_benchmark_dataset.py learning_benchmark_api.py learning_strategy_manifest.py test_learning_strategy_manifest.py test_main.py test_memory_kernel_postgres.py test_learning_benchmark_dataset.py test_learning_benchmark.py test_learning_benchmark_api.py test_learning_benchmark_store_postgres.py
+        run: python -m py_compile main.py learning_benchmark.py learning_benchmark_dataset.py learning_benchmark_api.py learning_strategy_manifest.py learning_strategy_api.py test_learning_strategy_manifest.py test_main.py test_memory_kernel_postgres.py test_learning_benchmark_dataset.py test_learning_benchmark.py test_learning_benchmark_api.py test_learning_benchmark_store_postgres.py
       - name: Run backend tests
         working-directory: backend
         run: pytest -q
