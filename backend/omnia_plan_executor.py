@@ -174,6 +174,8 @@ def finish_plan_step(
         raise ValueError("execution_outcome_invalid")
     if not isinstance(result, str) or len(result) > 6000:
         raise ValueError("execution_result_invalid")
+    if outcome == "completed" and not result.strip():
+        raise ValueError("execution_result_invalid")
     if not isinstance(error, str) or len(error) > 1000:
         raise ValueError("execution_error_invalid")
     updated = deepcopy(state)
@@ -253,6 +255,8 @@ async def execute_plan_steps(
             reply = result.get("reply") or ""
             error = result.get("error") or ""
             if not isinstance(reply, str) or not isinstance(error, str):
+                raise ValueError("plan_step_executor_result_invalid")
+            if outcome == "completed" and not reply.strip():
                 raise ValueError("plan_step_executor_result_invalid")
             return outcome, reply[:6000], error[:1000]
 
