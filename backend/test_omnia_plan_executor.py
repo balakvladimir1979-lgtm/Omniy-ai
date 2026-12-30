@@ -221,3 +221,36 @@ def test_plan_runner_rejects_invalid_concurrency_limits(limit):
 
     with pytest.raises(ValueError, match="execution_concurrency_invalid"):
         asyncio.run(execute_plan_steps(create_plan_execution(valid_payload()), execute, max_concurrency=limit))
+
+
+
+def test_plan_runner_emits_durable_state_snapshots_for_each_transition():
+    import asyncio
+    from omnia_plan_executor import execute_plan_steps
+
+    snapshots = []
+
+    async def execute(step, dependencies):
+        return {"status": "completed", "reply": "verified"}
+
+    async def persist(state):
+        snapshots.append(copy.deepcopy(state))
+
+    final_state, _ = asyncio.run(
+        execute_plan_steps(
+            create_plan_execution(valid_payload()),
+            execute,
+            on_state_change=persist,
+        )
+    )
+    assert snapshots[0]["steps"][0]["status"] == "ready"
+    assert any(
+        item["steps"][0]["status"] == "running"
+        for item in snapshots
+    )
+    assert snapshots[-1]["status"] == "completed"
+    assert snapshots[-1] == final_state
+    assert all(
+        item["steps"][0]["status"] != "running"
+        for item in snapshots[-1:]
+    )
