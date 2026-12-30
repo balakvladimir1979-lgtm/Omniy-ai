@@ -20,13 +20,27 @@ class BenchmarkStrategyWrite(BaseModel):
     manifest: dict[str, object]
 
 
+def _schema_objects_exist(conn, relations: tuple[str, ...]) -> bool:
+    """Check committed schema state instead of trusting a process-local cache."""
+    query = "SELECT " + " AND ".join(
+        "to_regclass(%s) IS NOT NULL" for _ in relations
+    )
+    row = conn.execute(query, relations).fetchone()
+    return bool(row and row[0])
+
+
 def ensure_strategy_schema(conn) -> None:
     global _schema_ready
-    if _schema_ready:
+    if _schema_ready and _schema_objects_exist(
+        conn, ("omnia_learning_benchmark_strategies",)
+    ):
         return
     with _schema_lock:
-        if _schema_ready:
+        if _schema_ready and _schema_objects_exist(
+            conn, ("omnia_learning_benchmark_strategies",)
+        ):
             return
+        _schema_ready = False
         conn.execute("SELECT pg_advisory_xact_lock(1330790734, 5)")
         conn.execute("""
             CREATE TABLE IF NOT EXISTS omnia_learning_benchmark_strategies (
@@ -69,11 +83,16 @@ def ensure_strategy_schema(conn) -> None:
 def ensure_strategy_run_link(conn) -> None:
     """Add a nullable FK for new runs while preserving legacy benchmark history."""
     global _run_link_ready
-    if _run_link_ready:
+    if _run_link_ready and _schema_objects_exist(
+        conn, ("idx_omnia_learning_benchmark_runs_strategy",)
+    ):
         return
     with _schema_lock:
-        if _run_link_ready:
+        if _run_link_ready and _schema_objects_exist(
+            conn, ("idx_omnia_learning_benchmark_runs_strategy",)
+        ):
             return
+        _run_link_ready = False
         conn.execute("SELECT pg_advisory_xact_lock(1330790734, 6)")
         conn.execute("""
             ALTER TABLE omnia_learning_benchmark_runs
