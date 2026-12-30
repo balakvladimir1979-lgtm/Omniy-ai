@@ -208,3 +208,23 @@ def test_discrete_model_fingerprint_is_stable_under_reordered_inputs():
 
     assert first["model_fingerprint"] == reordered["model_fingerprint"]
     assert first["inference_fingerprint"] == reordered["inference_fingerprint"]
+
+
+
+def test_discrete_inference_rejects_integer_probabilities_that_overflow_float_conversion():
+    oversized_probability = 10 ** 10000
+    invalid = [
+        {
+            "node": "Weather",
+            "rows": [{
+                "when": {},
+                "probabilities": {"sunny": oversized_probability, "rainy": 0},
+            }],
+        },
+        CPTS[1],
+    ]
+
+    with pytest.raises(DiscreteCausalInferenceError, match="finite values from 0 to 1"):
+        infer_finite_discrete_causal_probability(
+            NODES, DOMAINS, EDGES, invalid, "Traffic"
+        )
