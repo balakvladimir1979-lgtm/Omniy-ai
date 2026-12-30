@@ -54,7 +54,7 @@ def test_manifest_rejects_unsupported_schema_version(bad_version):
         load_learning_strategy_manifest(source)
 
 
-@pytest.mark.parametrize("bad_version", ["1", "v1.0.0", "1.0", "1.0.0.1", "1.0.0 "])
+@pytest.mark.parametrize("bad_version", ["1", "v1.0.0", "1.0", "1.0.0.1", "1.0.0 ", "1." + "0" * 130 + ".0"])
 def test_manifest_requires_semantic_strategy_version(bad_version):
     source = valid_manifest()
     source["version"] = bad_version
