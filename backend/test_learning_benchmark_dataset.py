@@ -118,3 +118,14 @@ def test_dataset_rejects_extra_case_fields():
     source["cases"][0]["unreviewed"] = True
     with pytest.raises(ValueError, match="exactly query_id"):
         load_benchmark_dataset(source)
+
+
+def test_dataset_trims_identifiers_and_provenance():
+    source = valid_dataset()
+    source["dataset_id"] = " curated-set "
+    source["cases"][0]["query_id"] = " coin-identification "
+    source["cases"][0]["annotation_basis"] = " manual review "
+    loaded = load_benchmark_dataset(source)
+    assert loaded["dataset_id"] == "curated-set"
+    assert loaded["cases"][0]["query_id"] == "coin-identification"
+    assert loaded["cases"][0]["annotation_basis"] == "manual review"
