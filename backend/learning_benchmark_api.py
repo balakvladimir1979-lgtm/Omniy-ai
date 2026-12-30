@@ -768,7 +768,12 @@ def build_learning_benchmark_router(
                 """,
                 (strategy_row["id"],),
             ).fetchone()
-            current_status = latest["decision"] if latest else "unreviewed"
+            current_decision = latest["decision"] if latest else None
+            current_status = {
+                "approve": "approved",
+                "reject": "rejected",
+                "revoke": "revoked",
+            }.get(current_decision, "unreviewed")
             if request.decision == "approve" and current_status == "approved":
                 raise HTTPException(status_code=409, detail="Strategy version is already approved")
             if request.decision == "reject" and current_status == "approved":
@@ -776,7 +781,7 @@ def build_learning_benchmark_router(
             if request.decision == "reject" and current_status == "rejected":
                 raise HTTPException(status_code=409, detail="Strategy version is already rejected")
             if request.decision == "revoke":
-                if current_status != "approve":
+                if current_status != "approved":
                     raise HTTPException(status_code=409, detail="Only an approved strategy version can be revoked")
                 if latest["benchmark_run_id"] != request.benchmark_run_id:
                     raise HTTPException(status_code=409, detail="Revocation must reference the benchmark run used for approval")
