@@ -5080,7 +5080,7 @@ async def retrieve_kernel_context_async(task: str):
             raise memory_result
         remembered = []
         retrieval_errors.append(
-            "Долговременная память не извлечена (" + type(memory_result).__name__ + ")"
+            "Контекст долговременной памяти недоступен: хранилище памяти не извлечено (" + type(memory_result).__name__ + ")"
         )
     else:
         remembered = memory_result
