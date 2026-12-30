@@ -107,3 +107,99 @@ def test_plan_step_count_matches_coordinator_contract():
     ]
     with pytest.raises(ValueError, match="steps_count_out_of_range"):
         validate_plan_payload(six_steps)
+
+
+
+def test_plan_acceptance_audit_requires_exact_criterion_coverage():
+    from omnia_planning import extract_plan_acceptance_audit
+
+    plan = valid_payload()
+    audit = {
+        "steps": [
+            {
+                "id": step["id"],
+                "criteria": [
+                    {"criterion": criterion, "status": "satisfied", "evidence": "Ссылка на результат этапа"}
+                    for criterion in step["acceptance_criteria"]
+                ],
+            }
+            for step in plan["steps"]
+        ]
+    }
+    result = extract_plan_acceptance_audit(
+        "Аудит завершён.\\nOMNIA_PLAN_AUDIT_JSON:\\n" + json.dumps(audit, ensure_ascii=False),
+        plan,
+    )
+    assert result["status"] == "passed"
+    assert result["requires_attention"] is False
+    assert len(result["steps"]) == len(plan["steps"])
+
+
+def test_plan_acceptance_audit_flags_unsatisfied_and_uncertain_criteria():
+    from omnia_planning import extract_plan_acceptance_audit
+
+    plan = valid_payload()
+    audit = {
+        "steps": [
+            {
+                "id": step["id"],
+                "criteria": [
+                    {
+                        "criterion": criterion,
+                        "status": "uncertain" if index == 0 else "satisfied",
+                        "evidence": "Недостаточно проверяемых свидетельств",
+                    }
+                    for index, criterion in enumerate(step["acceptance_criteria"])
+                ],
+            }
+            for step in plan["steps"]
+        ]
+    }
+    result = extract_plan_acceptance_audit(
+        "OMNIA_PLAN_AUDIT_JSON:\\n" + json.dumps(audit, ensure_ascii=False),
+        plan,
+    )
+    assert result["status"] == "needs_attention"
+    assert result["requires_attention"] is True
+
+
+def test_plan_acceptance_audit_fails_closed_when_criterion_is_missing():
+    from omnia_planning import extract_plan_acceptance_audit
+
+    plan = valid_payload()
+    audit = {"steps": [{"id": step["id"], "criteria": []} for step in plan["steps"]]}
+    result = extract_plan_acceptance_audit(
+        "OMNIA_PLAN_AUDIT_JSON:\\n" + json.dumps(audit, ensure_ascii=False),
+        plan,
+    )
+    assert result["status"] == "invalid"
+    assert result["requires_attention"] is True
+    assert result["error"] == "plan_audit_criteria_coverage_incomplete"
+
+
+def test_plan_acceptance_audit_requires_marker_and_rejects_trailing_text():
+    from omnia_planning import extract_plan_acceptance_audit
+
+    plan = valid_payload()
+    missing = extract_plan_acceptance_audit("СТАТУС: ПРОВЕРЕНО", plan)
+    assert missing["status"] == "not_provided"
+    assert missing["requires_attention"] is True
+
+    audit = {
+        "steps": [
+            {
+                "id": step["id"],
+                "criteria": [
+                    {"criterion": criterion, "status": "satisfied", "evidence": "Проверено"}
+                    for criterion in step["acceptance_criteria"]
+                ],
+            }
+            for step in plan["steps"]
+        ]
+    }
+    trailing = extract_plan_acceptance_audit(
+        "OMNIA_PLAN_AUDIT_JSON:\\n" + json.dumps(audit, ensure_ascii=False) + "\\nдополнительный текст",
+        plan,
+    )
+    assert trailing["status"] == "invalid"
+    assert trailing["error"] == "trailing_content_after_plan_audit"
