@@ -5497,6 +5497,11 @@ def test_closed_kernel_uses_symbolic_counterexample_to_force_correction(monkeypa
     assert symbolic["status"] == "needs_attention"
     assert correction["status"] == "completed"
     assert any("ДЕТЕРМИНИРОВАННЫЕ ПРОВЕРКИ ФОРМАЛИЗАЦИИ" in prompt for prompt, _ in prompts)
+    audit_prompt = next(
+        prompt for prompt, instructions in prompts
+        if "независимый аудитор ядра omnia" in instructions.casefold()
+    )
+    assert "Никогда не придумывай вероятности" in audit_prompt
 
 
 def test_kernel_diagnostics_warns_when_deterministic_reasoning_finds_gaps():
