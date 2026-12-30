@@ -2936,6 +2936,12 @@ def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, obj
                         target_item["conflict_status"] = "declared_conflict"
                         if source_id not in target_item["conflicts_with"]:
                             target_item["conflicts_with"].append(source_id)
+            # Prompt serialization intentionally carries at most eight edges per
+            # memory. Disclose this second-stage bound even when the DB query's
+            # larger 50-edge window itself was not truncated.
+            for item in selected:
+                if len(item.get("relations", [])) > 8:
+                    item["relations_status"] = "degraded"
         except Exception as relation_error:
             import logging
             logging.getLogger("omnia.memory.graph").warning(
