@@ -6,7 +6,7 @@ from threading import Lock
 from typing import Callable
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, FiniteFloat, StrictInt, model_validator
 
 from learning_benchmark import compare_ranking_sets
 from learning_benchmark_dataset import load_benchmark_dataset
@@ -71,10 +71,10 @@ class BenchmarkRunWrite(BaseModel):
     dataset_fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
     strategy_id: str = Field(min_length=1, max_length=120)
     strategy_version: str = Field(min_length=1, max_length=120)
-    baseline_by_query: dict[str, list[int]]
-    candidate_by_query: dict[str, list[int]]
+    baseline_by_query: dict[str, list[StrictInt]]
+    candidate_by_query: dict[str, list[StrictInt]]
     k: int = Field(default=10, ge=1, le=100)
-    max_regression: float = Field(default=0.0, ge=0.0, le=1.0)
+    max_regression: FiniteFloat = Field(default=0.0, ge=0.0, le=1.0)
 
     @model_validator(mode="after")
     def validate_strategy_identity(self):
