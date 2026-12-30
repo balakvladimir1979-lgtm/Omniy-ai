@@ -8365,3 +8365,42 @@ def test_direct_team_marks_memory_context_degraded_when_input_budget_is_exceeded
         )
     )
     assert result["memory_context_status"] == "degraded"
+
+
+def test_kernel_run_reports_combined_retrieved_memory_budget_truncation(monkeypatch):
+    persisted = []
+    prompts = []
+
+    async def retrieved_context(*args, **kwargs):
+        return ([{"content": "retrieved-" + ("x" * 1500)} for _ in range(10)], [], [])
+
+    async def fake_team(*args, **kwargs):
+        return {
+            "stages": [{"agent": "coordinator", "status": "completed", "model": "test", "reply": "План"}],
+            "completed_agents": ["coordinator"],
+            "failed_agents": [],
+            "partial": False,
+        }
+
+    async def fake_route(messages, instructions, max_tokens, **kwargs):
+        prompts.append(messages[0]["content"])
+        if "независимый аудитор" in instructions.lower():
+            return "СТАТУС: ПРОВЕРЕНО\\nНЕЗАКРЫТЫЕ ЗАМЕЧАНИЯ: 0\\nНЕПОДТВЕРЖДЁННЫЕ УТВЕРЖДЕНИЯ: 0", "test-audit"
+        return "Итог с учётом ограничений.", "test-final"
+
+    monkeypatch.setattr(main, "retrieve_kernel_context_async", retrieved_context)
+    monkeypatch.setattr(main, "_run_team_impl", fake_team)
+    monkeypatch.setattr(main, "route_ai_request", fake_route)
+    monkeypatch.setattr(main, "persist_kernel_run", lambda *args, **kwargs: persisted.append(args))
+
+    main.asyncio.run(
+        main.run_closed_kernel("run-combined-memory-budget", "Проверь объединённый контекст", [], "worker-1")
+    )
+
+    assert any("Итоговый объединённый контекст был ограничен" in prompt for prompt in prompts)
+    assert any(
+        step["step"] == "memory_retrieval"
+        and step["status"] == "degraded"
+        and "общий бюджет контекста" in step["detail"]
+        for step in persisted[-1][2]
+    )
