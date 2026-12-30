@@ -2178,6 +2178,17 @@ def record_creator_correction(text: str) -> bool:
     return True
 
 
+def _finite_nonnegative_score(value: object) -> float:
+    """Normalize database ranking values without leaking malformed numeric data."""
+    if isinstance(value, bool):
+        return 0.0
+    try:
+        score = float(value or 0.0)
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+    return score if math.isfinite(score) and score >= 0.0 else 0.0
+
+
 def retrieve_relevant_learning_lessons(
     query: str,
     limit: int = 6,
@@ -2256,9 +2267,9 @@ def retrieve_relevant_learning_lessons(
             if token not in stop
         }
         overlap = terms & words
-        full_text_score = float(row.get("full_text_score") or 0.0)
-        russian_full_text_score = float(row.get("russian_full_text_score") or 0.0)
-        english_full_text_score = float(row.get("english_full_text_score") or 0.0)
+        full_text_score = _finite_nonnegative_score(row.get("full_text_score"))
+        russian_full_text_score = _finite_nonnegative_score(row.get("russian_full_text_score"))
+        english_full_text_score = _finite_nonnegative_score(row.get("english_full_text_score"))
         best_full_text_score = max(
             full_text_score, russian_full_text_score, english_full_text_score
         )
@@ -2718,11 +2729,13 @@ def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, obj
             if token not in stop_words
         }
         overlap = query_terms & memory_terms
-        simple_full_text_score = float(
-            row.get("simple_full_text_score") or row.get("full_text_score") or 0.0
+        simple_full_text_score = _finite_nonnegative_score(
+            row.get("simple_full_text_score")
+            if row.get("simple_full_text_score") is not None
+            else row.get("full_text_score")
         )
-        russian_full_text_score = float(row.get("russian_full_text_score") or 0.0)
-        english_full_text_score = float(row.get("english_full_text_score") or 0.0)
+        russian_full_text_score = _finite_nonnegative_score(row.get("russian_full_text_score"))
+        english_full_text_score = _finite_nonnegative_score(row.get("english_full_text_score"))
         full_text_score = max(
             simple_full_text_score, russian_full_text_score, english_full_text_score
         )

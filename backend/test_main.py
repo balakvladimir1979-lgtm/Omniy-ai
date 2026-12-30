@@ -8762,3 +8762,15 @@ def test_memory_prompt_safely_serializes_malformed_relation_memory_ids(malformed
 
     assert '"relation_type":"supports"' in rendered
     assert '"related_memory_id":null' in rendered
+
+
+@pytest.mark.parametrize("malformed_score", [
+    "not-a-number", [], {}, True, float("nan"), float("inf"), float("-inf"), -0.5,
+])
+def test_retrieval_score_normalizer_rejects_malformed_and_nonfinite_values(malformed_score):
+    assert main._finite_nonnegative_score(malformed_score) == 0.0
+
+
+@pytest.mark.parametrize("valid_score, expected", [(0, 0.0), (0.4, 0.4), ("0.25", 0.25)])
+def test_retrieval_score_normalizer_preserves_valid_nonnegative_values(valid_score, expected):
+    assert main._finite_nonnegative_score(valid_score) == expected
