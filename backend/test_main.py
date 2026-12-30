@@ -8544,6 +8544,16 @@ def test_closed_kernel_passes_validated_plan_to_audit_and_final_synthesis(monkey
     assert status == "completed"
     assert worker == "worker-plan"
     assert planning["plan_status"] == "valid"
+    assert planning["plan_execution_status"] == "descriptive_only"
     assert planning["plan"] == plan
     assert result == "Итоговый ответ с учётом плана."
     assert any("Для каждого утверждения указано подтверждение или пробел" in prompt for prompt in prompts)
+
+
+def test_kernel_diagnostics_discloses_descriptive_only_coordinator_plan():
+    result = main.kernel_run_diagnostics([
+        {"step": "planning_and_specialists", "status": "completed",
+         "plan_status": "valid", "plan_execution_status": "descriptive_only"},
+    ])
+    assert result["partial"] is True
+    assert any("не исполняются отдельным планировщиком" in item for item in result["warnings"])
