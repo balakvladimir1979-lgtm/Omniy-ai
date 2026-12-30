@@ -1089,3 +1089,27 @@ def test_postgres_learning_retrieval_marks_candidate_window_truncation():
 
     assert len(found) == 6
     assert all(item["candidate_window_truncated"] is True for item in found)
+
+
+def test_kernel_idempotency_lookup_does_not_block_event_loop(monkeypatch):
+    assert_kernel_adapter_keeps_event_loop_responsive(
+        lambda: main.find_kernel_run_by_request_key_async(
+            "22222222-2222-4222-8222-222222222222"
+        ),
+        monkeypatch,
+        "find_kernel_run_by_request_key",
+    )
+
+
+def test_kernel_run_acceptance_insert_does_not_block_event_loop(monkeypatch):
+    assert_kernel_adapter_keeps_event_loop_responsive(
+        lambda: main.create_kernel_run_record_async(
+            "11111111-1111-4111-8111-111111111111",
+            "kernel acceptance responsiveness",
+            [],
+            None,
+            [{"step": "accepted", "status": "completed", "detail": "accepted"}],
+        ),
+        monkeypatch,
+        "create_kernel_run_record",
+    )

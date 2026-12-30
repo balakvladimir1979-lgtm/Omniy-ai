@@ -5833,6 +5833,86 @@ async def run_closed_kernel(
         logging.getLogger("omnia.kernel").exception("Kernel run %s failed", run_id)
 
 
+def find_kernel_run_by_request_key(request_key: str):
+    """Read an idempotent kernel request using a synchronous database connection."""
+    with kernel_connection() as conn:
+        return conn.execute(
+            "SELECT id,task,memory,status,trace FROM omnia_kernel_runs WHERE request_key=%s",
+            (request_key,),
+        ).fetchone()
+
+
+def create_kernel_run_record(
+    run_id: str,
+    task: str,
+    memory: list[str],
+    request_key: str | None,
+    initial_trace: list[dict[str, object]],
+) -> dict[str, object]:
+    """Persist a queued run and atomically resolve a concurrent idempotency-key winner."""
+    serialized_trace = json.dumps(initial_trace, ensure_ascii=False)
+    serialized_memory = json.dumps(memory, ensure_ascii=False)
+    with kernel_connection() as conn:
+        if request_key:
+            inserted = conn.execute(
+                """INSERT INTO omnia_kernel_runs(id,task,status,trace,memory,request_key)
+                   VALUES(%s,%s,%s,%s::jsonb,%s::jsonb,%s)
+                   ON CONFLICT (request_key) DO NOTHING
+                   RETURNING id,task,memory""",
+                (run_id, task, "queued", serialized_trace, serialized_memory, request_key),
+            ).fetchone()
+            if inserted:
+                return {
+                    "id": inserted["id"],
+                    "task": task,
+                    "memory": memory,
+                    "status": "queued",
+                    "trace": initial_trace,
+                    "deduplicated": False,
+                }
+            existing = conn.execute(
+                "SELECT id,task,memory,status,trace FROM omnia_kernel_runs WHERE request_key=%s",
+                (request_key,),
+            ).fetchone()
+            if not existing:
+                raise HTTPException(status_code=503, detail="Could not resolve the idempotent kernel request")
+            stored_memory = existing.get("memory") or []
+            if existing["task"] != task or stored_memory != memory:
+                raise HTTPException(status_code=409, detail="Idempotency-Key was already used for a different kernel request")
+            return {**existing, "deduplicated": True}
+
+        conn.execute(
+            "INSERT INTO omnia_kernel_runs(id,task,status,trace,memory) VALUES(%s,%s,%s,%s::jsonb,%s::jsonb)",
+            (run_id, task, "queued", serialized_trace, serialized_memory),
+        )
+    return {
+        "id": run_id,
+        "task": task,
+        "memory": memory,
+        "status": "queued",
+        "trace": initial_trace,
+        "deduplicated": False,
+    }
+
+
+async def find_kernel_run_by_request_key_async(request_key: str):
+    """Read an idempotency record without blocking the async request loop."""
+    return await asyncio.to_thread(find_kernel_run_by_request_key, request_key)
+
+
+async def create_kernel_run_record_async(
+    run_id: str,
+    task: str,
+    memory: list[str],
+    request_key: str | None,
+    initial_trace: list[dict[str, object]],
+) -> dict[str, object]:
+    """Persist a queued kernel run without blocking the async request loop."""
+    return await asyncio.to_thread(
+        create_kernel_run_record, run_id, task, memory, request_key, initial_trace
+    )
+
+
 @app.post("/v1/kernel/execute")
 async def execute_closed_kernel(request: KernelTaskRequest, http_request: Request,
                                 idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
@@ -5876,11 +5956,7 @@ async def execute_closed_kernel(request: KernelTaskRequest, http_request: Reques
     # A client retry must recover the original run, including its durable trace,
     # even if a provider went offline or the rate limit was reached after acceptance.
     if parsed_key:
-        with kernel_connection() as conn:
-            existing = conn.execute(
-                "SELECT id,task,memory,status,trace FROM omnia_kernel_runs WHERE request_key=%s",
-                (parsed_key,),
-            ).fetchone()
+        existing = await find_kernel_run_by_request_key_async(parsed_key)
         if existing:
             stored_memory = existing.get("memory") or []
             if existing["task"] != task or stored_memory != memory:
@@ -5894,40 +5970,21 @@ async def execute_closed_kernel(request: KernelTaskRequest, http_request: Reques
         raise HTTPException(status_code=503, detail="AI provider key is not configured")
 
     run_id = str(uuid.uuid4())
-    with kernel_connection() as conn:
-        if parsed_key:
-            inserted = conn.execute(
-                """INSERT INTO omnia_kernel_runs(id,task,status,trace,memory,request_key)
-                   VALUES(%s,%s,%s,%s::jsonb,%s::jsonb,%s)
-                   ON CONFLICT (request_key) DO NOTHING
-                   RETURNING id,task,memory""",
-                (run_id, task, "queued",
-                 json.dumps(initial_trace, ensure_ascii=False),
-                 json.dumps(memory, ensure_ascii=False), parsed_key),
-            ).fetchone()
-            if inserted:
-                run_id = str(inserted["id"])
-            else:
-                # Another request with the same key won the insert race.
-                existing = conn.execute(
-                    "SELECT id,task,memory,status,trace FROM omnia_kernel_runs WHERE request_key=%s",
-                    (parsed_key,),
-                ).fetchone()
-                if not existing:
-                    raise HTTPException(status_code=503, detail="Could not resolve the idempotent kernel request")
-                stored_memory = existing.get("memory") or []
-                if existing["task"] != task or stored_memory != memory:
-                    raise HTTPException(status_code=409, detail="Idempotency-Key was already used for a different kernel request")
-                return {"run_id":str(existing["id"]),"status":existing["status"],"execution_mode":"durable_database_worker",
-                        "steps":existing_run_steps(existing),
-                        "audit":"","final":"","poll_url":"/v1/kernel/runs","deduplicated":True}
-        else:
-            conn.execute(
-                "INSERT INTO omnia_kernel_runs(id,task,status,trace,memory) VALUES(%s,%s,%s,%s::jsonb,%s::jsonb)",
-                (run_id, task, "queued",
-                 json.dumps(initial_trace, ensure_ascii=False),
-                 json.dumps(memory, ensure_ascii=False)),
-            )
+    accepted = await create_kernel_run_record_async(
+        run_id, task, memory, parsed_key, initial_trace
+    )
+    if accepted["deduplicated"]:
+        return {
+            "run_id": str(accepted["id"]),
+            "status": accepted["status"],
+            "execution_mode": "durable_database_worker",
+            "steps": existing_run_steps(accepted),
+            "audit": "",
+            "final": "",
+            "poll_url": "/v1/kernel/runs",
+            "deduplicated": True,
+        }
+    run_id = str(accepted["id"])
     return {"run_id":run_id,"status":"queued","execution_mode":"durable_database_worker",
             "steps":initial_trace,
             "audit":"","final":"","poll_url":"/v1/kernel/runs","deduplicated":False}
