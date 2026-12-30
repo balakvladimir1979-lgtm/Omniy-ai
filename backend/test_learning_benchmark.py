@@ -1,6 +1,8 @@
 import pytest
 
-from learning_benchmark import compare_ranking_sets, evaluate_ranking
+from learning_benchmark import (
+    compare_ranking_sets, compare_ranking_suites, evaluate_ranking, evaluate_ranking_suite,
+)
 
 
 def test_perfect_ranking_scores_all_metrics_as_one():
@@ -155,3 +157,87 @@ def test_ranking_metrics_reject_ids_outside_postgres_bigint_range():
         evaluate_ranking([9_223_372_036_854_775_808], [1])
     with pytest.raises(ValueError, match="retrieved_ids"):
         evaluate_ranking([1], [9_223_372_036_854_775_808])
+
+
+def _suite_case(query_id, relevant, retrieved):
+    return {"query_id": query_id, "relevant_ids": relevant, "retrieved_ids": retrieved}
+
+
+def test_suite_evaluation_returns_macro_and_per_query_metrics():
+    report = evaluate_ranking_suite(
+        [_suite_case("q1", [1], [1]), _suite_case("q2", [2], [99])], k=2
+    )
+    assert report["query_count"] == 2
+    assert report["macro_metrics"]["recall_at_k"] == 0.5
+    assert report["macro_metrics"]["ndcg_at_k"] == 0.5
+    assert set(report["per_query"]) == {"q1", "q2"}
+
+
+def test_suite_evaluation_rejects_empty_duplicate_and_malformed_cases():
+    with pytest.raises(ValueError, match="non-empty"):
+        evaluate_ranking_suite([])
+    with pytest.raises(ValueError, match="unique"):
+        evaluate_ranking_suite([_suite_case("q", [1], [1]), _suite_case("q", [1], [1])])
+    with pytest.raises(ValueError, match="query_id"):
+        evaluate_ranking_suite([_suite_case(" ", [1], [1])])
+
+
+def test_paired_suite_comparison_passes_non_regressing_candidate():
+    baseline = [_suite_case("q1", [1], [99]), _suite_case("q2", [2], [2])]
+    candidate = [_suite_case("q1", [1], [1]), _suite_case("q2", [2], [2])]
+    result = compare_ranking_suites(baseline, candidate, k=2)
+    assert result["candidate_passes_evaluation_gate"] is True
+    assert result["mean_ndcg_delta"] == 0.5
+    assert result["activation"].startswith("not_performed")
+
+
+def test_paired_suite_comparison_rejects_candidate_with_query_regression():
+    baseline = [_suite_case("q1", [1], [1]), _suite_case("q2", [2], [2])]
+    candidate = [_suite_case("q1", [1], [99]), _suite_case("q2", [2], [2])]
+    result = compare_ranking_suites(baseline, candidate, k=2)
+    assert result["candidate_passes_evaluation_gate"] is False
+    assert result["worst_query_recall_delta"] == -1.0
+
+
+def test_paired_suite_comparison_requires_identical_queries_and_labels():
+    with pytest.raises(ValueError, match="identical query IDs"):
+        compare_ranking_suites([_suite_case("q1", [1], [1])], [_suite_case("q2", [1], [1])])
+    with pytest.raises(ValueError, match="relevance labels"):
+        compare_ranking_suites([_suite_case("q1", [1], [1])], [_suite_case("q1", [2], [1])])
+
+
+@pytest.mark.parametrize("threshold", [-1, float("nan"), float("inf"), True, "0.1"])
+def test_paired_suite_comparison_rejects_invalid_thresholds(threshold):
+    cases = [_suite_case("q1", [1], [1])]
+    with pytest.raises(ValueError, match="finite non-negative"):
+        compare_ranking_suites(cases, cases, min_mean_ndcg_improvement=threshold)
+
+
+@pytest.mark.parametrize("bad_ids", [None, 123, {}])
+def test_ranking_rejects_non_iterable_id_collections(bad_ids):
+    with pytest.raises(ValueError, match="iterable"):
+        evaluate_ranking(bad_ids, [1])
+
+
+def test_suite_evaluation_enforces_a_bounded_case_count():
+    cases = [_suite_case(f"q{i}", [i + 1], [i + 1]) for i in range(10001)]
+    with pytest.raises(ValueError, match="maximum benchmark suite size"):
+        evaluate_ranking_suite(cases)
+
+
+def test_paired_suite_comparison_rejects_thresholds_that_overflow_float_conversion():
+    cases = [_suite_case("q1", [1], [1])]
+    with pytest.raises(ValueError, match="finite non-negative"):
+        compare_ranking_suites(cases, cases, min_mean_ndcg_improvement=10 ** 10000)
+
+
+def test_paired_suite_comparison_normalizes_one_shot_relevance_iterables():
+    baseline = [_suite_case("q1", iter([1]), [99])]
+    candidate = [_suite_case("q1", iter([1]), [1])]
+    result = compare_ranking_suites(baseline, candidate, k=2)
+    assert result["candidate_passes_evaluation_gate"] is True
+
+
+def test_ranking_rejects_oversized_id_collections():
+    with pytest.raises(ValueError, match="maximum benchmark ID count"):
+        evaluate_ranking([1], [1] * 100001)
