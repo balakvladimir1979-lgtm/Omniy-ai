@@ -28,10 +28,22 @@ def isolated_benchmark_store():
         learning_benchmark_api.ensure_benchmark_schema(conn)
         learning_strategy_api.ensure_strategy_schema(conn)
         learning_strategy_api.ensure_strategy_run_link(conn)
+        for table_name in (
+            "omnia_learning_benchmark_runs",
+            "omnia_learning_benchmark_datasets",
+            "omnia_learning_benchmark_strategies",
+        ):
+            conn.execute(f"ALTER TABLE {table_name} DISABLE TRIGGER USER")
         conn.execute(
             "TRUNCATE omnia_learning_benchmark_runs, omnia_learning_benchmark_datasets, "
             "omnia_learning_benchmark_strategies, omnia_learning_proposals, omnia_learning_lessons RESTART IDENTITY CASCADE"
         )
+        for table_name in (
+            "omnia_learning_benchmark_runs",
+            "omnia_learning_benchmark_datasets",
+            "omnia_learning_benchmark_strategies",
+        ):
+            conn.execute(f"ALTER TABLE {table_name} ENABLE TRIGGER USER")
     yield
     with main.learning_connection() as conn:
         conn.execute(
