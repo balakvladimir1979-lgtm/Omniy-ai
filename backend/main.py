@@ -5270,6 +5270,19 @@ async def retrieve_kernel_context_async(task: str):
     return remembered, learned, retrieval_errors
 
 
+MAX_KERNEL_TRACE_ITEMS = 500
+
+
+def normalize_kernel_trace(trace: object) -> list[dict[str, object]]:
+    """Accept only JSON-array traces and retain a bounded, typed history tail."""
+    if not isinstance(trace, list):
+        return []
+    return [
+        dict(item) for item in trace[-MAX_KERNEL_TRACE_ITEMS:]
+        if isinstance(item, dict)
+    ]
+
+
 def collect_resumable_agent_checkpoints(trace: object) -> dict[str, dict[str, object]]:
     """Select the newest integrity-valid completed checkpoint for each agent.
 
@@ -5278,9 +5291,7 @@ def collect_resumable_agent_checkpoints(trace: object) -> dict[str, dict[str, ob
     again by ask_agent before any selected reply is reused.
     """
     checkpoints: dict[str, dict[str, object]] = {}
-    if not isinstance(trace, list):
-        return checkpoints
-    for item in trace:
+    for item in normalize_kernel_trace(trace):
         if not isinstance(item, dict) or item.get("step") != "agent_checkpoint":
             continue
         agent = item.get("agent")
@@ -5318,9 +5329,7 @@ async def run_closed_kernel(
     """Execute or resume the closed-loop kernel from its last durable trace."""
     if not worker_id or not worker_id.strip():
         raise ValueError("A nonblank worker identity is required to execute a kernel run")
-    trace: list[dict[str, object]] = [
-        dict(item) for item in (initial_trace or [])[-500:] if isinstance(item, dict)
-    ]
+    trace = normalize_kernel_trace(initial_trace)
     if not trace:
         trace = [
             {"step":"accepted","status":"completed","detail":"Задача принята внутренним диспетчером OMNIA."}
@@ -6102,7 +6111,7 @@ async def kernel_worker() -> None:
                 run_id = str(row["id"])
                 await run_kernel_task_with_lease(
                     run_id, row["task"], list(row.get("memory") or []), worker_id,
-                    list(row.get("trace") or []),
+                    row.get("trace") if isinstance(row.get("trace"), list) else [],
                 )
             else:
                 await asyncio.sleep(idle_delay)
@@ -6117,7 +6126,7 @@ async def kernel_worker() -> None:
 
 def kernel_run_diagnostics(trace: object, run_status: str = "") -> dict[str, object]:
     """Summarize partial execution and degraded subsystems for the history UI."""
-    steps = trace if isinstance(trace, list) else []
+    steps = normalize_kernel_trace(trace)
     # Each invocation of run_closed_kernel appends a fresh memory_retrieval
     # event before doing new work. Treat it as the attempt boundary so warnings
     # from an expired worker's earlier attempt cannot taint a recovered result.

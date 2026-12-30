@@ -8866,3 +8866,18 @@ def test_memory_confidence_accepts_bounded_numeric_values(valid_confidence):
         confidence=valid_confidence,
     )
     assert memory.confidence == valid_confidence
+
+
+@pytest.mark.parametrize("malformed_trace", [None, 17, {}, "not-a-trace"])
+def test_kernel_trace_normalizer_rejects_non_list_json_values(malformed_trace):
+    assert main.normalize_kernel_trace(malformed_trace) == []
+
+
+def test_kernel_trace_normalizer_bounds_history_and_ignores_non_object_items():
+    trace = [{"index": index} for index in range(510)] + ["malformed"]
+    normalized = main.normalize_kernel_trace(trace)
+
+    # The last 500 raw entries include one malformed scalar, which is skipped.
+    assert len(normalized) == main.MAX_KERNEL_TRACE_ITEMS - 1
+    assert normalized[0] == {"index": 11}
+    assert normalized[-1] == {"index": 509}
