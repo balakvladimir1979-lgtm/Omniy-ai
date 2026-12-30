@@ -4136,9 +4136,11 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
         preferred_provider_config = provider_pool[provider_index % len(provider_pool)]
         preferred = preferred_provider_config["id"]
         fingerprint_payload = {
-            "version": 2,
+            "version": 3,
             "agent": agent_name,
             "provider_model": str(preferred_provider_config.get("model") or ""),
+            "provider_kind": str(preferred_provider_config.get("kind") or ""),
+            "provider_base_url": str(preferred_provider_config.get("base_url") or ""),
             "task": request.task,
             "memory": memory_text,
             "role_task": role_task,
@@ -4152,8 +4154,21 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
                        separators=(",", ":")).encode("utf-8")
         ).hexdigest()
         cached = (resume_checkpoints or {}).get(agent_name) if allow_cached else None
+        expected_route_model = (
+            f"{preferred}:{preferred_provider_config.get('model')}"
+            if preferred_provider_config.get("model") else ""
+        )
+        cached_model = str(cached.get("model") or "") if isinstance(cached, dict) else ""
+        cached_model_matches_route = (
+            bool(expected_route_model)
+            and (
+                cached_model == expected_route_model
+                or cached_model.startswith(expected_route_model + "+")
+            )
+        ) if isinstance(cached, dict) else False
         if (cached and cached.get("status") == "completed"
                 and str(cached.get("reply") or "").strip()
+                and cached_model_matches_route
                 and hmac.compare_digest(
                     str(cached.get("checkpoint_fingerprint") or ""),
                     checkpoint_fingerprint,

@@ -3162,9 +3162,9 @@ def test_team_aborts_and_cancels_sibling_agents_when_checkpoint_persistence_fail
         async def fake_route(messages, instructions, max_tokens, **kwargs):
             prompt = messages[0]["content"]
             if "Текущий этап: Составь план" in prompt:
-                return "План", "test-model"
+                return "План", "test-provider:test-model"
             if "Текущий этап: researcher-task" in prompt:
-                return "Исследование", "test-model"
+                return "Исследование", "test-provider:test-model+ddgs-readable-source-fetch"
             if "Текущий этап: engineer-task" in prompt:
                 try:
                     await asyncio.Event().wait()
@@ -3254,7 +3254,10 @@ def test_closed_kernel_hands_saved_checkpoints_to_team_after_recovery(monkeypatc
 def test_team_reuses_completed_agent_checkpoints_without_repeating_provider_calls(monkeypatch):
     import asyncio
 
-    monkeypatch.setattr(main, "available_providers", lambda: [{"id": "test-provider"}])
+    monkeypatch.setattr(
+        main, "available_providers",
+        lambda: [{"id": "test-provider", "model": "test-model"}],
+    )
     monkeypatch.setattr(
         main,
         "select_team_specialists",
@@ -3269,15 +3272,15 @@ def test_team_reuses_completed_agent_checkpoints_without_repeating_provider_call
     async def first_route(messages, instructions, max_tokens, **kwargs):
         prompt = messages[0]["content"]
         if "Текущий этап: Составь план" in prompt:
-            return "План", "test-model"
+            return "План", "test-provider:test-model"
         if "Текущий этап: engineer-task" in prompt:
-            return "Инженерная проверка", "test-model"
+            return "Инженерная проверка", "test-provider:test-model"
         if "Текущий этап: Сверь результаты" in prompt:
-            return "Итоговый анализ", "test-model"
+            return "Итоговый анализ", "test-provider:test-model"
         raise AssertionError("unexpected provider prompt")
 
     async def first_research(messages, instructions, max_tokens, preferred_provider=None):
-        return "Исследование", "test-model"
+        return "Исследование", "test-provider:test-model+ddgs-readable-source-fetch"
 
     async def save_checkpoint(item):
         checkpoints[item["agent"]] = dict(item)
@@ -3313,11 +3316,14 @@ def test_team_reuses_completed_agent_checkpoints_without_repeating_provider_call
 
 
 
-@pytest.mark.parametrize("changed_dimension", ["task", "memory", "provider", "provider_model"])
+@pytest.mark.parametrize(
+    "changed_dimension",
+    ["task", "memory", "provider", "provider_model", "provider_endpoint", "actual_model"],
+)
 def test_team_invalidates_checkpoints_when_execution_inputs_change(monkeypatch, changed_dimension):
     import asyncio
 
-    current_provider = {"id": "provider-a", "model": "model-a"}
+    current_provider = {"id": "provider-a", "model": "initial-model", "base_url": "https://provider-a.example/v1"}
     monkeypatch.setattr(main, "available_providers", lambda: [current_provider.copy()])
     monkeypatch.setattr(main, "select_team_specialists", lambda task, coordinator_plan="": [])
 
@@ -3326,9 +3332,9 @@ def test_team_invalidates_checkpoints_when_execution_inputs_change(monkeypatch, 
     async def initial_route(messages, instructions, max_tokens, **kwargs):
         prompt = messages[0]["content"]
         if "Текущий этап: Составь план" in prompt:
-            return "План", "initial-model"
+            return "План", "provider-a:initial-model"
         if "Текущий этап: Сверь результаты" in prompt:
-            return "Первичный итог", "initial-model"
+            return "Первичный итог", "provider-a:initial-model"
         raise AssertionError("unexpected initial prompt")
 
     async def save_checkpoint(item):
@@ -3338,9 +3344,9 @@ def test_team_invalidates_checkpoints_when_execution_inputs_change(monkeypatch, 
         prompt = messages[0]["content"]
         rerun_calls.append(prompt)
         if "Текущий этап: Составь план" in prompt:
-            return "Обновлённый план", "rerun-model"
+            return "Обновлённый план", "provider-a:rerun-model"
         if "Текущий этап: Сверь результаты" in prompt:
-            return "Обновлённый итог", "rerun-model"
+            return "Обновлённый итог", "provider-a:rerun-model"
         raise AssertionError("unexpected rerun prompt")
 
     async def scenario():
@@ -3356,8 +3362,12 @@ def test_team_invalidates_checkpoints_when_execution_inputs_change(monkeypatch, 
             request = main.TeamRequest(task=task, memory=["Изменённая память"])
         elif changed_dimension == "provider":
             current_provider["id"] = "provider-b"
+        elif changed_dimension == "provider_model":
+            current_provider["model"] = "rerun-model"
+        elif changed_dimension == "provider_endpoint":
+            current_provider["base_url"] = "https://replacement.example/v1"
         else:
-            current_provider["model"] = "model-b"
+            checkpoints["coordinator"]["model"] = "unexpected-fallback-model"
 
         monkeypatch.setattr(main, "route_ai_request", rerun_route)
         result = await main._run_team_impl(request, None, None, resume_checkpoints=checkpoints)
@@ -3373,7 +3383,7 @@ def test_team_invalidates_checkpoints_when_execution_inputs_change(monkeypatch, 
 def test_team_recomputes_analyst_when_any_specialist_checkpoint_is_missing(monkeypatch):
     import asyncio
 
-    monkeypatch.setattr(main, "available_providers", lambda: [{"id": "test-provider"}])
+    monkeypatch.setattr(main, "available_providers", lambda: [{"id": "test-provider", "model": "test-model"}])
     monkeypatch.setattr(
         main,
         "select_team_specialists",
@@ -3387,15 +3397,15 @@ def test_team_recomputes_analyst_when_any_specialist_checkpoint_is_missing(monke
     async def first_route(messages, instructions, max_tokens, **kwargs):
         prompt = messages[0]["content"]
         if "Текущий этап: Составь план" in prompt:
-            return "Сохранённый план", "test-model"
+            return "Сохранённый план", "test-provider:test-model"
         if "Текущий этап: engineer-task" in prompt:
-            return "Сохранённая инженерная проверка", "test-model"
+            return "Сохранённая инженерная проверка", "test-provider:test-model"
         if "Текущий этап: Сверь результаты" in prompt:
-            return "Сохранённый анализ", "test-model"
+            return "Сохранённый анализ", "test-provider:test-model"
         raise AssertionError("unexpected initial provider prompt")
 
     async def first_research(messages, instructions, max_tokens, preferred_provider=None):
-        return "Сохранённое исследование", "test-model"
+        return "Сохранённое исследование", "test-provider:test-model+ddgs-readable-source-fetch"
 
     async def save_checkpoint(item):
         checkpoints[item["agent"]] = dict(item)
