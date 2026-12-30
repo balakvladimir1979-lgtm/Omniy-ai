@@ -8774,3 +8774,16 @@ def test_retrieval_score_normalizer_rejects_malformed_and_nonfinite_values(malfo
 @pytest.mark.parametrize("valid_score, expected", [(0, 0.0), (0.4, 0.4), ("0.25", 0.25)])
 def test_retrieval_score_normalizer_preserves_valid_nonnegative_values(valid_score, expected):
     assert main._finite_nonnegative_score(valid_score) == expected
+
+
+
+def test_kernel_run_diagnostics_tolerates_malformed_trace_status_types():
+    result = main.kernel_run_diagnostics([
+        {"step": "memory_retrieval", "status": "completed"},
+        {"step": "deterministic_reasoning_checks", "status": []},
+        {"step": "post_correction_audit", "status": {}},
+    ], "completed")
+
+    assert isinstance(result, dict)
+    assert isinstance(result.get("partial"), bool)
+    assert isinstance(result.get("warnings"), list)
