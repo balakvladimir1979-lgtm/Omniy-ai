@@ -1919,11 +1919,11 @@ def memory_connection():
                     # Protect them at the database boundary just like evidence-review events.
                     conn.execute("""
                         CREATE OR REPLACE FUNCTION omnia_reject_memory_verification_event_mutation()
-                        RETURNS trigger LANGUAGE plpgsql AS $
+                        RETURNS trigger LANGUAGE plpgsql AS $fn$
                         BEGIN
                             RAISE EXCEPTION 'memory verification events are immutable';
                         END;
-                        $
+                        $fn$
                     """)
                     conn.execute("""
                         DROP TRIGGER IF EXISTS omnia_memory_verification_events_immutable
