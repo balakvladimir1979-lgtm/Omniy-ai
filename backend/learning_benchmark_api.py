@@ -26,6 +26,20 @@ _decision_schema_ready = False
 _activation_schema_ready = False
 
 
+def _schema_objects_exist(conn, relations: tuple[str, ...]) -> bool:
+    """Check committed schema state instead of trusting a process-local cache."""
+    query = "SELECT (" + " AND ".join(
+        "to_regclass(%s) IS NOT NULL" for _ in relations
+    ) + ") AS schema_objects_exist"
+    row = conn.execute(query, relations).fetchone()
+    if not row:
+        return False
+    try:
+        return bool(row["schema_objects_exist"])
+    except (KeyError, TypeError):
+        return bool(row[0])
+
+
 def _fingerprint_json(value: object) -> str:
     canonical = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
@@ -34,11 +48,16 @@ def _fingerprint_json(value: object) -> str:
 def ensure_benchmark_schema(conn) -> None:
     """Create benchmark history tables once per process, safely across workers."""
     global _schema_ready
-    if _schema_ready:
+    if _schema_ready and _schema_objects_exist(
+        conn, ("omnia_learning_benchmark_datasets", "omnia_learning_benchmark_runs")
+    ):
         return
     with _schema_lock:
-        if _schema_ready:
+        if _schema_ready and _schema_objects_exist(
+            conn, ("omnia_learning_benchmark_datasets", "omnia_learning_benchmark_runs")
+        ):
             return
+        _schema_ready = False
         conn.execute("SELECT pg_advisory_xact_lock(1330790734, 4)")
         conn.execute("""
             CREATE TABLE IF NOT EXISTS omnia_learning_benchmark_datasets (
@@ -168,11 +187,16 @@ class StrategyDecisionWrite(BaseModel):
 def ensure_strategy_decision_schema(conn) -> None:
     """Create an append-only creator decision log after strategy/run tables exist."""
     global _decision_schema_ready
-    if _decision_schema_ready:
+    if _decision_schema_ready and _schema_objects_exist(
+        conn, ("omnia_learning_strategy_decisions",)
+    ):
         return
     with _schema_lock:
-        if _decision_schema_ready:
+        if _decision_schema_ready and _schema_objects_exist(
+            conn, ("omnia_learning_strategy_decisions",)
+        ):
             return
+        _decision_schema_ready = False
         conn.execute("SELECT pg_advisory_xact_lock(1330790734, 7)")
         conn.execute("""
             CREATE TABLE IF NOT EXISTS omnia_learning_strategy_decisions (
@@ -244,11 +268,16 @@ class BenchmarkRetrievalRunWrite(BaseModel):
 def ensure_strategy_activation_schema(conn) -> None:
     """Create a singleton active pointer and an immutable activation/rollback journal."""
     global _activation_schema_ready
-    if _activation_schema_ready:
+    if _activation_schema_ready and _schema_objects_exist(
+        conn, ("omnia_learning_strategy_activation_state", "omnia_learning_strategy_activation_events")
+    ):
         return
     with _schema_lock:
-        if _activation_schema_ready:
+        if _activation_schema_ready and _schema_objects_exist(
+            conn, ("omnia_learning_strategy_activation_state", "omnia_learning_strategy_activation_events")
+        ):
             return
+        _activation_schema_ready = False
         conn.execute("SELECT pg_advisory_xact_lock(1330790734, 8)")
         conn.execute("""
             CREATE TABLE IF NOT EXISTS omnia_learning_strategy_activation_state (
