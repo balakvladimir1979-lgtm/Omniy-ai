@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field, FiniteFloat, StrictInt, model_validator
 
 from learning_benchmark import compare_ranking_sets
 from learning_benchmark_dataset import load_benchmark_dataset
+from learning_strategy_api import ensure_strategy_schema, ensure_strategy_run_link
 
 
 PositiveRankId = Annotated[StrictInt, Field(gt=0)]
@@ -145,7 +146,12 @@ def build_learning_benchmark_router(
                 FROM omnia_learning_benchmark_datasets ORDER BY id DESC LIMIT 100
                 """
             ).fetchall()
-        return {"items": [{**row, "created_at": row["created_at"].isoformat()} for row in rows]}
+        return {"items": [
+            {**row,
+             "strategy_fingerprint": row["strategy_fingerprint"].strip() if row["strategy_fingerprint"] else None,
+             "created_at": row["created_at"].isoformat()}
+            for row in rows
+        ]}
 
     @router.post("/v1/learning/benchmarks/runs")
     def create_run(
@@ -154,6 +160,8 @@ def build_learning_benchmark_router(
     ) -> dict[str, object]:
         with connection_factory() as conn:
             ensure_benchmark_schema(conn)
+            ensure_strategy_schema(conn)
+            ensure_strategy_run_link(conn)
             dataset_row = conn.execute(
                 """
                 SELECT id, content FROM omnia_learning_benchmark_datasets
@@ -163,6 +171,15 @@ def build_learning_benchmark_router(
             ).fetchone()
             if not dataset_row:
                 raise HTTPException(status_code=404, detail="Benchmark dataset version not found")
+            strategy_row = conn.execute(
+                """
+                SELECT id, fingerprint FROM omnia_learning_benchmark_strategies
+                WHERE strategy_id = %s AND version = %s
+                """,
+                (request.strategy_id, request.strategy_version),
+            ).fetchone()
+            if not strategy_row:
+                raise HTTPException(status_code=404, detail="Benchmark strategy version is not registered")
             dataset = dataset_row["content"]
             relevant_by_query = {
                 case["query_id"]: case["relevant_ids"] for case in dataset["cases"]
@@ -183,12 +200,12 @@ def build_learning_benchmark_router(
             row = conn.execute(
                 """
                 INSERT INTO omnia_learning_benchmark_runs
-                    (dataset_row_id, strategy_id, strategy_version, k, max_regression, result, passed)
-                VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s)
+                    (dataset_row_id, strategy_row_id, strategy_id, strategy_version, k, max_regression, result, passed)
+                VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s)
                 RETURNING id, strategy_id, strategy_version, k, passed, created_at
                 """,
                 (
-                    dataset_row["id"], request.strategy_id, request.strategy_version,
+                    dataset_row["id"], strategy_row["id"], request.strategy_id, request.strategy_version,
                     request.k, request.max_regression, serialized_result, result["passed"],
                 ),
             ).fetchone()
@@ -196,6 +213,7 @@ def build_learning_benchmark_router(
             "item": {**row, "created_at": row["created_at"].isoformat()},
             "result": result,
             "activation_policy": "benchmark_only_creator_approval_and_separate_versioned_deployment",
+            "strategy_fingerprint": strategy_row["fingerprint"].strip(),
         }
 
     @router.get("/v1/learning/benchmarks/runs")
@@ -207,9 +225,11 @@ def build_learning_benchmark_router(
             rows = conn.execute(
                 """
                 SELECT r.id, d.dataset_id, d.fingerprint AS dataset_fingerprint,
-                       r.strategy_id, r.strategy_version, r.k, r.passed, r.result, r.created_at
+                       r.strategy_id, r.strategy_version, s.fingerprint AS strategy_fingerprint,
+                       r.k, r.passed, r.result, r.created_at
                 FROM omnia_learning_benchmark_runs r
                 JOIN omnia_learning_benchmark_datasets d ON d.id = r.dataset_row_id
+                LEFT JOIN omnia_learning_benchmark_strategies s ON s.id = r.strategy_row_id
                 ORDER BY r.id DESC LIMIT 100
                 """
             ).fetchall()
