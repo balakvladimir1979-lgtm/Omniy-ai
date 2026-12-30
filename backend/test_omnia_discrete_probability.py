@@ -303,3 +303,25 @@ def test_discrete_inference_rejects_nonnumeric_cpt_probabilities_cleanly(invalid
         infer_finite_discrete_causal_probability(
             NODES, DOMAINS, EDGES, invalid, "Traffic"
         )
+
+
+def test_discrete_intervention_comparison_rejects_malformed_identifiers_and_states():
+    with pytest.raises(DiscreteCausalInferenceError, match="intervention_variable"):
+        compare_finite_discrete_intervention_effect(
+            NODES, DOMAINS, EDGES, CPTS, "Traffic", [], "sunny", "rainy"
+        )
+
+    with pytest.raises(DiscreteCausalInferenceError, match="baseline_state"):
+        compare_finite_discrete_intervention_effect(
+            NODES, DOMAINS, EDGES, CPTS, "Traffic", "Weather", ["sunny"], "rainy"
+        )
+
+    malformed_domains = {
+        "Weather": [["sunny"], "rainy"],
+        "Traffic": ["heavy", "light"],
+    }
+    with pytest.raises(DiscreteCausalInferenceError, match="baseline_state"):
+        compare_finite_discrete_intervention_effect(
+            NODES, malformed_domains, EDGES, CPTS, "Traffic",
+            "Weather", "sunny", "rainy",
+        )
