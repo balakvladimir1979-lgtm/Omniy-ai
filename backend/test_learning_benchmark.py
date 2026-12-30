@@ -274,3 +274,29 @@ def test_paired_comparison_bounds_each_query_ranking_size():
     oversized = {"q1": list(range(1, 10_002))}
     with pytest.raises(ValueError, match=r"maximum benchmark ID count \(10000\)"):
         compare_ranking_sets(relevant, oversized, {"q1": [1]})
+
+def test_suite_evaluation_bounds_each_query_and_aggregate_ids():
+    oversized_case = _suite_case("q1", list(range(1, 10_002)), [1])
+    with pytest.raises(ValueError, match=r"maximum benchmark ID count \(10000\)"):
+        evaluate_ranking_suite([oversized_case])
+
+    cases = [
+        _suite_case(f"q{index}", list(range(1, 10_001)), [1])
+        for index in range(11)
+    ]
+    with pytest.raises(ValueError, match="suite relevant_ids exceeds the maximum aggregate"):
+        evaluate_ranking_suite(cases)
+
+
+def test_paired_suite_comparison_bounds_aggregate_ids():
+    baseline = [
+        _suite_case(f"q{index}", [1], list(range(1, 10_001)))
+        for index in range(11)
+    ]
+    candidate = [
+        _suite_case(f"q{index}", [1], [1])
+        for index in range(11)
+    ]
+    with pytest.raises(ValueError, match="suite retrieved_ids exceeds the maximum aggregate"):
+        compare_ranking_suites(baseline, candidate)
+
