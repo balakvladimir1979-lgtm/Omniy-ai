@@ -361,7 +361,7 @@ def test_kernel_heartbeat_database_io_does_not_block_event_loop(monkeypatch):
         callback_times = []
         loop.call_later(0.15, lambda: callback_times.append(loop.time()))
         heartbeat = asyncio.create_task(
-            main.kernel_run_heartbeat("heartbeat-event-loop-test", "worker-test")
+            main.refresh_kernel_lease_async("heartbeat-event-loop-test", "worker-test")
         )
         try:
             assert await asyncio.wait_for(asyncio.to_thread(started.wait, 1), timeout=1)
