@@ -28,16 +28,40 @@ def isolated_benchmark_store():
         learning_benchmark_api.ensure_benchmark_schema(conn)
         learning_strategy_api.ensure_strategy_schema(conn)
         learning_strategy_api.ensure_strategy_run_link(conn)
+        for table_name in (
+            "omnia_learning_benchmark_runs",
+            "omnia_learning_benchmark_datasets",
+            "omnia_learning_benchmark_strategies",
+        ):
+            conn.execute(f"ALTER TABLE {table_name} DISABLE TRIGGER USER")
         conn.execute(
             "TRUNCATE omnia_learning_benchmark_runs, omnia_learning_benchmark_datasets, "
             "omnia_learning_benchmark_strategies, omnia_learning_proposals, omnia_learning_lessons RESTART IDENTITY CASCADE"
         )
+        for table_name in (
+            "omnia_learning_benchmark_runs",
+            "omnia_learning_benchmark_datasets",
+            "omnia_learning_benchmark_strategies",
+        ):
+            conn.execute(f"ALTER TABLE {table_name} ENABLE TRIGGER USER")
     yield
     with main.learning_connection() as conn:
+        for table_name in (
+            "omnia_learning_benchmark_runs",
+            "omnia_learning_benchmark_datasets",
+            "omnia_learning_benchmark_strategies",
+        ):
+            conn.execute(f"ALTER TABLE {table_name} DISABLE TRIGGER USER")
         conn.execute(
             "TRUNCATE omnia_learning_benchmark_runs, omnia_learning_benchmark_datasets, "
             "omnia_learning_benchmark_strategies, omnia_learning_proposals, omnia_learning_lessons RESTART IDENTITY CASCADE"
         )
+        for table_name in (
+            "omnia_learning_benchmark_runs",
+            "omnia_learning_benchmark_datasets",
+            "omnia_learning_benchmark_strategies",
+        ):
+            conn.execute(f"ALTER TABLE {table_name} ENABLE TRIGGER USER")
     main.app.dependency_overrides.pop(main.require_creator_session, None)
 
 
@@ -273,6 +297,7 @@ def test_postgres_benchmark_run_detail_detects_dataset_tampering():
     )
     assert created.status_code == 200
     with main.learning_connection() as conn:
+        conn.execute("ALTER TABLE omnia_learning_benchmark_datasets DISABLE TRIGGER USER")
         conn.execute(
             """
             UPDATE omnia_learning_benchmark_datasets
@@ -281,6 +306,7 @@ def test_postgres_benchmark_run_detail_detects_dataset_tampering():
             """,
             (dataset["dataset_id"], dataset["fingerprint"]),
         )
+        conn.execute("ALTER TABLE omnia_learning_benchmark_datasets ENABLE TRIGGER USER")
     detail = client.get(f"/v1/learning/benchmarks/runs/{created.json()['item']['id']}")
     assert detail.status_code == 500
     assert detail.json()["detail"] == "Stored benchmark dataset fingerprint or identity mismatch"
@@ -343,6 +369,7 @@ def test_postgres_benchmark_run_detail_detects_strategy_tampering():
     )
     assert created.status_code == 200
     with main.learning_connection() as conn:
+        conn.execute("ALTER TABLE omnia_learning_benchmark_strategies DISABLE TRIGGER USER")
         conn.execute(
             """
             UPDATE omnia_learning_benchmark_strategies
@@ -350,6 +377,7 @@ def test_postgres_benchmark_run_detail_detects_strategy_tampering():
             WHERE strategy_id = 'lexical-postgres' AND version = '1.0.0'
             """
         )
+        conn.execute("ALTER TABLE omnia_learning_benchmark_strategies ENABLE TRIGGER USER")
     detail = client.get(f"/v1/learning/benchmarks/runs/{created.json()['item']['id']}")
     assert detail.status_code == 500
     assert detail.json()["detail"] == "Stored strategy manifest fingerprint or identity mismatch"
@@ -434,6 +462,7 @@ def test_postgres_retrieval_benchmark_executes_live_baseline_and_candidate():
     assert detail.json()["item"]["result"]["execution"]["candidate_strategy"]["fingerprint"] == candidate.json()["item"]["fingerprint"]
 
     with main.learning_connection() as conn:
+        conn.execute("ALTER TABLE omnia_learning_benchmark_strategies DISABLE TRIGGER USER")
         conn.execute(
             """
             UPDATE omnia_learning_benchmark_strategies
@@ -441,6 +470,7 @@ def test_postgres_retrieval_benchmark_executes_live_baseline_and_candidate():
             WHERE strategy_id = 'lexical-postgres' AND version = '1.0.0'
             """
         )
+        conn.execute("ALTER TABLE omnia_learning_benchmark_strategies ENABLE TRIGGER USER")
     tampered_baseline = client.get(
         f"/v1/learning/benchmarks/runs/{executed.json()['item']['id']}"
     )
@@ -485,6 +515,7 @@ def test_postgres_benchmark_run_detail_detects_result_tampering():
     )
     assert created.status_code == 200
     with main.learning_connection() as conn:
+        conn.execute("ALTER TABLE omnia_learning_benchmark_runs DISABLE TRIGGER USER")
         conn.execute(
             """
             UPDATE omnia_learning_benchmark_runs
@@ -493,6 +524,45 @@ def test_postgres_benchmark_run_detail_detects_result_tampering():
             """,
             (created.json()["item"]["id"],),
         )
+        conn.execute("ALTER TABLE omnia_learning_benchmark_runs ENABLE TRIGGER USER")
     detail = client.get(f"/v1/learning/benchmarks/runs/{created.json()['item']['id']}")
     assert detail.status_code == 500
     assert detail.json()["detail"] == "Stored benchmark result fingerprint mismatch"
+
+
+def test_postgres_learning_evidence_tables_reject_update_delete_and_truncate():
+    client = TestClient(main.app)
+    dataset = client.post(
+        "/v1/learning/benchmarks/datasets", json={"dataset": sample_dataset()}
+    ).json()["item"]
+    client.post(
+        "/v1/learning/benchmarks/strategies", json={"manifest": sample_strategy()}
+    )
+    run = client.post(
+        "/v1/learning/benchmarks/runs",
+        json={
+            "dataset_id": dataset["dataset_id"],
+            "dataset_fingerprint": dataset["fingerprint"],
+            "strategy_id": "lexical-postgres",
+            "strategy_version": "1.0.0",
+            "baseline_by_query": {"q-001": [11], "q-002": [22]},
+            "candidate_by_query": {"q-001": [11], "q-002": [22]},
+        },
+    )
+    assert run.status_code == 200
+
+    statements = [
+        "UPDATE omnia_learning_benchmark_datasets SET created_by = created_by",
+        "DELETE FROM omnia_learning_benchmark_datasets",
+        "TRUNCATE omnia_learning_benchmark_datasets CASCADE",
+        "UPDATE omnia_learning_benchmark_strategies SET created_by = created_by",
+        "DELETE FROM omnia_learning_benchmark_strategies",
+        "TRUNCATE omnia_learning_benchmark_strategies CASCADE",
+        "UPDATE omnia_learning_benchmark_runs SET created_by = created_by",
+        "DELETE FROM omnia_learning_benchmark_runs",
+        "TRUNCATE omnia_learning_benchmark_runs CASCADE",
+    ]
+    for statement in statements:
+        with pytest.raises(Exception, match="immutable"):
+            with main.learning_connection() as conn:
+                conn.execute(statement)

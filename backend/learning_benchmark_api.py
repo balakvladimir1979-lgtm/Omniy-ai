@@ -76,6 +76,24 @@ def ensure_benchmark_schema(conn) -> None:
             CREATE INDEX IF NOT EXISTS idx_omnia_learning_benchmark_runs_recent
             ON omnia_learning_benchmark_runs(id DESC)
         """)
+        conn.execute("""
+            CREATE OR REPLACE FUNCTION omnia_reject_benchmark_record_mutation()
+            RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                RAISE EXCEPTION 'benchmark datasets and runs are immutable';
+            END;
+            $$
+        """)
+        for table_name, trigger_name in (
+            ("omnia_learning_benchmark_datasets", "omnia_learning_dataset_immutable"),
+            ("omnia_learning_benchmark_runs", "omnia_learning_run_immutable"),
+        ):
+            conn.execute(f"DROP TRIGGER IF EXISTS {trigger_name} ON {table_name}")
+            conn.execute(
+                f"CREATE TRIGGER {trigger_name} BEFORE UPDATE OR DELETE OR TRUNCATE "
+                f"ON {table_name} FOR EACH STATEMENT "
+                "EXECUTE FUNCTION omnia_reject_benchmark_record_mutation()"
+            )
         _schema_ready = True
 
 
