@@ -39,7 +39,11 @@ from pydantic import BaseModel, Field, StrictBool, StrictFloat, StrictInt, Stric
 from omnia_logic import LogicSyntaxError, evaluate_argument
 from omnia_causal import CausalGraphError, check_d_separation, validate_causal_graph
 from omnia_probability import CausalInferenceError, compare_binary_intervention_effect, infer_binary_causal_probability
-from omnia_planning import extract_coordinator_plan, extract_plan_acceptance_audit
+from omnia_planning import (
+    bind_plan_audit_to_execution_evidence,
+    extract_coordinator_plan,
+    extract_plan_acceptance_audit,
+)
 from omnia_plan_executor import create_plan_execution, execute_plan_steps, restore_plan_execution
 from omnia_discrete_probability import (
     DiscreteCausalInferenceError,
@@ -5480,14 +5484,24 @@ async def run_closed_kernel(
             trace[-1]["error"] = type(audit_error).__name__
             trace[-1]["summary"] = audit
         plan_acceptance_audit = (
-            extract_plan_acceptance_audit(audit, plan_result["plan"])
-            if audit_available and plan_result.get("status") == "valid"
-            else {
-                "status": "not_run",
-                "requires_attention": bool(plan_result.get("status") == "valid"),
-                "error": "independent_audit_unavailable" if not audit_available else "validated_plan_missing",
-                "steps": [],
-            }
+            bind_plan_audit_to_execution_evidence(
+                extract_plan_acceptance_audit(audit, plan_result["plan"]),
+                plan_result["plan"],
+                plan_result.get("execution"),
+            )
+            if audit_available
+            and plan_result.get("status") == "valid"
+            and plan_execution_status in {"completed", "partial"}
+            else (
+                extract_plan_acceptance_audit(audit, plan_result["plan"])
+                if audit_available and plan_result.get("status") == "valid"
+                else {
+                    "status": "not_run",
+                    "requires_attention": bool(plan_result.get("status") == "valid"),
+                    "error": "independent_audit_unavailable" if not audit_available else "validated_plan_missing",
+                    "steps": [],
+                }
+            )
         )
         trace[-1]["plan_acceptance_audit"] = plan_acceptance_audit
         audit_requires_correction = (
