@@ -224,7 +224,7 @@ def infer_binary_causal_probability(
         "evidence": observed,
         "interventions": forced,
         "evidence_probability_under_intervention": evidence_probability,
-        "evidence_log_probability_under_intervention": round(evidence_log_probability, 12),
+        "evidence_log_probability_under_intervention": evidence_log_probability,
         "assignments_checked": assignments_checked,
         "model_node_count": len(nodes),
         "scope": (
