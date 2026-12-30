@@ -206,3 +206,37 @@ def test_intervention_effect_comparison_preserves_small_risks_and_large_finite_r
     assert result["risk_ratio_true_over_false"] == pytest.approx(1e5)
     assert result["risk_ratio_status"] == "defined"
 
+def test_causal_model_fingerprints_are_canonical_across_input_order():
+    reordered_nodes = ["B", "A"]
+    reordered_edges = [("A", "B")]
+    reordered_cpts = [
+        {
+            "node": "B",
+            "rows": [
+                {"when": {"A": True}, "probability_true": 0.8},
+                {"when": {"A": False}, "probability_true": 0.1},
+            ],
+        },
+        CPTS[0],
+    ]
+
+    first = infer_binary_causal_probability(NODES, EDGES, CPTS, "B")
+    second = infer_binary_causal_probability(
+        reordered_nodes, reordered_edges, reordered_cpts, "B"
+    )
+
+    assert first["model_fingerprint"] == second["model_fingerprint"]
+    assert first["inference_fingerprint"] == second["inference_fingerprint"]
+    assert len(first["model_fingerprint"]) == 64
+    assert first["inference_version"] == "omnia-binary-causal-inference-v1"
+
+
+def test_inference_fingerprint_changes_with_evidence_but_model_fingerprint_does_not():
+    first = infer_binary_causal_probability(NODES, EDGES, CPTS, "B")
+    second = infer_binary_causal_probability(
+        NODES, EDGES, CPTS, "B", evidence={"A": True}
+    )
+
+    assert first["model_fingerprint"] == second["model_fingerprint"]
+    assert first["inference_fingerprint"] != second["inference_fingerprint"]
+
