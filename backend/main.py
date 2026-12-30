@@ -4212,7 +4212,7 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
             hashlib.sha256(
                 (cached_checkpoint_fingerprint + "\\0" + cached_reply).encode("utf-8")
             ).hexdigest()
-            if isinstance(cached_reply, str) and cached_reply else ""
+            if isinstance(cached_reply, str) and 0 < len(cached_reply) <= 4500 else ""
         )
         cached_reply_integrity_matches = (
             bool(cached_reply_digest and expected_reply_digest)
