@@ -5242,6 +5242,44 @@ async def retrieve_kernel_context_async(task: str):
     return remembered, learned, retrieval_errors
 
 
+def collect_resumable_agent_checkpoints(trace: object) -> dict[str, dict[str, object]]:
+    """Select the newest integrity-valid completed checkpoint for each agent.
+
+    Failed, malformed, or checksum-invalid later records must not shadow an
+    earlier completed checkpoint. Task/provider/prompt freshness is checked
+    again by ask_agent before any selected reply is reused.
+    """
+    checkpoints: dict[str, dict[str, object]] = {}
+    if not isinstance(trace, list):
+        return checkpoints
+    for item in trace:
+        if not isinstance(item, dict) or item.get("step") != "agent_checkpoint":
+            continue
+        agent = item.get("agent")
+        reply = item.get("reply")
+        model = item.get("model")
+        fingerprint = item.get("checkpoint_fingerprint")
+        digest = item.get("reply_sha256")
+        if (
+            not isinstance(agent, str) or not agent.strip()
+            or item.get("status") != "completed"
+            or not isinstance(reply, str) or not reply.strip() or len(reply) > 4500
+            or not isinstance(model, str) or not model.strip()
+            or not isinstance(fingerprint, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", fingerprint)
+            or not isinstance(digest, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", digest)
+        ):
+            continue
+        expected_digest = hashlib.sha256(
+            (fingerprint + "\\0" + reply).encode("utf-8")
+        ).hexdigest()
+        if not hmac.compare_digest(digest, expected_digest):
+            continue
+        checkpoints[agent] = item
+    return checkpoints
+
+
 async def run_closed_kernel(
     run_id: str,
     task: str,
@@ -5259,10 +5297,7 @@ async def run_closed_kernel(
         trace = [
             {"step":"accepted","status":"completed","detail":"Задача принята внутренним диспетчером OMNIA."}
         ]
-    resume_checkpoints: dict[str, dict[str, object]] = {}
-    for item in trace:
-        if item.get("step") == "agent_checkpoint" and item.get("agent"):
-            resume_checkpoints[str(item["agent"])] = item
+    resume_checkpoints = collect_resumable_agent_checkpoints(trace)
     resume_plan_execution = next(
         (item.get("plan_execution") for item in reversed(trace)
          if item.get("step") == "planning_and_specialists"
