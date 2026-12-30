@@ -28,11 +28,16 @@ _activation_schema_ready = False
 
 def _schema_objects_exist(conn, relations: tuple[str, ...]) -> bool:
     """Check committed schema state instead of trusting a process-local cache."""
-    query = "SELECT " + " AND ".join(
+    query = "SELECT (" + " AND ".join(
         "to_regclass(%s) IS NOT NULL" for _ in relations
-    )
+    ) + ") AS schema_objects_exist"
     row = conn.execute(query, relations).fetchone()
-    return bool(row and row[0])
+    if not row:
+        return False
+    try:
+        return bool(row["schema_objects_exist"])
+    except (KeyError, TypeError):
+        return bool(row[0])
 
 
 def _fingerprint_json(value: object) -> str:
