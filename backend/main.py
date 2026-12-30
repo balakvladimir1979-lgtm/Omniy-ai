@@ -3530,6 +3530,7 @@ async def health() -> dict[str, object]:
             "configured_model_providers": [item["id"] for item in available_providers()],
             "login_configured": bool(len(LOGIN_PASSWORD) >= 12 and len(SESSION_SECRET.encode("utf-8")) >= 32),
             "persistent_memory_configured": bool(DATABASE_URL),
+            "push_configured": push_configured(),
             **database_state,
             "scheduled_automation_configured": bool(DATABASE_URL and VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY and VAPID_SUBJECT),
             "scheduled_automation_running": worker_running,
