@@ -4785,6 +4785,24 @@ def bound_kernel_memory(items: list[str], max_items: int = 30, max_item_chars: i
     return bounded
 
 
+def normalize_kernel_memory_input(value: object) -> tuple[list[str], list[str]]:
+    """Recover only bounded text items from persisted JSON memory payloads."""
+    if not isinstance(value, list):
+        return [], ["сохранённый контекст имел неверный формат; контекст пропущен"]
+    reasons = []
+    if len(value) > 30:
+        reasons.append("сохранённый контекст превышал лимит 30 записей; лишние записи пропущены")
+    valid_items = []
+    for item in value[:30]:
+        if not isinstance(item, str):
+            reasons.append("некорректные элементы сохранённого контекста пропущены")
+            continue
+        valid_items.append(item)
+    bounded, budget_reasons = bound_kernel_memory_with_diagnostics(valid_items)
+    reasons.extend(budget_reasons)
+    return bounded, list(dict.fromkeys(reasons))
+
+
 _kernel_schema_ready = False
 _kernel_schema_lock = Lock()
 
@@ -6109,9 +6127,20 @@ async def kernel_worker() -> None:
             if row:
                 idle_delay = 2.0
                 run_id = str(row["id"])
+                memory, memory_limits = normalize_kernel_memory_input(row.get("memory"))
+                trace = normalize_kernel_trace(row.get("trace"))
+                if memory_limits:
+                    trace = [
+                        *trace,
+                        {
+                            "step": "memory_input",
+                            "status": "degraded",
+                            "detail": "Восстановленный контекст был нормализован: "
+                            + "; ".join(memory_limits) + ".",
+                        },
+                    ]
                 await run_kernel_task_with_lease(
-                    run_id, row["task"], list(row.get("memory") or []), worker_id,
-                    row.get("trace") if isinstance(row.get("trace"), list) else [],
+                    run_id, row["task"], memory, worker_id, trace,
                 )
             else:
                 await asyncio.sleep(idle_delay)
