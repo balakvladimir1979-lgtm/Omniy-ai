@@ -4140,8 +4140,12 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
             "version": 4,
             "agent": agent_name,
             "provider_model": str(preferred_provider_config.get("model") or ""),
-            "provider_kind": str(provider_runtime_config.get("kind") or ""),
-            "provider_base_url": str(provider_runtime_config.get("base_url") or ""),
+            "provider_kind": str(
+                preferred_provider_config.get("kind") or provider_runtime_config.get("kind") or ""
+            ),
+            "provider_base_url": str(
+                preferred_provider_config.get("base_url") or provider_runtime_config.get("base_url") or ""
+            ),
             "task": request.task,
             "memory": memory_text,
             "role_task": role_task,
