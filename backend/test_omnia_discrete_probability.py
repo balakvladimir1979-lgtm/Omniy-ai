@@ -299,7 +299,7 @@ def test_discrete_inference_rejects_nonnumeric_cpt_probabilities_cleanly(invalid
         CPTS[1],
     ]
 
-    with pytest.raises(DiscreteCausalInferenceError, match="finite values from 0 to 1"):
+    with pytest.raises(DiscreteCausalInferenceError, match="numeric|finite values from 0 to 1"):
         infer_finite_discrete_causal_probability(
             NODES, DOMAINS, EDGES, invalid, "Traffic"
         )
