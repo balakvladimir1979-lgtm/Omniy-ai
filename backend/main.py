@@ -1914,7 +1914,7 @@ def retrieve_relevant_learning_lessons(
         return []
     tsquery = " | ".join(sorted(terms))
     with learning_connection() as conn:
-        if strategy_manifest is None and DATABASE_URL:
+        if strategy_manifest is None and DATABASE_URL and hasattr(conn, "cursor"):
             try:
                 active_manifest = load_active_learning_strategy_manifest(conn)
             except (TypeError, ValueError) as exc:
