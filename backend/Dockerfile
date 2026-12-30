@@ -9,5 +9,6 @@ COPY omnia_causal.py .
 COPY learning_benchmark.py .
 COPY learning_benchmark_dataset.py .
 COPY learning_benchmark_api.py .
+COPY learning_strategy_manifest.py .
 EXPOSE 8000
 CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
