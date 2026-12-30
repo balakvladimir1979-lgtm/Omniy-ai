@@ -1,3 +1,5 @@
+import math
+
 import pytest
 
 from omnia_probability import CausalInferenceError, infer_binary_causal_probability
@@ -276,6 +278,6 @@ def test_log_evidence_probability_preserves_small_deviation_from_one():
 
     assert result["evidence_log_probability_under_intervention"] < 0.0
     assert result["evidence_log_probability_under_intervention"] == pytest.approx(
-        __import__("math").log(probability_true), abs=1e-15
+        math.log(probability_true), abs=1e-15
     )
 
