@@ -9294,3 +9294,62 @@ def test_memory_prompt_relation_limit_marks_retrieval_degraded(monkeypatch):
     rendered = main.format_memory_for_prompt(items[0])
     assert '"relations_status":"degraded"' in rendered
     assert rendered.count('"relation_type":"related_to"') == 8
+
+
+def test_memory_evidence_candidate_window_truncation_is_reported(monkeypatch):
+    from datetime import datetime, timezone
+
+    class Result:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def fetchall(self):
+            return self.rows
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, query, params=None):
+            if "FROM omnia_memory m LEFT JOIN" in query:
+                return Result([{
+                    "id": 20,
+                    "text": "Запись с большим количеством свидетельств",
+                    "created_at": datetime(2026, 12, 30, tzinfo=timezone.utc),
+                    "full_text_score": 0.9,
+                    "memory_kind": "fact",
+                    "source": "user_input",
+                    "confidence": None,
+                    "task_id": None,
+                    "verification_status": "unverified",
+                }])
+            if "FROM omnia_memory_evidence e JOIN selected_ids" in query:
+                assert "COUNT(*) OVER (PARTITION BY e.memory_id)" in query
+                assert "evidence_count > 5 AS evidence_truncated" in query
+                return Result([{
+                    "id": evidence_id,
+                    "memory_id": 20,
+                    "source_name": f"Источник {evidence_id}",
+                    "evidence_url": f"https://example.org/source-{evidence_id}",
+                    "evidence_summary": "Сводка представленного источника.",
+                    "submitted_by": "creator",
+                    "evidence_status": "submitted",
+                    "evidence_truncated": True,
+                } for evidence_id in range(6, 11)])
+            if "FROM omnia_memory_relations r" in query:
+                return Result([])
+            raise AssertionError("Unexpected memory query")
+
+    monkeypatch.setattr(main, "memory_connection", lambda: FakeConnection())
+    items = main.retrieve_relevant_memories("запись большим количеством свидетельств", limit=1)
+
+    assert len(items) == 1
+    assert len(items[0]["evidence"]) == 5
+    assert items[0]["evidence_status"] == "degraded"
+    assert any("свидетельства памяти" in reason for reason in main.memory_retrieval_limit_reasons(items))
+    rendered = main.format_memory_for_prompt(items[0])
+    assert '"evidence_status":"degraded"' in rendered
+    assert rendered.count('"source_name":"Источник') == 5
