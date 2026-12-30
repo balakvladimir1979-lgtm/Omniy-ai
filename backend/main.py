@@ -2812,7 +2812,7 @@ def save_memory(request: MemoryWrite, _: None = Depends(require_session)) -> dic
 
 @app.post("/v1/memory/{memory_id}/relations")
 def create_memory_relation(
-    memory_id: int = PathParam(gt=0, le=MAX_POSTGRES_BIGINT),
+    memory_id: Annotated[int, PathParam(gt=0, le=MAX_POSTGRES_BIGINT)],
     request: MemoryRelationWrite,
     _: None = Depends(require_creator_session),
 ) -> dict[str, object]:
@@ -2843,7 +2843,7 @@ def create_memory_relation(
 
 @app.delete("/v1/memory/relations/{relation_id}")
 def delete_memory_relation(
-    relation_id: int = PathParam(gt=0, le=MAX_POSTGRES_BIGINT),
+    relation_id: Annotated[int, PathParam(gt=0, le=MAX_POSTGRES_BIGINT)],
     _: None = Depends(require_creator_session),
 ) -> dict[str, bool]:
     """Allow the creator to remove an explicitly recorded relation."""
@@ -2941,7 +2941,7 @@ def list_memory_evidence(
 @app.get("/v1/memory/{memory_id}/evidence/{evidence_id}/inspect")
 async def inspect_memory_evidence_source(
     memory_id: int = PathParam(gt=0, le=MAX_POSTGRES_BIGINT),
-    evidence_id: int = PathParam(gt=0, le=MAX_POSTGRES_BIGINT),
+    evidence_id: Annotated[int, PathParam(gt=0, le=MAX_POSTGRES_BIGINT)],
     _: None = Depends(require_creator_session),
 ) -> dict[str, object]:
     """Read a submitted HTTPS source safely; page content remains untrusted and is not verification."""
@@ -3120,7 +3120,7 @@ def list_memory_verification_events(
 
 
 @app.delete("/v1/memory/{memory_id}")
-def delete_memory(memory_id: int = PathParam(gt=0, le=MAX_POSTGRES_BIGINT), _: None = Depends(require_creator_session)) -> dict[str, bool]:
+def delete_memory(memory_id: Annotated[int, PathParam(gt=0, le=MAX_POSTGRES_BIGINT)], _: None = Depends(require_creator_session)) -> dict[str, bool]:
     with memory_connection() as conn:
         # Serialize deletion with verification: both operations lock the parent row first.
         exists = conn.execute("SELECT id FROM omnia_memory WHERE id=%s FOR UPDATE", (memory_id,)).fetchone()
