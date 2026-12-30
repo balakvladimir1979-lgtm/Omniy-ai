@@ -5347,6 +5347,23 @@ def normalize_kernel_trace(trace: object) -> list[dict[str, object]]:
     ]
 
 
+def kernel_trace_integrity_issues(trace: object) -> list[str]:
+    """Report history loss before normalization can discard malformed or old entries."""
+    if trace is None:
+        return []
+    if not isinstance(trace, list):
+        return ["saved kernel trace is not a JSON array"]
+    issues = []
+    malformed_count = sum(not isinstance(item, dict) for item in trace)
+    if malformed_count:
+        issues.append(f"{malformed_count} malformed trace entries were discarded")
+    if len(trace) > MAX_KERNEL_TRACE_ITEMS:
+        issues.append(
+            f"trace exceeded the {MAX_KERNEL_TRACE_ITEMS}-entry history window; older entries were truncated"
+        )
+    return issues
+
+
 def collect_resumable_agent_checkpoints(trace: object) -> dict[str, dict[str, object]]:
     """Select the newest integrity-valid completed checkpoint for each agent.
 
@@ -5393,11 +5410,18 @@ async def run_closed_kernel(
     """Execute or resume the closed-loop kernel from its last durable trace."""
     if not worker_id or not worker_id.strip():
         raise ValueError("A nonblank worker identity is required to execute a kernel run")
+    trace_integrity_issues = kernel_trace_integrity_issues(initial_trace)
     trace = normalize_kernel_trace(initial_trace)
     if not trace:
         trace = [
             {"step":"accepted","status":"completed","detail":"Задача принята внутренним диспетчером OMNIA."}
         ]
+    if trace_integrity_issues:
+        trace.append({
+            "step": "trace_integrity",
+            "status": "degraded",
+            "detail": "; ".join(trace_integrity_issues)[:1200],
+        })
     resume_checkpoints = collect_resumable_agent_checkpoints(trace)
     resume_plan_execution = next(
         (item.get("plan_execution") for item in reversed(trace)
@@ -6258,6 +6282,7 @@ async def kernel_worker() -> None:
 
 def kernel_run_diagnostics(trace: object, run_status: str = "") -> dict[str, object]:
     """Summarize partial execution and degraded subsystems for the history UI."""
+    integrity_issues = kernel_trace_integrity_issues(trace)
     steps = normalize_kernel_trace(trace)
     # Each invocation of run_closed_kernel appends a fresh memory_retrieval
     # event before doing new work. Treat it as the attempt boundary so warnings
@@ -6299,7 +6324,9 @@ def kernel_run_diagnostics(trace: object, run_status: str = "") -> dict[str, obj
             )
         )
     )
-    warnings: list[str] = []
+    warnings: list[str] = [
+        "История ядра повреждена или усечена: " + "; ".join(integrity_issues) + "."
+    ] if integrity_issues else []
     for step in current_steps:
         if not isinstance(step, dict):
             continue
@@ -6321,6 +6348,12 @@ def kernel_run_diagnostics(trace: object, run_status: str = "") -> dict[str, obj
             warnings.append("План координатора проверен только по структуре; его этапы и зависимости пока не исполняются отдельным планировщиком.")
         elif name == "planning_and_specialists" and step.get("plan_execution_status") == "partial":
             warnings.append("План координатора исполнен частично; часть этапов завершилась ошибкой или заблокирована зависимостями.")
+        elif name == "trace_integrity" and status == "degraded":
+            detail = str(step.get("detail") or "").strip()
+            warnings.append(
+                "История выполнения ядра повреждена или усечена; полнота прежних этапов не подтверждена."
+                + (" Подробности: " + detail[:400] if detail else "")
+            )
         elif name == "memory_retrieval" and status == "degraded":
             detail = str(step.get("detail") or "").strip()
             warnings.append(
