@@ -5202,6 +5202,40 @@ def test_causal_d_separation_endpoint_requires_session_and_checks_conditioning(m
     assert malformed.status_code == 422
 
 
+def test_causal_probability_endpoint_requires_session_and_supports_interventions(monkeypatch):
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    payload = {
+        "nodes": ["A", "B"],
+        "edges": [["A", "B"]],
+        "cpts": [
+            {"node": "A", "rows": [{"when": {}, "probability_true": 0.2}]},
+            {"node": "B", "rows": [
+                {"when": {"A": False}, "probability_true": 0.1},
+                {"when": {"A": True}, "probability_true": 0.8},
+            ]},
+        ],
+        "target": "B",
+        "evidence": {},
+        "interventions": {"A": True},
+    }
+    response = client.post("/v1/causal/infer", json=payload)
+    assert response.status_code == 401
+
+    token = main.serializer().dumps({"scope": "mobile-chat"})
+    headers = {"Authorization": "Bearer " + token}
+    response = client.post("/v1/causal/infer", headers=headers, json=payload)
+    assert response.status_code == 200
+    assert response.json()["probability_true"] == pytest.approx(0.8)
+    assert response.json()["interventions"] == {"A": True}
+    assert "not_learned_from_data" in response.json()["scope"]
+
+    malformed = {**payload, "cpts": [payload["cpts"][0], {
+        "node": "B", "rows": [{"when": {"A": False}, "probability_true": 0.1}]
+    }]}
+    rejected = client.post("/v1/causal/infer", headers=headers, json=malformed)
+    assert rejected.status_code == 422
+
+
 def test_tools_status_reports_causal_graph_scope_without_claiming_effect_estimation():
     status = main.build_tools_status()
     assert status["causal_graph_validation"]["available"] is True
@@ -5212,6 +5246,11 @@ def test_tools_status_reports_causal_graph_scope_without_claiming_effect_estimat
     assert status["causal_d_separation"]["method"] == "ancestral_moralization"
     assert "not_real_world_causal_evidence" in status["causal_d_separation"]["scope"]
     assert "causal_d_separation_checker" in status["kernel_tools"]
+    assert "exact_binary_causal_inference" in status["kernel_tools"]
+    assert status["causal_probability_inference"]["available"] is True
+    assert status["causal_probability_inference"]["max_nodes"] == 12
+    assert status["causal_probability_inference"]["method"] == "exact_joint_enumeration_with_do_interventions"
+    assert "not_learned_from_data" in status["causal_probability_inference"]["scope"]
 
 
 def test_post_correction_requires_fresh_structured_checks_when_initial_check_failed():

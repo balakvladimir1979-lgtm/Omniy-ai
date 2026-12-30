@@ -1,0 +1,131 @@
+import pytest
+
+from omnia_probability import CausalInferenceError, infer_binary_causal_probability
+
+
+NODES = ["A", "B"]
+EDGES = [("A", "B")]
+CPTS = [
+    {"node": "A", "rows": [{"when": {}, "probability_true": 0.2}]},
+    {
+        "node": "B",
+        "rows": [
+            {"when": {"A": False}, "probability_true": 0.1},
+            {"when": {"A": True}, "probability_true": 0.8},
+        ],
+    },
+]
+
+
+def test_exact_observational_inference_enumerates_joint_distribution():
+    result = infer_binary_causal_probability(NODES, EDGES, CPTS, "B")
+
+    assert result["status"] == "exact_binary_inference"
+    assert result["probability_true"] == pytest.approx(0.24)
+    assert result["probability_false"] == pytest.approx(0.76)
+    assert result["evidence_probability_under_intervention"] == pytest.approx(1.0)
+    assert result["assignments_checked"] == 4
+    assert "not_learned_from_data" in result["scope"]
+
+
+def test_do_intervention_replaces_observational_mechanism():
+    high = infer_binary_causal_probability(
+        NODES, EDGES, CPTS, "B", interventions={"A": True}
+    )
+    low = infer_binary_causal_probability(
+        NODES, EDGES, CPTS, "B", interventions={"A": False}
+    )
+
+    assert high["probability_true"] == pytest.approx(0.8)
+    assert low["probability_true"] == pytest.approx(0.1)
+    assert high["evidence_probability_under_intervention"] == pytest.approx(1.0)
+
+
+def test_observational_evidence_updates_parent_posterior():
+    result = infer_binary_causal_probability(
+        NODES, EDGES, CPTS, "A", evidence={"B": True}
+    )
+
+    assert result["probability_true"] == pytest.approx(2 / 3)
+    assert result["evidence_probability_under_intervention"] == pytest.approx(0.24)
+    assert result["assignments_checked"] == 2
+
+
+def test_intervention_and_observation_on_same_variable_must_agree():
+    with pytest.raises(CausalInferenceError, match="conflicts"):
+        infer_binary_causal_probability(
+            NODES, EDGES, CPTS, "B",
+            evidence={"A": False},
+            interventions={"A": True},
+        )
+
+
+def test_inference_rejects_incomplete_conditional_probability_table():
+    incomplete = [
+        CPTS[0],
+        {"node": "B", "rows": [{"when": {"A": False}, "probability_true": 0.1}]},
+    ]
+    with pytest.raises(CausalInferenceError, match="incomplete"):
+        infer_binary_causal_probability(NODES, EDGES, incomplete, "B")
+
+
+def test_inference_rejects_duplicate_and_missing_cpt_nodes():
+    with pytest.raises(CausalInferenceError, match="unique"):
+        infer_binary_causal_probability(
+            NODES, EDGES, [CPTS[0], CPTS[0]], "B"
+        )
+
+
+def test_inference_rejects_non_finite_and_out_of_range_probabilities():
+    invalid = [
+        {"node": "A", "rows": [{"when": {}, "probability_true": float("nan")}]},
+        CPTS[1],
+    ]
+    with pytest.raises(CausalInferenceError, match="finite"):
+        infer_binary_causal_probability(NODES, EDGES, invalid, "B")
+
+
+def test_inference_rejects_zero_probability_evidence():
+    deterministic = [
+        {"node": "A", "rows": [{"when": {}, "probability_true": 0.0}]},
+        {
+            "node": "B",
+            "rows": [
+                {"when": {"A": False}, "probability_true": 0.0},
+                {"when": {"A": True}, "probability_true": 1.0},
+            ],
+        },
+    ]
+    with pytest.raises(CausalInferenceError, match="zero probability"):
+        infer_binary_causal_probability(
+            NODES, EDGES, deterministic, "A", evidence={"B": True}
+        )
+
+
+def test_inference_rejects_cycles_before_probability_enumeration():
+    with pytest.raises(CausalInferenceError, match="cycle"):
+        infer_binary_causal_probability(
+            ["A", "B"], [("A", "B"), ("B", "A")], CPTS, "A"
+        )
+
+
+def test_inference_rejects_unknown_cpt_parent_and_boolean_probability():
+    invalid = [
+        {"node": "A", "rows": [{"when": {"unknown": True}, "probability_true": 0.2}]},
+        CPTS[1],
+    ]
+    with pytest.raises(CausalInferenceError, match="every direct parent"):
+        infer_binary_causal_probability(NODES, EDGES, invalid, "B")
+
+    invalid_probability = [
+        CPTS[0],
+        {
+            "node": "B",
+            "rows": [
+                {"when": {"A": False}, "probability_true": False},
+                {"when": {"A": True}, "probability_true": 0.8},
+            ],
+        },
+    ]
+    with pytest.raises(CausalInferenceError, match="numeric"):
+        infer_binary_causal_probability(NODES, EDGES, invalid_probability, "B")
