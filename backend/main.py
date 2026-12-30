@@ -34,10 +34,11 @@ import psycopg
 import httpx
 import httpcore
 from psycopg.rows import dict_row
-from pydantic import BaseModel, Field, StrictBool, StrictFloat, StrictInt, model_validator
+from pydantic import BaseModel, Field, StrictBool, StrictFloat, StrictInt, StrictStr, model_validator
 from omnia_logic import LogicSyntaxError, evaluate_argument
 from omnia_causal import CausalGraphError, check_d_separation, validate_causal_graph
 from omnia_probability import CausalInferenceError, compare_binary_intervention_effect, infer_binary_causal_probability
+from omnia_discrete_probability import DiscreteCausalInferenceError, infer_finite_discrete_causal_probability
 from learning_benchmark_api import build_learning_benchmark_router, load_active_learning_strategy_manifest
 from learning_strategy_api import build_learning_strategy_router
 from learning_strategy_manifest import load_learning_strategy_manifest
@@ -1404,6 +1405,26 @@ class CausalEffectRequest(BaseModel):
     cpts: list[CausalProbabilityTable] = Field(min_length=1, max_length=12)
     target: str = Field(min_length=1, max_length=64)
     intervention_variable: str = Field(min_length=1, max_length=64)
+
+
+class DiscreteCausalProbabilityRow(BaseModel):
+    when: dict[str, StrictStr]
+    probabilities: dict[str, StrictFloat | StrictInt]
+
+
+class DiscreteCausalProbabilityTable(BaseModel):
+    node: StrictStr = Field(min_length=1, max_length=64)
+    rows: list[DiscreteCausalProbabilityRow] = Field(min_length=1, max_length=256)
+
+
+class DiscreteCausalInferenceRequest(BaseModel):
+    nodes: list[StrictStr] = Field(min_length=1, max_length=12)
+    domains: dict[str, list[StrictStr]]
+    edges: list[tuple[StrictStr, StrictStr]] = Field(default_factory=list, max_length=32)
+    cpts: list[DiscreteCausalProbabilityTable] = Field(min_length=1, max_length=12)
+    target: StrictStr = Field(min_length=1, max_length=64)
+    evidence: dict[StrictStr, StrictStr] = Field(default_factory=dict)
+    interventions: dict[StrictStr, StrictStr] = Field(default_factory=dict)
 
 
 class LogicEvaluationRequest(BaseModel):
@@ -5954,7 +5975,7 @@ def build_tools_status() -> dict[str, object]:
         "team_orchestration": bool(providers),
         "closed_agent_kernel": bool(providers and DATABASE_URL),
         "closed_agent_kernel_mode": "plan → specialist team → independent audit → correction → final" if providers and DATABASE_URL else "unavailable",
-        "kernel_tools": ["relevant_memory","memory_relation_graph","source_backed_web_research","specialist_agents","independent_audit","symbolic_logic_evaluator","causal_graph_validator","causal_d_separation_checker","exact_binary_causal_inference","causal_intervention_effect_comparison"],
+        "kernel_tools": ["relevant_memory","memory_relation_graph","source_backed_web_research","specialist_agents","independent_audit","symbolic_logic_evaluator","causal_graph_validator","causal_d_separation_checker","exact_binary_causal_inference","causal_intervention_effect_comparison","exact_finite_discrete_causal_inference"],
         "deterministic_symbolic_logic": {
             "available": True,
             "endpoint": "/v1/logic/evaluate",
@@ -5994,6 +6015,16 @@ def build_tools_status() -> dict[str, object]:
             "metrics": ["risk_difference", "risk_ratio"],
             "conditioning": "unconditional_population_model",
             "scope": "exact_within_user_supplied_graph_and_cpts_not_empirically_identified_causal_validity_not_verified",
+        },
+        "finite_discrete_causal_inference": {
+            "available": True,
+            "endpoint": "/v1/causal/infer-discrete",
+            "max_nodes": 12,
+            "max_states_per_node": 4,
+            "max_joint_assignments": 65536,
+            "max_parents_per_node": 4,
+            "method": "exact_log_space_joint_enumeration_with_do_interventions",
+            "scope": "exact_within_user_supplied_finite_state_dag_and_cpts_not_learned_from_data_causal_validity_not_verified",
         },
         "kernel_external_side_effects": "disabled_creator_confirmation_required",
         "agent_execution_mode": "coordinator → parallel specialists (2 concurrent) → analyst" if providers else "unavailable",
@@ -6105,6 +6136,26 @@ async def compare_causal_intervention_effect(
             request.intervention_variable,
         )
     except CausalInferenceError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/v1/causal/infer-discrete")
+async def infer_discrete_causal_probability(
+    request: DiscreteCausalInferenceRequest,
+    _: None = Depends(require_session),
+):
+    """Run bounded exact inference over explicitly supplied finite-state CPTs."""
+    try:
+        return infer_finite_discrete_causal_probability(
+            request.nodes,
+            request.domains,
+            request.edges,
+            [table.model_dump() for table in request.cpts],
+            request.target,
+            request.evidence,
+            request.interventions,
+        )
+    except DiscreteCausalInferenceError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
