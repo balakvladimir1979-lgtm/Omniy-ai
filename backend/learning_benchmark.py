@@ -29,8 +29,11 @@ class RankingMetrics(TypedDict):
 
 
 def _validated_ids(
-    values: Iterable[int], *, field: str, max_count: int = 100_000
+    values: Iterable[int], *, field: str, max_count: int = 100_000,
+    require_ordered: bool = False,
 ) -> list[int]:
+    if require_ordered and not isinstance(values, Sequence):
+        raise ValueError(f"{field} must be an ordered sequence of positive integer IDs")
     if isinstance(values, (str, bytes, Mapping)):
         raise ValueError(f"{field} must be an iterable of positive integer IDs")
     try:
@@ -62,7 +65,9 @@ def evaluate_ranking(
     if not isinstance(k, int) or isinstance(k, bool) or k <= 0:
         raise ValueError("k must be a positive integer")
     relevant_list = _validated_ids(relevant_ids, field="relevant_ids")
-    ranked_list = _validated_ids(retrieved_ids, field="retrieved_ids")
+    ranked_list = _validated_ids(
+        retrieved_ids, field="retrieved_ids", require_ordered=True
+    )
     relevant = set(relevant_list)
     ranked: list[int] = []
     seen: set[int] = set()
@@ -129,16 +134,17 @@ def compare_ranking_sets(
         raise ValueError("query IDs must be non-empty strings")
 
     bounded_rankings: dict[str, dict[str, list[int]]] = {}
-    for field, source in (
-        ("relevant_ids", relevant_by_query),
-        ("baseline_ids", baseline_by_query),
-        ("candidate_ids", candidate_by_query),
+    for field, source, require_ordered in (
+        ("relevant_ids", relevant_by_query, False),
+        ("baseline_ids", baseline_by_query, True),
+        ("candidate_ids", candidate_by_query, True),
     ):
         normalized: dict[str, list[int]] = {}
         total_ids = 0
         for query_id in sorted(query_ids):
             ids = _validated_ids(
-                source[query_id], field=field, max_count=MAX_IDS_PER_QUERY
+                source[query_id], field=field, max_count=MAX_IDS_PER_QUERY,
+                require_ordered=require_ordered,
             )
             total_ids += len(ids)
             if total_ids > MAX_IDS_PER_RANKING_MAP:
@@ -235,7 +241,8 @@ def evaluate_ranking_suite(
             case["relevant_ids"], field="relevant_ids", max_count=MAX_IDS_PER_QUERY
         )
         retrieved_ids = _validated_ids(
-            case["retrieved_ids"], field="retrieved_ids", max_count=MAX_IDS_PER_QUERY
+            case["retrieved_ids"], field="retrieved_ids", max_count=MAX_IDS_PER_QUERY,
+            require_ordered=True,
         )
         total_relevant_ids += len(relevant_ids)
         total_retrieved_ids += len(retrieved_ids)
@@ -308,7 +315,8 @@ def compare_ranking_suites(
                 case["relevant_ids"], field="relevant_ids", max_count=MAX_IDS_PER_QUERY
             )
             retrieved_ids = _validated_ids(
-                case["retrieved_ids"], field="retrieved_ids", max_count=MAX_IDS_PER_QUERY
+                case["retrieved_ids"], field="retrieved_ids", max_count=MAX_IDS_PER_QUERY,
+                require_ordered=True,
             )
             total_relevant_ids += len(relevant_ids)
             total_retrieved_ids += len(retrieved_ids)
