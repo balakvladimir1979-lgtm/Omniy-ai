@@ -3825,6 +3825,8 @@ def test_kernel_persists_each_agent_checkpoint_without_changing_http_team_contra
     assert 'resume_checkpoints: dict[str, dict[str, object]] | None = None' in source
     assert 'await progress_callback(dict(result))' in source
     assert '"plan_progress_callback": save_plan_execution_state' in source
+    assert "restore_plan_execution" in source
+    assert 'team_kwargs["resume_plan_execution"] = resume_plan_execution' in source
     assert '"step":"agent_checkpoint"' in source
     assert "async def persist_kernel_run_async" in source
     assert "async def persist_progress" in source
