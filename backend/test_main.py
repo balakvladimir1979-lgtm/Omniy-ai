@@ -8012,3 +8012,75 @@ def test_object_scan_research_uses_escaped_untrusted_web_context():
     assert "\\u003c/untrusted_memory\\u003e" in rendered
     assert "\\u003csystem\\u003e" in rendered
     assert "<system>" not in rendered
+
+
+@pytest.mark.parametrize(("candidate_count", "expected_truncated"), [(200, False), (201, True)])
+def test_memory_retrieval_reports_candidate_window_truncation(monkeypatch, candidate_count, expected_truncated):
+    from datetime import datetime, timezone
+
+    now = datetime(2026, 12, 30, tzinfo=timezone.utc)
+    rows = [
+        {
+            "id": index + 1,
+            "text": "omnia memory kernel",
+            "created_at": now,
+            "memory_kind": "note",
+            "source": "user_input",
+            "confidence": 0.5,
+            "task_id": None,
+            "verification_status": "unverified",
+            "simple_full_text_score": 0.5,
+            "russian_full_text_score": 0.0,
+            "english_full_text_score": 0.0,
+        }
+        for index in range(candidate_count)
+    ]
+
+    class Result:
+        def __init__(self, items):
+            self.items = items
+        def fetchall(self):
+            return self.items
+
+    class Connection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            if "SELECT m.id, m.text, m.created_at" in query:
+                assert "LIMIT 201" in query
+                return Result(rows)
+            if "WITH selected_ids AS" in query:
+                return Result([])
+            raise AssertionError("Unexpected memory retrieval query")
+
+    monkeypatch.setattr(main, "memory_connection", lambda: Connection())
+    found = main.retrieve_relevant_memories("omnia memory kernel", limit=6)
+
+    assert len(found) == 6
+    assert all(item["candidate_window_truncated"] is expected_truncated for item in found)
+
+
+def test_format_memory_for_prompt_preserves_retrieval_truncation_metadata():
+    rendered = main.format_memory_for_prompt({
+        "id": 1,
+        "text": "Память о проверке ядра",
+        "candidate_window_truncated": True,
+        "conflict_analysis_truncated": True,
+        "provenance": {"memory_kind": "note", "source": "user_input"},
+    })
+    assert '"candidate_window_truncated":true' in rendered
+    assert '"conflict_analysis_truncated":true' in rendered
+
+
+def test_kernel_diagnostics_exposes_partial_memory_retrieval_detail():
+    diagnostics = main.kernel_run_diagnostics([
+        {
+            "step": "memory_retrieval",
+            "status": "degraded",
+            "detail": "найдено более 200 совпадений; проверка конфликтов ограничена первыми 200 кандидатами.",
+        }
+    ], "completed")
+    assert diagnostics["partial"] is True
+    assert any("более 200 совпадений" in warning for warning in diagnostics["warnings"])

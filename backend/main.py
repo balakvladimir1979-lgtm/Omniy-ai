@@ -2582,6 +2582,7 @@ def format_memory_for_prompt(item: dict[str, object]) -> str:
         "conflict_status": conflict_status,
         "conflicts_with": conflict_ids,
         "conflict_analysis_truncated": item.get("conflict_analysis_truncated") is True,
+        "candidate_window_truncated": item.get("candidate_window_truncated") is True,
         "relations": relations,
         "relations_status": "degraded" if item.get("relations_status") == "degraded" else "available",
         "evidence": evidence,
@@ -2646,9 +2647,11 @@ def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, obj
             "ts_rank_cd(to_tsvector('simple', m.text), to_tsquery('simple', %s)), "
             "ts_rank_cd(to_tsvector('russian', m.text), to_tsquery('russian', %s)), "
             "ts_rank_cd(to_tsvector('english', m.text), to_tsquery('english', %s))"
-            ") DESC, id DESC LIMIT 200",
+            ") DESC, id DESC LIMIT 201",
             (tsquery, tsquery, tsquery, tsquery, tsquery, tsquery, tsquery, tsquery, tsquery),
         ).fetchall()
+    candidate_window_truncated = len(rows) > 200
+    rows = rows[:200]
     ranked = []
     for row in rows:
         text_value = str(row["text"])
@@ -2724,6 +2727,7 @@ def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, obj
             "created_at": row["created_at"].isoformat(),
             "relevance": round(score, 3),
             "relevance_breakdown": breakdown,
+            "candidate_window_truncated": candidate_window_truncated,
             "provenance": {
                 "memory_kind": row.get("memory_kind") or "note",
                 "source": row.get("source") or "legacy_unattributed",
@@ -5083,6 +5087,14 @@ async def run_closed_kernel(
     try:
         try:
             remembered, learned = await retrieve_kernel_context_async(task)
+            retrieval_limits = []
+            if any(isinstance(item, dict) and item.get("candidate_window_truncated") is True for item in remembered):
+                retrieval_limits.append("найдено более 200 совпадений; проверка конфликтов ограничена первыми 200 кандидатами")
+            if any(isinstance(item, dict) and item.get("conflict_analysis_truncated") is True for item in remembered):
+                retrieval_limits.append("анализ отдельных длинных записей памяти ограничен выборкой фрагментов")
+            if retrieval_limits:
+                memory_state = "degraded"
+                memory_diagnostics = "Извлечение долговременной памяти частичное: " + "; ".join(retrieval_limits) + "."
             memory.extend(format_memory_for_prompt(item) for item in remembered)
             learning_context = format_untrusted_learning_lessons(learned, max_items=6, max_item_chars=400)
             if learning_context:
@@ -5754,7 +5766,11 @@ def kernel_run_diagnostics(trace: object, run_status: str = "") -> dict[str, obj
                 (": " + ", ".join(agents) if agents else "")
             )
         elif name == "memory_retrieval" and status == "degraded":
-            warnings.append("Долговременная память временно недоступна; задача выполнялась без новых заметок.")
+            detail = str(step.get("detail") or "").strip()
+            warnings.append(
+                "Долговременная память: извлечение было неполным; часть контекста могла быть пропущена."
+                + (" Подробности: " + detail[:400] if detail else "")
+            )
         elif name == "targeted_correction" and status == "failed":
             warnings.append("Корректирующий этап не завершён; замечания аудита остались открытыми.")
         elif name == "independent_audit" and status == "failed":
