@@ -654,6 +654,23 @@ def test_creator_can_approve_and_revoke_only_verified_passing_strategy():
         "creator_approval_is_audit_only_and_does_not_activate_live_retrieval"
     )
 
+    activation = client.post(
+        "/v1/learning/benchmarks/strategies/lexical-postgres/1.1.0/activate",
+        json={
+            "benchmark_run_id": run_id,
+            "reason": "Создатель отдельно разрешил запуск проверенной версии.",
+        },
+    )
+    assert activation.status_code == 200
+    assert activation.json()["status"] == "active"
+    active_state = client.get("/v1/learning/benchmarks/strategies/active")
+    assert active_state.status_code == 200
+    assert active_state.json()["status"] == "active"
+    assert active_state.json()["strategy"]["version"] == "1.1.0"
+    with main.learning_connection() as conn:
+        active_manifest = learning_benchmark_api.load_active_learning_strategy_manifest(conn)
+    assert active_manifest["version"] == "1.1.0"
+
     duplicate = client.post(
         "/v1/learning/benchmarks/strategies/lexical-postgres/1.1.0/decisions",
         json={"decision": "approve", "benchmark_run_id": run_id, "reason": "Повторное утверждение."},
@@ -670,6 +687,21 @@ def test_creator_can_approve_and_revoke_only_verified_passing_strategy():
     )
     assert revoked.status_code == 200
     assert revoked.json()["status"] == "revoked"
+    revoked_active_state = client.get("/v1/learning/benchmarks/strategies/active")
+    assert revoked_active_state.status_code == 200
+    assert revoked_active_state.json()["status"] == (
+        "approval_or_activation_integrity_invalid_fallback_to_defaults"
+    )
+    with main.learning_connection() as conn:
+        assert learning_benchmark_api.load_active_learning_strategy_manifest(conn) is None
+
+    rollback = client.post(
+        "/v1/learning/benchmarks/strategies/active/rollback",
+        json={"reason": "Отзыв разрешения требует возврата к встроенной стратегии."},
+    )
+    assert rollback.status_code == 200
+    assert rollback.json()["status"] == "defaults_restored"
+    assert client.get("/v1/learning/benchmarks/strategies/active").json()["status"] == "defaults"
 
     stale_reapproval = client.post(
         "/v1/learning/benchmarks/strategies/lexical-postgres/1.1.0/decisions",
