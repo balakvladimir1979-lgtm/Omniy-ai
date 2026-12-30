@@ -3087,6 +3087,26 @@ def test_kernel_run_diagnostics_does_not_reuse_successful_audit_from_earlier_rec
     assert any("Независимый аудит не завершён" in warning for warning in result["warnings"])
 
 
+def test_kernel_run_diagnostics_does_not_reuse_audit_from_previous_attempt_boundary():
+    result = main.kernel_run_diagnostics([
+        {"step": "memory_retrieval", "status": "degraded"},
+        {"step": "independent_audit", "status": "needs_attention"},
+        {"step": "targeted_correction", "status": "completed"},
+        {
+            "step": "post_correction_audit",
+            "status": "completed",
+            "structured_checks": {"status": "completed", "requires_attention": False},
+        },
+        # The latest retry starts here and has not completed a post-correction audit.
+        {"step": "recovery", "status": "resumed"},
+        {"step": "memory_retrieval", "status": "completed"},
+        {"step": "independent_audit", "status": "needs_attention"},
+        {"step": "targeted_correction", "status": "running"},
+    ])
+    assert result["partial"] is True
+    assert any("Независимый аудит выявил" in warning for warning in result["warnings"])
+
+
 def test_kernel_run_diagnostics_reports_failed_correction_and_audit():
     result = main.kernel_run_diagnostics([
         {"step": "independent_audit", "status": "failed"},
