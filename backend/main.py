@@ -1342,6 +1342,7 @@ class ChatResponse(BaseModel):
     model: str
     history_saved: bool = False
     memory_context_status: Literal["completed", "degraded"] = "completed"
+    learning_feedback_status: Literal["not_applicable", "proposal_saved", "not_saved", "degraded"] = "not_applicable"
 
 
 async def require_session(authorization: str | None = Header(default=None)) -> None:
@@ -3618,11 +3619,18 @@ async def chat(request: ChatRequest, http_request: Request, _: None = Depends(re
             bounded_messages,
             instructions, MAX_OUTPUT_TOKENS, preferred_provider="gemini")
     reply = sanitize_user_facing_reply(reply)
+    learning_feedback_status = "not_applicable"
     try:
         if is_creator_correction(last_user_text):
-            record_creator_correction(last_user_text)
-    except Exception:
-        pass
+            learning_feedback_status = (
+                "proposal_saved" if record_creator_correction(last_user_text) else "not_saved"
+            )
+    except Exception as feedback_error:
+        learning_feedback_status = "degraded"
+        import logging
+        logging.getLogger("omnia.learning.feedback").warning(
+            "Creator feedback capture failed: %s", type(feedback_error).__name__
+        )
     history_saved = False
     try:
         last_user_message = next((item for item in reversed(request.messages) if item.role == "user"), None)
@@ -3634,7 +3642,13 @@ async def chat(request: ChatRequest, http_request: Request, _: None = Depends(re
             history_saved = True
     except Exception:
         history_saved = False
-    return ChatResponse(reply=reply, model=used_model, history_saved=history_saved, memory_context_status=memory_context_status)
+    return ChatResponse(
+        reply=reply,
+        model=used_model,
+        history_saved=history_saved,
+        memory_context_status=memory_context_status,
+        learning_feedback_status=learning_feedback_status,
+    )
 
 
 @app.get("/", include_in_schema=False)
