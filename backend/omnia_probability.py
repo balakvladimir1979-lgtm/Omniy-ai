@@ -170,11 +170,11 @@ def infer_binary_causal_probability(
     return {
         "status": "exact_binary_inference",
         "target": target,
-        "probability_true": round(probability_true, 12),
-        "probability_false": round(1.0 - probability_true, 12),
+        "probability_true": probability_true,
+        "probability_false": 1.0 - probability_true,
         "evidence": observed,
         "interventions": forced,
-        "evidence_probability_under_intervention": round(evidence_probability, 12),
+        "evidence_probability_under_intervention": evidence_probability,
         "evidence_log_probability_under_intervention": round(evidence_log_probability, 12),
         "assignments_checked": assignments_checked,
         "model_node_count": len(nodes),
@@ -204,6 +204,7 @@ def compare_binary_intervention_effect(
     baseline_risk = float(baseline["probability_true"])
     risk_difference = treated_risk - baseline_risk
     risk_ratio = treated_risk / baseline_risk if baseline_risk > 0.0 else None
+    ratio_finite = risk_ratio is not None and math.isfinite(risk_ratio)
     direction = (
         "increased" if risk_difference > 0.0
         else "decreased" if risk_difference < 0.0
@@ -213,12 +214,16 @@ def compare_binary_intervention_effect(
         "status": "exact_intervention_effect_comparison",
         "target": target,
         "intervention_variable": intervention_variable,
-        "risk_under_do_true": round(treated_risk, 12),
-        "risk_under_do_false": round(baseline_risk, 12),
-        "risk_difference_true_minus_false": round(risk_difference, 12),
-        "risk_ratio_true_over_false": round(risk_ratio, 12) if risk_ratio is not None else None,
+        "risk_under_do_true": treated_risk,
+        "risk_under_do_false": baseline_risk,
+        "risk_difference_true_minus_false": risk_difference,
+        "risk_ratio_true_over_false": risk_ratio if ratio_finite else None,
         "effect_direction": direction,
-        "risk_ratio_status": "defined" if risk_ratio is not None else "undefined_zero_baseline_risk",
+        "risk_ratio_status": (
+            "defined" if ratio_finite
+            else "undefined_zero_baseline_risk" if baseline_risk == 0.0
+            else "overflow_outside_finite_float_range"
+        ),
         "scope": (
             "exact_intervention_comparison_within_user_supplied_binary_dag_and_cpts; "
             "unconditional_population_model_comparison_not_empirically_identified; "
