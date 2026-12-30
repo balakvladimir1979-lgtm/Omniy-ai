@@ -1034,6 +1034,36 @@ def test_memory_retrieval_uses_postgres_fulltext_and_keyword_ranking(monkeypatch
     assert items[0]["relevance"] > items[1]["relevance"]
 
 
+def test_learning_retrieval_keeps_russian_stemmed_matches_without_exact_token_overlap(monkeypatch):
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            assert "to_tsvector('russian', lesson || ' ' || evidence)" in query
+            assert "idx_omnia_learning_lessons_russian_fts" not in query
+            assert len(params) == 7
+
+            class Result:
+                def fetchall(self):
+                    return [{
+                        "id": 77,
+                        "category": "reasoning",
+                        "lesson": "Редкая монета",
+                        "evidence": "Сохранить сведения о редкой монете.",
+                        "created_at": None,
+                        "full_text_score": 0.0,
+                        "russian_full_text_score": 0.4,
+                    }]
+            return Result()
+
+    monkeypatch.setattr(main, "learning_connection", lambda: FakeConnection())
+    items = main.retrieve_relevant_learning_lessons("редкими монетами", limit=5)
+    assert [item["id"] for item in items] == [77]
+    assert items[0]["relevance"] == 0.32
+
+
 def test_learning_retrieval_ranks_matching_lessons_deterministically_and_honors_limit(monkeypatch):
     captured = {}
 
