@@ -138,3 +138,13 @@ def test_paired_comparison_rejects_invalid_regression_tolerance(tolerance):
             {"q1": [1]},
             max_regression=tolerance,
         )
+
+def test_paired_comparison_rejects_integer_tolerance_that_overflows_float_conversion():
+    with pytest.raises(ValueError, match="max_regression must be a finite number"):
+        compare_ranking_sets(
+            {"q1": [1]},
+            {"q1": [1]},
+            {"q1": [1]},
+            max_regression=10 ** 10000,
+        )
+

@@ -103,3 +103,11 @@ def test_manifest_rejects_unknown_retrieval_modes_and_fields():
     source["parameters"]["python"] = "run me"
     with pytest.raises(ValueError, match="exactly"):
         load_learning_strategy_manifest(source)
+
+def test_manifest_rejects_integer_weight_that_overflows_float_conversion():
+    source = valid_manifest()
+    source["parameters"]["coverage_weight"] = 10 ** 10000
+
+    with pytest.raises(ValueError, match="coverage_weight must be a finite number"):
+        load_learning_strategy_manifest(source)
+
