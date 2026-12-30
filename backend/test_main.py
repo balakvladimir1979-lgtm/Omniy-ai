@@ -3,6 +3,8 @@ import json
 from pathlib import Path
 import re
 import struct
+from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
 
 import pytest
 from pydantic import ValidationError
@@ -2092,6 +2094,31 @@ def test_provider_retry_delay_prefers_retry_after_header():
     class FakeError(Exception):
         response = FakeResponse()
     assert main.provider_retry_delay_seconds(FakeError(), "retry later", 30.0) == 125.0
+
+
+def test_provider_retry_delay_parses_http_date_retry_after():
+    retry_at = datetime.now(timezone.utc) + timedelta(minutes=2)
+    retry_after = format_datetime(retry_at, usegmt=True)
+    delay = main.provider_retry_delay_seconds(
+        None, "",  # No exception is needed for the standard HTTP-date form.
+        30.0,
+    ) if False else main.provider_retry_delay_seconds(
+        type("FakeError", (Exception,), {
+            "response": type("FakeResponse", (), {"headers": {"Retry-After": retry_after}})()
+        })(),
+        "retry later",
+        30.0,
+    )
+    assert 110.0 <= delay <= 120.0
+
+
+def test_provider_retry_delay_uses_default_for_expired_or_invalid_http_date():
+    expired = format_datetime(datetime.now(timezone.utc) - timedelta(minutes=2), usegmt=True)
+    for retry_after in (expired, "not-an-http-date"):
+        error = type("FakeError", (Exception,), {
+            "response": type("FakeResponse", (), {"headers": {"Retry-After": retry_after}})()
+        })()
+        assert main.provider_retry_delay_seconds(error, "retry later", 30.0) == 30.0
 
 
 def test_provider_retry_delay_caps_unreasonable_values_and_uses_default():
