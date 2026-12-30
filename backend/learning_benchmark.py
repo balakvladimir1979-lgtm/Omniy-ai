@@ -61,6 +61,8 @@ def evaluate_ranking(
     """
     if not isinstance(k, int) or isinstance(k, bool) or k <= 0:
         raise ValueError("k must be a positive integer")
+    if not isinstance(retrieved_ids, Sequence) or isinstance(retrieved_ids, (str, bytes)):
+        raise ValueError("retrieved_ids must be an ordered sequence of positive integer IDs")
     relevant_list = _validated_ids(relevant_ids, field="relevant_ids")
     ranked_list = _validated_ids(retrieved_ids, field="retrieved_ids")
     relevant = set(relevant_list)
@@ -137,6 +139,11 @@ def compare_ranking_sets(
         normalized: dict[str, list[int]] = {}
         total_ids = 0
         for query_id in sorted(query_ids):
+            if field != "relevant_ids" and (
+                not isinstance(source[query_id], Sequence)
+                or isinstance(source[query_id], (str, bytes))
+            ):
+                raise ValueError(f"{field} must be an ordered sequence of positive integer IDs")
             ids = _validated_ids(
                 source[query_id], field=field, max_count=MAX_IDS_PER_QUERY
             )
@@ -234,6 +241,8 @@ def evaluate_ranking_suite(
         relevant_ids = _validated_ids(
             case["relevant_ids"], field="relevant_ids", max_count=MAX_IDS_PER_QUERY
         )
+        if not isinstance(case["retrieved_ids"], Sequence) or isinstance(case["retrieved_ids"], (str, bytes)):
+            raise ValueError("retrieved_ids must be an ordered sequence of positive integer IDs")
         retrieved_ids = _validated_ids(
             case["retrieved_ids"], field="retrieved_ids", max_count=MAX_IDS_PER_QUERY
         )
@@ -307,6 +316,8 @@ def compare_ranking_suites(
             relevant_ids = _validated_ids(
                 case["relevant_ids"], field="relevant_ids", max_count=MAX_IDS_PER_QUERY
             )
+            if not isinstance(case["retrieved_ids"], Sequence) or isinstance(case["retrieved_ids"], (str, bytes)):
+                raise ValueError("retrieved_ids must be an ordered sequence of positive integer IDs")
             retrieved_ids = _validated_ids(
                 case["retrieved_ids"], field="retrieved_ids", max_count=MAX_IDS_PER_QUERY
             )

@@ -300,3 +300,31 @@ def test_paired_suite_comparison_bounds_aggregate_ids():
     with pytest.raises(ValueError, match="suite retrieved_ids exceeds the maximum aggregate"):
         compare_ranking_suites(baseline, candidate)
 
+
+
+@pytest.mark.parametrize("unordered", [{1, 2}, frozenset({1, 2})])
+def test_ranking_rejects_unordered_retrieval_collections(unordered):
+    with pytest.raises(ValueError, match="ordered sequence"):
+        evaluate_ranking([1, 2], unordered)
+
+
+def test_paired_comparison_rejects_unordered_retrieval_rankings():
+    with pytest.raises(ValueError, match="ordered sequence"):
+        compare_ranking_sets(
+            {"q1": [1, 2]},
+            {"q1": {1, 2}},
+            {"q1": [1, 2]},
+        )
+
+
+def test_suite_evaluation_rejects_unordered_retrieval_rankings():
+    with pytest.raises(ValueError, match="ordered sequence"):
+        evaluate_ranking_suite([_suite_case("q1", [1], {1})])
+
+
+def test_paired_suite_comparison_rejects_unordered_retrieval_rankings():
+    with pytest.raises(ValueError, match="ordered sequence"):
+        compare_ranking_suites(
+            [_suite_case("q1", [1], {1})],
+            [_suite_case("q1", [1], [1])],
+        )
