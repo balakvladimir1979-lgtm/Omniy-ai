@@ -125,7 +125,10 @@ def test_postgres_benchmark_runs_persist_metrics_and_failed_regressions():
     assert detail.json()["integrity"] == {
         "dataset_verified": True,
         "strategy_verified": True,
+        "result_verified": True,
+        "execution_verified": None,
         "legacy_strategy_reference": False,
+        "legacy_result_reference": False,
     }
     assert detail.json()["dataset"]["fingerprint"] == dataset["fingerprint"]
     assert detail.json()["strategy"]["fingerprint"] == strategy.json()["item"]["fingerprint"]
@@ -300,7 +303,7 @@ def test_postgres_benchmark_run_detail_supports_legacy_runs_without_strategy_lin
             """
             INSERT INTO omnia_learning_benchmark_runs
                 (dataset_row_id, strategy_id, strategy_version, k, max_regression, result, passed)
-            VALUES (%s, 'legacy-strategy', '0.9.0', 10, 0.0, '{}'::jsonb, TRUE)
+            VALUES (%s, 'legacy-strategy', '0.9.0', 10, 0.0, '{"passed": true}'::jsonb, TRUE)
             RETURNING id
             """,
             (dataset_row["id"],),
