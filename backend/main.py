@@ -5549,12 +5549,29 @@ async def execute_closed_kernel(request: KernelTaskRequest, http_request: Reques
         except (TypeError, ValueError, AttributeError) as exc:
             raise HTTPException(status_code=422, detail="Idempotency-Key must be a UUID") from exc
 
-    # A client retry must recover the original run even if a provider went offline
-    # or the rate limit was reached after the first request was accepted.
+    def existing_run_steps(existing: dict[str, object]) -> list[dict[str, object]]:
+        raw_trace = existing.get("trace")
+        if isinstance(raw_trace, str):
+            try:
+                raw_trace = json.loads(raw_trace)
+            except (TypeError, ValueError):
+                raw_trace = None
+        if isinstance(raw_trace, list):
+            steps = [dict(item) for item in raw_trace if isinstance(item, dict)]
+            if steps:
+                return steps
+        return [{
+            "step":"accepted",
+            "status":"completed",
+            "detail":"Повторный запрос распознан; используется исходный запуск.",
+        }]
+
+    # A client retry must recover the original run, including its durable trace,
+    # even if a provider went offline or the rate limit was reached after acceptance.
     if parsed_key:
         with kernel_connection() as conn:
             existing = conn.execute(
-                "SELECT id,task,memory,status FROM omnia_kernel_runs WHERE request_key=%s",
+                "SELECT id,task,memory,status,trace FROM omnia_kernel_runs WHERE request_key=%s",
                 (parsed_key,),
             ).fetchone()
         if existing:
@@ -5562,7 +5579,7 @@ async def execute_closed_kernel(request: KernelTaskRequest, http_request: Reques
             if existing["task"] != task or stored_memory != memory:
                 raise HTTPException(status_code=409, detail="Idempotency-Key was already used for a different kernel request")
             return {"run_id":str(existing["id"]),"status":existing["status"],"execution_mode":"durable_database_worker",
-                    "steps":[{"step":"accepted","status":"completed","detail":"Повторный запрос распознан; используется исходный запуск."}],
+                    "steps":existing_run_steps(existing),
                     "audit":"","final":"","poll_url":"/v1/kernel/runs","deduplicated":True}
 
     enforce_rate_limit(client_key(http_request, "kernel"), 2, 600)
@@ -5586,7 +5603,7 @@ async def execute_closed_kernel(request: KernelTaskRequest, http_request: Reques
             else:
                 # Another request with the same key won the insert race.
                 existing = conn.execute(
-                    "SELECT id,task,memory,status FROM omnia_kernel_runs WHERE request_key=%s",
+                    "SELECT id,task,memory,status,trace FROM omnia_kernel_runs WHERE request_key=%s",
                     (parsed_key,),
                 ).fetchone()
                 if not existing:
@@ -5595,7 +5612,7 @@ async def execute_closed_kernel(request: KernelTaskRequest, http_request: Reques
                 if existing["task"] != task or stored_memory != memory:
                     raise HTTPException(status_code=409, detail="Idempotency-Key was already used for a different kernel request")
                 return {"run_id":str(existing["id"]),"status":existing["status"],"execution_mode":"durable_database_worker",
-                        "steps":[{"step":"accepted","status":"completed","detail":"Повторный запрос распознан; используется исходный запуск."}],
+                        "steps":existing_run_steps(existing),
                         "audit":"","final":"","poll_url":"/v1/kernel/runs","deduplicated":True}
         else:
             conn.execute(
