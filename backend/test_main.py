@@ -8989,6 +8989,11 @@ def test_async_database_routes_offload_sync_postgres_operations():
         assert "asyncio.to_thread" in source
         assert helper in source
 
+    assert "asyncio.to_thread(record_creator_correction" in inspect.getsource(main.chat)
+    image_source = inspect.getsource(main.analyze_image)
+    assert "asyncio.to_thread(" in image_source
+    assert "save_active_object_context" in image_source
+
 
 def test_reminder_worker_database_helpers_are_synchronous_and_bounded():
     import inspect
