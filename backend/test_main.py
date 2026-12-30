@@ -9104,3 +9104,32 @@ def test_reminder_worker_database_helpers_are_synchronous_and_bounded():
         source = inspect.getsource(helper)
         assert "with " in source
         assert "connection()" in source
+
+
+def test_kernel_lease_loss_while_persisting_failure_is_not_swallowed(monkeypatch):
+    async def empty_context(task):
+        return [], [], []
+
+    async def fail_team(*args, **kwargs):
+        raise RuntimeError("synthetic execution failure")
+
+    persisted_statuses = []
+
+    async def persist_with_lease_loss(run_id, status, trace, result="", *, worker_id):
+        persisted_statuses.append(status)
+        if status == "failed":
+            raise main.KernelLeaseLost("lease expired during failure persistence")
+
+    monkeypatch.setattr(main, "retrieve_kernel_context_async", empty_context)
+    monkeypatch.setattr(main, "_run_team_impl", fail_team)
+    monkeypatch.setattr(main, "persist_kernel_run_async", persist_with_lease_loss)
+
+    with pytest.raises(main.KernelLeaseLost, match="lease expired during failure persistence"):
+        asyncio.run(main.run_closed_kernel(
+            "run-lease-loss-during-failure",
+            "Проверь обработку потери аренды",
+            [],
+            "worker-lease-test",
+        ))
+
+    assert persisted_statuses == ["running", "failed"]
