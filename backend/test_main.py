@@ -3337,7 +3337,7 @@ def test_team_reuses_completed_agent_checkpoints_without_repeating_provider_call
 
 @pytest.mark.parametrize(
     "changed_dimension",
-    ["task", "memory", "provider", "provider_model", "provider_endpoint", "provider_kind", "actual_model"],
+    ["task", "memory", "provider", "provider_model", "provider_endpoint", "provider_kind", "actual_model", "reply_content"],
 )
 def test_team_invalidates_checkpoints_when_execution_inputs_change(monkeypatch, changed_dimension):
     import asyncio
@@ -3389,8 +3389,10 @@ def test_team_invalidates_checkpoints_when_execution_inputs_change(monkeypatch, 
             runtime_provider_config["base_url"] = "https://replacement.example/v1"
         elif changed_dimension == "provider_kind":
             runtime_provider_config["kind"] = "chat_completions"
-        else:
+        elif changed_dimension == "actual_model":
             checkpoints["coordinator"]["model"] = "unexpected-fallback-model"
+        else:
+            checkpoints["coordinator"]["reply"] = "Подменённый сохранённый план"
 
         monkeypatch.setattr(main, "route_ai_request", rerun_route)
         result = await main._run_team_impl(request, None, None, resume_checkpoints=checkpoints)
