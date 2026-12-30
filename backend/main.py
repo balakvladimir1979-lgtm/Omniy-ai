@@ -5768,7 +5768,7 @@ def kernel_run_diagnostics(trace: object, run_status: str = "") -> dict[str, obj
         elif name == "memory_retrieval" and status == "degraded":
             detail = str(step.get("detail") or "").strip()
             warnings.append(
-                "Извлечение долговременной памяти было неполным; часть контекста могла быть пропущена."
+                "Долговременная память: извлечение было неполным; часть контекста могла быть пропущена."
                 + (" Подробности: " + detail[:400] if detail else "")
             )
         elif name == "targeted_correction" and status == "failed":
