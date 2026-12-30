@@ -254,3 +254,74 @@ def test_discrete_intervention_effect_rejects_identical_or_unknown_states():
             NODES, DOMAINS, EDGES, CPTS, "Traffic", "Weather", "sunny", "storm"
         )
 
+
+
+def test_discrete_inference_rejects_integer_probabilities_that_overflow_float_conversion():
+    oversized_probability = 10 ** 10000
+    invalid = [
+        {
+            "node": "Weather",
+            "rows": [{
+                "when": {},
+                "probabilities": {"sunny": oversized_probability, "rainy": 0},
+            }],
+        },
+        CPTS[1],
+    ]
+
+    with pytest.raises(DiscreteCausalInferenceError, match="finite values from 0 to 1"):
+        infer_finite_discrete_causal_probability(
+            NODES, DOMAINS, EDGES, invalid, "Traffic"
+        )
+
+
+def test_discrete_inference_rejects_unhashable_node_identifiers_cleanly():
+    with pytest.raises(DiscreteCausalInferenceError, match="Node identifiers"):
+        infer_finite_discrete_causal_probability(
+            ["Weather", ["Traffic"]],
+            {"Weather": ["sunny", "rainy"]},
+            [],
+            [],
+            "Weather",
+        )
+
+
+@pytest.mark.parametrize("invalid_probability", [None, object(), {"not": "numeric"}])
+def test_discrete_inference_rejects_nonnumeric_cpt_probabilities_cleanly(invalid_probability):
+    invalid = [
+        {
+            "node": "Weather",
+            "rows": [{
+                "when": {},
+                "probabilities": {"sunny": invalid_probability, "rainy": 0},
+            }],
+        },
+        CPTS[1],
+    ]
+
+    with pytest.raises(DiscreteCausalInferenceError, match="numeric|finite values from 0 to 1"):
+        infer_finite_discrete_causal_probability(
+            NODES, DOMAINS, EDGES, invalid, "Traffic"
+        )
+
+
+def test_discrete_intervention_comparison_rejects_malformed_identifiers_and_states():
+    with pytest.raises(DiscreteCausalInferenceError, match="intervention_variable"):
+        compare_finite_discrete_intervention_effect(
+            NODES, DOMAINS, EDGES, CPTS, "Traffic", [], "sunny", "rainy"
+        )
+
+    with pytest.raises(DiscreteCausalInferenceError, match="baseline_state"):
+        compare_finite_discrete_intervention_effect(
+            NODES, DOMAINS, EDGES, CPTS, "Traffic", "Weather", ["sunny"], "rainy"
+        )
+
+    malformed_domains = {
+        "Weather": [["sunny"], "rainy"],
+        "Traffic": ["heavy", "light"],
+    }
+    with pytest.raises(DiscreteCausalInferenceError, match="baseline_state"):
+        compare_finite_discrete_intervention_effect(
+            NODES, malformed_domains, EDGES, CPTS, "Traffic",
+            "Weather", "sunny", "rainy",
+        )
