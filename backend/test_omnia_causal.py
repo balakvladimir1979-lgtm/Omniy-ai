@@ -1,6 +1,6 @@
 import pytest
 
-from omnia_causal import CausalGraphError, validate_causal_graph
+from omnia_causal import CausalGraphError, check_d_separation, validate_causal_graph
 
 
 def test_valid_graph_returns_path_and_structural_scope():
@@ -114,3 +114,91 @@ def test_exact_maximum_edge_count_is_accepted():
 
     assert result["edge_count"] == 256
     assert result["directed_path_exists"] is True
+
+def test_d_separation_blocks_a_chain_when_middle_node_is_conditioned():
+    nodes = ["A", "B", "C"]
+    edges = [("A", "B"), ("B", "C")]
+
+    open_path = check_d_separation(nodes, edges, ["A"], ["C"])
+    blocked_path = check_d_separation(nodes, edges, ["A"], ["C"], ["B"])
+
+    assert open_path["status"] == "not_d_separated"
+    assert open_path["connecting_moral_path"] == ["A", "B", "C"]
+    assert blocked_path["status"] == "d_separated"
+    assert blocked_path["connecting_moral_path"] is None
+
+
+def test_d_separation_detects_collider_and_conditioning_that_opens_it():
+    nodes = ["A", "B", "C"]
+    edges = [("A", "C"), ("B", "C")]
+
+    unconditioned = check_d_separation(nodes, edges, ["A"], ["B"])
+    conditioned_on_collider = check_d_separation(nodes, edges, ["A"], ["B"], ["C"])
+
+    assert unconditioned["d_separated"] is True
+    assert conditioned_on_collider["d_separated"] is False
+    assert conditioned_on_collider["connecting_moral_path"] == ["A", "C", "B"]
+
+
+def test_conditioning_on_descendant_of_collider_opens_the_path():
+    nodes = ["A", "B", "C", "D"]
+    edges = [("A", "C"), ("B", "C"), ("C", "D")]
+
+    result = check_d_separation(nodes, edges, ["A"], ["B"], ["D"])
+
+    assert result["status"] == "not_d_separated"
+    assert result["connecting_moral_path"] == ["A", "C", "B"]
+
+
+def test_d_separation_supports_multiple_sources_and_outcomes_deterministically():
+    nodes = ["A", "B", "C", "D", "E"]
+    edges = [("A", "C"), ("B", "C"), ("C", "D"), ("C", "E")]
+
+    results = [
+        check_d_separation(nodes, edges, ["B", "A"], ["E", "D"]),
+        check_d_separation(nodes, edges, ["A", "B"], ["D", "E"]),
+    ]
+
+    assert results[0] == results[1]
+    assert results[0]["status"] == "not_d_separated"
+    assert results[0]["sources"] == ["A", "B"]
+    assert results[0]["outcomes"] == ["D", "E"]
+
+
+@pytest.mark.parametrize(
+    "sources, outcomes, conditioned",
+    [
+        ([], ["B"], []),
+        (["A"], [], []),
+        (["missing"], ["B"], []),
+        (["A"], ["B"], ["missing"]),
+        (["A", "A"], ["B"], []),
+        (["A"], ["B", "B"], []),
+        (["A"], ["B"], ["A"]),
+        (["A"], ["B"], ["B"]),
+        (["A"], ["B"], ["A", "B"]),
+        (["A"], ["B"], "C"),
+    ],
+)
+def test_d_separation_rejects_invalid_node_groups(sources, outcomes, conditioned):
+    with pytest.raises(CausalGraphError):
+        check_d_separation(["A", "B", "C"], [("A", "C")], sources, outcomes, conditioned)
+
+
+def test_d_separation_rejects_cyclic_graphs():
+    with pytest.raises(CausalGraphError, match="Causal cycle detected"):
+        check_d_separation(
+            ["A", "B", "C"],
+            [("A", "B"), ("B", "C"), ("C", "A")],
+            ["A"],
+            ["C"],
+        )
+
+
+def test_d_separation_reports_its_limited_graphical_scope():
+    result = check_d_separation(["A", "B"], [("A", "B")], ["A"], ["B"])
+
+    assert result["scope"] == (
+        "graphical_conditional_independence_only_edges_are_user_assumptions_not_real_world_causal_evidence"
+    )
+
