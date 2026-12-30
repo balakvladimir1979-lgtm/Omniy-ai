@@ -1034,6 +1034,42 @@ def test_memory_retrieval_uses_postgres_fulltext_and_keyword_ranking(monkeypatch
     assert items[0]["relevance"] > items[1]["relevance"]
 
 
+def test_learning_retrieval_rejects_oversized_internal_queries_without_database_access(monkeypatch):
+    def unexpected_connection():
+        raise AssertionError("Oversized learning query must be rejected before database access")
+
+    monkeypatch.setattr(main, "learning_connection", unexpected_connection)
+    assert main.retrieve_relevant_learning_lessons("правило " * 200) == []
+
+
+def test_learning_retrieval_caps_distinct_full_text_terms_at_32(monkeypatch):
+    captured = {}
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            captured["query"] = query
+            captured["params"] = params
+
+            class Result:
+                def fetchall(self):
+                    return []
+
+            return Result()
+
+    monkeypatch.setattr(main, "learning_connection", lambda: FakeConnection())
+    terms = [f"lesson{index:02d}" for index in range(33)]
+    assert main.retrieve_relevant_learning_lessons(" ".join(terms)) == []
+
+    query_terms = captured["params"][0].split(" | ")
+    assert len(query_terms) == 32
+    assert set(query_terms) == set(terms[:32])
+    assert terms[32] not in query_terms
+
+
 def test_memory_retrieval_rejects_oversized_internal_queries_without_database_access(monkeypatch):
     def unexpected_connection():
         raise AssertionError("Oversized query must be rejected before database access")
