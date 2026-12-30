@@ -2503,6 +2503,25 @@ def format_untrusted_active_object_context(item: dict[str, str]) -> str:
     })
 
 
+def memory_retrieval_limit_reasons(
+    memories: list[dict[str, object]],
+    lessons: list[dict[str, object]] | None = None,
+) -> list[str]:
+    """Describe bounded or failed memory subqueries without treating partial retrieval as complete."""
+    reasons = []
+    if any(item.get("candidate_window_truncated") is True for item in memories if isinstance(item, dict)):
+        reasons.append("найдено более 200 совпадений; проверка конфликтов ограничена первыми 200 кандидатами")
+    if any(item.get("conflict_analysis_truncated") is True for item in memories if isinstance(item, dict)):
+        reasons.append("анализ отдельных длинных записей памяти ограничен выборкой фрагментов")
+    if any(item.get("relations_status") == "degraded" for item in memories if isinstance(item, dict)):
+        reasons.append("граф связей памяти извлечён не полностью")
+    if any(item.get("evidence_status") == "degraded" for item in memories if isinstance(item, dict)):
+        reasons.append("свидетельства памяти извлечены не полностью")
+    if any(item.get("candidate_window_truncated") is True for item in (lessons or []) if isinstance(item, dict)):
+        reasons.append("поиск одобренных уроков превысил установленный предел кандидатов; часть уроков могла быть пропущена")
+    return reasons
+
+
 def format_memory_for_prompt(item: dict[str, object]) -> str:
     """Preserve provenance in an escaped JSON record and never treat stored text as instructions."""
     provenance = item.get("provenance")
@@ -3684,6 +3703,8 @@ async def chat(request: ChatRequest, http_request: Request, _: None = Depends(re
     memory_context_status = "completed"
     try:
         relevant_memory = await retrieve_relevant_memories_async(last_user_text, limit=8)
+        if memory_retrieval_limit_reasons(relevant_memory):
+            memory_context_status = "degraded"
         if relevant_memory:
             memory_context_records.extend(format_memory_for_prompt(item) for item in relevant_memory)
     except Exception as memory_error:
@@ -3695,6 +3716,8 @@ async def chat(request: ChatRequest, http_request: Request, _: None = Depends(re
         )
     try:
         learned = await retrieve_relevant_learning_lessons_async(last_user_text, limit=6)
+        if memory_retrieval_limit_reasons([], learned):
+            memory_context_status = "degraded"
         if learned:
             learning_context = format_untrusted_learning_lessons(learned, max_items=6)
             if learning_context:
@@ -4272,6 +4295,8 @@ async def run_team(request: TeamRequest, http_request: Request, _: None = Depend
     memory_status = "completed"
     try:
         remembered = await retrieve_relevant_memories_async(request.task, limit=6)
+        if memory_retrieval_limit_reasons(remembered):
+            memory_status = "degraded"
         memory_items.extend(format_memory_for_prompt(item) for item in remembered)
     except Exception as exc:
         memory_status = "degraded"
@@ -4281,6 +4306,8 @@ async def run_team(request: TeamRequest, http_request: Request, _: None = Depend
         )
     try:
         learned = await retrieve_relevant_learning_lessons_async(request.task, limit=6)
+        if memory_retrieval_limit_reasons([], learned):
+            memory_status = "degraded"
         learning_context = format_untrusted_learning_lessons(learned, max_items=6, max_item_chars=400)
         if learning_context:
             memory_items.extend(learning_context.splitlines())
@@ -5091,13 +5118,7 @@ async def run_closed_kernel(
     try:
         try:
             remembered, learned = await retrieve_kernel_context_async(task)
-            retrieval_limits = []
-            if any(isinstance(item, dict) and item.get("candidate_window_truncated") is True for item in remembered):
-                retrieval_limits.append("найдено более 200 совпадений; проверка конфликтов ограничена первыми 200 кандидатами")
-            if any(isinstance(item, dict) and item.get("conflict_analysis_truncated") is True for item in remembered):
-                retrieval_limits.append("анализ отдельных длинных записей памяти ограничен выборкой фрагментов")
-            if any(isinstance(item, dict) and item.get("candidate_window_truncated") is True for item in learned):
-                retrieval_limits.append("поиск одобренных уроков превысил установленный предел кандидатов; часть уроков могла быть пропущена")
+            retrieval_limits = memory_retrieval_limit_reasons(remembered, learned)
             if retrieval_limits:
                 memory_state = "degraded"
                 memory_diagnostics = "Извлечение контекста памяти и уроков частичное: " + "; ".join(retrieval_limits) + "."
