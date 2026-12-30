@@ -2,7 +2,11 @@
 import pytest
 from pydantic import ValidationError
 
-from learning_benchmark_api import BenchmarkRunWrite
+from learning_benchmark_api import (
+    BenchmarkRunWrite,
+    StrategyActivationWrite,
+    StrategyDecisionWrite,
+)
 
 
 def valid_payload():
@@ -64,3 +68,22 @@ def test_benchmark_run_rejects_excessive_rankings_and_query_counts():
     payload["baseline_by_query"] = {f"q-{index}": [1] for index in range(1001)}
     with pytest.raises(ValidationError):
         BenchmarkRunWrite(**payload)
+
+
+def test_benchmark_run_rejects_rank_ids_outside_postgres_bigint_range():
+    payload = valid_payload()
+    payload["candidate_by_query"] = {"q-1": [9_223_372_036_854_775_808]}
+    with pytest.raises(ValidationError):
+        BenchmarkRunWrite(**payload)
+
+
+@pytest.mark.parametrize("model", [StrategyActivationWrite, StrategyDecisionWrite])
+def test_strategy_governance_rejects_run_ids_outside_postgres_bigint_range(model):
+    payload = {
+        "benchmark_run_id": 9_223_372_036_854_775_808,
+        "reason": "validated benchmark approval",
+    }
+    if model is StrategyDecisionWrite:
+        payload["decision"] = "approve"
+    with pytest.raises(ValidationError):
+        model(**payload)
