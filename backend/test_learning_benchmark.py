@@ -241,3 +241,14 @@ def test_paired_suite_comparison_normalizes_one_shot_relevance_iterables():
 def test_ranking_rejects_oversized_id_collections():
     with pytest.raises(ValueError, match="maximum benchmark ID count"):
         evaluate_ranking([1], [1] * 100001)
+
+
+
+def test_paired_comparison_enforces_relevance_id_limit_before_materialization():
+    relevant_ids = (value for value in range(1, 100_002))
+    with pytest.raises(ValueError, match="maximum benchmark ID count"):
+        compare_ranking_sets(
+            {"q1": relevant_ids},
+            {"q1": [1]},
+            {"q1": [1]},
+        )
