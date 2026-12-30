@@ -273,3 +273,14 @@ def test_discrete_inference_rejects_integer_probabilities_that_overflow_float_co
         infer_finite_discrete_causal_probability(
             NODES, DOMAINS, EDGES, invalid, "Traffic"
         )
+
+
+def test_discrete_inference_rejects_unhashable_node_identifiers_cleanly():
+    with pytest.raises(DiscreteCausalInferenceError, match="Node identifiers"):
+        infer_finite_discrete_causal_probability(
+            ["Weather", ["Traffic"]],
+            {"Weather": ["sunny", "rainy"]},
+            [],
+            [],
+            "Weather",
+        )
