@@ -271,6 +271,8 @@ def _execution_backed_audit_fixture():
                 ],
             },
         ],
+        "status": "passed",
+        "requires_attention": False,
         "scope": "model_auditor_assessment_not_ground_truth",
     }
     execution = {
