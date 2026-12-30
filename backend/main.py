@@ -5191,7 +5191,13 @@ async def run_closed_kernel(
             learning_context = format_untrusted_learning_lessons(learned, max_items=6, max_item_chars=400)
             if learning_context:
                 memory.extend(learning_context.splitlines())
-            memory = bound_kernel_memory(memory)
+            memory, combined_memory_limits = bound_kernel_memory_with_diagnostics(memory)
+            if combined_memory_limits:
+                memory_state = "degraded"
+                memory_diagnostics += (
+                    " Итоговый объединённый контекст был ограничен: "
+                    + "; ".join(combined_memory_limits) + "."
+                )
         except Exception as memory_error:
             import logging
             memory_state = "degraded"
