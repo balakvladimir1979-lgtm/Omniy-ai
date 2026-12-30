@@ -37,7 +37,7 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel, Field, StrictBool, StrictFloat, StrictInt, model_validator
 from omnia_logic import LogicSyntaxError, evaluate_argument
 from omnia_causal import CausalGraphError, check_d_separation, validate_causal_graph
-from omnia_probability import CausalInferenceError, infer_binary_causal_probability
+from omnia_probability import CausalInferenceError, compare_binary_intervention_effect, infer_binary_causal_probability
 from learning_benchmark_api import build_learning_benchmark_router, load_active_learning_strategy_manifest
 from learning_strategy_api import build_learning_strategy_router
 from learning_strategy_manifest import load_learning_strategy_manifest
@@ -1396,6 +1396,14 @@ class CausalInferenceRequest(BaseModel):
     target: str = Field(min_length=1, max_length=64)
     evidence: dict[str, StrictBool] = Field(default_factory=dict)
     interventions: dict[str, StrictBool] = Field(default_factory=dict)
+
+
+class CausalEffectRequest(BaseModel):
+    nodes: list[str] = Field(min_length=1, max_length=12)
+    edges: list[tuple[str, str]] = Field(default_factory=list, max_length=32)
+    cpts: list[CausalProbabilityTable] = Field(min_length=1, max_length=12)
+    target: str = Field(min_length=1, max_length=64)
+    intervention_variable: str = Field(min_length=1, max_length=64)
 
 
 class LogicEvaluationRequest(BaseModel):
@@ -5881,7 +5889,7 @@ def build_tools_status() -> dict[str, object]:
         "team_orchestration": bool(providers),
         "closed_agent_kernel": bool(providers and DATABASE_URL),
         "closed_agent_kernel_mode": "plan → specialist team → independent audit → correction → final" if providers and DATABASE_URL else "unavailable",
-        "kernel_tools": ["relevant_memory","memory_relation_graph","source_backed_web_research","specialist_agents","independent_audit","symbolic_logic_evaluator","causal_graph_validator","causal_d_separation_checker","exact_binary_causal_inference"],
+        "kernel_tools": ["relevant_memory","memory_relation_graph","source_backed_web_research","specialist_agents","independent_audit","symbolic_logic_evaluator","causal_graph_validator","causal_d_separation_checker","exact_binary_causal_inference","causal_intervention_effect_comparison"],
         "deterministic_symbolic_logic": {
             "available": True,
             "endpoint": "/v1/logic/evaluate",
@@ -5914,6 +5922,13 @@ def build_tools_status() -> dict[str, object]:
             "max_parents_per_node": 6,
             "method": "exact_joint_enumeration_with_do_interventions",
             "scope": "exact_within_user_supplied_graph_and_cpts_not_learned_from_data_causal_validity_not_verified",
+        },
+        "causal_intervention_effect_comparison": {
+            "available": True,
+            "endpoint": "/v1/causal/effect",
+            "metrics": ["risk_difference", "risk_ratio"],
+            "conditioning": "unconditional_population_model",
+            "scope": "exact_within_user_supplied_graph_and_cpts_not_empirically_identified_causal_validity_not_verified",
         },
         "kernel_external_side_effects": "disabled_creator_confirmation_required",
         "agent_execution_mode": "coordinator → parallel specialists (2 concurrent) → analyst" if providers else "unavailable",
@@ -6005,6 +6020,24 @@ async def infer_causal_probability(
             request.target,
             request.evidence,
             request.interventions,
+        )
+    except CausalInferenceError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/v1/causal/effect")
+async def compare_causal_intervention_effect(
+    request: CausalEffectRequest,
+    _: None = Depends(require_session),
+):
+    """Compare unconditional target risks under two explicit interventions."""
+    try:
+        return compare_binary_intervention_effect(
+            request.nodes,
+            request.edges,
+            [table.model_dump() for table in request.cpts],
+            request.target,
+            request.intervention_variable,
         )
     except CausalInferenceError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
