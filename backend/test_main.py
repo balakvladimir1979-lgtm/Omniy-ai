@@ -8267,3 +8267,67 @@ def test_kernel_context_retrieval_preserves_available_store_on_partial_failure(m
     assert len(errors) == (2 if failed_store == "both" else 1)
     assert all("RuntimeError" in error for error in errors)
     assert "private" not in " ".join(errors)
+
+
+def test_bound_kernel_memory_reports_item_and_total_budget_truncation():
+    bounded, reasons = main.bound_kernel_memory_with_diagnostics(
+        ["A" * 20, "B" * 20, "C" * 20],
+        max_items=2,
+        max_item_chars=10,
+        max_total_chars=15,
+    )
+    assert bounded == ["A" * 10, "B" * 5]
+    assert any("лимит 2" in reason for reason in reasons)
+    assert any("усечена до 10" in reason for reason in reasons)
+    assert any("общий бюджет" in reason for reason in reasons)
+
+
+def test_bound_kernel_memory_keeps_existing_deduplication_after_item_clipping():
+    bounded, reasons = main.bound_kernel_memory_with_diagnostics(
+        ["prefix-12345-first", "prefix-12345-second"],
+        max_items=4,
+        max_item_chars=11,
+        max_total_chars=100,
+    )
+    assert bounded == ["prefix-1234"]
+    assert any("усечена" in reason for reason in reasons)
+
+
+def test_kernel_execute_exposes_input_memory_budget_truncation(monkeypatch):
+    from types import SimpleNamespace
+    import json
+
+    captured = []
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            captured.append((query, params))
+            return self
+
+    monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
+    monkeypatch.setattr(main, "enforce_rate_limit", lambda *args, **kwargs: None)
+    monkeypatch.setattr(main, "available_providers", lambda: [{"id": "gemini", "model": "test"}])
+
+    request = main.KernelTaskRequest(
+        task="Проверь ограничение входного контекста",
+        memory=[f"record-{index}-" + ("x" * 990) for index in range(20)],
+    )
+    result = main.asyncio.run(
+        main.execute_closed_kernel(
+            request, SimpleNamespace(client=SimpleNamespace(host="test")), None
+        )
+    )
+
+    assert result["status"] == "queued"
+    assert any(
+        step.get("step") == "memory_input" and step.get("status") == "degraded"
+        for step in result["steps"]
+    )
+    insert = next(params for query, params in captured if "INSERT INTO omnia_kernel_runs" in query)
+    trace = json.loads(insert[3])
+    assert any(step.get("step") == "memory_input" for step in trace)
+    assert sum(len(item) for item in json.loads(insert[4])) <= 12000
