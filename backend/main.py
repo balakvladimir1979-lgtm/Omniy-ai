@@ -2988,8 +2988,10 @@ def submit_memory_evidence(
             detail="Evidence URL must be a valid HTTPS URL with a hostname and no embedded credentials",
         )
     with memory_connection() as conn:
+        # Hold a key-share lock so concurrent deletion cannot turn an expected
+        # 404 into a raw foreign-key failure during evidence insertion.
         memory = conn.execute(
-            "SELECT id FROM omnia_memory WHERE id = %s", (memory_id,)
+            "SELECT id FROM omnia_memory WHERE id = %s FOR KEY SHARE", (memory_id,)
         ).fetchone()
         if not memory:
             raise HTTPException(status_code=404, detail="Memory item not found")
