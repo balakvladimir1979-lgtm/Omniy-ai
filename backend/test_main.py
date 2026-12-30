@@ -3375,10 +3375,6 @@ def test_team_reuses_completed_agent_checkpoints_without_repeating_provider_call
 
 
 
-@pytest.mark.parametrize(
-    "changed_dimension",
-    ["task", "memory", "provider", "provider_model", "provider_endpoint", "provider_kind", "actual_model", "reply_content", "reply_checkpoint_swap"],
-)
 def test_team_checkpoint_version_change_invalidates_cached_agent_outputs(monkeypatch):
     import asyncio
 
@@ -3411,6 +3407,10 @@ def test_team_checkpoint_version_change_invalidates_cached_agent_outputs(monkeyp
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize(
+    "changed_dimension",
+    ["task", "memory", "provider", "provider_model", "provider_endpoint", "provider_kind", "actual_model", "reply_content", "reply_checkpoint_swap"],
+)
 def test_team_invalidates_checkpoints_when_execution_inputs_change(monkeypatch, changed_dimension):
     import asyncio
 
