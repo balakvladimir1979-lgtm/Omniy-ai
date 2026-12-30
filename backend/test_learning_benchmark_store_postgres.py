@@ -430,6 +430,20 @@ def test_postgres_retrieval_benchmark_executes_live_baseline_and_candidate():
     assert len(detail.json()["item"]["result_fingerprint"]) == 64
     assert detail.json()["item"]["result"]["execution"]["candidate_strategy"]["fingerprint"] == candidate.json()["item"]["fingerprint"]
 
+    with main.learning_connection() as conn:
+        conn.execute(
+            """
+            UPDATE omnia_learning_benchmark_strategies
+            SET manifest = jsonb_set(manifest, '{description}', '"tampered baseline"'::jsonb)
+            WHERE strategy_id = 'lexical-postgres' AND version = '1.0.0'
+            """
+        )
+    tampered_baseline = client.get(
+        f"/v1/learning/benchmarks/runs/{executed.json()['item']['id']}"
+    )
+    assert tampered_baseline.status_code == 500
+    assert tampered_baseline.json()["detail"] == "Stored baseline strategy fingerprint or identity mismatch"
+
 
 def test_postgres_retrieval_benchmark_rejects_identical_baseline_and_candidate():
     client = TestClient(main.app)
