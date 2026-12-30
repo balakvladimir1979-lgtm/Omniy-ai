@@ -1,6 +1,7 @@
 """Creator-controlled API and durable storage for offline retrieval benchmarks."""
 from __future__ import annotations
 
+import hashlib
 import json
 from threading import Lock
 from typing import Annotated, Callable
@@ -20,6 +21,11 @@ RankingList = Annotated[list[PositiveRankId], Field(max_length=10000)]
 
 _schema_lock = Lock()
 _schema_ready = False
+
+
+def _fingerprint_json(value: object) -> str:
+    canonical = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def ensure_benchmark_schema(conn) -> None:
@@ -56,10 +62,15 @@ def ensure_benchmark_schema(conn) -> None:
                 k INTEGER NOT NULL CHECK (k BETWEEN 1 AND 100),
                 max_regression DOUBLE PRECISION NOT NULL CHECK (max_regression BETWEEN 0 AND 1),
                 result JSONB NOT NULL,
+                result_fingerprint CHAR(64) CHECK (result_fingerprint IS NULL OR result_fingerprint ~ '^[0-9a-f]{64}$'),
                 passed BOOLEAN NOT NULL,
                 created_by TEXT NOT NULL DEFAULT 'creator',
                 created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
             )
+        """)
+        conn.execute("""
+            ALTER TABLE omnia_learning_benchmark_runs
+            ADD COLUMN IF NOT EXISTS result_fingerprint CHAR(64)
         """)
         conn.execute("""
             CREATE INDEX IF NOT EXISTS idx_omnia_learning_benchmark_runs_recent
