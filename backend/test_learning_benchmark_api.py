@@ -104,3 +104,20 @@ def test_benchmark_run_rejects_boolean_regression_tolerance(bad_tolerance):
     payload["max_regression"] = bad_tolerance
     with pytest.raises(ValidationError, match="not a boolean"):
         BenchmarkRunWrite(**payload)
+
+
+@pytest.mark.parametrize("bad_tolerance", [True, False])
+def test_retrieval_benchmark_run_rejects_boolean_regression_tolerance(bad_tolerance):
+    from learning_benchmark_api import BenchmarkRetrievalRunWrite
+
+    payload = {
+        "dataset_id": "retrieval-v1",
+        "dataset_fingerprint": "a" * 64,
+        "baseline_strategy_id": "lexical",
+        "baseline_strategy_version": "1.0.0",
+        "candidate_strategy_id": "semantic",
+        "candidate_strategy_version": "1.0.0",
+        "max_regression": bad_tolerance,
+    }
+    with pytest.raises(ValidationError, match="not a boolean"):
+        BenchmarkRetrievalRunWrite(**payload)
