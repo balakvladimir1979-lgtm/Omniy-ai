@@ -271,6 +271,8 @@ def _execution_backed_audit_fixture():
                 ],
             },
         ],
+        "status": "passed",
+        "requires_attention": False,
         "scope": "model_auditor_assessment_not_ground_truth",
     }
     execution = {
@@ -331,3 +333,40 @@ def test_plan_acceptance_audit_requires_exact_execution_step_coverage():
     assert result["status"] == "not_verifiable"
     assert result["error"] == "execution_step_coverage_incomplete"
     assert result["requires_attention"] is True
+
+
+
+def test_execution_provenance_gate_does_not_pass_missing_audit_marker():
+    from omnia_planning import bind_plan_audit_to_execution_evidence, extract_plan_acceptance_audit
+
+    plan, _, execution = _execution_backed_audit_fixture()
+    incomplete = extract_plan_acceptance_audit("Аудитор не вернул структурированный блок.", plan)
+    result = bind_plan_audit_to_execution_evidence(incomplete, plan, execution)
+
+    assert result["status"] == "not_verifiable"
+    assert result["requires_attention"] is True
+    assert result["error"] == "plan_audit_coverage_invalid"
+
+
+def test_execution_provenance_gate_does_not_pass_empty_criteria_lists():
+    from omnia_planning import bind_plan_audit_to_execution_evidence
+
+    plan, audit, execution = _execution_backed_audit_fixture()
+    audit["criteria"] = []
+    audit["steps"] = []
+    result = bind_plan_audit_to_execution_evidence(audit, plan, execution)
+
+    assert result["status"] == "not_verifiable"
+    assert result["requires_attention"] is True
+    assert result["error"] == "plan_audit_coverage_invalid"
+
+
+def test_execution_provenance_gate_rejects_malformed_step_criteria():
+    from omnia_planning import bind_plan_audit_to_execution_evidence
+
+    plan, audit, execution = _execution_backed_audit_fixture()
+    audit["steps"][0]["criteria"] = [None]
+    result = bind_plan_audit_to_execution_evidence(audit, plan, execution)
+
+    assert result["status"] == "not_verifiable"
+    assert result["error"] == "plan_audit_criterion_record_invalid"

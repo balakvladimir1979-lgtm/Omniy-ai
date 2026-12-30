@@ -407,6 +407,80 @@ def bind_plan_audit_to_execution_evidence(
             "error": "source_plan_invalid",
             "scope": "verbatim_provenance_gate_not_semantic_proof",
         }
+    # The extractor can return compact error records (for example when the
+    # audit marker is missing). Never let empty/malformed coverage pass via
+    # Python's all([]) truth value.
+    raw_audit_criteria = audit.get("criteria")
+    raw_audit_steps = audit.get("steps")
+    expected_plan_criteria = validated["acceptance_criteria"]
+    expected_plan_steps = validated["steps"]
+    if (
+        audit.get("status") not in {"passed", "needs_attention"}
+        or not isinstance(raw_audit_criteria, list)
+        or len(raw_audit_criteria) != len(expected_plan_criteria)
+        or not isinstance(raw_audit_steps, list)
+        or len(raw_audit_steps) != len(expected_plan_steps)
+    ):
+        return {
+            **audit,
+            "status": "not_verifiable",
+            "requires_attention": True,
+            "error": "plan_audit_coverage_invalid",
+            "execution_evidence": {
+                "status": "not_verifiable",
+                "scope": "verbatim_provenance_gate_not_semantic_proof",
+            },
+        }
+    for expected_step, audit_step in zip(expected_plan_steps, raw_audit_steps):
+        if (
+            not isinstance(audit_step, dict)
+            or audit_step.get("id") != expected_step["id"]
+            or not isinstance(audit_step.get("criteria"), list)
+            or len(audit_step["criteria"]) != len(expected_step["acceptance_criteria"])
+        ):
+            return {
+                **audit,
+                "status": "not_verifiable",
+                "requires_attention": True,
+                "error": "plan_audit_step_coverage_invalid",
+                "execution_evidence": {
+                    "status": "not_verifiable",
+                    "scope": "verbatim_provenance_gate_not_semantic_proof",
+                },
+            }
+        for criterion in audit_step["criteria"]:
+            if (
+                not isinstance(criterion, dict)
+                or criterion.get("status") not in {"satisfied", "not_satisfied", "uncertain"}
+                or not isinstance(criterion.get("evidence"), str)
+            ):
+                return {
+                    **audit,
+                    "status": "not_verifiable",
+                    "requires_attention": True,
+                    "error": "plan_audit_criterion_record_invalid",
+                    "execution_evidence": {
+                        "status": "not_verifiable",
+                        "scope": "verbatim_provenance_gate_not_semantic_proof",
+                    },
+                }
+    for criterion in raw_audit_criteria:
+        if (
+            not isinstance(criterion, dict)
+            or criterion.get("status") not in {"satisfied", "not_satisfied", "uncertain"}
+            or not isinstance(criterion.get("evidence"), str)
+        ):
+            return {
+                **audit,
+                "status": "not_verifiable",
+                "requires_attention": True,
+                "error": "plan_audit_global_criterion_record_invalid",
+                "execution_evidence": {
+                    "status": "not_verifiable",
+                    "scope": "verbatim_provenance_gate_not_semantic_proof",
+                },
+            }
+
     raw_steps = execution.get("steps")
     if not isinstance(raw_steps, list) or len(raw_steps) != len(validated["steps"]):
         return {
