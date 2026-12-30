@@ -147,4 +147,4 @@ def test_paired_comparison_rejects_integer_tolerance_that_overflows_float_conver
             {"q1": [1]},
             max_regression=10 ** 10000,
         )
-\n
+
