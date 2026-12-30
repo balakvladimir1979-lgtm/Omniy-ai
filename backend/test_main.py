@@ -5421,6 +5421,38 @@ def test_kernel_structured_d_separation_check_compares_expected_independence():
     assert incorrect_expectation["checks"]["causal_d_separation"]["expectation_matches"] is False
 
 
+def test_kernel_structured_discrete_causal_model_runs_exact_inference():
+    payload = {
+        "causal_discrete_probability_model": {
+            "nodes": ["Weather", "Traffic"],
+            "domains": {
+                "Weather": ["sunny", "rainy"],
+                "Traffic": ["heavy", "light"],
+            },
+            "edges": [["Weather", "Traffic"]],
+            "cpts": [
+                {"node": "Weather", "rows": [
+                    {"when": {}, "probabilities": {"sunny": 0.7, "rainy": 0.3}},
+                ]},
+                {"node": "Traffic", "rows": [
+                    {"when": {"Weather": "sunny"}, "probabilities": {"heavy": 0.2, "light": 0.8}},
+                    {"when": {"Weather": "rainy"}, "probabilities": {"heavy": 0.8, "light": 0.2}},
+                ]},
+            ],
+            "target": "Traffic",
+            "interventions": {"Weather": "rainy"},
+        }
+    }
+    result = main.evaluate_kernel_structured_checks(
+        "OMNIA_STRUCTURED_CHECKS_JSON: " + json.dumps(payload)
+    )
+
+    assert result["status"] == "completed"
+    check = result["checks"]["causal_discrete_probability_model"]
+    assert check["status"] == "exact_finite_discrete_inference"
+    assert check["distribution"]["heavy"] == pytest.approx(0.8)
+
+
 def test_kernel_structured_causal_probability_model_runs_exact_inference():
     payload = {
         "causal_probability_model": {
@@ -5566,6 +5598,7 @@ def test_closed_kernel_uses_symbolic_counterexample_to_force_correction(monkeypa
         if "независимый аудитор ядра omnia" in instructions.casefold()
     )
     assert "Никогда не придумывай вероятности" in audit_prompt
+    assert "Не выдумывай категории, состояния или вероятности" in audit_prompt
 
 
 def test_kernel_diagnostics_warns_when_deterministic_reasoning_finds_gaps():
