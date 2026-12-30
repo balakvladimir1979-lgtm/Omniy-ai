@@ -7,6 +7,7 @@ step through their separately authorized agent interface.
 from __future__ import annotations
 
 from copy import deepcopy
+import re
 from typing import Any
 
 from omnia_planning import validate_plan_payload
@@ -127,14 +128,47 @@ def _step_map(state: dict[str, Any]) -> dict[str, dict[str, Any]]:
         "ready", "in_progress", "in_progress_with_failures",
         "ready_with_failures", "completed", "failed", "blocked",
     }
+    if not isinstance(state, dict) or set(state) != {
+        "version", "objective", "acceptance_criteria", "steps", "status"
+    }:
+        raise ValueError("execution_state_schema_invalid")
+    if (
+        isinstance(state.get("version"), bool)
+        or not isinstance(state.get("version"), int)
+        or state.get("version") != 1
+        or not isinstance(state.get("objective"), str)
+        or not state["objective"].strip()
+        or len(state["objective"]) > 500
+    ):
+        raise ValueError("execution_state_metadata_invalid")
+    criteria = state.get("acceptance_criteria")
+    if (
+        not isinstance(criteria, list)
+        or not 1 <= len(criteria) <= 10
+        or any(not isinstance(item, str) or not item.strip() or len(item) > 500 for item in criteria)
+        or len(set(criteria)) != len(criteria)
+    ):
+        raise ValueError("execution_state_criteria_invalid")
     if not isinstance(state.get("status"), str) or state.get("status") not in allowed_plan_statuses:
         raise ValueError("execution_state_status_invalid")
     steps = state.get("steps")
-    if not isinstance(steps, list) or not steps:
+    if not isinstance(steps, list) or not 2 <= len(steps) <= 5:
         raise ValueError("execution_state_steps_invalid")
     result: dict[str, dict[str, Any]] = {}
+    expected_step_fields = {
+        "id", "action", "depends_on", "acceptance_criteria",
+        "status", "result", "error",
+    }
     for step in steps:
-        if not isinstance(step, dict) or not isinstance(step.get("id"), str):
+        if (
+            not isinstance(step, dict)
+            or set(step) != expected_step_fields
+            or not isinstance(step.get("id"), str)
+            or not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", step["id"])
+            or not isinstance(step.get("action"), str)
+            or not step["action"].strip()
+            or len(step["action"]) > 500
+        ):
             raise ValueError("execution_state_step_invalid")
         if step["id"] in result:
             raise ValueError("execution_state_duplicate_step")
@@ -143,13 +177,49 @@ def _step_map(state: dict[str, Any]) -> dict[str, dict[str, Any]]:
             "pending", "ready", "running", "completed", "failed", "blocked"
         }:
             raise ValueError("execution_state_step_status_invalid")
-        result[step["id"]] = step
-    for step in result.values():
-        if not isinstance(step.get("depends_on"), list) or any(
-            not isinstance(dependency, str) or dependency not in result
-            for dependency in step["depends_on"]
+        step_criteria = step.get("acceptance_criteria")
+        if (
+            not isinstance(step_criteria, list)
+            or not 1 <= len(step_criteria) <= 5
+            or any(
+                not isinstance(item, str) or not item.strip() or len(item) > 500
+                for item in step_criteria
+            )
+            or len(set(step_criteria)) != len(step_criteria)
+        ):
+            raise ValueError("execution_state_step_criteria_invalid")
+        dependencies = step.get("depends_on")
+        if (
+            not isinstance(dependencies, list)
+            or len(dependencies) > 5
+            or any(
+                not isinstance(dependency, str)
+                or not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", dependency)
+                for dependency in dependencies
+            )
+            or len(set(dependencies)) != len(dependencies)
+            or step["id"] in dependencies
         ):
             raise ValueError("execution_state_dependency_invalid")
+        result[step["id"]] = step
+    for step in result.values():
+        if any(dependency not in result for dependency in step["depends_on"]):
+            raise ValueError("execution_state_dependency_invalid")
+
+    remaining = {
+        step_id: set(step["depends_on"]) for step_id, step in result.items()
+    }
+    resolved: set[str] = set()
+    while remaining:
+        ready = [
+            step_id for step_id, dependencies in remaining.items()
+            if dependencies.issubset(resolved)
+        ]
+        if not ready:
+            raise ValueError("execution_state_dependency_cycle")
+        for step_id in ready:
+            resolved.add(step_id)
+            del remaining[step_id]
     return result
 
 
