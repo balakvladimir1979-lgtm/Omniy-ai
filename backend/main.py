@@ -5073,10 +5073,32 @@ async def retrieve_relevant_learning_lessons_async(task: str, limit: int = 6):
 
 
 async def retrieve_kernel_context_async(task: str):
-    """Retrieve persistent memory stores without blocking agent orchestration."""
-    remembered = await retrieve_relevant_memories_async(task, limit=6)
-    learned = await retrieve_relevant_learning_lessons_async(task, limit=6)
-    return remembered, learned
+    """Retrieve memory stores independently so one failing store does not discard the other."""
+    memory_result, learning_result = await asyncio.gather(
+        retrieve_relevant_memories_async(task, limit=6),
+        retrieve_relevant_learning_lessons_async(task, limit=6),
+        return_exceptions=True,
+    )
+    retrieval_errors = []
+    if isinstance(memory_result, BaseException):
+        if not isinstance(memory_result, Exception):
+            raise memory_result
+        remembered = []
+        retrieval_errors.append(
+            "Контекст долговременной памяти недоступен: хранилище памяти не извлечено (" + type(memory_result).__name__ + ")"
+        )
+    else:
+        remembered = memory_result
+    if isinstance(learning_result, BaseException):
+        if not isinstance(learning_result, Exception):
+            raise learning_result
+        learned = []
+        retrieval_errors.append(
+            "Одобренные уроки не извлечены (" + type(learning_result).__name__ + ")"
+        )
+    else:
+        learned = learning_result
+    return remembered, learned, retrieval_errors
 
 
 async def run_closed_kernel(
@@ -5122,8 +5144,8 @@ async def run_closed_kernel(
     memory_state = "completed"
     try:
         try:
-            remembered, learned = await retrieve_kernel_context_async(task)
-            retrieval_limits = memory_retrieval_limit_reasons(remembered, learned)
+            remembered, learned, retrieval_errors = await retrieve_kernel_context_async(task)
+            retrieval_limits = memory_retrieval_limit_reasons(remembered, learned) + retrieval_errors
             if retrieval_limits:
                 memory_state = "degraded"
                 memory_diagnostics = "Извлечение контекста памяти и уроков частичное: " + "; ".join(retrieval_limits) + "."

@@ -8236,3 +8236,34 @@ def test_direct_team_marks_memory_context_degraded_when_lesson_window_is_truncat
         )
     )
     assert result["memory_context_status"] == "degraded"
+
+
+@pytest.mark.parametrize("failed_store", ["memory", "learning", "both"])
+def test_kernel_context_retrieval_preserves_available_store_on_partial_failure(monkeypatch, failed_store):
+    calls = []
+
+    async def memory_results(*args, **kwargs):
+        calls.append("memory")
+        if failed_store in {"memory", "both"}:
+            raise RuntimeError("private database detail")
+        return [{"id": 1, "text": "saved memory"}]
+
+    async def lesson_results(*args, **kwargs):
+        calls.append("learning")
+        if failed_store in {"learning", "both"}:
+            raise RuntimeError("private lesson-store detail")
+        return [{"id": 2, "lesson": "approved lesson"}]
+
+    monkeypatch.setattr(main, "retrieve_relevant_memories_async", memory_results)
+    monkeypatch.setattr(main, "retrieve_relevant_learning_lessons_async", lesson_results)
+
+    remembered, learned, errors = main.asyncio.run(
+        main.retrieve_kernel_context_async("check independent context retrieval")
+    )
+
+    assert set(calls) == {"memory", "learning"}
+    assert remembered == ([] if failed_store in {"memory", "both"} else [{"id": 1, "text": "saved memory"}])
+    assert learned == ([] if failed_store in {"learning", "both"} else [{"id": 2, "lesson": "approved lesson"}])
+    assert len(errors) == (2 if failed_store == "both" else 1)
+    assert all("RuntimeError" in error for error in errors)
+    assert "private" not in " ".join(errors)
