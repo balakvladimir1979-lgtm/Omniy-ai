@@ -31,7 +31,7 @@ def isolated_benchmark_store():
     with main.learning_connection() as conn:
         conn.execute(
             "TRUNCATE omnia_learning_benchmark_runs, omnia_learning_benchmark_datasets, "
-            "omnia_learning_proposals, omnia_learning_lessons RESTART IDENTITY CASCADE"
+            "omnia_learning_benchmark_strategies, omnia_learning_proposals, omnia_learning_lessons RESTART IDENTITY CASCADE"
         )
     main.app.dependency_overrides.pop(main.require_creator_session, None)
 
