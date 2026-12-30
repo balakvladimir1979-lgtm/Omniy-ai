@@ -5417,7 +5417,7 @@ async def run_closed_kernel(
             audit_prompt += (
                 "\n\nПРОВЕРКА КРИТЕРИЕВ ПЛАНА: проверь каждый критерий каждого шага отдельно. "
                 "В самом конце ответа добавь маркер OMNIA_PLAN_AUDIT_JSON: и JSON без последующего текста. Форма объекта: "
-                + json.dumps({"steps": [{"id": "step_id", "criteria": [{
+                + json.dumps({"criteria": [{"criterion": "глобальный критерий", "status": "satisfied|not_satisfied|uncertain", "evidence": "краткое свидетельство"}], "steps": [{"id": "step_id", "criteria": [{
                     "criterion": "точный текст критерия",
                     "status": "satisfied|not_satisfied|uncertain",
                     "evidence": "краткое свидетельство",
@@ -5570,7 +5570,7 @@ async def run_closed_kernel(
                 + (
                     " Повтори полный построчный аудит каждого критерия плана. В самом конце ответа добавь "
                     "маркер OMNIA_PLAN_AUDIT_JSON: и JSON без последующего текста. Форма объекта: "
-                    + json.dumps({"steps": [{"id": "step_id", "criteria": [{
+                    + json.dumps({"criteria": [{"criterion": "глобальный критерий", "status": "satisfied|not_satisfied|uncertain", "evidence": "краткое свидетельство"}], "steps": [{"id": "step_id", "criteria": [{
                         "criterion": "точный текст критерия",
                         "status": "satisfied|not_satisfied|uncertain",
                         "evidence": "краткое свидетельство",
