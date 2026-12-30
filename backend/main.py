@@ -65,6 +65,107 @@ PROVIDER_CONFIG = {
 
 
 _provider_cooldowns: dict[str, float] = {}
+_provider_runtime_metrics: dict[str, dict[str, object]] = {}
+_provider_runtime_metrics_lock = Lock()
+
+
+def _provider_runtime_record(provider_id: str, model: str) -> dict[str, object]:
+    metric = _provider_runtime_metrics.setdefault(provider_id, {
+        "provider_id": provider_id,
+        "model": model,
+        "attempts": 0,
+        "successes": 0,
+        "failures": 0,
+        "rate_limits": 0,
+        "credit_limits": 0,
+        "consecutive_failures": 0,
+        "last_outcome": "not_observed",
+        "last_status_code": None,
+        "last_error_type": None,
+        "last_attempt_at": None,
+        "last_success_at": None,
+        "last_failure_at": None,
+        "last_latency_ms": None,
+    })
+    metric["model"] = model
+    return metric
+
+
+def record_provider_attempt(provider_id: str, model: str) -> None:
+    with _provider_runtime_metrics_lock:
+        metric = _provider_runtime_record(provider_id, model)
+        metric["attempts"] = int(metric["attempts"]) + 1
+        metric["last_outcome"] = "attempting"
+        metric["last_attempt_at"] = datetime.now(timezone.utc).isoformat()
+
+
+def record_provider_success(provider_id: str, model: str, latency_ms: float) -> None:
+    with _provider_runtime_metrics_lock:
+        metric = _provider_runtime_record(provider_id, model)
+        metric["successes"] = int(metric["successes"]) + 1
+        metric["consecutive_failures"] = 0
+        metric["last_outcome"] = "success"
+        metric["last_status_code"] = 200
+        metric["last_error_type"] = None
+        metric["last_success_at"] = datetime.now(timezone.utc).isoformat()
+        metric["last_latency_ms"] = round(max(0.0, float(latency_ms)), 2)
+
+
+def record_provider_failure(
+    provider_id: str,
+    model: str,
+    error: Exception,
+    status_code: int | None,
+    *,
+    rate_limited: bool = False,
+    credit_limited: bool = False,
+    latency_ms: float = 0.0,
+) -> None:
+    with _provider_runtime_metrics_lock:
+        metric = _provider_runtime_record(provider_id, model)
+        metric["failures"] = int(metric["failures"]) + 1
+        metric["rate_limits"] = int(metric["rate_limits"]) + int(rate_limited)
+        metric["credit_limits"] = int(metric["credit_limits"]) + int(credit_limited)
+        metric["consecutive_failures"] = int(metric["consecutive_failures"]) + 1
+        metric["last_outcome"] = (
+            "credit_limited" if credit_limited
+            else "rate_limited" if rate_limited
+            else "failure"
+        )
+        metric["last_status_code"] = status_code
+        metric["last_error_type"] = type(error).__name__[:80]
+        metric["last_failure_at"] = datetime.now(timezone.utc).isoformat()
+        metric["last_latency_ms"] = round(max(0.0, float(latency_ms)), 2)
+
+
+def provider_runtime_snapshot(providers: list[dict[str, str]]) -> list[dict[str, object]]:
+    now = time.monotonic()
+    result = []
+    with _provider_runtime_metrics_lock:
+        for item in providers:
+            provider_id = item["id"]
+            metric = dict(_provider_runtime_metrics.get(provider_id, {
+                "provider_id": provider_id,
+                "model": item.get("model", ""),
+                "attempts": 0,
+                "successes": 0,
+                "failures": 0,
+                "rate_limits": 0,
+                "credit_limits": 0,
+                "consecutive_failures": 0,
+                "last_outcome": "not_observed",
+                "last_status_code": None,
+                "last_error_type": None,
+                "last_attempt_at": None,
+                "last_success_at": None,
+                "last_failure_at": None,
+                "last_latency_ms": None,
+            }))
+            remaining = max(0.0, provider_cooldown_until(provider_id) - now)
+            metric["cooldown_active"] = remaining > 0
+            metric["cooldown_remaining_seconds"] = round(remaining, 1)
+            result.append(metric)
+    return result
 
 
 def provider_retry_delay_seconds(error: Exception | None, error_text: str, default_seconds: float) -> float:
