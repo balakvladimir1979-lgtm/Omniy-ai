@@ -2893,8 +2893,15 @@ def test_kernel_memory_retrieval_failure_is_visible_but_nonfatal(monkeypatch):
     monkeypatch.setattr(main, "_run_team_impl", fake_team)
     monkeypatch.setattr(main, "route_ai_request", fake_route)
     monkeypatch.setattr(main, "persist_kernel_run", lambda *args, **kwargs: persisted.append(args))
-    main.asyncio.run(main.run_closed_kernel("run-memory-down", "Проверь работу OMNIA", [], "worker-1"))
+    main.asyncio.run(main.run_closed_kernel(
+        "run-memory-down", "Проверь работу OMNIA", [], "worker-1",
+        initial_trace=[
+            {"step": "accepted", "status": "completed", "detail": "Задача принята."},
+            {"step": "memory_input", "status": "degraded", "detail": "Входной контекст был ограничен: общий бюджет исчерпан."},
+        ],
+    ))
     assert any("Контекст долговременной памяти недоступен" in prompt for prompt in prompts)
+    assert any("Входной контекст был ограничен" in prompt for prompt in prompts)
     assert persisted[-1][1] == "completed"
     assert any(step["step"] == "memory_retrieval" and step["status"] == "degraded"
                for step in persisted[-1][2])
