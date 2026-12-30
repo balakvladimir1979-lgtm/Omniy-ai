@@ -5289,10 +5289,10 @@ def collect_resumable_agent_checkpoints(trace: object) -> dict[str, dict[str, ob
         fingerprint = item.get("checkpoint_fingerprint")
         digest = item.get("reply_sha256")
         if (
-            not isinstance(agent, str) or not agent.strip()
+            not isinstance(agent, str) or not agent.strip() or len(agent) > 120
             or item.get("status") != "completed"
             or not isinstance(reply, str) or not reply.strip() or len(reply) > 4500
-            or not isinstance(model, str) or not model.strip()
+            or not isinstance(model, str) or not model.strip() or len(model) > 240
             or not isinstance(fingerprint, str)
             or not re.fullmatch(r"[0-9a-f]{64}", fingerprint)
             or not isinstance(digest, str)
