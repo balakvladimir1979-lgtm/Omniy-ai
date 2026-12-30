@@ -1894,7 +1894,7 @@ def memory_connection():
                     """)
                     conn.execute("""
                         CREATE TRIGGER omnia_memory_evidence_review_events_immutable
-                        BEFORE UPDATE OR DELETE OR TRUNCATE
+                        BEFORE UPDATE OR DELETE
                         ON omnia_memory_evidence_review_events
                         FOR EACH STATEMENT
                         EXECUTE FUNCTION omnia_reject_memory_evidence_review_mutation()
