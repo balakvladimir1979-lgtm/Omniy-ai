@@ -42,6 +42,7 @@ def isolated_benchmark_store():
             "omnia_learning_benchmark_strategies, omnia_learning_proposals, omnia_learning_lessons RESTART IDENTITY CASCADE"
         )
         for table_name in (
+            "omnia_learning_strategy_decisions",
             "omnia_learning_benchmark_runs",
             "omnia_learning_benchmark_datasets",
             "omnia_learning_benchmark_strategies",
@@ -50,16 +51,18 @@ def isolated_benchmark_store():
     yield
     with main.learning_connection() as conn:
         for table_name in (
+            "omnia_learning_strategy_decisions",
             "omnia_learning_benchmark_runs",
             "omnia_learning_benchmark_datasets",
             "omnia_learning_benchmark_strategies",
         ):
             conn.execute(f"ALTER TABLE {table_name} DISABLE TRIGGER USER")
         conn.execute(
-            "TRUNCATE omnia_learning_benchmark_runs, omnia_learning_benchmark_datasets, "
+            "TRUNCATE omnia_learning_strategy_decisions, omnia_learning_benchmark_runs, omnia_learning_benchmark_datasets, "
             "omnia_learning_benchmark_strategies, omnia_learning_proposals, omnia_learning_lessons RESTART IDENTITY CASCADE"
         )
         for table_name in (
+            "omnia_learning_strategy_decisions",
             "omnia_learning_benchmark_runs",
             "omnia_learning_benchmark_datasets",
             "omnia_learning_benchmark_strategies",
