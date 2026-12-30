@@ -5392,19 +5392,27 @@ def kernel_run_diagnostics(trace: object, run_status: str = "") -> dict[str, obj
         and step.get("status") in {"needs_attention", "invalid"}
         for step in steps
     )
-    post_correction_audit_clear = any(
-        isinstance(step, dict)
-        and step.get("step") == "post_correction_audit"
-        and step.get("status") == "completed"
+    # A recovered run can contain several execution attempts. Only the
+    # latest post-correction audit describes the current result; an earlier
+    # successful audit must never mask a later failed or inconclusive audit.
+    latest_post_correction_audit = next(
+        (
+            step for step in reversed(steps)
+            if isinstance(step, dict) and step.get("step") == "post_correction_audit"
+        ),
+        None,
+    )
+    post_correction_audit_clear = (
+        isinstance(latest_post_correction_audit, dict)
+        and latest_post_correction_audit.get("status") == "completed"
         and (
             not initial_structured_check_failed
             or (
-                isinstance(step.get("structured_checks"), dict)
-                and step["structured_checks"].get("status") == "completed"
-                and not step["structured_checks"].get("requires_attention")
+                isinstance(latest_post_correction_audit.get("structured_checks"), dict)
+                and latest_post_correction_audit["structured_checks"].get("status") == "completed"
+                and not latest_post_correction_audit["structured_checks"].get("requires_attention")
             )
         )
-        for step in steps
     )
     warnings: list[str] = []
     for step in steps:
