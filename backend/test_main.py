@@ -8506,7 +8506,7 @@ def test_closed_kernel_passes_validated_plan_to_audit_and_final_synthesis(monkey
             "completed_agents": ["coordinator", "researcher"],
             "failed_agents": [],
             "partial": False,
-            "planning": {"status": "valid", "plan": plan, "error": ""},
+            "planning": {"status": "valid", "plan": plan, "error": "", "execution_status": "completed", "execution": {"version": 1, "status": "completed", "steps": [{"id": "verify", "status": "completed", "result": "Проверка завершена"}]}},
         }
 
     async def fake_route(messages, instructions, max_tokens, **kwargs):
@@ -8544,7 +8544,9 @@ def test_closed_kernel_passes_validated_plan_to_audit_and_final_synthesis(monkey
     assert status == "completed"
     assert worker == "worker-plan"
     assert planning["plan_status"] == "valid"
-    assert planning["plan_execution_status"] == "descriptive_only"
+    assert planning["plan_execution_status"] == "completed"
+    assert planning["plan_execution"]["status"] == "completed"
+    assert planning["plan_execution"]["steps"][0]["result"] == "Проверка завершена"
     assert planning["plan"] == plan
     assert result == "Итоговый ответ с учётом плана."
     assert any("Для каждого утверждения указано подтверждение или пробел" in prompt for prompt in prompts)
