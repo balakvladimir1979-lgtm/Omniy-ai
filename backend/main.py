@@ -2178,6 +2178,14 @@ def record_creator_correction(text: str) -> bool:
     return True
 
 
+class RetrievalResults(list):
+    """List-compatible retrieval output carrying diagnostics even when no item survives ranking."""
+
+    def __init__(self, items=(), *, candidate_window_truncated: bool = False):
+        super().__init__(items)
+        self.candidate_window_truncated = bool(candidate_window_truncated)
+
+
 def _finite_nonnegative_score(value: object) -> float:
     """Normalize database ranking values without leaking malformed numeric data."""
     if isinstance(value, bool):
@@ -2295,17 +2303,20 @@ def retrieve_relevant_learning_lessons(
             ranked.append((score, row))
     ranked.sort(key=lambda item: (item[0], item[1]["id"]), reverse=True)
     result_limit = min(limit, parameters["result_limit"], 12)
-    return [
-        {
-            "id": row["id"],
-            "category": row["category"],
-            "lesson": row["lesson"],
-            "evidence": row["evidence"],
-            "relevance": round(score, 3),
-            "candidate_window_truncated": candidate_window_truncated,
-        }
-        for score, row in ranked[:result_limit]
-    ]
+    return RetrievalResults(
+        [
+            {
+                "id": row["id"],
+                "category": row["category"],
+                "lesson": row["lesson"],
+                "evidence": row["evidence"],
+                "relevance": round(score, 3),
+                "candidate_window_truncated": candidate_window_truncated,
+            }
+            for score, row in ranked[:result_limit]
+        ],
+        candidate_window_truncated=candidate_window_truncated,
+    )
 
 
 @app.get("/v1/learning/lessons")
@@ -2547,7 +2558,10 @@ def memory_retrieval_limit_reasons(
 ) -> list[str]:
     """Describe bounded or failed memory subqueries without treating partial retrieval as complete."""
     reasons = []
-    if any(item.get("candidate_window_truncated") is True for item in memories if isinstance(item, dict)):
+    if (
+        getattr(memories, "candidate_window_truncated", False)
+        or any(item.get("candidate_window_truncated") is True for item in memories if isinstance(item, dict))
+    ):
         reasons.append("найдено более 200 совпадений; проверка конфликтов ограничена первыми 200 кандидатами")
     if any(item.get("conflict_analysis_truncated") is True for item in memories if isinstance(item, dict)):
         reasons.append("анализ отдельных длинных записей памяти ограничен выборкой фрагментов")
@@ -2555,7 +2569,10 @@ def memory_retrieval_limit_reasons(
         reasons.append("граф связей памяти извлечён не полностью")
     if any(item.get("evidence_status") == "degraded" for item in memories if isinstance(item, dict)):
         reasons.append("свидетельства памяти извлечены не полностью")
-    if any(item.get("candidate_window_truncated") is True for item in (lessons or []) if isinstance(item, dict)):
+    if (
+        getattr(lessons, "candidate_window_truncated", False)
+        or any(item.get("candidate_window_truncated") is True for item in (lessons or []) if isinstance(item, dict))
+    ):
         reasons.append("поиск одобренных уроков превысил установленный предел кандидатов; часть уроков могла быть пропущена")
     return reasons
 
@@ -2914,7 +2931,7 @@ def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, obj
             )
             for item in selected:
                 item["relations_status"] = "degraded"
-    return selected
+    return RetrievalResults(selected, candidate_window_truncated=candidate_window_truncated)
 
 
 @app.get("/v1/memory/search")

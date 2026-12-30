@@ -9104,3 +9104,74 @@ def test_reminder_worker_database_helpers_are_synchronous_and_bounded():
         source = inspect.getsource(helper)
         assert "with " in source
         assert "connection()" in source
+
+
+def test_memory_retrieval_reports_candidate_truncation_when_no_results_survive_ranking(monkeypatch):
+    from datetime import datetime, timezone
+
+    class Result:
+        def fetchall(self):
+            return [
+                {
+                    "id": index,
+                    "text": "unrelated stored wording",
+                    "created_at": datetime(2026, 1, 1, tzinfo=timezone.utc),
+                    "simple_full_text_score": 0.0,
+                    "russian_full_text_score": 0.0,
+                    "english_full_text_score": 0.0,
+                }
+                for index in range(201)
+            ]
+
+    class Connection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            assert "LIMIT 201" in query
+            return Result()
+
+    monkeypatch.setattr(main, "memory_connection", lambda: Connection())
+    found = main.retrieve_relevant_memories("distinctive query terms", limit=6)
+
+    assert found == []
+    assert found.candidate_window_truncated is True
+    reasons = main.memory_retrieval_limit_reasons(found)
+    assert any("более 200 совпадений" in reason for reason in reasons)
+
+
+def test_learning_retrieval_reports_candidate_truncation_when_no_results_survive_ranking(monkeypatch):
+    monkeypatch.setattr(main, "DATABASE_URL", "")
+
+    class Result:
+        def fetchall(self):
+            return [
+                {
+                    "id": index,
+                    "category": "reasoning",
+                    "lesson": "unrelated stored lesson",
+                    "evidence": "unrelated evidence",
+                    "full_text_score": 0.0,
+                    "russian_full_text_score": 0.0,
+                    "english_full_text_score": 0.0,
+                }
+                for index in range(301)
+            ]
+
+    class Connection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            assert params[-1] == 301
+            return Result()
+
+    monkeypatch.setattr(main, "learning_connection", lambda: Connection())
+    found = main.retrieve_relevant_learning_lessons("distinctive query terms", limit=6)
+
+    assert found == []
+    assert found.candidate_window_truncated is True
+    reasons = main.memory_retrieval_limit_reasons([], found)
+    assert any("одобренных уроков" in reason for reason in reasons)
