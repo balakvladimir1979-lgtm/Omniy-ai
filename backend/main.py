@@ -4133,10 +4133,12 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
         if context:
             prompt += "\n\nКонтекст предыдущих этапов (проверяй, не принимай на веру):\n" + context[:7000]
         instructions = base_instructions + AGENT_INSTRUCTIONS[agent_name]
-        preferred = provider_pool[provider_index % len(provider_pool)]["id"]
+        preferred_provider_config = provider_pool[provider_index % len(provider_pool)]
+        preferred = preferred_provider_config["id"]
         fingerprint_payload = {
-            "version": 1,
+            "version": 2,
             "agent": agent_name,
+            "provider_model": str(preferred_provider_config.get("model") or ""),
             "task": request.task,
             "memory": memory_text,
             "role_task": role_task,
