@@ -277,9 +277,15 @@ def build_learning_benchmark_router(
             raise HTTPException(
                 status_code=500, detail="Stored benchmark dataset failed integrity validation"
             ) from exc
-        if verified_dataset["fingerprint"] != row["dataset_fingerprint"].strip():
+        stored_dataset_fingerprint = row["dataset_fingerprint"].strip()
+        if (
+            verified_dataset["fingerprint"] != stored_dataset_fingerprint
+            or stored_dataset.get("fingerprint") != stored_dataset_fingerprint
+            or verified_dataset["dataset_id"] != row["dataset_id"]
+            or verified_dataset["schema_version"] != row["dataset_schema_version"]
+        ):
             raise HTTPException(
-                status_code=500, detail="Stored benchmark dataset fingerprint mismatch"
+                status_code=500, detail="Stored benchmark dataset fingerprint or identity mismatch"
             )
 
         strategy = None
@@ -294,12 +300,20 @@ def build_learning_benchmark_router(
             stored_strategy_fingerprint = (
                 row["strategy_fingerprint"].strip() if row["strategy_fingerprint"] else None
             )
-            if verified_strategy["fingerprint"] != stored_strategy_fingerprint:
+            if (
+                verified_strategy["fingerprint"] != stored_strategy_fingerprint
+                or verified_strategy["strategy_id"] != row["strategy_id"]
+                or verified_strategy["version"] != row["strategy_version"]
+            ):
                 raise HTTPException(
-                    status_code=500, detail="Stored strategy manifest fingerprint mismatch"
+                    status_code=500, detail="Stored strategy manifest fingerprint or identity mismatch"
                 )
             strategy_verified = True
             strategy = verified_strategy
+        elif row["strategy_fingerprint"] is not None:
+            raise HTTPException(
+                status_code=500, detail="Stored strategy reference is incomplete"
+            )
 
         return {
             "item": {
