@@ -1349,6 +1349,12 @@ def test_kernel_memory_is_deduplicated_and_bounded():
     assert "после лимита" not in bounded
 
 
+@pytest.mark.parametrize("invalid_item", [None, 123, True, 1.5, {"text": "memory"}])
+def test_kernel_memory_rejects_non_string_items(invalid_item):
+    with pytest.raises(TypeError, match="must be strings"):
+        main.bound_kernel_memory(["valid context", invalid_item])
+
+
 
 
 def test_kernel_worker_bounds_crash_recovery_and_records_attempts():
