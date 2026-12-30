@@ -36,7 +36,7 @@ import httpcore
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field, model_validator
 from omnia_logic import LogicSyntaxError, evaluate_argument
-from omnia_causal import CausalGraphError, validate_causal_graph
+from omnia_causal import CausalGraphError, check_d_separation, validate_causal_graph
 from learning_benchmark_api import build_learning_benchmark_router, load_active_learning_strategy_manifest
 from learning_strategy_api import build_learning_strategy_router
 from learning_strategy_manifest import load_learning_strategy_manifest
@@ -4211,7 +4211,7 @@ def evaluate_kernel_structured_checks(audit: str) -> dict[str, object]:
     if not isinstance(payload, dict):
         return {"status": "invalid", "checks": {}, "requires_attention": True,
                 "error": "structured_payload_must_be_object", "scope": "model_formalization_unverified"}
-    unknown_checks = set(payload) - {"logic", "causal_graph"}
+    unknown_checks = set(payload) - {"logic", "causal_graph", "causal_d_separation"}
     if unknown_checks:
         return {"status": "invalid", "checks": {}, "requires_attention": True,
                 "error": "unsupported_structured_check_fields",
@@ -4253,6 +4253,40 @@ def evaluate_kernel_structured_checks(audit: str) -> dict[str, object]:
                 requires_attention = True
         except (CausalGraphError, TypeError) as exc:
             checks["causal_graph"] = {"status": "invalid", "error": str(exc)[:240]}
+            requires_attention = True
+
+    if "causal_d_separation" in payload:
+        item = payload["causal_d_separation"]
+        try:
+            required_fields = {
+                "nodes", "edges", "sources", "outcomes", "expected_d_separated"
+            }
+            optional_fields = {"conditioned"}
+            if not isinstance(item, dict) or not required_fields.issubset(item) or set(item) - required_fields - optional_fields:
+                raise CausalGraphError(
+                    "causal_d_separation must contain nodes, edges, sources, outcomes, "
+                    "expected_d_separated, and optional conditioned"
+                )
+            expected = item["expected_d_separated"]
+            if not isinstance(expected, bool):
+                raise CausalGraphError("expected_d_separated must be a boolean")
+            result = check_d_separation(
+                item["nodes"],
+                item["edges"],
+                item["sources"],
+                item["outcomes"],
+                item.get("conditioned", []),
+            )
+            result["expected_d_separated"] = expected
+            result["expectation_matches"] = result["d_separated"] is expected
+            checks["causal_d_separation"] = result
+            if not result["expectation_matches"]:
+                requires_attention = True
+        except (CausalGraphError, TypeError, RecursionError) as exc:
+            checks["causal_d_separation"] = {
+                "status": "invalid",
+                "error": str(exc)[:240],
+            }
             requires_attention = True
 
     if not checks:
