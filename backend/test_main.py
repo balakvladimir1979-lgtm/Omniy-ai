@@ -2617,6 +2617,34 @@ def test_kernel_run_history_bounds_oversized_trace_response_and_marks_degradatio
     assert item["partial"] is True
     assert any("История ядра повреждена или усечена" in warning for warning in item["warnings"])
 
+def test_kernel_run_history_reports_missing_persisted_trace_as_degraded(monkeypatch):
+    from datetime import datetime, timezone
+
+    created = datetime(2026, 12, 31, 12, 0, tzinfo=timezone.utc)
+
+    class FakeConnection:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, query): return self
+        def fetchall(self):
+            return [{
+                "id": "run-missing-trace",
+                "task": "Проверить отсутствующую историю",
+                "status": "completed",
+                "trace": None,
+                "result": "Результат",
+                "created_at": created,
+                "completed_at": created,
+            }]
+
+    monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
+    item = main.list_kernel_runs(None)["items"][0]
+    assert item["trace"][-1]["step"] == "trace_integrity_input"
+    assert item["trace"][-1]["status"] == "degraded"
+    assert item["partial"] is True
+    assert any("persisted trace was missing" in warning for warning in item["warnings"])
+
+
 @pytest.mark.parametrize("malformed_trace", [{"not": "an array"}, "not-a-json-array"])
 def test_kernel_run_history_reports_non_array_persisted_trace(monkeypatch, malformed_trace):
     from datetime import datetime, timezone
