@@ -9094,6 +9094,25 @@ def test_kernel_trace_persistence_enforces_serialized_byte_budget():
     assert [item.get("index") for item in bounded[:-1]] == [1, 2]
 
 
+def test_kernel_trace_persistence_reserves_marker_slot_and_bounds_unicode_marker_bytes():
+    trace = [
+        {"step": "event", "index": index}
+        for index in range(main.MAX_KERNEL_TRACE_ITEMS)
+    ]
+    trace.append({
+        "step": "trace_integrity_input",
+        "status": "degraded",
+        "issues": ["ошибка" * 100],
+    })
+    bounded = main.bound_kernel_trace_for_persistence(trace)
+    encoded = main.json.dumps(bounded, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+    assert len(bounded) <= main.MAX_KERNEL_TRACE_ITEMS
+    assert len(encoded) <= main.MAX_KERNEL_TRACE_BYTES
+    assert bounded[-1]["step"] == "trace_integrity_input"
+    assert len([item for item in bounded if item.get("step") == "event"]) == main.MAX_KERNEL_TRACE_ITEMS - 1
+
+
 def test_kernel_trace_persistence_discards_non_json_values_and_marks_degraded():
     trace = [
         {"step": "valid", "index": 1},
