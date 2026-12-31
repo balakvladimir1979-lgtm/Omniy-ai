@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import base64
 import ipaddress
 import socket
@@ -59,6 +60,8 @@ try:
     register_heif_opener()
 except ImportError:
     pass
+
+logger = logging.getLogger("omnia")
 
 APP_NAME = "OMNIA AI API"
 MODEL = os.getenv("OPENAI_MODEL", "gpt-6-luna")
