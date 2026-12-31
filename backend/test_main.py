@@ -198,7 +198,9 @@ def test_telegram_update_claim_uses_atomic_unique_key_and_expired_lease_recovery
     claim_sql, claim_params = claim_statement
     assert "ON CONFLICT (update_id) DO UPDATE" in claim_sql
     assert "lease_expires_at <= clock_timestamp()" in claim_sql
-    assert "status='completed'" in claim_sql
+    assert "status='failed'" in claim_sql
+    assert "status='processing'" in claim_sql
+    assert any("SELECT status FROM omnia_telegram_updates" in query for query, _ in statements)
     assert claim_params == (9004, "worker-a", main.TELEGRAM_UPDATE_LEASE_SECONDS)
 
 
