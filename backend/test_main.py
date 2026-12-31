@@ -2647,7 +2647,9 @@ def test_kernel_run_history_reports_non_array_persisted_trace(monkeypatch, malfo
     monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
     response = main.list_kernel_runs(None)
 
-    assert response["items"][0]["trace"] == []
+    trace = response["items"][0]["trace"]
+    assert trace[-1]["step"] == "trace_integrity_input"
+    assert trace[-1]["status"] == "degraded"
     assert response["items"][0]["partial"] is True
     assert any(
         "История ядра повреждена или усечена" in warning
