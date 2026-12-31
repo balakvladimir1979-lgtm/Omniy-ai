@@ -6666,6 +6666,7 @@ def delete_reminder(reminder_id: int, _: None = Depends(require_session)) -> dic
 
 
 REMINDER_WORKER_ID = uuid.uuid4().hex
+PUSH_SEND_TIMEOUT_SECONDS = 10
 
 
 def claim_due_reminders(conn, worker_id: str, limit: int = 10, lease_seconds: int = 300) -> list[dict[str, object]]:
@@ -6705,6 +6706,20 @@ def complete_reminder_delivery(conn, reminder_id: int, worker_id: str) -> bool:
         WHERE id = %s AND sent_at IS NULL AND delivery_lease_owner = %s
         RETURNING id
     """, (reminder_id, worker_id)).fetchone()
+    return row is not None
+
+
+def renew_reminder_claim(conn, reminder_id: int, worker_id: str, lease_seconds: int = 300) -> bool:
+    """Extend a claim only while this worker still owns the undelivered reminder."""
+    if not isinstance(worker_id, str) or not worker_id.strip():
+        raise ValueError("Reminder worker identity is required")
+    bounded_lease = max(30, min(int(lease_seconds), 900))
+    row = conn.execute("""
+        UPDATE omnia_reminders
+        SET delivery_lease_expires_at = clock_timestamp() + (%s * INTERVAL '1 second')
+        WHERE id = %s AND sent_at IS NULL AND delivery_lease_owner = %s
+        RETURNING id
+    """, (bounded_lease, reminder_id, worker_id)).fetchone()
     return row is not None
 
 
@@ -6752,6 +6767,11 @@ def _complete_worker_reminder_delivery(reminder_id: int, worker_id: str) -> bool
         return complete_reminder_delivery(conn, reminder_id, worker_id)
 
 
+def _renew_worker_reminder_claim(reminder_id: int, worker_id: str) -> bool:
+    with reminder_connection() as conn:
+        return renew_reminder_claim(conn, reminder_id, worker_id)
+
+
 async def reminder_worker():
     while True:
         try:
@@ -6781,9 +6801,16 @@ async def reminder_worker():
                                     if not await is_safe_push_endpoint(row["endpoint"]):
                                         stale.append(row["endpoint"])
                                         continue
+                                    # Earlier sends may have outlived the batch lease; another
+                                    # replica then owns this reminder and will deliver it.
+                                    if not await asyncio.to_thread(
+                                        _renew_worker_reminder_claim, reminder["id"], REMINDER_WORKER_ID
+                                    ):
+                                        break
                                     await asyncio.to_thread(
                                         webpush, subscription_info=subscription, data=payload,
-                                        vapid_private_key=VAPID_PRIVATE_KEY, vapid_claims={"sub": VAPID_SUBJECT}
+                                        vapid_private_key=VAPID_PRIVATE_KEY, vapid_claims={"sub": VAPID_SUBJECT},
+                                        timeout=PUSH_SEND_TIMEOUT_SECONDS,
                                     )
                                     delivered += 1
                                 except WebPushException as exc:

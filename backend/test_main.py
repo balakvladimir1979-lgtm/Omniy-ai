@@ -9205,6 +9205,7 @@ def test_reminder_worker_database_helpers_are_synchronous_and_bounded():
         main._release_worker_reminder_claims,
         main._delete_stale_push_subscriptions,
         main._complete_worker_reminder_delivery,
+        main._renew_worker_reminder_claim,
     ):
         source = inspect.getsource(helper)
         assert "with " in source
@@ -9517,3 +9518,46 @@ def test_kernel_lease_loss_while_persisting_failure_is_not_swallowed(monkeypatch
         ))
 
     assert persisted_statuses == ["running", "failed"]
+
+
+def test_reminder_worker_does_not_resend_reminders_reclaimed_by_another_replica(monkeypatch):
+    owners = {1: None, 2: None}
+    sends = []
+
+    def claim(worker_id):
+        for reminder_id in owners:
+            owners[reminder_id] = worker_id
+        return [{"id": 1, "title": "first"}, {"id": 2, "title": "second"}]
+
+    def slow_webpush(**kwargs):
+        sends.append(kwargs)
+        # The first send outlives the batch lease and replica B reclaims both rows.
+        for reminder_id in owners:
+            owners[reminder_id] = "replica-b"
+
+    async def safe(_endpoint):
+        return True
+
+    async def stop(_delay):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(main, "push_configured", lambda: True)
+    monkeypatch.setattr(main, "_claim_due_reminders_for_worker", claim)
+    monkeypatch.setattr(main, "_load_push_subscriptions", lambda: [
+        {"endpoint": "https://fcm.googleapis.com/a", "p256dh": "p", "auth": "a"},
+        {"endpoint": "https://fcm.googleapis.com/b", "p256dh": "p", "auth": "a"},
+    ])
+    monkeypatch.setattr(
+        main, "_renew_worker_reminder_claim",
+        lambda reminder_id, worker_id: owners[reminder_id] == worker_id,
+    )
+    monkeypatch.setattr(main, "_complete_worker_reminder_delivery", lambda *_args: False)
+    monkeypatch.setattr(main, "is_safe_push_endpoint", safe)
+    monkeypatch.setattr(main, "webpush", slow_webpush)
+    monkeypatch.setattr(main.asyncio, "sleep", stop)
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(main.reminder_worker())
+
+    assert len(sends) == 1
+    assert sends[0]["timeout"] == main.PUSH_SEND_TIMEOUT_SECONDS

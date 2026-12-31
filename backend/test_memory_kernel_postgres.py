@@ -118,6 +118,13 @@ def test_postgres_reminder_claims_are_exclusive_and_expired_claims_recover():
         reclaimed = main.claim_due_reminders(conn, "worker-c", limit=1)
     assert [row["id"] for row in reclaimed] == [reclaimed_id]
 
+    previous_owner = "worker-a" if reclaimed_id in first_ids else "worker-b"
+    with main.reminder_connection() as conn:
+        assert main.renew_reminder_claim(conn, reclaimed_id, previous_owner) is False
+        assert main.renew_reminder_claim(conn, reclaimed_id, "worker-c") is True
+        assert main.complete_reminder_delivery(conn, reclaimed_id, "worker-c") is True
+        assert main.renew_reminder_claim(conn, reclaimed_id, "worker-c") is False
+
 
 def test_postgres_memory_write_list_search_and_delete_round_trip():
     saved = main.save_memory(
