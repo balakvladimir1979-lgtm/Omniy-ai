@@ -1648,6 +1648,47 @@ def test_kernel_persistence_always_scopes_updates_to_live_worker_lease(monkeypat
     assert captured["params"][-2:] == ("run-123", "worker-1")
 
 
+@pytest.mark.parametrize("status", ["completed", "failed"])
+def test_kernel_terminal_persistence_atomically_releases_lease_and_saves_result(monkeypatch, status):
+    captured = {}
+
+    class FakeCursor:
+        rowcount = 1
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, query, params=None):
+            captured["query"] = query
+            captured["params"] = params
+            return FakeCursor()
+
+    monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
+    main.persist_kernel_run(
+        "run-terminal", status, [{"step": "final", "status": status}],
+        "durable result", worker_id="worker-current",
+    )
+
+    query = captured["query"]
+    params = captured["params"]
+    assert "completed_at=CASE WHEN %s IN ('completed','failed') THEN NOW() ELSE NULL END" in query
+    assert "lease_owner=CASE WHEN %s IN ('completed','failed') THEN NULL ELSE lease_owner END" in query
+    assert "lease_expires_at=CASE WHEN %s IN ('completed','failed') THEN NULL ELSE lease_expires_at END" in query
+    assert params[:6] == (
+        status,
+        '[{"step":"final","status":"' + status + '"}]',
+        "durable result",
+        status,
+        status,
+        status,
+    )
+    assert params[-2:] == ("run-terminal", "worker-current")
+
+
 def test_kernel_persistence_fails_closed_on_unknown_or_missing_update(monkeypatch):
     class FakeCursor:
         def __init__(self, rowcount):
