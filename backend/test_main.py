@@ -306,6 +306,44 @@ def test_telegram_webhook_acknowledges_non_message_update_shapes(monkeypatch, pa
     assert response.json() == {"ok": True}
 
 
+
+@pytest.mark.parametrize(
+    ("claim_state", "expected_status"),
+    [("completed", 200), ("busy", 503)],
+)
+def test_telegram_webhook_deduplication_skips_ai_work_for_completed_or_busy_updates(
+    monkeypatch, claim_state, expected_status
+):
+    monkeypatch.setattr(main, "TELEGRAM_BOT_TOKEN", "test-bot-token")
+    monkeypatch.setattr(main, "TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret-long-enough")
+    monkeypatch.setattr(main, "TELEGRAM_ALLOWED_USER_IDS", {"123"})
+    claimed = []
+    monkeypatch.setattr(
+        main, "claim_telegram_update",
+        lambda update_id, owner: claimed.append((update_id, owner)) or claim_state,
+    )
+
+    def unexpected_provider_call(*args, **kwargs):
+        raise AssertionError("A duplicate or actively leased update must not invoke the AI provider")
+
+    monkeypatch.setattr(main, "available_providers", unexpected_provider_call)
+    response = client.post(
+        "/v1/telegram/webhook",
+        headers={"X-Telegram-Bot-Api-Secret-Token": "test-webhook-secret-long-enough"},
+        json={"update_id": 9021, "message": {
+            "text": "Повторная доставка webhook",
+            "from": {"id": 123},
+            "chat": {"id": 123, "type": "private"},
+        }},
+    )
+
+    assert response.status_code == expected_status
+    assert claimed and claimed[0][0] == 9021
+    if claim_state == "completed":
+        assert response.json() == {"ok": True}
+    else:
+        assert response.status_code == 503
+
 def test_telegram_uses_shared_provider_router_without_openai_key(monkeypatch):
     monkeypatch.setattr(main, "TELEGRAM_BOT_TOKEN", "test-bot-token")
     monkeypatch.setattr(main, "TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret-long-enough")
