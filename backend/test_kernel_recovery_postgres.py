@@ -1,0 +1,103 @@
+"""PostgreSQL concurrency regressions for durable kernel lease recovery.
+
+These tests require an isolated disposable DATABASE_URL supplied by CI.
+"""
+import os
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+
+import pytest
+
+import main
+
+
+DATABASE_URL = os.getenv("DATABASE_URL", "")
+pytestmark = pytest.mark.skipif(
+    not DATABASE_URL,
+    reason="requires an isolated disposable PostgreSQL DATABASE_URL",
+)
+
+
+@pytest.fixture
+def kernel_database():
+    main.DATABASE_URL = DATABASE_URL
+    main._kernel_schema_ready = False
+    with main.kernel_connection():
+        pass
+    yield
+    main._kernel_schema_ready = False
+
+
+def insert_expired_run(run_id: str, *, attempts: int = 1, worker: str = "expired-worker"):
+    with main.kernel_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO omnia_kernel_runs
+                (id, task, status, trace, memory, lease_owner, lease_expires_at, run_attempts)
+            VALUES (%s, %s, 'running', %s::jsonb, '[]'::jsonb, %s,
+                    clock_timestamp() - INTERVAL '1 second', %s)
+            """,
+            (run_id, "concurrent recovery regression", '[{"step":"started"}]', worker, attempts),
+        )
+
+
+def test_postgres_competing_recovery_workers_transition_expired_run_once(kernel_database):
+    run_id = str(uuid.uuid4())
+    insert_expired_run(run_id)
+    barrier = Barrier(2)
+
+    def recover():
+        with main.kernel_connection() as conn:
+            barrier.wait(timeout=5)
+            return main.recover_expired_kernel_runs(conn)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(recover)
+        second = pool.submit(recover)
+        recovered_counts = [first.result(timeout=10), second.result(timeout=10)]
+
+    assert sorted(recovered_counts) == [0, 1]
+    with main.kernel_connection() as conn:
+        row = conn.execute(
+            "SELECT status, lease_owner, lease_expires_at, trace "
+            "FROM omnia_kernel_runs WHERE id=%s",
+            (run_id,),
+        ).fetchone()
+
+    assert row["status"] == "queued"
+    assert row["lease_owner"] is None
+    assert row["lease_expires_at"] is None
+    recovery_events = [
+        item for item in row["trace"]
+        if isinstance(item, dict) and item.get("step") == "recovery"
+    ]
+    assert len(recovery_events) == 1
+    assert recovery_events[0]["status"] == "requeued"
+
+
+def test_postgres_recovery_fences_expired_worker_from_heartbeat_and_result_write(kernel_database):
+    run_id = str(uuid.uuid4())
+    stale_worker = "stale-worker-" + uuid.uuid4().hex
+    insert_expired_run(run_id, worker=stale_worker)
+
+    with main.kernel_connection() as conn:
+        assert main.recover_expired_kernel_runs(conn) == 1
+
+    # A worker waking after recovery must neither renew the old lease nor
+    # overwrite the queued run with a result from its expired attempt.
+    assert main.refresh_kernel_lease(run_id, stale_worker) is False
+    with pytest.raises(main.KernelLeaseLost, match="refusing to overwrite"):
+        main.persist_kernel_run(
+            run_id, "completed", [{"step": "final", "status": "completed"}],
+            "stale result", worker_id=stale_worker,
+        )
+
+    with main.kernel_connection() as conn:
+        row = conn.execute(
+            "SELECT status, result, lease_owner FROM omnia_kernel_runs WHERE id=%s",
+            (run_id,),
+        ).fetchone()
+    assert row["status"] == "queued"
+    assert row["result"] == ""
+    assert row["lease_owner"] is None
