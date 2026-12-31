@@ -184,10 +184,11 @@ def test_postgres_telegram_update_retention_prunes_stale_rows_in_bounded_batches
 
 
 def test_postgres_telegram_update_retention_prunes_stale_failed_and_processing_rows():
-    failed_id, active_id = new_update_id(), new_update_id()
+    failed_id, expired_id, live_id = (new_update_id() for _ in range(3))
     assert main.claim_telegram_update(failed_id, "worker-failed") == "claimed"
     main.release_telegram_update(failed_id, "worker-failed")
-    assert main.claim_telegram_update(active_id, "worker-active") == "claimed"
+    assert main.claim_telegram_update(expired_id, "worker-expired") == "claimed"
+    assert main.claim_telegram_update(live_id, "worker-live") == "claimed"
 
     with psycopg.connect(DATABASE_URL) as conn:
         conn.execute(
@@ -201,14 +202,22 @@ def test_postgres_telegram_update_retention_prunes_stale_failed_and_processing_r
             "SET updated_at=clock_timestamp()-INTERVAL '31 days', "
             "lease_expires_at=clock_timestamp()-INTERVAL '1 second' "
             "WHERE update_id=%s",
-            (active_id,),
+            (expired_id,),
+        )
+        # Even if updated_at is stale, a still-live lease must never be pruned.
+        conn.execute(
+            "UPDATE omnia_telegram_updates "
+            "SET updated_at=clock_timestamp()-INTERVAL '31 days', "
+            "lease_expires_at=clock_timestamp()+INTERVAL '1 hour' "
+            "WHERE update_id=%s",
+            (live_id,),
         )
         main.prune_telegram_updates(conn)
 
     with psycopg.connect(DATABASE_URL) as conn:
         remaining = conn.execute(
-            "SELECT update_id FROM omnia_telegram_updates WHERE update_id = ANY(%s)",
-            ([failed_id, active_id],),
+            "SELECT update_id,status FROM omnia_telegram_updates WHERE update_id = ANY(%s)",
+            ([failed_id, expired_id, live_id],),
         ).fetchall()
         stale_index = conn.execute(
             "SELECT indexdef FROM pg_indexes "
@@ -217,7 +226,7 @@ def test_postgres_telegram_update_retention_prunes_stale_failed_and_processing_r
             "AND indexname='idx_omnia_telegram_updates_stale_retention'"
         ).fetchone()
 
-    assert remaining == []
+    assert remaining == [(live_id, "processing")]
     assert stale_index is not None
     assert "updated_at" in stale_index[0]
     assert "failed" in stale_index[0] and "processing" in stale_index[0]
