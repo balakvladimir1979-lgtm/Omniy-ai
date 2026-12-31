@@ -6580,9 +6580,11 @@ async def kernel_worker() -> None:
     import logging
     logger = logging.getLogger("omnia.kernel.worker")
     idle_delay = 2.0
-    worker_id = str(uuid.uuid4())
     while True:
         try:
+            # A fresh fencing identity per claim prevents an earlier attempt
+            # in this same process from writing after the job is reclaimed.
+            worker_id = str(uuid.uuid4())
             row = await claim_kernel_run_async(worker_id)
             if row:
                 idle_delay = 2.0
