@@ -599,6 +599,7 @@ def build_learning_benchmark_router(
             raise HTTPException(status_code=503, detail="Server-side retrieval benchmark execution is unavailable")
 
         with connection_factory() as conn:
+            conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
             ensure_benchmark_schema(conn)
             ensure_strategy_schema(conn)
             dataset_row = conn.execute(
@@ -654,40 +655,40 @@ def build_learning_benchmark_router(
                     raise HTTPException(status_code=500, detail=f"Stored {role} strategy integrity mismatch")
                 strategy_rows[role] = manifest
 
-        rankings = {}
-        for role in ("baseline", "candidate"):
-            manifest = strategy_rows[role]
-            manifest_payload = {
-                key: value for key, value in manifest.items()
-                if key != "fingerprint"
-            }
-            ranked_by_query = {}
-            for case in dataset["cases"]:
-                try:
-                    retrieved = retrieval_callable(
-                        case["query"],
-                        manifest["parameters"]["result_limit"],
-                        manifest_payload,
-                    )
-                except (TypeError, ValueError) as exc:
-                    raise HTTPException(status_code=422, detail=f"Retrieval execution failed for {case['query_id']}") from exc
-                if not isinstance(retrieved, list):
-                    raise HTTPException(status_code=500, detail="Retrieval engine returned an invalid result")
-                ids = []
-                seen = set()
-                for item in retrieved:
-                    if not isinstance(item, dict):
-                        raise HTTPException(status_code=500, detail="Retrieval engine returned an invalid result item")
-                    lesson_id = item.get("id")
-                    if not isinstance(lesson_id, int) or isinstance(lesson_id, bool) or lesson_id <= 0:
-                        raise HTTPException(status_code=500, detail="Retrieval engine returned an invalid lesson ID")
-                    if lesson_id not in seen:
-                        seen.add(lesson_id)
-                        ids.append(lesson_id)
-                    if len(ids) >= manifest["parameters"]["result_limit"]:
-                        break
-                ranked_by_query[case["query_id"]] = ids
-            rankings[role] = ranked_by_query
+            rankings = {}
+            for role in ("baseline", "candidate"):
+                manifest = strategy_rows[role]
+                manifest_payload = {
+                    key: value for key, value in manifest.items()
+                    if key != "fingerprint"
+                }
+                ranked_by_query = {}
+                for case in dataset["cases"]:
+                    try:
+                        retrieved = retrieval_callable(
+                            case["query"],
+                            manifest["parameters"]["result_limit"],
+                            manifest_payload,
+                        )
+                    except (TypeError, ValueError) as exc:
+                        raise HTTPException(status_code=422, detail=f"Retrieval execution failed for {case['query_id']}") from exc
+                    if not isinstance(retrieved, list):
+                        raise HTTPException(status_code=500, detail="Retrieval engine returned an invalid result")
+                    ids = []
+                    seen = set()
+                    for item in retrieved:
+                        if not isinstance(item, dict):
+                            raise HTTPException(status_code=500, detail="Retrieval engine returned an invalid result item")
+                        lesson_id = item.get("id")
+                        if not isinstance(lesson_id, int) or isinstance(lesson_id, bool) or lesson_id <= 0:
+                            raise HTTPException(status_code=500, detail="Retrieval engine returned an invalid lesson ID")
+                        if lesson_id not in seen:
+                            seen.add(lesson_id)
+                            ids.append(lesson_id)
+                        if len(ids) >= manifest["parameters"]["result_limit"]:
+                            break
+                    ranked_by_query[case["query_id"]] = ids
+                rankings[role] = ranked_by_query
 
         execution_metadata = {
             "mode": "server_side_retrieval",
