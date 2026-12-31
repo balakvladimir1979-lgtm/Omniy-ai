@@ -806,7 +806,18 @@ def test_postgres_expired_kernel_lease_recovery_requeues_or_fails_at_attempt_lim
         assert failed["lease_owner"] is None
         assert failed["lease_expires_at"] is None
         assert failed["completed_at"] is not None
-        assert failed["trace"][-1]["error"] == "recovery_attempt_limit"
+        assert any(
+            item.get("step") == "recovery"
+            and item.get("error") == "recovery_attempt_limit"
+            for item in failed["trace"]
+            if isinstance(item, dict)
+        )
+        assert any(
+            item.get("step") == "trace_integrity_input"
+            and item.get("status") == "degraded"
+            for item in failed["trace"]
+            if isinstance(item, dict)
+        )
         assert "лимит восстановлений" in failed["result"]
 
 
