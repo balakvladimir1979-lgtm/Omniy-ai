@@ -1462,6 +1462,8 @@ def test_kernel_worker_bounds_crash_recovery_and_records_attempts():
     assert "run_attempts INTEGER NOT NULL DEFAULT 0" in connection_source
     assert "ADD COLUMN IF NOT EXISTS run_attempts INTEGER NOT NULL DEFAULT 0" in connection_source
     assert "FOR UPDATE SKIP LOCKED" in recovery_source
+    assert "LIMIT %s" in recovery_source
+    assert "MAX_KERNEL_RECOVERY_BATCH" in recovery_source
     assert "lease_expires_at <= clock_timestamp()" in recovery_source
     assert "bound_kernel_trace_for_persistence" in recovery_source
     assert "json.dumps(trace, ensure_ascii=False)" in recovery_source
@@ -1508,6 +1510,9 @@ def test_expired_kernel_recovery_bounds_trace_and_records_each_transition():
 
     conn = FakeConnection()
     assert main.recover_expired_kernel_runs(conn) == 2
+    assert "LIMIT %s" in conn.calls[0][0]
+    assert conn.calls[0][1] == (main.MAX_KERNEL_RECOVERY_BATCH,)
+    assert main.MAX_KERNEL_RECOVERY_BATCH == 100
     updates = [params for query, params in conn.calls if "UPDATE omnia_kernel_runs" in query]
     assert len(updates) == 2
 
