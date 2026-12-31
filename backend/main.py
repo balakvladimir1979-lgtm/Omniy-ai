@@ -929,6 +929,23 @@ def format_provider_web_source_links(links: list[tuple[str, str]]) -> str:
         rendered.append(f"- [{safe_title}](<{url}>)")
     return "\n".join(rendered)
 
+def normalize_provider_web_source_annotation(annotation) -> tuple[str, str] | None:
+    """Normalize both direct URLCitation objects and wrapped compatible annotations."""
+    def read(value, key, default=None):
+        if isinstance(value, dict):
+            return value.get(key, default)
+        return getattr(value, key, default)
+
+    citation = read(annotation, "url_citation")
+    if citation is None and read(annotation, "type") == "url_citation":
+        citation = annotation
+    if citation is None:
+        return None
+    return normalize_provider_web_source_link(
+        read(citation, "url"), read(citation, "title")
+    )
+
+
 def extract_provider_web_source_links(payload) -> list[tuple[str, str]]:
     """Extract explicit URL citations from Responses API annotations."""
     def read(value, key, default=None):
@@ -940,15 +957,7 @@ def extract_provider_web_source_links(payload) -> list[tuple[str, str]]:
     for item in read(payload, "output", []) or []:
         for content in read(item, "content", []) or []:
             for annotation in read(content, "annotations", []) or []:
-                # Responses API URLCitation objects expose url/title directly;
-                # some OpenAI-compatible adapters wrap them in url_citation.
-                citation = read(annotation, "url_citation", None)
-                if citation is None and read(annotation, "type") == "url_citation":
-                    citation = annotation
-                citation = citation or {}
-                normalized = normalize_provider_web_source_link(
-                    read(citation, "url"), read(citation, "title")
-                )
+                normalized = normalize_provider_web_source_annotation(annotation)
                 if normalized and normalized[1] not in [entry[1] for entry in links]:
                     links.append(normalized)
     return links
@@ -1156,10 +1165,7 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
                 annotations = getattr(message, "annotations", None) or extra.get("annotations", [])
                 source_links = []
                 for annotation in annotations or []:
-                    citation = annotation.get("url_citation", {}) if isinstance(annotation, dict) else getattr(annotation, "url_citation", {})
-                    url = citation.get("url") if isinstance(citation, dict) else getattr(citation, "url", None)
-                    title = citation.get("title") if isinstance(citation, dict) else getattr(citation, "title", None)
-                    normalized = normalize_provider_web_source_link(url, title)
+                    normalized = normalize_provider_web_source_annotation(annotation)
                     if normalized and normalized[1] not in [item[1] for item in source_links]:
                         source_links.append(normalized)
                 if enable_web_search and WEB_SEARCH_ENABLED and not source_links:
