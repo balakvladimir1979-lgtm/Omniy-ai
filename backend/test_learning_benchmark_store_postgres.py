@@ -616,12 +616,21 @@ def test_creator_can_approve_and_revoke_only_verified_passing_strategy():
         json={"dataset": {
             "schema_version": 1,
             "dataset_id": "strategy-approval-v1",
-            "cases": [{
-                "query_id": "approval-q1",
-                "query": "контрольный урок для утверждения стратегии",
-                "relevant_ids": [lesson["id"]],
-                "annotation_basis": "Эталонная запись создана в изолированном PostgreSQL тесте.",
-            }],
+            "cases": [
+                {
+                    "query_id": f"approval-q{index}",
+                    "query": query,
+                    "relevant_ids": [lesson["id"]],
+                    "annotation_basis": "Эталонная запись создана в изолированном PostgreSQL тесте.",
+                }
+                for index, query in enumerate([
+                    "контрольный урок",
+                    "утверждения стратегии",
+                    "контрольный стратегии",
+                    "урок утверждения",
+                    "контрольный урок стратегии",
+                ], start=1)
+            ],
         }},
     )
     assert dataset.status_code == 200
@@ -805,12 +814,21 @@ def test_strategy_approval_rejects_failed_or_unverified_benchmark_evidence():
         json={"dataset": {
             "schema_version": 1,
             "dataset_id": "strategy-approval-fail-v1",
-            "cases": [{
-                "query_id": "approval-fail-q1",
-                "query": "реальный эталон для проверки регрессии",
-                "relevant_ids": [lesson["id"]],
-                "annotation_basis": "Эталонная запись создана в изолированном PostgreSQL тесте.",
-            }],
+            "cases": [
+                {
+                    "query_id": f"approval-fail-q{index}",
+                    "query": query,
+                    "relevant_ids": [lesson["id"]],
+                    "annotation_basis": "Эталонная запись создана в изолированном PostgreSQL тесте.",
+                }
+                for index, query in enumerate([
+                    "реальный эталон",
+                    "проверки регрессии",
+                    "эталон проверки",
+                    "реальный регрессии",
+                    "эталон для регрессии",
+                ], start=1)
+            ],
         }},
     )
     assert dataset.status_code == 200
