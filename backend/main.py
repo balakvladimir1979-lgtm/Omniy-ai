@@ -7164,6 +7164,15 @@ def _complete_worker_reminder_delivery(reminder_id: int, worker_id: str) -> bool
         return complete_reminder_delivery(conn, reminder_id, worker_id)
 
 
+def reminder_delivery_is_complete(subscription_count: int, resolved_count: int, delivered_count: int) -> bool:
+    """Only complete a reminder after every subscription has a resolved outcome."""
+    return (
+        subscription_count > 0
+        and resolved_count == subscription_count
+        and delivered_count > 0
+    )
+
+
 async def reminder_worker():
     while True:
         try:
@@ -7221,7 +7230,7 @@ async def reminder_worker():
                             # transient/unknown outcome; the next lease owner must retry it.
                             # Successful endpoints may receive a duplicate on retry until
                             # per-subscription durable delivery receipts are implemented.
-                            if resolved == len(subscriptions) and delivered:
+                            if reminder_delivery_is_complete(len(subscriptions), resolved, delivered):
                                 completed = await asyncio.to_thread(
                                     _complete_worker_reminder_delivery,
                                     reminder["id"],
