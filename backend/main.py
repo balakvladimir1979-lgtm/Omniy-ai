@@ -6802,9 +6802,11 @@ def prune_telegram_updates(conn) -> int:
         """
             WITH expired AS (
                 SELECT update_id FROM omnia_telegram_updates
-                WHERE status='completed'
-                  AND completed_at < clock_timestamp() - INTERVAL '30 days'
-                ORDER BY completed_at
+                WHERE (status='completed'
+                       AND completed_at < clock_timestamp() - INTERVAL '30 days')
+                   OR (status IN ('failed','processing')
+                       AND updated_at < clock_timestamp() - INTERVAL '30 days')
+                ORDER BY updated_at
                 LIMIT 100
             )
             DELETE FROM omnia_telegram_updates AS updates
