@@ -11385,15 +11385,10 @@ def test_kernel_worker_activity_is_not_marked_when_lease_commit_fails(monkeypatc
                 raise RuntimeError("simulated transaction commit failure")
             return False
 
-    previous_activity = getattr(main.app.state, "kernel_worker_last_activity_at", None)
-    main.app.state.kernel_worker_last_activity_at = 123.0
+    monkeypatch.setattr(main.app.state, "kernel_worker_last_activity_at", 123.0, raising=False)
     monkeypatch.setattr(main, "kernel_connection", FailingCommitConnection)
 
     with pytest.raises(RuntimeError, match="simulated transaction commit failure"):
         main.refresh_kernel_lease("commit-failure-run", "commit-failure-worker")
 
     assert main.app.state.kernel_worker_last_activity_at == 123.0
-    if previous_activity is None:
-        delattr(main.app.state, "kernel_worker_last_activity_at")
-    else:
-        main.app.state.kernel_worker_last_activity_at = previous_activity
