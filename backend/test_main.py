@@ -90,6 +90,7 @@ def test_telegram_configuration_subscribes_only_to_supported_message_updates(mon
     monkeypatch.setattr(main, "TELEGRAM_BOT_TOKEN", "test-bot-token")
     monkeypatch.setattr(main, "TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret-long-enough")
     monkeypatch.setattr(main, "TELEGRAM_ALLOWED_USER_IDS", {"123"})
+    monkeypatch.setattr(main, "DATABASE_URL", "postgresql://test")
     captured = {}
 
     class FakeResponse:
@@ -115,6 +116,108 @@ def test_telegram_configuration_subscribes_only_to_supported_message_updates(mon
     assert result == {"configured": True, "webhook_set": True}
     assert captured["json"]["allowed_updates"] == ["message"]
     assert captured["json"]["drop_pending_updates"] is False
+
+
+def test_telegram_webhook_skips_completed_update_without_invoking_assistant(monkeypatch):
+    monkeypatch.setattr(main, "TELEGRAM_BOT_TOKEN", "test-bot-token")
+    monkeypatch.setattr(main, "TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret-long-enough")
+    monkeypatch.setattr(main, "TELEGRAM_ALLOWED_USER_IDS", {"123"})
+    monkeypatch.setattr(main, "available_providers", lambda: [{"id": "test-provider"}])
+    monkeypatch.setattr(main, "claim_telegram_update", lambda update_id, owner: "completed")
+
+    def unexpected_provider_call(*args, **kwargs):
+        raise AssertionError("A completed Telegram update must never invoke the assistant again")
+
+    monkeypatch.setattr(main, "route_with_web_research", unexpected_provider_call)
+    response = client.post(
+        "/v1/telegram/webhook",
+        headers={"X-Telegram-Bot-Api-Secret-Token": "test-webhook-secret-long-enough"},
+        json={"update_id": 9002, "message": {
+            "text": "Повторный запрос",
+            "from": {"id": 123},
+            "chat": {"id": 123, "type": "private"},
+        }},
+    )
+    assert response.status_code == 200
+    assert response.json() == {"ok": True}
+
+
+def test_telegram_webhook_requests_retry_while_same_update_is_processing(monkeypatch):
+    monkeypatch.setattr(main, "TELEGRAM_BOT_TOKEN", "test-bot-token")
+    monkeypatch.setattr(main, "TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret-long-enough")
+    monkeypatch.setattr(main, "TELEGRAM_ALLOWED_USER_IDS", {"123"})
+    monkeypatch.setattr(main, "available_providers", lambda: [{"id": "test-provider"}])
+    monkeypatch.setattr(main, "claim_telegram_update", lambda update_id, owner: "busy")
+
+    def unexpected_provider_call(*args, **kwargs):
+        raise AssertionError("A busy Telegram update must not invoke the assistant concurrently")
+
+    monkeypatch.setattr(main, "route_with_web_research", unexpected_provider_call)
+    response = client.post(
+        "/v1/telegram/webhook",
+        headers={"X-Telegram-Bot-Api-Secret-Token": "test-webhook-secret-long-enough"},
+        json={"update_id": 9003, "message": {
+            "text": "Параллельный повтор",
+            "from": {"id": 123},
+            "chat": {"id": 123, "type": "private"},
+        }},
+    )
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Telegram update is already being processed"
+
+
+def test_telegram_update_claim_uses_atomic_unique_key_and_expired_lease_recovery(monkeypatch):
+    statements = []
+
+    class FakeCursor:
+        def __init__(self, row=None):
+            self.row = row
+        def fetchone(self):
+            return self.row
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            statements.append((query, params))
+            if "INSERT INTO omnia_telegram_updates" in query:
+                return FakeCursor(None)
+            if "SELECT status FROM omnia_telegram_updates" in query:
+                return FakeCursor({"status": "completed"})
+            return FakeCursor()
+
+    monkeypatch.setattr(main, "telegram_update_connection", FakeConnection)
+    monkeypatch.setattr(main, "prune_telegram_updates", lambda conn: 0)
+    assert main.claim_telegram_update(9004, "worker-a") == "completed"
+    claim_sql = statements[1][0]
+    assert "ON CONFLICT (update_id) DO UPDATE" in claim_sql
+    assert "lease_expires_at <= clock_timestamp()" in claim_sql
+    assert "status='completed'" in claim_sql
+    assert statements[1][1] == (9004, "worker-a", main.TELEGRAM_UPDATE_LEASE_SECONDS)
+
+
+def test_telegram_completion_requires_owning_live_lease(monkeypatch):
+    statements = []
+
+    class FakeCursor:
+        rowcount = 0
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            statements.append((query, params))
+            return FakeCursor()
+
+    monkeypatch.setattr(main, "telegram_update_connection", FakeConnection)
+    assert main.complete_telegram_update(9005, "stale-worker") is False
+    assert statements[0][1] == (9005, "stale-worker")
+    assert "lease_owner=%s" in statements[0][0]
+    assert "lease_expires_at > clock_timestamp()" in statements[0][0]
 
 
 def test_telegram_webhook_ignores_edited_messages_without_invoking_provider(monkeypatch):
