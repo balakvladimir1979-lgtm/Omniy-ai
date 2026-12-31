@@ -4856,9 +4856,37 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
         "completed_agents": [item["agent"] for item in completed],
         "failed_agents": [{"agent": item["agent"], "error": item["error"]} for item in failed],
         "review_model_diversity": summarize_team_model_diversity(results),
+        "statement_conflicts": summarize_team_statement_conflicts(results),
         "partial": bool(failed),
         "planning": {**planning, "execution_status": planning.get("execution_status") or ("descriptive_only" if planning.get("status") == "valid" else "not_available")},
     }
+
+def summarize_team_statement_conflicts(results: list[dict[str, object]]) -> dict[str, object]:
+    """Flag explicit near-identical opposite-polarity claims across completed agents."""
+    completed = [
+        item for item in results
+        if isinstance(item, dict)
+        and item.get("status") == "completed"
+        and str(item.get("reply") or "").strip()
+        and str(item.get("agent") or "").strip()
+    ]
+    records = annotate_memory_conflicts([
+        {"id": str(item["agent"]), "text": str(item["reply"])}
+        for item in completed
+    ])
+    conflicts = []
+    for item in records:
+        for other in item.get("conflicts_with") or []:
+            if str(item["id"]) < str(other):
+                conflicts.append({"agents": [str(item["id"]), str(other)], "status": "possible_conflict"})
+    return {
+        "status": "possible_conflicts_detected" if conflicts else "no_explicit_conflicts_detected",
+        "conflict_count": len(conflicts),
+        "conflicts": conflicts[:50],
+        "scope": "bounded_lexical_opposite_polarity_heuristic_not_semantic_verification",
+        "analysis_truncated": any(item.get("conflict_analysis_truncated") for item in records),
+    }
+
 
 def summarize_team_model_diversity(results: list[dict[str, object]]) -> dict[str, object]:
     """Describe model-label diversity without presenting it as independent evidence."""
