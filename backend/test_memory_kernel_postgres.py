@@ -668,6 +668,62 @@ def test_postgres_kernel_expired_lease_cannot_be_renewed_or_persisted_by_same_wo
 
 
 
+
+def test_postgres_kernel_reclaimed_attempt_fences_previous_worker_in_same_process():
+    run_id = str(uuid.uuid4())
+    with main.kernel_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO omnia_kernel_runs (id, task, status, trace)
+            VALUES (%s, %s, 'queued', '[]'::jsonb)
+            """,
+            (run_id, "A reclaimed attempt must fence its predecessor"),
+        )
+        first = main.claim_kernel_run(conn, "attempt-token-one")
+    assert str(first["id"]) == run_id
+    assert first["lease_owner"] == "attempt-token-one"
+
+    with main.kernel_connection() as conn:
+        conn.execute(
+            """
+            UPDATE omnia_kernel_runs
+            SET lease_expires_at = clock_timestamp() - INTERVAL '1 second'
+            WHERE id = %s
+            """,
+            (run_id,),
+        )
+        assert main.recover_expired_kernel_runs(conn) == 1
+        second = main.claim_kernel_run(conn, "attempt-token-two")
+
+    assert str(second["id"]) == run_id
+    assert second["lease_owner"] == "attempt-token-two"
+    assert main.refresh_kernel_lease(run_id, "attempt-token-one") is False
+    with pytest.raises(RuntimeError, match="lease lost"):
+        main.persist_kernel_run(
+            run_id,
+            "running",
+            [{"step": "stale_attempt", "status": "completed"}],
+            worker_id="attempt-token-one",
+        )
+
+    main.persist_kernel_run(
+        run_id,
+        "completed",
+        [{"step": "current_attempt", "status": "completed"}],
+        result="current attempt result",
+        worker_id="attempt-token-two",
+    )
+    with main.kernel_connection() as conn:
+        row = conn.execute(
+            "SELECT status, result, trace FROM omnia_kernel_runs WHERE id=%s",
+            (run_id,),
+        ).fetchone()
+    assert row["status"] == "completed"
+    assert row["result"] == "current attempt result"
+    assert row["trace"] == [{"step": "current_attempt", "status": "completed"}]
+
+
+
 def test_postgres_kernel_closed_loop_persists_team_audit_and_final_synthesis(monkeypatch):
     run_id = str(uuid.uuid4())
     with main.kernel_connection() as conn:
