@@ -6326,7 +6326,16 @@ async def kernel_run_heartbeat(run_id: str, worker_id: str, lease_safety_window:
     while True:
         await asyncio.sleep(retry_delay)
         try:
-            if not await refresh_kernel_lease_async(run_id, worker_id):
+            remaining_safety_window = lease_safety_window - (loop.time() - last_confirmed_at)
+            if remaining_safety_window <= 0:
+                raise KernelLeaseLost(
+                    f"Kernel worker could not confirm lease before safety deadline for run {run_id}"
+                )
+            renewed = await asyncio.wait_for(
+                refresh_kernel_lease_async(run_id, worker_id),
+                timeout=remaining_safety_window,
+            )
+            if not renewed:
                 raise KernelLeaseLost(f"Kernel worker lease lost for run {run_id}")
             last_confirmed_at = loop.time()
             retry_delay = 30
