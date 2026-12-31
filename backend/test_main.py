@@ -10865,3 +10865,44 @@ def test_telegram_acknowledges_confirmed_delivery_when_completion_record_fails(
     assert response.status_code == 200
     assert response.json() == {"ok": True}
     assert released == []
+
+def test_kernel_checkpoint_recovery_ignores_interrupted_attempt_without_shadowing_valid_result():
+    fingerprint = "c" * 64
+    reply = "Проверенный ранее ответ агента"
+    digest = main.hashlib.sha256((fingerprint + "\\0" + reply).encode("utf-8")).hexdigest()
+    trace = [
+        {
+            "step": "agent_checkpoint",
+            "agent": "researcher:step-1",
+            "status": "completed",
+            "model": "provider:model",
+            "reply": reply,
+            "checkpoint_fingerprint": fingerprint,
+            "reply_sha256": digest,
+        },
+        {
+            "step": "agent_checkpoint",
+            "agent": "researcher:step-1",
+            "status": "running",
+            "model": "provider:model",
+            "reply": "",
+            "checkpoint_fingerprint": fingerprint,
+            "reply_sha256": "",
+        },
+        {
+            "step": "agent_checkpoint",
+            "agent": "researcher:step-2",
+            "status": "running",
+            "model": "provider:model",
+            "reply": "",
+            "checkpoint_fingerprint": "d" * 64,
+            "reply_sha256": "",
+        },
+    ]
+
+    recovered = main.collect_resumable_agent_checkpoints(trace)
+
+    assert set(recovered) == {"researcher:step-1"}
+    assert recovered["researcher:step-1"]["reply"] == reply
+    assert recovered["researcher:step-1"]["status"] == "completed"
+
