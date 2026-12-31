@@ -1258,6 +1258,60 @@ def test_kernel_run_acceptance_insert_does_not_block_event_loop(monkeypatch):
         "create_kernel_run_record",
     )
 
+
+def test_postgres_kernel_recovery_skips_worker_transition_locked_until_lease_is_renewed():
+    run_id = str(uuid.uuid4())
+    with main.kernel_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO omnia_kernel_runs
+                (id, task, status, trace, run_attempts, lease_owner, lease_expires_at)
+            VALUES (%s, %s, 'running', '[]'::jsonb, 1, 'worker-a',
+                    clock_timestamp() - INTERVAL '1 second')
+            """,
+            (run_id, "Kernel recovery must not race a lease renewal"),
+        )
+
+    with main.kernel_connection() as locked_conn:
+        locked_conn.execute(
+            "SELECT id FROM omnia_kernel_runs WHERE id=%s FOR UPDATE",
+            (run_id,),
+        ).fetchone()
+
+        def recover_in_own_transaction():
+            with main.kernel_connection() as recovery_conn:
+                return main.recover_expired_kernel_runs(recovery_conn)
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            # The live worker transition owns the row lock. Recovery must skip
+            # it rather than act on a stale lease-expiry observation.
+            assert pool.submit(recover_in_own_transaction).result(timeout=10) == 0
+
+        locked_conn.execute(
+            """
+            UPDATE omnia_kernel_runs
+            SET lease_expires_at=clock_timestamp() + INTERVAL '90 seconds',
+                updated_at=NOW()
+            WHERE id=%s AND status='running' AND lease_owner='worker-a'
+            """,
+            (run_id,),
+        )
+
+    with main.kernel_connection() as conn:
+        assert main.recover_expired_kernel_runs(conn) == 0
+        row = conn.execute(
+            """
+            SELECT status, lease_owner, lease_expires_at > clock_timestamp() AS lease_live
+            FROM omnia_kernel_runs WHERE id=%s
+            """,
+            (run_id,),
+        ).fetchone()
+
+    assert row["status"] == "running"
+    assert row["lease_owner"] == "worker-a"
+    assert row["lease_live"] is True
+
+
 def test_postgres_kernel_expired_lease_recovery_is_bounded_per_batch():
     run_ids = [str(uuid.uuid4()) for _ in range(main.MAX_KERNEL_RECOVERY_BATCH + 1)]
     with main.kernel_connection() as conn:
