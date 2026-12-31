@@ -344,6 +344,36 @@ def test_telegram_webhook_deduplication_skips_ai_work_for_completed_or_busy_upda
     else:
         assert response.status_code == 503
 
+
+def test_telegram_releases_update_claim_when_no_ai_provider_is_available(monkeypatch):
+    monkeypatch.setattr(main, "TELEGRAM_BOT_TOKEN", "test-bot-token")
+    monkeypatch.setattr(main, "TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret-long-enough")
+    monkeypatch.setattr(main, "TELEGRAM_ALLOWED_USER_IDS", {"123"})
+    claimed = []
+    released = []
+    monkeypatch.setattr(
+        main, "claim_telegram_update",
+        lambda update_id, owner: claimed.append((update_id, owner)) or "claimed",
+    )
+    monkeypatch.setattr(
+        main, "release_telegram_update",
+        lambda update_id, owner: released.append((update_id, owner)),
+    )
+    monkeypatch.setattr(main, "available_providers", lambda: [])
+
+    response = client.post(
+        "/v1/telegram/webhook",
+        headers={"X-Telegram-Bot-Api-Secret-Token": "test-webhook-secret-long-enough"},
+        json={"update_id": 9022, "message": {
+            "text": "Повтор после настройки провайдера",
+            "from": {"id": 123},
+            "chat": {"id": 123, "type": "private"},
+        }},
+    )
+
+    assert response.status_code == 503
+    assert claimed and released == claimed
+
 def test_telegram_uses_shared_provider_router_without_openai_key(monkeypatch):
     monkeypatch.setattr(main, "TELEGRAM_BOT_TOKEN", "test-bot-token")
     monkeypatch.setattr(main, "TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret-long-enough")
