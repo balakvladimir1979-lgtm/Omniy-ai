@@ -7015,6 +7015,16 @@ def reminder_connection():
                     conn.execute("ALTER TABLE omnia_reminders ADD COLUMN IF NOT EXISTS delivery_lease_owner TEXT")
                     conn.execute("ALTER TABLE omnia_reminders ADD COLUMN IF NOT EXISTS delivery_lease_expires_at TIMESTAMPTZ")
                     conn.execute("ALTER TABLE omnia_reminders ADD COLUMN IF NOT EXISTS delivery_attempts INTEGER NOT NULL DEFAULT 0")
+                    conn.execute("""
+                        CREATE TABLE IF NOT EXISTS omnia_reminder_delivery_receipts (
+                            reminder_id BIGINT NOT NULL REFERENCES omnia_reminders(id) ON DELETE CASCADE,
+                            endpoint TEXT NOT NULL,
+                            outcome TEXT NOT NULL CHECK (outcome IN ('delivered', 'gone')),
+                            recorded_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+                            PRIMARY KEY (reminder_id, endpoint)
+                        )
+                    """)
+                    conn.execute("CREATE INDEX IF NOT EXISTS idx_omnia_reminder_delivery_receipts_recorded ON omnia_reminder_delivery_receipts (recorded_at)")
                     conn.execute("CREATE INDEX IF NOT EXISTS idx_omnia_reminders_claimable ON omnia_reminders (due_at, delivery_lease_expires_at) WHERE sent_at IS NULL")
                     conn.execute("CREATE INDEX IF NOT EXISTS idx_omnia_reminders_pending_due ON omnia_reminders (due_at) WHERE sent_at IS NULL")
                     conn.commit()
@@ -7142,6 +7152,28 @@ def _load_push_subscriptions() -> list[dict[str, object]]:
         return conn.execute("SELECT endpoint, p256dh, auth FROM omnia_push_subscriptions").fetchall()
 
 
+def load_reminder_delivery_receipts(reminder_id: int) -> dict[str, str]:
+    with reminder_connection() as conn:
+        rows = conn.execute(
+            "SELECT endpoint, outcome FROM omnia_reminder_delivery_receipts WHERE reminder_id=%s",
+            (reminder_id,),
+        ).fetchall()
+    return {row["endpoint"]: row["outcome"] for row in rows}
+
+
+def record_reminder_delivery_receipt(reminder_id: int, endpoint: str, outcome: str) -> None:
+    if outcome not in {"delivered", "gone"}:
+        raise ValueError("Unsupported reminder delivery receipt outcome")
+    with reminder_connection() as conn:
+        conn.execute(
+            """INSERT INTO omnia_reminder_delivery_receipts (reminder_id, endpoint, outcome)
+               VALUES (%s, %s, %s)
+               ON CONFLICT (reminder_id, endpoint) DO UPDATE
+               SET outcome=EXCLUDED.outcome, recorded_at=clock_timestamp()""",
+            (reminder_id, endpoint, outcome),
+        )
+
+
 def _release_worker_reminder_claims(worker_id: str, reminder_ids: list[int]) -> int:
     with reminder_connection() as conn:
         return release_reminder_claims(conn, worker_id, reminder_ids)
@@ -7188,7 +7220,10 @@ async def reminder_worker():
                         )
                     if subscriptions:
                         for reminder in pending:
-                            delivered = 0
+                            receipts = await asyncio.to_thread(
+                                load_reminder_delivery_receipts, reminder["id"]
+                            )
+                            delivered = sum(1 for outcome in receipts.values() if outcome == "delivered")
                             resolved = 0
                             stale: list[str] = []
                             payload = json.dumps({
@@ -7198,6 +7233,10 @@ async def reminder_worker():
                                 "tag": "omnia-reminder-" + str(reminder["id"])
                             }, ensure_ascii=False)
                             for row in subscriptions:
+                                prior_outcome = receipts.get(row["endpoint"])
+                                if prior_outcome is not None:
+                                    resolved += 1
+                                    continue
                                 # Do not send after lease expiry or after another worker reclaimed this reminder.
                                 owns_live_claim = await asyncio.to_thread(
                                     _renew_worker_reminder_claim,
@@ -7209,6 +7248,11 @@ async def reminder_worker():
                                 subscription = {"endpoint": row["endpoint"], "keys": {"p256dh": row["p256dh"], "auth": row["auth"]}}
                                 try:
                                     if not await is_safe_push_endpoint(row["endpoint"]):
+                                        await asyncio.to_thread(
+                                            record_reminder_delivery_receipt,
+                                            reminder["id"], row["endpoint"], "gone",
+                                        )
+                                        receipts[row["endpoint"]] = "gone"
                                         stale.append(row["endpoint"])
                                         resolved += 1
                                         continue
@@ -7216,20 +7260,28 @@ async def reminder_worker():
                                         webpush, subscription_info=subscription, data=payload,
                                         vapid_private_key=VAPID_PRIVATE_KEY, vapid_claims={"sub": VAPID_SUBJECT}
                                     )
+                                    await asyncio.to_thread(
+                                        record_reminder_delivery_receipt,
+                                        reminder["id"], row["endpoint"], "delivered",
+                                    )
+                                    receipts[row["endpoint"]] = "delivered"
                                     delivered += 1
                                     resolved += 1
                                 except WebPushException as exc:
                                     if exc.response is not None and exc.response.status_code in (404, 410):
+                                        await asyncio.to_thread(
+                                            record_reminder_delivery_receipt,
+                                            reminder["id"], row["endpoint"], "gone",
+                                        )
+                                        receipts[row["endpoint"]] = "gone"
                                         stale.append(row["endpoint"])
                                         resolved += 1
                                 except Exception:
                                     continue
                             if stale:
                                 await asyncio.to_thread(_delete_stale_push_subscriptions, stale)
-                            # Do not mark the reminder sent while any subscription has a
-                            # transient/unknown outcome; the next lease owner must retry it.
-                            # Successful endpoints may receive a duplicate on retry until
-                            # per-subscription durable delivery receipts are implemented.
+                            # Durable per-endpoint receipts let retries skip subscriptions
+                            # whose push provider already accepted the notification.
                             if reminder_delivery_is_complete(len(subscriptions), resolved, delivered):
                                 completed = await asyncio.to_thread(
                                     _complete_worker_reminder_delivery,
