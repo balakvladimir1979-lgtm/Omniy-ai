@@ -81,11 +81,17 @@ def test_postgres_recovery_fences_expired_worker_from_heartbeat_and_result_write
     stale_worker = "stale-worker-" + uuid.uuid4().hex
     insert_expired_run(run_id, worker=stale_worker)
 
+    restarted_worker = "restarted-worker-" + uuid.uuid4().hex
     with main.kernel_connection() as conn:
         assert main.recover_expired_kernel_runs(conn) == 1
+        # Simulate a fresh worker process claiming the durable queue entry
+        # after the previous process disappeared.
+        reclaimed = main.claim_kernel_run(conn, restarted_worker)
 
-    # A worker waking after recovery must neither renew the old lease nor
-    # overwrite the queued run with a result from its expired attempt.
+    assert str(reclaimed["id"]) == run_id
+    assert reclaimed["lease_owner"] == restarted_worker
+
+    # The old process must neither renew nor overwrite the new process's lease.
     assert main.refresh_kernel_lease(run_id, stale_worker) is False
     with pytest.raises(main.KernelLeaseLost, match="refusing to overwrite"):
         main.persist_kernel_run(
@@ -95,12 +101,27 @@ def test_postgres_recovery_fences_expired_worker_from_heartbeat_and_result_write
 
     with main.kernel_connection() as conn:
         row = conn.execute(
+            "SELECT status, result, lease_owner, run_attempts "
+            "FROM omnia_kernel_runs WHERE id=%s",
+            (run_id,),
+        ).fetchone()
+    assert row["status"] == "running"
+    assert row["result"] == ""
+    assert row["lease_owner"] == restarted_worker
+    assert row["run_attempts"] == 2
+
+    main.persist_kernel_run(
+        run_id, "completed", [{"step": "final", "status": "completed"}],
+        "restarted worker result", worker_id=restarted_worker,
+    )
+    with main.kernel_connection() as conn:
+        final_row = conn.execute(
             "SELECT status, result, lease_owner FROM omnia_kernel_runs WHERE id=%s",
             (run_id,),
         ).fetchone()
-    assert row["status"] == "queued"
-    assert row["result"] == ""
-    assert row["lease_owner"] is None
+    assert final_row["status"] == "completed"
+    assert final_row["result"] == "restarted worker result"
+    assert final_row["lease_owner"] is None
 
 def test_postgres_terminal_persist_and_heartbeat_race_preserves_terminal_result(kernel_database):
     run_id = str(uuid.uuid4())
