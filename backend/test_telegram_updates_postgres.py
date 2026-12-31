@@ -150,6 +150,8 @@ def test_postgres_telegram_update_retry_increments_attempts_after_failed_claim()
 
 def test_postgres_telegram_update_retention_prunes_stale_rows_in_bounded_batches():
     stale_ids = [new_update_id() for _ in range(105)]
+    schema_conn = main.telegram_update_connection()
+    schema_conn.close()
     with psycopg.connect(DATABASE_URL) as conn:
         conn.cursor().executemany(
             """
