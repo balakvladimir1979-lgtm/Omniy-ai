@@ -5734,6 +5734,7 @@ def test_team_statement_conflicts_flags_opposite_agent_claims_without_calling_th
         {"agents": ["analyst", "engineer"], "status": "possible_conflict"}
     ]
     assert "not_semantic_verification" in conflicts["scope"]
+    assert conflicts["reported_conflicts_truncated"] is False
 
     consistent = main.summarize_team_statement_conflicts([
         {"agent": "engineer", "status": "completed", "reply": "Сервер доступен для подключения."},
