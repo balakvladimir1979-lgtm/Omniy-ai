@@ -6,6 +6,8 @@ step through their separately authorized agent interface.
 """
 from __future__ import annotations
 
+import asyncio
+import logging
 from copy import deepcopy
 import re
 from typing import Any
@@ -14,6 +16,38 @@ from omnia_planning import validate_plan_payload
 
 
 _TERMINAL = {"completed", "failed", "blocked"}
+
+PLAN_STEP_CANCEL_TIMEOUT_SECONDS = 1.0
+
+
+def _consume_plan_task_result(task: asyncio.Task) -> None:
+    """Retrieve a detached step's eventual exception after bounded cancellation."""
+    try:
+        task.exception()
+    except (asyncio.CancelledError, Exception):
+        pass
+
+
+async def _cancel_plan_tasks_bounded(tasks: list[asyncio.Task]) -> None:
+    """Cancel sibling steps together and bound cleanup if one suppresses cancellation."""
+    pending = set()
+    for task in tasks:
+        if task.done():
+            _consume_plan_task_result(task)
+            continue
+        task.cancel()
+        task.add_done_callback(_consume_plan_task_result)
+        pending.add(task)
+    if not pending:
+        return
+    _done, still_running = await asyncio.wait(
+        pending, timeout=PLAN_STEP_CANCEL_TIMEOUT_SECONDS
+    )
+    if still_running:
+        logging.getLogger("omnia.plan_executor").error(
+            "%d plan step task(s) did not stop within %.1f seconds after cancellation",
+            len(still_running), PLAN_STEP_CANCEL_TIMEOUT_SECONDS,
+        )
 
 
 def create_plan_execution(plan: object) -> dict[str, Any]:
@@ -442,10 +476,9 @@ async def execute_plan_steps(
         try:
             results = await asyncio.gather(*tasks)
         except BaseException:
-            for task in tasks:
-                if not task.done():
-                    task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
+            # Cancel every sibling at once, but never let a cancellation-resistant
+            # provider/task hold the entire plan scheduler indefinitely.
+            await _cancel_plan_tasks_bounded(tasks)
             raise
 
         for (step_id, _step, _dependencies), (outcome, reply, error) in zip(batch_inputs, results):
