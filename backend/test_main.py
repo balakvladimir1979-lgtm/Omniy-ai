@@ -1461,8 +1461,10 @@ def test_kernel_worker_bounds_crash_recovery_and_records_attempts():
     history_source = inspect.getsource(main.list_kernel_runs)
     assert "run_attempts INTEGER NOT NULL DEFAULT 0" in connection_source
     assert "ADD COLUMN IF NOT EXISTS run_attempts INTEGER NOT NULL DEFAULT 0" in connection_source
-    assert "run_attempts >= 3 THEN 'failed' ELSE 'queued'" in recovery_source
+    assert "FOR UPDATE SKIP LOCKED" in recovery_source
     assert "lease_expires_at <= clock_timestamp()" in recovery_source
+    assert "bound_kernel_trace_for_persistence" in recovery_source
+    assert "json.dumps(trace, ensure_ascii=False)" in recovery_source
     assert "await claim_kernel_run_async(worker_id)" in worker_source
     assert "claim_kernel_run(conn, worker_id)" in claim_async_source
     assert "row.get(\"trace\")" in worker_source
@@ -1470,9 +1472,58 @@ def test_kernel_worker_bounds_crash_recovery_and_records_attempts():
     assert "run_attempts < 3" in claim_source
     assert "run_attempts=run_attempts+1" in claim_source
     assert "исчерпан лимит восстановлений" in recovery_source
-    assert "jsonb_build_array(jsonb_build_object(" in recovery_source
-    assert "'error','recovery_attempt_limit'" in recovery_source
+    assert '"recovery_attempt_limit"' in recovery_source
+    assert '"worker_lease_expired"' in recovery_source
     assert "completed_at,run_attempts FROM omnia_kernel_runs" in history_source
+
+def test_expired_kernel_recovery_bounds_trace_and_records_each_transition():
+    class Result:
+        def __init__(self, rows=None):
+            self.rows = rows or []
+
+        def fetchall(self):
+            return self.rows
+
+    class FakeConnection:
+        def __init__(self):
+            self.calls = []
+            self.rows = [
+                {
+                    "id": "run-requeue",
+                    "run_attempts": 1,
+                    "trace": [{"step": "oversized", "payload": "x" * 1_000_100}],
+                },
+                {
+                    "id": "run-terminal",
+                    "run_attempts": 3,
+                    "trace": [{"step": "accepted", "status": "completed"}],
+                },
+            ]
+
+        def execute(self, query, params=None):
+            self.calls.append((query, params))
+            if "SELECT id,run_attempts,trace" in query:
+                return Result(self.rows)
+            return Result()
+
+    conn = FakeConnection()
+    assert main.recover_expired_kernel_runs(conn) == 2
+    updates = [params for query, params in conn.calls if "UPDATE omnia_kernel_runs" in query]
+    assert len(updates) == 2
+
+    requeue = updates[0]
+    assert requeue[0] == "queued"
+    requeue_trace = json.loads(requeue[4])
+    assert len(requeue_trace) <= main.MAX_KERNEL_TRACE_ITEMS
+    assert len(json.dumps(requeue_trace, ensure_ascii=False).encode("utf-8")) <= main.MAX_KERNEL_TRACE_BYTES
+    assert any(item.get("step") == "recovery" and item.get("status") == "requeued" for item in requeue_trace)
+    assert any(item.get("step") == "trace_integrity_input" and item.get("status") == "degraded" for item in requeue_trace)
+
+    terminal = updates[1]
+    assert terminal[0] == "failed"
+    terminal_trace = json.loads(terminal[4])
+    assert any(item.get("step") == "recovery" and item.get("error") == "recovery_attempt_limit" for item in terminal_trace)
+
 
 def test_kernel_queue_poll_delay_uses_bounded_backoff():
     delay = 2.0
