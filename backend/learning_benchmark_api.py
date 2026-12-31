@@ -952,7 +952,6 @@ def build_learning_benchmark_router(
             raise HTTPException(status_code=422, detail="strategy identity must not be blank")
 
         verified_run = get_run(run_id=request.benchmark_run_id, _=None)
-        require_minimum_governance_query_coverage(verified_run)
         run_item = verified_run["item"]
         integrity = verified_run["integrity"]
         if run_item["strategy_id"] != strategy_id or run_item["strategy_version"] != version:
@@ -967,6 +966,7 @@ def build_learning_benchmark_router(
                 status_code=409,
                 detail="Strategy governance requires fully verified server-side retrieval benchmark evidence",
             )
+        require_minimum_governance_query_coverage(verified_run)
         if request.decision == "approve" and run_item["passed"] is not True:
             raise HTTPException(
                 status_code=409,
@@ -1106,7 +1106,6 @@ def build_learning_benchmark_router(
         if not strategy_id or not version:
             raise HTTPException(status_code=422, detail="strategy identity must not be blank")
         verified_run = get_run(run_id=request.benchmark_run_id, _=None)
-        require_minimum_governance_query_coverage(verified_run)
         integrity = verified_run["integrity"]
         run_item = verified_run["item"]
         if run_item["strategy_id"] != strategy_id or run_item["strategy_version"] != version:
@@ -1117,6 +1116,7 @@ def build_learning_benchmark_router(
             "dataset_verified", "strategy_verified", "result_verified", "execution_verified"
         )):
             raise HTTPException(status_code=409, detail="Activation requires fully verified server-side benchmark evidence")
+        require_minimum_governance_query_coverage(verified_run)
 
         with connection_factory() as conn:
             ensure_benchmark_schema(conn)
