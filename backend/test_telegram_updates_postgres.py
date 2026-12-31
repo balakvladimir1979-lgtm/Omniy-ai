@@ -148,6 +148,39 @@ def test_postgres_telegram_update_retry_increments_attempts_after_failed_claim()
     assert row == ("processing", "worker-b", 2)
     assert main.complete_telegram_update(update_id, "worker-b") is True
 
+def test_postgres_telegram_update_retention_prunes_stale_rows_in_bounded_batches():
+    stale_ids = [new_update_id() for _ in range(105)]
+    with psycopg.connect(DATABASE_URL) as conn:
+        conn.executemany(
+            """
+            INSERT INTO omnia_telegram_updates
+                (update_id, status, lease_owner, lease_expires_at, attempts, updated_at)
+            VALUES (%s, %s, NULL, NULL, 1, clock_timestamp()-INTERVAL '31 days')
+            """,
+            [
+                (update_id, "failed" if index % 2 == 0 else "processing")
+                for index, update_id in enumerate(stale_ids)
+            ],
+        )
+        first_batch = main.prune_telegram_updates(conn)
+        remaining_after_first = conn.execute(
+            "SELECT COUNT(*) FROM omnia_telegram_updates WHERE update_id = ANY(%s)",
+            (stale_ids,),
+        ).fetchone()[0]
+        second_batch = main.prune_telegram_updates(conn)
+
+    assert first_batch == 100
+    assert remaining_after_first == 5
+    assert second_batch == 5
+
+    with psycopg.connect(DATABASE_URL) as conn:
+        remaining = conn.execute(
+            "SELECT COUNT(*) FROM omnia_telegram_updates WHERE update_id = ANY(%s)",
+            (stale_ids,),
+        ).fetchone()[0]
+    assert remaining == 0
+
+
 def test_postgres_telegram_update_retention_prunes_stale_failed_and_processing_rows():
     failed_id, active_id = new_update_id(), new_update_id()
     assert main.claim_telegram_update(failed_id, "worker-failed") == "claimed"
