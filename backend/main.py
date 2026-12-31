@@ -6976,8 +6976,25 @@ async def telegram_webhook(request: Request, secret_token: str | None = Header(d
             telegram_result = response.json()
             if not isinstance(telegram_result, dict) or telegram_result.get("ok") is not True:
                 raise RuntimeError("Telegram API did not confirm message delivery")
-        if telegram_lease_lost.is_set() or not complete_telegram_update(update_id, lease_owner):
-            raise RuntimeError("Telegram update lease was lost before completion could be recorded")
+        try:
+            completion_recorded = (
+                not telegram_lease_lost.is_set()
+                and complete_telegram_update(update_id, lease_owner)
+            )
+        except Exception as completion_exc:
+            # Telegram has already confirmed delivery. A retry could send a duplicate.
+            logger.error(
+                "Telegram update %s was delivered but completion could not be recorded (%s)",
+                update_id, type(completion_exc).__name__,
+            )
+            return {"ok": True}
+        if not completion_recorded:
+            # Acknowledge the already-delivered update instead of asking Telegram to replay it.
+            logger.error(
+                "Telegram update %s was delivered but its lease was no longer completable",
+                update_id,
+            )
+            return {"ok": True}
         return {"ok": True}
     except Exception as exc:
         try:
