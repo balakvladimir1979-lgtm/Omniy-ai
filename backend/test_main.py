@@ -2078,7 +2078,7 @@ def test_reminder_claim_release_is_scoped_to_worker_and_ids():
     assert "delivery_lease_owner = %s" in statements[0][0]
 
 
-def test_reminder_delivery_completion_is_scoped_to_claim_owner():
+def test_reminder_delivery_completion_requires_owning_unexpired_claim():
     statements = []
     class FakeConnection:
         def execute(self, query, params=None):
@@ -2090,6 +2090,21 @@ def test_reminder_delivery_completion_is_scoped_to_claim_owner():
     assert main.complete_reminder_delivery(FakeConnection(), 7, "worker-a") is True
     assert statements[0][1] == (7, "worker-a")
     assert "delivery_lease_owner = %s" in statements[0][0]
+    assert "delivery_lease_expires_at > clock_timestamp()" in statements[0][0]
+
+
+def test_reminder_delivery_completion_refuses_expired_or_lost_claim():
+    statements = []
+    class FakeConnection:
+        def execute(self, query, params=None):
+            statements.append((query, params))
+            return self
+        def fetchone(self):
+            return None
+
+    assert main.complete_reminder_delivery(FakeConnection(), 7, "stale-worker") is False
+    assert statements[0][1] == (7, "stale-worker")
+    assert "delivery_lease_expires_at > clock_timestamp()" in statements[0][0]
 
 
 def test_history_and_push_migrations_use_cross_process_advisory_locks():
