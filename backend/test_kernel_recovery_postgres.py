@@ -83,24 +83,18 @@ def test_postgres_recovery_fences_expired_worker_from_heartbeat_and_result_write
 
     restarted_worker = "restarted-worker-" + uuid.uuid4().hex
     with main.kernel_connection() as conn:
+        # Make this fixture's recovered job the oldest queue entry so the
+        # production FIFO claim query deterministically selects this run even
+        # if earlier tests left unrelated queued jobs in the disposable DB.
+        conn.execute(
+            "UPDATE omnia_kernel_runs SET created_at=TIMESTAMPTZ '1970-01-01 00:00:00+00' "
+            "WHERE id=%s",
+            (run_id,),
+        )
         assert main.recover_expired_kernel_runs(conn) == 1
         # Simulate a fresh worker process claiming the durable queue entry
-        # after the previous process disappeared. Other older queued jobs may
-        # be selected first, so claim until this exact persisted run is found.
-        reclaimed = None
-        for _ in range(20):
-            candidate = main.claim_kernel_run(conn, restarted_worker)
-            if candidate is None:
-                break
-            if str(candidate["id"]) == run_id:
-                reclaimed = candidate
-                break
-            # Leave unrelated queue entries available to other workers.
-            conn.execute(
-                "UPDATE omnia_kernel_runs SET status='queued',run_attempts=run_attempts-1,"
-                "lease_owner=NULL,lease_expires_at=NULL WHERE id=%s AND lease_owner=%s",
-                (candidate["id"], restarted_worker),
-            )
+        # after the previous process disappeared.
+        reclaimed = main.claim_kernel_run(conn, restarted_worker)
 
     assert reclaimed is not None
     assert str(reclaimed["id"]) == run_id
