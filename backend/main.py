@@ -891,6 +891,26 @@ async def route_with_web_research(
     return reply, model + "+ddgs-readable-source-fetch"
 
 
+def extract_provider_web_source_links(payload) -> list[tuple[str, str]]:
+    """Extract explicit URL citations from Responses API annotations."""
+    def read(value, key, default=None):
+        if isinstance(value, dict):
+            return value.get(key, default)
+        return getattr(value, key, default)
+
+    links = []
+    for item in read(payload, "output", []) or []:
+        for content in read(item, "content", []) or []:
+            for annotation in read(content, "annotations", []) or []:
+                citation = read(annotation, "url_citation", {}) or {}
+                url = read(citation, "url")
+                if isinstance(url, str) and url.startswith(("https://", "http://")):
+                    title = read(citation, "title") or url
+                    if url not in [entry[1] for entry in links]:
+                        links.append((str(title), url))
+    return links
+
+
 async def route_ai_request(messages, instructions, max_output_tokens, image_data_url=None, image_data_urls=None, enable_web_search=False, preferred_provider=None, request_timeout=25.0, max_provider_attempts=None, allowed_provider_ids=None):
     image_urls = image_data_urls or ([image_data_url] if image_data_url else [])
     import logging
@@ -955,6 +975,13 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
                                if enable_web_search and WEB_SEARCH_ENABLED else []),
                         tool_choice="auto", input=provider_input)
                 reply = (result.output_text or "").strip()
+                source_links = extract_provider_web_source_links(result)
+                if enable_web_search and WEB_SEARCH_ENABLED and not source_links:
+                    raise RuntimeError("OpenAI web search returned no URL citations")
+                if source_links:
+                    reply += "\n\nИсточники, использованные при проверке:\n" + "\n".join(
+                        f"- [{title}]({url})" for title, url in source_links
+                    )
             elif config.get("kind") == "gemini":
                 gemini_contents = []
                 for index, message in enumerate(messages):
@@ -1090,11 +1117,13 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
                 annotations = getattr(message, "annotations", None) or extra.get("annotations", [])
                 source_links = []
                 for annotation in annotations or []:
-                    citation = annotation.get("url_citation", {}) if isinstance(annotation, dict) else {}
-                    url = citation.get("url")
-                    title = citation.get("title") or (url.split("/")[2] if url and "://" in url else url)
-                    if url and url not in [item[1] for item in source_links]:
+                    citation = annotation.get("url_citation", {}) if isinstance(annotation, dict) else getattr(annotation, "url_citation", {})
+                    url = citation.get("url") if isinstance(citation, dict) else getattr(citation, "url", None)
+                    title = (citation.get("title") if isinstance(citation, dict) else getattr(citation, "title", None)) or url
+                    if isinstance(url, str) and url.startswith(("https://", "http://")) and url not in [item[1] for item in source_links]:
                         source_links.append((title or "Источник", url))
+                if enable_web_search and WEB_SEARCH_ENABLED and not source_links:
+                    raise RuntimeError("OpenRouter web search returned no URL citations")
                 if source_links:
                     reply += "\n\nИсточники, использованные при проверке:\n" + "\n".join(
                         f"- [{title}]({url})" for title, url in source_links
