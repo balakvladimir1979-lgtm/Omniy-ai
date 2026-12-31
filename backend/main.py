@@ -5615,7 +5615,10 @@ def restore_kernel_trace_for_execution(trace: object) -> tuple[list[dict[str, ob
         if isinstance(item, dict) and item.get("step") == "trace_integrity_input"
     ] if isinstance(trace, list) else []
     if markers:
-        issues = []
+        # Validate marker schema/status before removing the marker from the
+        # execution trace; otherwise a malformed marker could erase evidence
+        # of prior truncation or corruption during recovery.
+        issues = kernel_trace_integrity_issues(trace)
         for marker in markers[:5]:
             raw_issues = marker.get("issues")
             if isinstance(raw_issues, list):
@@ -5631,7 +5634,7 @@ def restore_kernel_trace_for_execution(trace: object) -> tuple[list[dict[str, ob
             issues.append(
                 f"trace exceeded the {MAX_KERNEL_TRACE_ITEMS}-entry history window; older entries were truncated"
             )
-        return normalize_kernel_trace(source), issues[:10]
+        return normalize_kernel_trace(source), list(dict.fromkeys(issues))[:10]
     return normalize_kernel_trace(trace), kernel_trace_integrity_issues(trace)
 
 
