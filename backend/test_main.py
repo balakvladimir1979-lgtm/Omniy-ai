@@ -1488,8 +1488,9 @@ def test_expired_kernel_recovery_bounds_trace_and_records_each_transition():
             return self.rows
 
     class FakeConnection:
-        def __init__(self):
+        def __init__(self, update_rowcount=1):
             self.calls = []
+            self.update_rowcount = update_rowcount
             self.rows = [
                 {
                     "id": "run-requeue",
@@ -1507,7 +1508,7 @@ def test_expired_kernel_recovery_bounds_trace_and_records_each_transition():
             self.calls.append((query, params))
             if "SELECT id,run_attempts,trace" in query:
                 return Result(self.rows, rowcount=-1)
-            return Result(rowcount=1)
+            return Result(rowcount=self.update_rowcount)
 
     conn = FakeConnection()
     assert main.recover_expired_kernel_runs(conn) == 2
@@ -1529,6 +1530,11 @@ def test_expired_kernel_recovery_bounds_trace_and_records_each_transition():
     assert terminal[0] == "failed"
     terminal_trace = json.loads(terminal[4])
     assert any(item.get("step") == "recovery" and item.get("error") == "recovery_attempt_limit" for item in terminal_trace)
+
+    import pytest
+    failed_update = FakeConnection(update_rowcount=0)
+    with pytest.raises(RuntimeError, match="transition was not confirmed"):
+        main.recover_expired_kernel_runs(failed_update)
 
 
 def test_kernel_queue_poll_delay_uses_bounded_backoff():
