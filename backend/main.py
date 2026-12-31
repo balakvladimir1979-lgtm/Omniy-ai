@@ -5486,7 +5486,7 @@ def bound_kernel_trace_for_persistence(trace: object) -> list[dict[str, object]]
     marker_reserve = len(json.dumps({
         "step": "trace_integrity_input",
         "status": "degraded",
-        "issues": ["x" * 300 for _ in range(5)],
+        "issues": ["\U0010ffff" * 300 for _ in range(5)],
     }, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
     byte_budget = MAX_KERNEL_TRACE_BYTES - marker_reserve - 2
     selected_reversed = []
@@ -5507,6 +5507,11 @@ def bound_kernel_trace_for_persistence(trace: object) -> list[dict[str, object]]
     selected = list(reversed(selected_reversed))
     if not combined_issues:
         return selected
+    if len(selected) > MAX_KERNEL_TRACE_ITEMS - 1:
+        selected = selected[-(MAX_KERNEL_TRACE_ITEMS - 1):]
+        combined_issues.append(
+            f"trace exceeded the {MAX_KERNEL_TRACE_ITEMS}-entry history window after reserving an integrity marker"
+        )
     marker = {
         "step": "trace_integrity_input",
         "status": "degraded",
