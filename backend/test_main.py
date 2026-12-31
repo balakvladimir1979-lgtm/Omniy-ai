@@ -9078,6 +9078,35 @@ def test_kernel_trace_persistence_bounds_payload_and_preserves_integrity_marker(
     assert issues == bounded[-1]["issues"]
 
 
+def test_kernel_trace_persistence_enforces_serialized_byte_budget():
+    trace = [
+        {"step": "small", "index": 1},
+        {"step": "large", "payload": "x" * (main.MAX_KERNEL_TRACE_BYTES + 100)},
+        {"step": "small", "index": 2},
+    ]
+    bounded = main.bound_kernel_trace_for_persistence(trace)
+    encoded = main.json.dumps(bounded, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+    assert len(encoded) <= main.MAX_KERNEL_TRACE_BYTES
+    assert bounded[-1]["step"] == "trace_integrity_input"
+    assert bounded[-1]["status"] == "degraded"
+    assert any("persistence budget" in issue for issue in bounded[-1]["issues"])
+    assert [item.get("index") for item in bounded[:-1]] == [1, 2]
+
+
+def test_kernel_trace_persistence_discards_non_json_values_and_marks_degraded():
+    trace = [
+        {"step": "valid", "index": 1},
+        {"step": "invalid", "payload": object()},
+    ]
+    bounded = main.bound_kernel_trace_for_persistence(trace)
+
+    assert bounded[0] == {"step": "valid", "index": 1}
+    assert bounded[-1]["step"] == "trace_integrity_input"
+    assert bounded[-1]["status"] == "degraded"
+    assert any("non-JSON trace entries" in issue for issue in bounded[-1]["issues"])
+
+
 def test_kernel_trace_persistence_keeps_existing_integrity_findings():
     trace = [
         {"step": "event", "index": 1},
