@@ -4562,11 +4562,11 @@ def test_closed_kernel_hands_saved_checkpoints_to_team_after_recovery(monkeypatc
         {"step": "agent_checkpoint", "agent": "coordinator", "status": "completed",
          "model": "saved-model", "reply": "Сохранённый план",
          "checkpoint_fingerprint": "a" * 64,
-         "reply_sha256": main.hashlib.sha256(("a" * 64 + "\\0" + "Сохранённый план").encode()).hexdigest()},
+         "reply_sha256": main.hashlib.sha256(("a" * 64 + "\0" + "Сохранённый план").encode()).hexdigest()},
         {"step": "agent_checkpoint", "agent": "researcher", "status": "completed",
          "model": "saved-research", "reply": "Сохранённое исследование",
          "checkpoint_fingerprint": "b" * 64,
-         "reply_sha256": main.hashlib.sha256(("b" * 64 + "\\0" + "Сохранённое исследование").encode()).hexdigest()},
+         "reply_sha256": main.hashlib.sha256(("b" * 64 + "\0" + "Сохранённое исследование").encode()).hexdigest()},
     ]
     main.asyncio.run(
         main.run_closed_kernel(
@@ -9933,12 +9933,12 @@ def test_kernel_resume_prefers_newest_valid_checkpoint_and_ignores_bad_records()
         "step": "agent_checkpoint", "agent": "analyst", "status": "completed",
         "model": "provider:model", "reply": first_reply,
         "checkpoint_fingerprint": first_fingerprint,
-        "reply_sha256": main.hashlib.sha256((first_fingerprint + "\\0" + first_reply).encode()).hexdigest(),
+        "reply_sha256": main.hashlib.sha256((first_fingerprint + "\0" + first_reply).encode()).hexdigest(),
     }
     second = {
         **first, "reply": second_reply,
         "checkpoint_fingerprint": second_fingerprint,
-        "reply_sha256": main.hashlib.sha256((second_fingerprint + "\\0" + second_reply).encode()).hexdigest(),
+        "reply_sha256": main.hashlib.sha256((second_fingerprint + "\0" + second_reply).encode()).hexdigest(),
     }
     malformed = {**second, "reply_sha256": "invalid"}
     selected = main.collect_resumable_agent_checkpoints([first, second, malformed])
@@ -10029,7 +10029,7 @@ def test_kernel_resume_rejects_oversized_checkpoint_metadata(field, value):
         "reply": reply,
         "checkpoint_fingerprint": fingerprint,
         "reply_sha256": main.hashlib.sha256(
-            (fingerprint + "\\0" + reply).encode()
+            (fingerprint + "\0" + reply).encode()
         ).hexdigest(),
     }
     malformed = {**valid, field: value}
@@ -10869,7 +10869,7 @@ def test_telegram_acknowledges_confirmed_delivery_when_completion_record_fails(
 def test_kernel_checkpoint_recovery_ignores_interrupted_attempt_without_shadowing_valid_result():
     fingerprint = "c" * 64
     reply = "Проверенный ранее ответ агента"
-    digest = main.hashlib.sha256((fingerprint + "\\0" + reply).encode("utf-8")).hexdigest()
+    digest = main.hashlib.sha256((fingerprint + "\0" + reply).encode("utf-8")).hexdigest()
     trace = [
         {
             "step": "agent_checkpoint",
