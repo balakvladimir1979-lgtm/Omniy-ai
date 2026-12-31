@@ -4518,6 +4518,38 @@ def test_team_aborts_and_cancels_sibling_agents_when_checkpoint_persistence_fail
     asyncio.run(scenario())
 
 
+def test_agent_attempt_checkpoint_is_durable_before_provider_call(monkeypatch):
+    import asyncio
+
+    monkeypatch.setattr(main, "available_providers", lambda: [{"id": "test-provider", "model": "test-model"}])
+    monkeypatch.setattr(main, "select_team_specialists", lambda task, coordinator_plan="": [])
+    provider_called = []
+    saved = []
+
+    async def fake_route(messages, instructions, max_tokens, **kwargs):
+        provider_called.append(True)
+        return "План", "test-provider:test-model"
+
+    async def fail_running_checkpoint(result):
+        saved.append(dict(result))
+        if result["status"] == "running":
+            raise RuntimeError("cannot persist attempt marker")
+
+    async def scenario():
+        with pytest.raises(RuntimeError, match="cannot persist attempt marker"):
+            await main._run_team_impl(
+                main.TeamRequest(task="Проверь сохранение попытки"),
+                None,
+                None,
+                progress_callback=fail_running_checkpoint,
+            )
+        assert saved and saved[0]["status"] == "running"
+        assert provider_called == []
+
+    monkeypatch.setattr(main, "route_ai_request", fake_route)
+    asyncio.run(scenario())
+
+
 def test_closed_kernel_hands_saved_checkpoints_to_team_after_recovery(monkeypatch):
     captured = {}
     persisted = []
@@ -4900,7 +4932,7 @@ def test_team_marks_unverified_research_route_as_failed_not_completed(monkeypatc
         assert "источники не удалось проверить" in researcher["error"].casefold()
         assert result["partial"] is True
         assert [item["agent"] for item in result["failed_agents"]] == ["researcher"]
-        saved_researcher = next(item for item in checkpoints if item["agent"] == "researcher")
+        saved_researcher = next(item for item in checkpoints if item["agent"] == "researcher" and item["status"] == "failed")
         assert saved_researcher["status"] == "failed"
 
     monkeypatch.setattr(main, "route_ai_request", fake_route)
@@ -4948,7 +4980,7 @@ def test_team_does_not_fall_back_to_unverified_text_when_research_route_raises(m
         assert result["partial"] is True
         assert [item["agent"] for item in result["failed_agents"]] == ["researcher"]
         assert len(text_only_prompts) == 2
-        assert [item["agent"] for item in checkpoints] == ["coordinator", "researcher", "analyst"]
+        assert [item["agent"] for item in checkpoints if item["status"] != "running"] == ["coordinator", "researcher", "analyst"]
 
     monkeypatch.setattr(main, "route_ai_request", fake_route)
     monkeypatch.setattr(main, "route_with_web_research", failed_research)
@@ -9864,7 +9896,7 @@ def test_team_executes_validated_plan_steps_in_dependency_order(monkeypatch):
         assert [item["agent"] for item in result["stages"]] == [
             "coordinator", "plan_step:research", "plan_step:verify", "analyst"
         ]
-        assert [item["agent"] for item in checkpoints] == [
+        assert [item["agent"] for item in checkpoints if item["status"] != "running"] == [
             "coordinator", "plan_step:research", "plan_step:verify", "analyst"
         ]
         verify_prompt = next(prompt for prompt in prompts if "Текущий этап: Проверь техническую реализацию" in prompt)
