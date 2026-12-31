@@ -891,6 +891,45 @@ async def route_with_web_research(
     return reply, model + "+ddgs-readable-source-fetch"
 
 
+def normalize_provider_web_source_link(url, title=None) -> tuple[str, str] | None:
+    """Validate and bound untrusted provider citation metadata."""
+    if not isinstance(url, str) or not url or len(url) > 2048:
+        return None
+    parsed_url = None
+    valid_host = False
+    try:
+        parsed_url = urlsplit(url)
+        hostname = parsed_url.hostname
+        parsed_url.port  # Force validation of malformed ports.
+        valid_host = bool(hostname and hostname.encode("idna"))
+    except (ValueError, UnicodeError):
+        pass
+    if not (
+        parsed_url is not None
+        and parsed_url.scheme.casefold() in {"http", "https"}
+        and valid_host
+        and parsed_url.username is None
+        and parsed_url.password is None
+        and not any(ord(char) <= 32 or ord(char) == 127 for char in url)
+        and not any(char in url for char in "\\\\<>")
+    ):
+        return None
+    clean_title = "".join(
+        char for char in str(title or url)
+        if ord(char) >= 32 and ord(char) != 127
+    )[:240].strip() or url
+    return clean_title, url
+
+
+def format_provider_web_source_links(links: list[tuple[str, str]]) -> str:
+    """Render validated citations without allowing titles to alter Markdown."""
+    rendered = []
+    for title, url in links:
+        safe_title = title.replace("\\\\", "\\\\\\\\").replace("[", "\\\\[").replace("]", "\\\\]")
+        rendered.append(f"- [{safe_title}](<{url}>)")
+    return "\\n".join(rendered)
+
+
 def extract_provider_web_source_links(payload) -> list[tuple[str, str]]:
     """Extract explicit URL citations from Responses API annotations."""
     def read(value, key, default=None):
@@ -908,39 +947,12 @@ def extract_provider_web_source_links(payload) -> list[tuple[str, str]]:
                 if citation is None and read(annotation, "type") == "url_citation":
                     citation = annotation
                 citation = citation or {}
-                url = read(citation, "url")
-                if isinstance(url, str):
-                    # Provider annotations are external input. Accept only
-                    # absolute HTTP(S) URLs with a real host and no userinfo.
-                    parsed_url = None
-                    valid_host = False
-                    try:
-                        parsed_url = urlsplit(url)
-                        hostname = parsed_url.hostname
-                        parsed_url.port  # Force validation of malformed ports.
-                        valid_host = bool(hostname and hostname.encode("idna"))
-                    except (ValueError, UnicodeError):
-                        pass
-                    if (
-                        parsed_url is not None
-                        and len(url) <= 2048
-                        and parsed_url.scheme.casefold() in {"http", "https"}
-                        and valid_host
-                        and parsed_url.username is None
-                        and parsed_url.password is None
-                        and not any(ord(char) <= 32 or ord(char) == 127 for char in url)
-                        and "\\" not in url
-                    ):
-                        raw_title = read(citation, "title")
-                        title = str(raw_title or url)
-                        title = "".join(
-                            char for char in title
-                            if ord(char) >= 32 and ord(char) != 127
-                        )[:240].strip() or url
-                        if url not in [entry[1] for entry in links]:
-                            links.append((title, url))
+                normalized = normalize_provider_web_source_link(
+                    read(citation, "url"), read(citation, "title")
+                )
+                if normalized and normalized[1] not in [entry[1] for entry in links]:
+                    links.append(normalized)
     return links
-
 
 async def route_ai_request(messages, instructions, max_output_tokens, image_data_url=None, image_data_urls=None, enable_web_search=False, preferred_provider=None, request_timeout=25.0, max_provider_attempts=None, allowed_provider_ids=None):
     image_urls = image_data_urls or ([image_data_url] if image_data_url else [])
@@ -1010,9 +1022,7 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
                 if enable_web_search and WEB_SEARCH_ENABLED and not source_links:
                     raise RuntimeError("OpenAI web search returned no URL citations")
                 if source_links:
-                    reply += "\n\nИсточники, использованные при проверке:\n" + "\n".join(
-                        f"- [{title}]({url})" for title, url in source_links
-                    )
+                    reply += "\n\nИсточники, использованные при проверке:\n" + format_provider_web_source_links(source_links)
             elif config.get("kind") == "gemini":
                 gemini_contents = []
                 for index, message in enumerate(messages):
@@ -1056,12 +1066,11 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
                     web_source = chunk.get("web") or chunk.get("retrievedContext") or chunk.get("retrieved_context") or {}
                     url = web_source.get("uri") or web_source.get("url")
                     title = web_source.get("title") or url
-                    if url and url.startswith("http") and url not in [entry[1] for entry in citations]:
-                        citations.append((title or "Источник", url))
+                    normalized = normalize_provider_web_source_link(url, title)
+                    if normalized and normalized[1] not in [entry[1] for entry in citations]:
+                        citations.append(normalized)
                 if citations:
-                    reply += "\n\nИСТОЧНИКИ GOOGLE SEARCH:\n" + "\n".join(
-                        f"- [{title}]({url})" for title, url in citations
-                    )
+                    reply += "\n\nИСТОЧНИКИ GOOGLE SEARCH:\n" + format_provider_web_source_links(citations)
                 elif enable_web_search and WEB_SEARCH_ENABLED:
                     logger.warning("Gemini response returned no grounding metadata; trying another search-capable provider")
                     raise RuntimeError("Gemini did not return grounded web sources")
@@ -1150,15 +1159,14 @@ async def route_ai_request(messages, instructions, max_output_tokens, image_data
                 for annotation in annotations or []:
                     citation = annotation.get("url_citation", {}) if isinstance(annotation, dict) else getattr(annotation, "url_citation", {})
                     url = citation.get("url") if isinstance(citation, dict) else getattr(citation, "url", None)
-                    title = (citation.get("title") if isinstance(citation, dict) else getattr(citation, "title", None)) or url
-                    if isinstance(url, str) and url.startswith(("https://", "http://")) and url not in [item[1] for item in source_links]:
-                        source_links.append((title or "Источник", url))
+                    title = citation.get("title") if isinstance(citation, dict) else getattr(citation, "title", None)
+                    normalized = normalize_provider_web_source_link(url, title)
+                    if normalized and normalized[1] not in [item[1] for item in source_links]:
+                        source_links.append(normalized)
                 if enable_web_search and WEB_SEARCH_ENABLED and not source_links:
                     raise RuntimeError("OpenRouter web search returned no URL citations")
                 if source_links:
-                    reply += "\n\nИсточники, использованные при проверке:\n" + "\n".join(
-                        f"- [{title}]({url})" for title, url in source_links
-                    )
+                    reply += "\n\nИсточники, использованные при проверке:\n" + format_provider_web_source_links(source_links)
             if reply:
                 record_provider_success(
                     name, model, (time.monotonic() - attempt_started) * 1000
