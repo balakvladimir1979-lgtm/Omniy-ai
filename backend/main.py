@@ -5433,7 +5433,21 @@ def kernel_trace_integrity_issues(trace: object) -> list[str]:
         issues.append(
             f"trace exceeded the {MAX_KERNEL_TRACE_ITEMS}-entry history window; older entries were truncated"
         )
-    return issues
+    # A bounded persisted trace may already have been shortened to fit the
+    # byte budget. Its integrity marker is the durable evidence of that loss.
+    for item in trace:
+        if not isinstance(item, dict) or item.get("step") != "trace_integrity_input":
+            continue
+        if item.get("status") == "degraded":
+            raw_issues = item.get("issues")
+            if isinstance(raw_issues, list):
+                issues.extend(
+                    value[:300] for value in raw_issues[:5]
+                    if isinstance(value, str) and value.strip()
+                )
+            if not raw_issues:
+                issues.append("persisted trace carries a degraded integrity marker")
+    return list(dict.fromkeys(issues))
 
 
 def prepare_kernel_trace_for_worker(trace: object) -> list[dict[str, object]]:
