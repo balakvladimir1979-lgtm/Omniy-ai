@@ -84,6 +84,39 @@ def test_openrouter_free_router_is_registered_as_dynamic_vision_fallback(monkeyp
     assert main.is_image_capable_provider(dynamic)
 
 
+def test_telegram_configuration_subscribes_only_to_supported_message_updates(monkeypatch):
+    import asyncio
+
+    monkeypatch.setattr(main, "TELEGRAM_BOT_TOKEN", "test-bot-token")
+    monkeypatch.setattr(main, "TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret-long-enough")
+    monkeypatch.setattr(main, "TELEGRAM_ALLOWED_USER_IDS", {"123"})
+    captured = {}
+
+    class FakeResponse:
+        is_success = True
+        def json(self):
+            return {"ok": True}
+
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            return False
+        async def post(self, url, json):
+            captured["url"] = url
+            captured["json"] = json
+            return FakeResponse()
+
+    monkeypatch.setattr(main.httpx, "AsyncClient", FakeAsyncClient)
+    result = asyncio.run(main.configure_telegram(None))
+
+    assert result == {"configured": True, "webhook_set": True}
+    assert captured["json"]["allowed_updates"] == ["message"]
+    assert captured["json"]["drop_pending_updates"] is False
+
+
 def test_telegram_webhook_ignores_edited_messages_without_invoking_provider(monkeypatch):
     monkeypatch.setattr(main, "TELEGRAM_BOT_TOKEN", "test-bot-token")
     monkeypatch.setattr(main, "TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret-long-enough")
