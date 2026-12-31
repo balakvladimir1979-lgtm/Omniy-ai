@@ -353,10 +353,6 @@ def test_telegram_uses_shared_provider_router_without_openai_key(monkeypatch):
     assert response.json() == {"ok": True}
 
 
-@pytest.mark.parametrize("chat", [
-    {"id": -100123, "type": "supergroup"},
-    {"id": 456, "type": "private"},
-])
 @pytest.mark.parametrize("telegram_api_result", [{"ok": False, "description": "bot was blocked"}, [], None])
 def test_telegram_webhook_requires_positive_telegram_delivery_ack(monkeypatch, telegram_api_result):
     monkeypatch.setattr(main, "TELEGRAM_BOT_TOKEN", "test-bot-token")
@@ -404,6 +400,10 @@ def test_telegram_webhook_requires_positive_telegram_delivery_ack(monkeypatch, t
     assert released == [9011]
 
 
+@pytest.mark.parametrize("chat", [
+    {"id": -100123, "type": "supergroup"},
+    {"id": 456, "type": "private"},
+])
 def test_telegram_webhook_rejects_non_private_or_mismatched_chat(monkeypatch, chat):
     monkeypatch.setattr(main, "TELEGRAM_BOT_TOKEN", "test-bot-token")
     monkeypatch.setattr(main, "TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret-long-enough")
