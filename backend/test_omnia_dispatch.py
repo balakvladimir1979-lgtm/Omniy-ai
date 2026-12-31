@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from omnia_dispatch import (DedupeConflict, Dispatcher, LaunchRejected, LeaseLost, RunStatus,
-                            TaskQueue, normalize_scopes, scopes_overlap)
+                            TaskQueue, normalize_scopes, scopes_overlap, validate_changed_paths, ScopeViolation)
 
 
 class Clock:
@@ -352,3 +352,33 @@ def test_existing_queue_schema_is_migrated_without_losing_tasks(tmp_path, clock)
     Dispatcher(queue, runner).tick()
     assert queue.task(1)["state"] == "active"
     assert len(runner.runs) == 1
+
+
+@pytest.mark.parametrize(
+    ("scopes", "changed"),
+    [
+        (["path:backend"], ["backend/main.py", "backend/agents/router.py"]),
+        (["path:backend/main.py"], ["backend/main.py"]),
+        (["path:backend"], ["Backend/Main.py"]),
+    ],
+)
+def test_changed_paths_must_be_within_declared_path_scopes(scopes, changed):
+    validate_changed_paths(scopes, changed)
+
+
+@pytest.mark.parametrize(
+    ("scopes", "changed"),
+    [
+        (["path:backend"], ["app.js"]),
+        (["path:back"], ["backend/main.py"]),
+        (["path:backend/main.py"], ["backend/main.py", "docs/README.md"]),
+        (["topic:core"], ["backend/main.py"]),
+        (["path:backend"], []),
+        (["path:backend"], ["backend/../secrets.env"]),
+        (["path:backend"], ["/etc/passwd"]),
+        (["path:backend"], ["backend\\\\main.py"]),
+    ],
+)
+def test_changed_paths_outside_or_without_a_safe_path_scope_are_rejected(scopes, changed):
+    with pytest.raises(ScopeViolation):
+        validate_changed_paths(scopes, changed)

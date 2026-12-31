@@ -120,6 +120,39 @@ def normalize_scopes(scopes: list[str]) -> list[str]:
     return sorted(normalized)
 
 
+
+class ScopeViolation(ValueError):
+    """A proposed code change is not covered by its declared path scopes."""
+
+
+def validate_changed_paths(scopes: list[str], changed_paths: list[str]) -> None:
+    """Fail closed unless every changed repository path is inside a declared path scope.
+
+    Topic scopes coordinate conceptual work but cannot prove which files an agent
+    changed. A PR/result adapter must call this against the actual changed-file
+    list before accepting a development run as successful.
+    """
+    path_scopes = [scope[5:] for scope in normalize_scopes(scopes)
+                   if scope.startswith("path:")]
+    if not path_scopes:
+        raise ScopeViolation("At least one path: scope is required to validate a code diff")
+    if not isinstance(changed_paths, (list, tuple)) or not changed_paths:
+        raise ScopeViolation("A non-empty changed-file list is required")
+
+    folded_scopes = [scope.casefold() for scope in path_scopes]
+    for path in changed_paths:
+        if (not isinstance(path, str) or not path or path.startswith("/")
+                or "\\" in path or "\0" in path):
+            raise ScopeViolation(f"Invalid repository-relative changed path: {path!r}")
+        parts = path.split("/")
+        if any(part in ("", ".", "..") for part in parts):
+            raise ScopeViolation(f"Invalid repository-relative changed path: {path!r}")
+        folded_path = path.casefold()
+        if not any(folded_path == scope or folded_path.startswith(scope + "/")
+                   for scope in folded_scopes):
+            raise ScopeViolation(f"Changed path is outside declared path scopes: {path!r}")
+
+
 def scopes_overlap(left: list[str], right: list[str]) -> bool:
     for a in left:
         for b in right:
