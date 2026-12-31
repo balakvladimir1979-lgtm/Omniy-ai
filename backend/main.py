@@ -4855,9 +4855,37 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
         "execution_mode": "resilient_coordinator_plan_scheduler_or_parallel_specialists_auditor",
         "completed_agents": [item["agent"] for item in completed],
         "failed_agents": [{"agent": item["agent"], "error": item["error"]} for item in failed],
+        "review_model_diversity": summarize_team_model_diversity(results),
         "partial": bool(failed),
         "planning": {**planning, "execution_status": planning.get("execution_status") or ("descriptive_only" if planning.get("status") == "valid" else "not_available")},
     }
+
+def summarize_team_model_diversity(results: list[dict[str, object]]) -> dict[str, object]:
+    """Describe model-label diversity without presenting it as independent evidence."""
+    completed = [
+        item for item in results
+        if isinstance(item, dict) and item.get("status") == "completed"
+    ]
+    model_labels = {
+        str(item.get("model") or "").strip()
+        for item in completed
+        if str(item.get("model") or "").strip()
+    }
+    reviewer = next((item for item in completed if item.get("agent") == "analyst"), None)
+    reviewer_model = str((reviewer or {}).get("model") or "").strip()
+    prior_models = {
+        str(item.get("model") or "").strip()
+        for item in completed
+        if item.get("agent") != "analyst" and str(item.get("model") or "").strip()
+    }
+    return {
+        "distinct_model_count": len(model_labels),
+        "reviewer_model_distinct_from_prior_agents": bool(
+            reviewer_model and prior_models and reviewer_model not in prior_models
+        ),
+        "scope": "model_label_diversity_only_not_independent_evidence_or_statistical_independence",
+    }
+
 
 class KernelTaskRequest(BaseModel):
     task: str = Field(min_length=3, max_length=8000)
