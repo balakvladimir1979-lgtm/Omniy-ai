@@ -2594,10 +2594,26 @@ def test_chat_reports_degraded_status_when_persistent_memory_retrieval_fails(mon
     assert response.history_saved is True
 
 
-def test_kernel_task_request_rejects_whitespace_only_task():
+@pytest.mark.parametrize("request_model", [
+    main.AgentRequest,
+    main.TeamRequest,
+    main.KernelTaskRequest,
+])
+@pytest.mark.parametrize("task", ["   ", "\n\t  ", "     \r\n"])
+def test_agent_team_and_kernel_requests_reject_whitespace_only_tasks(request_model, task):
     from pydantic import ValidationError
+
+    kwargs = {"task": task}
+    if request_model is main.AgentRequest:
+        kwargs["agent"] = "analyst"
     with pytest.raises(ValidationError):
-        main.KernelTaskRequest(task="   \n\t   ")
+        request_model(**kwargs)
+
+
+def test_agent_team_and_kernel_requests_accept_nonblank_tasks():
+    assert main.AgentRequest(agent="analyst", task=" Проверь выводы ").task == " Проверь выводы "
+    assert main.TeamRequest(task=" Проверь команду ").task == " Проверь команду "
+    assert main.KernelTaskRequest(task=" Проверь ядро ").task == " Проверь ядро "
 
 
 def test_kernel_supervisor_cancels_model_work_when_lease_is_lost(monkeypatch):
