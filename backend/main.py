@@ -6768,6 +6768,39 @@ def claim_telegram_update(update_id: int, lease_owner: str) -> str:
         return "busy"
 
 
+def renew_telegram_update(update_id: int, lease_owner: str) -> bool:
+    """Extend only the caller's still-live Telegram update lease."""
+    with telegram_update_connection() as conn:
+        updated = conn.execute(
+            """
+                UPDATE omnia_telegram_updates
+                SET lease_expires_at = clock_timestamp() + make_interval(secs => %s),
+                    updated_at = clock_timestamp()
+                WHERE update_id=%s AND status='processing' AND lease_owner=%s
+                  AND lease_expires_at > clock_timestamp()
+            """,
+            (TELEGRAM_UPDATE_LEASE_SECONDS, update_id, lease_owner),
+        )
+        return getattr(updated, "rowcount", 0) == 1
+
+
+async def telegram_update_lease_heartbeat(
+    update_id: int, lease_owner: str, lease_lost: asyncio.Event
+) -> None:
+    """Keep long-running assistant work from outliving its durable webhook lease."""
+    while True:
+        await asyncio.sleep(60)
+        try:
+            renewed = await asyncio.to_thread(renew_telegram_update, update_id, lease_owner)
+        except Exception:
+            logger.exception("Telegram update lease renewal failed for update %s", update_id)
+            lease_lost.set()
+            return
+        if not renewed:
+            lease_lost.set()
+            return
+
+
 def complete_telegram_update(update_id: int, lease_owner: str) -> bool:
     with telegram_update_connection() as conn:
         updated = conn.execute(
@@ -6899,6 +6932,10 @@ async def telegram_webhook(request: Request, secret_token: str | None = Header(d
     if claim_state != "claimed":
         # Ask Telegram to retry after the active worker finishes or its lease expires.
         raise HTTPException(status_code=503, detail="Telegram update is already being processed")
+    telegram_lease_lost = asyncio.Event()
+    heartbeat_task = asyncio.create_task(
+        telegram_update_lease_heartbeat(update_id, lease_owner, telegram_lease_lost)
+    )
     try:
         instructions = (
             "Ты OMNIA AI 3.0 — личная система ИИ создателя. Отвечай по-русски, честно и конкретно. "
@@ -6913,13 +6950,15 @@ async def telegram_webhook(request: Request, secret_token: str | None = Header(d
             search_query=str(text)[:700],
         )
         answer = (answer or "Не удалось сформировать ответ.")[:4000]
+        if telegram_lease_lost.is_set():
+            raise RuntimeError("Telegram update lease was lost during assistant processing")
         async with httpx.AsyncClient(timeout=15.0) as http:
             response = await http.post(
                 "https://api.telegram.org/bot" + TELEGRAM_BOT_TOKEN + "/sendMessage",
                 json={"chat_id": chat["id"], "text": answer},
             )
             response.raise_for_status()
-        if not complete_telegram_update(update_id, lease_owner):
+        if telegram_lease_lost.is_set() or not complete_telegram_update(update_id, lease_owner):
             raise RuntimeError("Telegram update lease was lost before completion could be recorded")
         return {"ok": True}
     except Exception as exc:
@@ -6928,6 +6967,9 @@ async def telegram_webhook(request: Request, secret_token: str | None = Header(d
         except Exception:
             logger.exception("Failed to release Telegram update claim %s", update_id)
         raise HTTPException(status_code=502, detail="Telegram reply could not be delivered") from exc
+    finally:
+        heartbeat_task.cancel()
+        await asyncio.gather(heartbeat_task, return_exceptions=True)
 
 
 class ReminderCreate(BaseModel):
