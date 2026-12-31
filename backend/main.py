@@ -5405,6 +5405,7 @@ def restore_idempotent_kernel_steps(trace: object) -> list[dict[str, object]]:
 
 
 MAX_KERNEL_TRACE_ITEMS = 500
+MAX_KERNEL_TRACE_BYTES = 1_000_000
 
 
 def normalize_kernel_trace(trace: object) -> list[dict[str, object]]:
@@ -5447,7 +5448,7 @@ def prepare_kernel_trace_for_worker(trace: object) -> list[dict[str, object]]:
 
 
 def bound_kernel_trace_for_persistence(trace: object) -> list[dict[str, object]]:
-    """Keep durable kernel history bounded without silently losing integrity findings."""
+    """Keep durable kernel history bounded by both entry count and serialized bytes."""
     issues = kernel_trace_integrity_issues(trace)
     normalized = normalize_kernel_trace(trace)
     prior_issues = []
@@ -5461,20 +5462,57 @@ def bound_kernel_trace_for_persistence(trace: object) -> list[dict[str, object]]
                         if isinstance(value, str) and value.strip()
                     )
     combined_issues = list(dict.fromkeys([*prior_issues, *issues]))
-    if not combined_issues:
-        return normalized
-    normalized = [
+    candidates = [
         item for item in normalized
         if item.get("step") != "trace_integrity_input"
     ]
+
+    serializable = []
+    for item in candidates:
+        try:
+            encoded = json.dumps(
+                item, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+            ).encode("utf-8")
+        except (TypeError, ValueError, UnicodeEncodeError):
+            continue
+        serializable.append((item, len(encoded)))
+
+    if len(serializable) != len(candidates):
+        combined_issues.append(
+            f"{len(candidates) - len(serializable)} non-JSON trace entries were discarded"
+        )
+    # Reserve room for the bounded integrity marker before selecting the newest
+    # events. This keeps the final JSON array under the byte cap in either case.
+    marker_reserve = len(json.dumps({
+        "step": "trace_integrity_input",
+        "status": "degraded",
+        "issues": ["x" * 300 for _ in range(5)],
+    }, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+    byte_budget = MAX_KERNEL_TRACE_BYTES - marker_reserve - 2
+    selected_reversed = []
+    used_bytes = 0
+    dropped_for_size = False
+    for item, item_bytes in reversed(serializable):
+        separator_bytes = 1 if selected_reversed else 0
+        if used_bytes + separator_bytes + item_bytes > byte_budget:
+            dropped_for_size = True
+            continue
+        selected_reversed.append(item)
+        used_bytes += separator_bytes + item_bytes
+    if dropped_for_size:
+        combined_issues.append(
+            f"trace exceeded the {MAX_KERNEL_TRACE_BYTES}-byte persistence budget; older or oversized entries were discarded"
+        )
+
+    selected = list(reversed(selected_reversed))
+    if not combined_issues:
+        return selected
     marker = {
         "step": "trace_integrity_input",
         "status": "degraded",
-        "issues": combined_issues[:5],
+        "issues": list(dict.fromkeys(combined_issues))[:5],
     }
-    # Reserve one slot for the integrity marker so the next worker can recover
-    # the warning even after the raw history has been truncated.
-    return [*normalized[-(MAX_KERNEL_TRACE_ITEMS - 1):], marker]
+    return [*selected, marker]
 
 
 def restore_kernel_trace_for_execution(trace: object) -> tuple[list[dict[str, object]], list[str]]:
