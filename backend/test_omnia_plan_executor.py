@@ -376,6 +376,53 @@ def test_plan_runner_cancels_and_awaits_siblings_when_one_step_fails():
     asyncio.run(scenario())
 
 
+def test_plan_runner_bounds_cleanup_when_sibling_suppresses_cancellation():
+    import asyncio
+    from omnia_plan_executor import execute_plan_steps, PLAN_STEP_CANCEL_TIMEOUT_SECONDS
+
+    plan = valid_payload()
+    plan["steps"].append({
+        "id": "independent",
+        "action": "Независимый этап",
+        "depends_on": [],
+        "acceptance_criteria": ["Этап проверен"],
+    })
+    both_started = asyncio.Event()
+    cancellation_seen = asyncio.Event()
+    release = asyncio.Event()
+    finished = asyncio.Event()
+    started = 0
+
+    async def execute(step, dependencies):
+        nonlocal started
+        started += 1
+        if started == 2:
+            both_started.set()
+        if step["id"] == "collect":
+            await both_started.wait()
+            raise RuntimeError("provider failed")
+        try:
+            await release.wait()
+        except asyncio.CancelledError:
+            cancellation_seen.set()
+            await release.wait()
+        finally:
+            finished.set()
+        return {"status": "completed", "reply": "late result"}
+
+    async def scenario():
+        with pytest.raises(RuntimeError, match="provider failed"):
+            await asyncio.wait_for(
+                execute_plan_steps(create_plan_execution(plan), execute, max_concurrency=2),
+                timeout=PLAN_STEP_CANCEL_TIMEOUT_SECONDS + 2,
+            )
+        assert cancellation_seen.is_set()
+        release.set()
+        await asyncio.wait_for(finished.wait(), timeout=1)
+
+    asyncio.run(scenario())
+
+
 def test_plan_runner_cancels_and_awaits_all_steps_when_parent_is_cancelled():
     import asyncio
     from omnia_plan_executor import execute_plan_steps
