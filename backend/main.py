@@ -902,7 +902,12 @@ def extract_provider_web_source_links(payload) -> list[tuple[str, str]]:
     for item in read(payload, "output", []) or []:
         for content in read(item, "content", []) or []:
             for annotation in read(content, "annotations", []) or []:
-                citation = read(annotation, "url_citation", {}) or {}
+                # Responses API URLCitation objects expose url/title directly;
+                # some OpenAI-compatible adapters wrap them in url_citation.
+                citation = read(annotation, "url_citation", None)
+                if citation is None and read(annotation, "type") == "url_citation":
+                    citation = annotation
+                citation = citation or {}
                 url = read(citation, "url")
                 if isinstance(url, str) and url.startswith(("https://", "http://")):
                     title = read(citation, "title") or url
