@@ -10106,6 +10106,22 @@ def test_kernel_trace_persistence_discards_non_json_values_and_marks_degraded():
     assert any("non-JSON trace entries" in issue for issue in bounded[-1]["issues"])
 
 
+def test_kernel_trace_persistence_discards_recursive_values_without_crashing():
+    recursive_payload = {}
+    recursive_payload["self"] = recursive_payload
+    trace = [
+        {"step": "valid", "index": 1},
+        {"step": "recursive", "payload": recursive_payload},
+    ]
+
+    bounded = main.bound_kernel_trace_for_persistence(trace)
+
+    assert bounded[0] == {"step": "valid", "index": 1}
+    assert bounded[-1]["step"] == "trace_integrity_input"
+    assert bounded[-1]["status"] == "degraded"
+    assert any("non-JSON trace entries" in issue for issue in bounded[-1]["issues"])
+
+
 def test_kernel_trace_persistence_keeps_existing_integrity_findings():
     trace = [
         {"step": "event", "index": 1},
