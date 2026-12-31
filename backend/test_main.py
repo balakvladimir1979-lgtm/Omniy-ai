@@ -2499,6 +2499,30 @@ def test_kernel_run_history_returns_ui_contract_fields(monkeypatch):
 
 
 @pytest.mark.parametrize("malformed_trace", [{"not": "an array"}, "not-a-json-array"])
+
+def test_kernel_run_history_bounds_oversized_trace_response_and_marks_degradation(monkeypatch):
+    from datetime import datetime, timezone
+
+    created = datetime(2026, 12, 31, 12, 0, tzinfo=timezone.utc)
+    oversized = [{"step": "legacy", "status": "completed", "detail": "x" * (main.MAX_KERNEL_TRACE_BYTES + 100)}]
+
+    class FakeConnection:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, query): return self
+        def fetchall(self):
+            return [{"id": "run-legacy-large", "task": "Проверить старую историю", "status": "completed",
+                     "trace": oversized, "result": "Результат", "created_at": created, "completed_at": created}]
+
+    monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
+    item = main.list_kernel_runs(None)["items"][0]
+    serialized = json.dumps(item["trace"], ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    assert len(item["trace"]) <= main.MAX_KERNEL_TRACE_ITEMS
+    assert len(serialized) <= main.MAX_KERNEL_TRACE_BYTES
+    assert any(step.get("step") == "trace_integrity_input" for step in item["trace"])
+    assert item["partial"] is True
+    assert any("История ядра повреждена или усечена" in warning for warning in item["warnings"])
+
 def test_kernel_run_history_reports_non_array_persisted_trace(monkeypatch, malformed_trace):
     from datetime import datetime, timezone
 
