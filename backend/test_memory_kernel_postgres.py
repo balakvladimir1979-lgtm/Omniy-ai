@@ -1217,3 +1217,16 @@ def test_postgres_kernel_expired_lease_recovery_is_bounded_per_batch():
         "queued": main.MAX_KERNEL_RECOVERY_BATCH,
         "running": 1,
     }
+
+    with main.kernel_connection() as conn:
+        recovered_remaining = main.recover_expired_kernel_runs(conn)
+    assert recovered_remaining == 1
+
+    with main.kernel_connection() as conn:
+        final_rows = conn.execute(
+            "SELECT status, count(*) AS count FROM omnia_kernel_runs "
+            "WHERE id::text = ANY(%s) GROUP BY status",
+            (run_ids,),
+        ).fetchall()
+    final_counts = {row["status"]: row["count"] for row in final_rows}
+    assert final_counts == {"queued": main.MAX_KERNEL_RECOVERY_BATCH + 1}
