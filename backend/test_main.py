@@ -10257,6 +10257,39 @@ def test_kernel_trace_integrity_reports_malformed_and_truncated_history():
     ]
 
 
+
+@pytest.mark.parametrize(
+    "marker,expected_issue",
+    [
+        (
+            {"step": "trace_integrity_input", "status": "unknown", "issues": []},
+            "invalid status",
+        ),
+        (
+            {"step": "trace_integrity_input", "status": "completed", "issues": ["history lost"]},
+            "inconsistent completed status",
+        ),
+        (
+            {"step": "trace_integrity_input", "status": "degraded", "issues": [None]},
+            "malformed issue entries",
+        ),
+        (
+            {"step": "trace_integrity_input", "status": "degraded"},
+            "degraded integrity marker",
+        ),
+    ],
+)
+def test_kernel_trace_integrity_rejects_malformed_persisted_markers(marker, expected_issue):
+    issues = main.kernel_trace_integrity_issues([{"step": "accepted"}, marker])
+
+    assert any(expected_issue in issue for issue in issues)
+    restored, restored_issues = main.restore_kernel_trace_for_execution(
+        [{"step": "accepted"}, marker]
+    )
+    assert restored == [{"step": "accepted"}]
+    assert any(expected_issue in issue for issue in restored_issues)
+
+
 def test_kernel_run_diagnostics_warns_when_trace_history_is_malformed_or_truncated():
     malformed = main.kernel_run_diagnostics([
         {"step": "accepted", "status": "completed"},
