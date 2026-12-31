@@ -5396,7 +5396,7 @@ def restore_idempotent_kernel_steps(trace: object) -> list[dict[str, object]]:
         except (TypeError, ValueError):
             raw_trace = None
     if isinstance(raw_trace, list) and raw_trace and all(isinstance(item, dict) for item in raw_trace):
-        return [dict(item) for item in raw_trace]
+        return bound_kernel_trace_for_persistence(raw_trace)
     return [{
         "step": "trace_integrity",
         "status": "degraded",
