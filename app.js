@@ -2706,6 +2706,17 @@ if (teamForm) teamForm.addEventListener("submit", async event => {
     if (data.memory_context_status === "degraded") {
       teamWarnings.push("КОНТЕКСТ ДОЛГОВРЕМЕННОЙ ПАМЯТИ ЗАГРУЖЕН НЕ ПОЛНОСТЬЮ: часть записей, связей, свидетельств или одобренных уроков могла быть пропущена. Важные выводы следует сверить с исходными данными.");
     }
+    const conflictSummary = data.statement_conflicts;
+    if (conflictSummary && Array.isArray(conflictSummary.conflicts) && conflictSummary.conflicts.length) {
+      const pairs = conflictSummary.conflicts.slice(0, 20).map(item =>
+        Array.isArray(item.agents) ? item.agents.map(String).join(" ↔ ") : "неизвестные агенты"
+      );
+      teamWarnings.push("ОБНАРУЖЕНЫ ВОЗМОЖНЫЕ ПРОТИВОРЕЧИЯ МЕЖДУ АГЕНТАМИ: " + pairs.join("; ") +
+        ". Это предварительные сигналы, а не доказательство ошибки. Сверьте исходные утверждения.");
+    }
+    if (conflictSummary && conflictSummary.analysis_truncated === true) {
+      teamWarnings.push("ПРОВЕРКА ПРОТИВОРЕЧИЙ БЫЛА ОГРАНИЧЕНА: часть фрагментов ответов не сравнивалась.");
+    }
     teamWarnings.forEach(message => {
       const warning = document.createElement("p");
       warning.className = "hint";
