@@ -9316,6 +9316,15 @@ def test_kernel_trace_normalizer_bounds_history_and_ignores_non_object_items():
     assert normalized[-1] == {"index": 509}
 
 
+@pytest.mark.parametrize("persisted_trace", [None, []])
+def test_kernel_worker_handoff_marks_missing_or_empty_trace_degraded(persisted_trace):
+    prepared = main.prepare_kernel_trace_for_worker(persisted_trace)
+    marker = prepared[-1]
+    assert marker["step"] == "trace_integrity_input"
+    assert marker["status"] == "degraded"
+    assert any("missing or empty before worker execution" in issue for issue in marker["issues"])
+
+
 def test_kernel_worker_handoff_preserves_trace_integrity_findings():
     malformed = [{"step": "accepted", "status": "completed"}, "corrupt-entry"]
     prepared = main.prepare_kernel_trace_for_worker(malformed)
