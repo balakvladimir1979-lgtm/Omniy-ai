@@ -16,6 +16,7 @@ from learning_strategy_api import ensure_strategy_schema, ensure_strategy_run_li
 
 
 MAX_POSTGRES_BIGINT = 9_223_372_036_854_775_807
+MIN_GOVERNANCE_BENCHMARK_QUERIES = 5
 PositiveRankId = Annotated[StrictInt, Field(gt=0, le=MAX_POSTGRES_BIGINT)]
 RankingList = Annotated[list[PositiveRankId], Field(max_length=10000)]
 
@@ -429,6 +430,22 @@ def load_active_learning_strategy_manifest(conn) -> dict[str, object] | None:
     return manifest
 
 
+def require_minimum_governance_query_coverage(verified_run: dict[str, object]) -> int:
+    """Require a small multi-query floor before benchmark evidence can govern live strategy."""
+    dataset = verified_run.get("dataset")
+    content = dataset.get("content") if isinstance(dataset, dict) else None
+    cases = content.get("cases") if isinstance(content, dict) else None
+    if not isinstance(cases, list) or len(cases) < MIN_GOVERNANCE_BENCHMARK_QUERIES:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Strategy governance requires at least "
+                f"{MIN_GOVERNANCE_BENCHMARK_QUERIES} verified benchmark queries"
+            ),
+        )
+    return len(cases)
+
+
 def build_learning_benchmark_router(
     connection_factory: Callable,
     creator_dependency: Callable,
@@ -582,6 +599,7 @@ def build_learning_benchmark_router(
             raise HTTPException(status_code=503, detail="Server-side retrieval benchmark execution is unavailable")
 
         with connection_factory() as conn:
+            conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
             ensure_benchmark_schema(conn)
             ensure_strategy_schema(conn)
             dataset_row = conn.execute(
@@ -637,40 +655,41 @@ def build_learning_benchmark_router(
                     raise HTTPException(status_code=500, detail=f"Stored {role} strategy integrity mismatch")
                 strategy_rows[role] = manifest
 
-        rankings = {}
-        for role in ("baseline", "candidate"):
-            manifest = strategy_rows[role]
-            manifest_payload = {
-                key: value for key, value in manifest.items()
-                if key != "fingerprint"
-            }
-            ranked_by_query = {}
-            for case in dataset["cases"]:
-                try:
-                    retrieved = retrieval_callable(
-                        case["query"],
-                        manifest["parameters"]["result_limit"],
-                        manifest_payload,
-                    )
-                except (TypeError, ValueError) as exc:
-                    raise HTTPException(status_code=422, detail=f"Retrieval execution failed for {case['query_id']}") from exc
-                if not isinstance(retrieved, list):
-                    raise HTTPException(status_code=500, detail="Retrieval engine returned an invalid result")
-                ids = []
-                seen = set()
-                for item in retrieved:
-                    if not isinstance(item, dict):
-                        raise HTTPException(status_code=500, detail="Retrieval engine returned an invalid result item")
-                    lesson_id = item.get("id")
-                    if not isinstance(lesson_id, int) or isinstance(lesson_id, bool) or lesson_id <= 0:
-                        raise HTTPException(status_code=500, detail="Retrieval engine returned an invalid lesson ID")
-                    if lesson_id not in seen:
-                        seen.add(lesson_id)
-                        ids.append(lesson_id)
-                    if len(ids) >= manifest["parameters"]["result_limit"]:
-                        break
-                ranked_by_query[case["query_id"]] = ids
-            rankings[role] = ranked_by_query
+            rankings = {}
+            for role in ("baseline", "candidate"):
+                manifest = strategy_rows[role]
+                manifest_payload = {
+                    key: value for key, value in manifest.items()
+                    if key != "fingerprint"
+                }
+                ranked_by_query = {}
+                for case in dataset["cases"]:
+                    try:
+                        retrieved = retrieval_callable(
+                            case["query"],
+                            manifest["parameters"]["result_limit"],
+                            manifest_payload,
+                            connection=conn,
+                        )
+                    except (TypeError, ValueError) as exc:
+                        raise HTTPException(status_code=422, detail=f"Retrieval execution failed for {case['query_id']}") from exc
+                    if not isinstance(retrieved, list):
+                        raise HTTPException(status_code=500, detail="Retrieval engine returned an invalid result")
+                    ids = []
+                    seen = set()
+                    for item in retrieved:
+                        if not isinstance(item, dict):
+                            raise HTTPException(status_code=500, detail="Retrieval engine returned an invalid result item")
+                        lesson_id = item.get("id")
+                        if not isinstance(lesson_id, int) or isinstance(lesson_id, bool) or lesson_id <= 0:
+                            raise HTTPException(status_code=500, detail="Retrieval engine returned an invalid lesson ID")
+                        if lesson_id not in seen:
+                            seen.add(lesson_id)
+                            ids.append(lesson_id)
+                        if len(ids) >= manifest["parameters"]["result_limit"]:
+                            break
+                    ranked_by_query[case["query_id"]] = ids
+                rankings[role] = ranked_by_query
 
         execution_metadata = {
             "mode": "server_side_retrieval",
@@ -949,6 +968,7 @@ def build_learning_benchmark_router(
                 status_code=409,
                 detail="Strategy governance requires fully verified server-side retrieval benchmark evidence",
             )
+        require_minimum_governance_query_coverage(verified_run)
         if request.decision == "approve" and run_item["passed"] is not True:
             raise HTTPException(
                 status_code=409,
@@ -1098,6 +1118,7 @@ def build_learning_benchmark_router(
             "dataset_verified", "strategy_verified", "result_verified", "execution_verified"
         )):
             raise HTTPException(status_code=409, detail="Activation requires fully verified server-side benchmark evidence")
+        require_minimum_governance_query_coverage(verified_run)
 
         with connection_factory() as conn:
             ensure_benchmark_schema(conn)

@@ -2698,13 +2698,37 @@ if (teamForm) teamForm.addEventListener("submit", async event => {
     const data = await response.json();
     if (!response.ok) throw new Error(data.detail || "Не удалось запустить команду");
     const result = document.createElement("div");
+    const teamWarnings = [];
     if (data.partial) {
+      const failed = (data.failed_agents || []).map(item => item.agent + (item.error ? ": " + item.error : "")).join("; ");
+      teamWarnings.push("ЧАСТИЧНЫЙ РЕЗУЛЬТАТ: не все агенты завершили работу." + (failed ? " Сбои: " + failed : ""));
+    }
+    if (data.memory_context_status === "degraded") {
+      teamWarnings.push("КОНТЕКСТ ДОЛГОВРЕМЕННОЙ ПАМЯТИ ЗАГРУЖЕН НЕ ПОЛНОСТЬЮ: часть записей, связей, свидетельств или одобренных уроков могла быть пропущена. Важные выводы следует сверить с исходными данными.");
+    }
+    const conflictSummary = data.statement_conflicts;
+    if (conflictSummary && Array.isArray(conflictSummary.conflicts) && conflictSummary.conflicts.length) {
+      const pairs = conflictSummary.conflicts.slice(0, 20).map(item =>
+        Array.isArray(item.agents) ? item.agents.map(String).join(" ↔ ") : "неизвестные агенты"
+      );
+      teamWarnings.push("ОБНАРУЖЕНЫ ВОЗМОЖНЫЕ ПРОТИВОРЕЧИЯ МЕЖДУ АГЕНТАМИ: " + pairs.join("; ") +
+        ". Это предварительные сигналы, а не доказательство ошибки. Сверьте исходные утверждения.");
+    }
+    if (conflictSummary && conflictSummary.analysis_truncated === true) {
+      teamWarnings.push("ПРОВЕРКА ПРОТИВОРЕЧИЙ БЫЛА ОГРАНИЧЕНА: часть фрагментов ответов не сравнивалась.");
+    }
+    if (conflictSummary && (
+      conflictSummary.reported_conflicts_truncated === true ||
+      (Number.isFinite(conflictSummary.conflict_count) && conflictSummary.conflict_count > 20)
+    )) {
+      teamWarnings.push("СПИСОК ПРОТИВОРЕЧИЙ ПОКАЗАН НЕ ПОЛНОСТЬЮ: в интерфейсе отображается ограниченное число найденных пар агентов.");
+    }
+    teamWarnings.forEach(message => {
       const warning = document.createElement("p");
       warning.className = "hint";
-      const failed = (data.failed_agents || []).map(item => item.agent + (item.error ? ": " + item.error : "")).join("; ");
-      warning.textContent = "ЧАСТИЧНЫЙ РЕЗУЛЬТАТ: не все агенты завершили работу." + (failed ? " Сбои: " + failed : "");
+      warning.textContent = message;
       result.append(warning);
-    }
+    });
     (data.stages || []).forEach(stage => {
       const section = document.createElement("section");
       const heading = document.createElement("h4");
@@ -2854,14 +2878,29 @@ if(kernelForm)kernelForm.addEventListener("submit",async event=>{
     try{const saved=JSON.parse(sessionStorage.getItem(pendingStorageKey)||"null");if(saved?.key===pending.key)sessionStorage.removeItem(pendingStorageKey);}catch(_){}
     const trace=Array.isArray(completedRun.trace)?completedRun.trace:[];
     const wrap=document.createElement("div");
-    const status=document.createElement("p");status.className="hint";status.textContent="Статус: "+completedRun.status+" · ID: "+runId;
+    const status=document.createElement("p");status.className="hint";status.textContent="Статус: "+completedRun.status+
+      (completedRun.partial?" · ЧАСТИЧНО ПРОВЕРЕННЫЙ РЕЗУЛЬТАТ":"")+" · ID: "+runId;
+    const warnings=Array.isArray(completedRun.warnings)?completedRun.warnings:[];
+    const warningList=document.createElement("ul");
+    warningList.className="hint";
+    for(const warning of warnings){
+      const li=document.createElement("li");
+      li.textContent=String(warning);
+      warningList.append(li);
+    }
     const steps=document.createElement("ol");
     for(const step of trace){const li=document.createElement("li");li.textContent=step.step+" — "+step.status+(step.agents?" · "+step.agents.join(", "):"");steps.append(li);}
     const auditTitle=document.createElement("h4");auditTitle.textContent="Независимый аудит";
     const audit=document.createElement("p");audit.style.whiteSpace="pre-wrap";audit.textContent=trace.find(step=>step.step==="independent_audit")?.summary||"Аудит не завершён или не вернул текст.";
     const finalTitle=document.createElement("h4");finalTitle.textContent="Итог ядра";
     const final=document.createElement("p");final.style.whiteSpace="pre-wrap";final.textContent=completedRun.result||"Итог не сформирован.";
-    wrap.append(status,steps,auditTitle,audit,finalTitle,final);target.replaceChildren(wrap);
+    wrap.append(status);
+    if(warnings.length){
+      const warningTitle=document.createElement("h4");
+      warningTitle.textContent="Предупреждения и ограничения проверки";
+      wrap.append(warningTitle,warningList);
+    }
+    wrap.append(steps,auditTitle,audit,finalTitle,final);target.replaceChildren(wrap);
   }catch(error){target.textContent=error.message||"Ошибка выполнения ядра.";}
   finally{button.disabled=false;refreshKernelHistory();}
 });

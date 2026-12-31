@@ -1,8 +1,11 @@
 """Pure validation tests for the creator-controlled benchmark API."""
 import pytest
 from pydantic import ValidationError
+from fastapi import HTTPException
 
 from learning_benchmark_api import (
+    MIN_GOVERNANCE_BENCHMARK_QUERIES,
+    require_minimum_governance_query_coverage,
     BenchmarkRunWrite,
     StrategyActivationWrite,
     StrategyDecisionWrite,
@@ -143,3 +146,22 @@ def test_benchmark_apis_reject_non_numeric_json_regression_tolerance(bad_toleran
     }
     with pytest.raises(ValidationError, match="JSON number"):
         BenchmarkRetrievalRunWrite(**retrieval)
+
+
+
+@pytest.mark.parametrize("query_count", [0, 1, 2, 3, 4])
+def test_strategy_governance_rejects_insufficient_benchmark_query_coverage(query_count):
+    verified_run = {
+        "dataset": {"content": {"cases": [{} for _ in range(query_count)]}}
+    }
+    with pytest.raises(HTTPException) as error:
+        require_minimum_governance_query_coverage(verified_run)
+    assert error.value.status_code == 409
+    assert str(MIN_GOVERNANCE_BENCHMARK_QUERIES) in error.value.detail
+
+
+def test_strategy_governance_accepts_minimum_benchmark_query_coverage():
+    verified_run = {
+        "dataset": {"content": {"cases": [{} for _ in range(MIN_GOVERNANCE_BENCHMARK_QUERIES)]}}
+    }
+    assert require_minimum_governance_query_coverage(verified_run) == MIN_GOVERNANCE_BENCHMARK_QUERIES

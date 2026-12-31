@@ -40,7 +40,7 @@ def isolated_omnia_data_stores():
     with main.learning_connection() as conn:
         conn.execute("TRUNCATE omnia_learning_proposals, omnia_learning_lessons RESTART IDENTITY")
     with main.reminder_connection() as conn:
-        conn.execute("TRUNCATE omnia_reminders RESTART IDENTITY")
+        conn.execute("TRUNCATE omnia_reminder_delivery_receipts, omnia_reminders RESTART IDENTITY")
 
     yield
 
@@ -54,7 +54,7 @@ def isolated_omnia_data_stores():
     with main.learning_connection() as conn:
         conn.execute("TRUNCATE omnia_learning_proposals, omnia_learning_lessons RESTART IDENTITY")
     with main.reminder_connection() as conn:
-        conn.execute("TRUNCATE omnia_reminders RESTART IDENTITY")
+        conn.execute("TRUNCATE omnia_reminder_delivery_receipts, omnia_reminders RESTART IDENTITY")
 
 
 @pytest.mark.parametrize("connection_factory", [main.history_connection, main.memory_connection, main.learning_connection, main.reminder_connection, main.push_connection])
@@ -117,6 +117,60 @@ def test_postgres_reminder_claims_are_exclusive_and_expired_claims_recover():
     with main.reminder_connection() as conn:
         reclaimed = main.claim_due_reminders(conn, "worker-c", limit=1)
     assert [row["id"] for row in reclaimed] == [reclaimed_id]
+
+
+def test_postgres_reminder_delivery_receipts_are_durable_idempotent_and_cascade():
+    endpoint = "https://fcm.googleapis.com/fcm/send/integration-receipt"
+    with main.reminder_connection() as conn:
+        reminder = conn.execute(
+            "INSERT INTO omnia_reminders(title, due_at) VALUES (%s, NOW()) RETURNING id",
+            ("receipt-integration",),
+        ).fetchone()
+    reminder_id = reminder["id"]
+
+    original_subscription = {
+        "endpoint": endpoint, "p256dh": "original-public-key", "auth": "original-auth-key"
+    }
+    rotated_subscription = {
+        "endpoint": endpoint, "p256dh": "rotated-public-key", "auth": "rotated-auth-key"
+    }
+
+    main.record_reminder_delivery_receipt(
+        reminder_id, endpoint, "delivered",
+        original_subscription["p256dh"], original_subscription["auth"],
+    )
+    main.record_reminder_delivery_receipt(
+        reminder_id, endpoint, "delivered",
+        original_subscription["p256dh"], original_subscription["auth"],
+    )
+    assert main.load_reminder_delivery_receipts(reminder_id, [original_subscription]) == {
+        endpoint: "delivered"
+    }
+    # A late receipt from an in-flight worker using the old keys must not
+    # suppress delivery to a newly registered subscription at the same endpoint.
+    assert main.load_reminder_delivery_receipts(reminder_id, [rotated_subscription]) == {}
+    main.record_reminder_delivery_receipt(
+        reminder_id, endpoint, "delivered",
+        original_subscription["p256dh"], original_subscription["auth"],
+    )
+    assert main.load_reminder_delivery_receipts(reminder_id, [rotated_subscription]) == {}
+    main.record_reminder_delivery_receipt(
+        reminder_id, endpoint, "delivered",
+        rotated_subscription["p256dh"], rotated_subscription["auth"],
+    )
+    assert main.load_reminder_delivery_receipts(reminder_id, [rotated_subscription]) == {
+        endpoint: "delivered"
+    }
+
+    with main.reminder_connection() as conn:
+        count = conn.execute(
+            "SELECT COUNT(*) AS total FROM omnia_reminder_delivery_receipts WHERE reminder_id=%s",
+            (reminder_id,),
+        ).fetchone()["total"]
+        assert count == 1
+        conn.execute("DELETE FROM omnia_reminders WHERE id=%s", (reminder_id,))
+
+    assert main.load_reminder_delivery_receipts(reminder_id, [rotated_subscription]) == {}
 
 
 def test_postgres_memory_write_list_search_and_delete_round_trip():
@@ -210,6 +264,74 @@ def test_memory_retention_skips_parent_locked_during_evidence_submission():
     evidence = main.list_memory_evidence(memory_id, None)
     assert len(evidence["items"]) == 1
     assert evidence["items"][0]["evidence_status"] == "submitted"
+
+
+def test_memory_retention_skips_parent_locked_during_relation_creation():
+    with main.memory_connection() as conn:
+        source = conn.execute(
+            "INSERT INTO omnia_memory(text) VALUES(%s) RETURNING id",
+            ("Old memory protected by concurrent relation creation",),
+        ).fetchone()
+        source_id = source["id"]
+        for index in range(200):
+            conn.execute(
+                "INSERT INTO omnia_memory(text) VALUES(%s)",
+                (f"Relation retention filler memory {index}",),
+            )
+        target = conn.execute(
+            "INSERT INTO omnia_memory(text) VALUES(%s) RETURNING id",
+            ("Newest target memory for the relation retention race",),
+        ).fetchone()
+        target_id = target["id"]
+
+    started = Event()
+
+    def save_new_memory():
+        started.set()
+        return main.save_memory(
+            main.MemoryWrite(
+                text="New memory triggers retention while a relation writer holds a parent",
+                memory_kind="note",
+                confidence=0.5,
+                task_id="memory-retention-concurrent-relation",
+            ),
+            None,
+        )
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        with main.memory_connection() as conn:
+            conn.execute(
+                "SELECT id FROM omnia_memory WHERE id=%s FOR KEY SHARE",
+                (source_id,),
+            ).fetchone()
+            future = executor.submit(save_new_memory)
+            assert started.wait(timeout=3)
+            saved = future.result(timeout=5)
+            assert saved["item"]["id"]
+            relation = main.create_memory_relation(
+                source_id,
+                main.MemoryRelationWrite(
+                    target_memory_id=target_id,
+                    relation_type="related_to",
+                    confidence=0.8,
+                    rationale="Both records describe the same documented subject.",
+                ),
+                None,
+            )
+            assert relation["item"]["source_memory_id"] == source_id
+            assert relation["item"]["target_memory_id"] == target_id
+
+    with main.memory_connection() as conn:
+        retained = conn.execute(
+            "SELECT id FROM omnia_memory WHERE id=%s", (source_id,)
+        ).fetchone()
+        edge = conn.execute(
+            "SELECT id FROM omnia_memory_relations "
+            "WHERE source_memory_id=%s AND target_memory_id=%s AND relation_type='related_to'",
+            (source_id, target_id),
+        ).fetchone()
+    assert retained is not None
+    assert edge is not None
 
 
 def test_postgres_memory_delete_is_blocked_by_submitted_evidence():
@@ -502,6 +624,104 @@ def test_postgres_kernel_worker_lease_rejects_stale_owner_and_persists_owner_res
     assert row["result"] == "integration result"
     assert row["lease_owner"] is None
     assert row["lease_expires_at"] is None
+
+
+
+def test_postgres_kernel_expired_lease_cannot_be_renewed_or_persisted_by_same_worker():
+    run_id = str(uuid.uuid4())
+    with main.kernel_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO omnia_kernel_runs
+                (id, task, status, trace, lease_owner, lease_expires_at)
+            VALUES (
+                %s, %s, 'running', '[]'::jsonb, %s,
+                clock_timestamp() - INTERVAL '1 second'
+            )
+            """,
+            (run_id, "Expired kernel lease must remain fenced", "worker-stale"),
+        )
+
+    assert main.refresh_kernel_lease(run_id, "worker-stale") is False
+    with pytest.raises(RuntimeError, match="lease lost"):
+        main.persist_kernel_run(
+            run_id,
+            "running",
+            [{"step": "stale_write", "status": "completed"}],
+            worker_id="worker-stale",
+        )
+
+    with main.kernel_connection() as conn:
+        row = conn.execute(
+            """
+            SELECT status, trace, lease_owner,
+                   lease_expires_at <= clock_timestamp() AS lease_expired
+            FROM omnia_kernel_runs WHERE id=%s
+            """,
+            (run_id,),
+        ).fetchone()
+
+    assert row["status"] == "running"
+    assert row["trace"] == []
+    assert row["lease_owner"] == "worker-stale"
+    assert row["lease_expired"] is True
+
+
+
+
+def test_postgres_kernel_reclaimed_attempt_fences_previous_worker_in_same_process():
+    run_id = str(uuid.uuid4())
+    with main.kernel_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO omnia_kernel_runs (id, task, status, trace)
+            VALUES (%s, %s, 'queued', '[]'::jsonb)
+            """,
+            (run_id, "A reclaimed attempt must fence its predecessor"),
+        )
+        first = main.claim_kernel_run(conn, "attempt-token-one")
+    assert str(first["id"]) == run_id
+    assert first["lease_owner"] == "attempt-token-one"
+
+    with main.kernel_connection() as conn:
+        conn.execute(
+            """
+            UPDATE omnia_kernel_runs
+            SET lease_expires_at = clock_timestamp() - INTERVAL '1 second'
+            WHERE id = %s
+            """,
+            (run_id,),
+        )
+        assert main.recover_expired_kernel_runs(conn) == 1
+        second = main.claim_kernel_run(conn, "attempt-token-two")
+
+    assert str(second["id"]) == run_id
+    assert second["lease_owner"] == "attempt-token-two"
+    assert main.refresh_kernel_lease(run_id, "attempt-token-one") is False
+    with pytest.raises(RuntimeError, match="lease lost"):
+        main.persist_kernel_run(
+            run_id,
+            "running",
+            [{"step": "stale_attempt", "status": "completed"}],
+            worker_id="attempt-token-one",
+        )
+
+    main.persist_kernel_run(
+        run_id,
+        "completed",
+        [{"step": "current_attempt", "status": "completed"}],
+        result="current attempt result",
+        worker_id="attempt-token-two",
+    )
+    with main.kernel_connection() as conn:
+        row = conn.execute(
+            "SELECT status, result, trace FROM omnia_kernel_runs WHERE id=%s",
+            (run_id,),
+        ).fetchone()
+    assert row["status"] == "completed"
+    assert row["result"] == "current attempt result"
+    assert row["trace"] == [{"step": "current_attempt", "status": "completed"}]
+
 
 
 def test_postgres_kernel_closed_loop_persists_team_audit_and_final_synthesis(monkeypatch):
@@ -798,6 +1018,17 @@ def test_postgres_expired_kernel_lease_recovery_requeues_or_fails_at_attempt_lim
     assert retry["lease_owner"] is None
     assert retry["lease_expires_at"] is None
     assert retry["completed_at"] is None
+    assert any(
+        item.get("step") == "recovery" and item.get("status") == "requeued"
+        for item in retry["trace"]
+        if isinstance(item, dict)
+    )
+    assert any(
+        item.get("step") == "trace_integrity_input"
+        and item.get("status") == "degraded"
+        for item in retry["trace"]
+        if isinstance(item, dict)
+    )
 
     for run_id in (exhausted_id, missing_lease_id):
         failed = by_id[run_id]
@@ -806,7 +1037,18 @@ def test_postgres_expired_kernel_lease_recovery_requeues_or_fails_at_attempt_lim
         assert failed["lease_owner"] is None
         assert failed["lease_expires_at"] is None
         assert failed["completed_at"] is not None
-        assert failed["trace"][-1]["error"] == "recovery_attempt_limit"
+        assert any(
+            item.get("step") == "recovery"
+            and item.get("error") == "recovery_attempt_limit"
+            for item in failed["trace"]
+            if isinstance(item, dict)
+        )
+        assert any(
+            item.get("step") == "trace_integrity_input"
+            and item.get("status") == "degraded"
+            for item in failed["trace"]
+            if isinstance(item, dict)
+        )
         assert "лимит восстановлений" in failed["result"]
 
 
@@ -1113,3 +1355,308 @@ def test_kernel_run_acceptance_insert_does_not_block_event_loop(monkeypatch):
         monkeypatch,
         "create_kernel_run_record",
     )
+
+
+def test_postgres_kernel_recovery_skips_worker_transition_locked_until_lease_is_renewed():
+    run_id = str(uuid.uuid4())
+    with main.kernel_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO omnia_kernel_runs
+                (id, task, status, trace, run_attempts, lease_owner, lease_expires_at)
+            VALUES (%s, %s, 'running', '[]'::jsonb, 1, 'worker-a',
+                    clock_timestamp() - INTERVAL '1 second')
+            """,
+            (run_id, "Kernel recovery must not race a lease renewal"),
+        )
+
+    with main.kernel_connection() as locked_conn:
+        locked_conn.execute(
+            "SELECT id FROM omnia_kernel_runs WHERE id=%s FOR UPDATE",
+            (run_id,),
+        ).fetchone()
+
+        def recover_in_own_transaction():
+            with main.kernel_connection() as recovery_conn:
+                return main.recover_expired_kernel_runs(recovery_conn)
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            # The live worker transition owns the row lock. Recovery must skip
+            # it rather than act on a stale lease-expiry observation.
+            assert pool.submit(recover_in_own_transaction).result(timeout=10) == 0
+
+        locked_conn.execute(
+            """
+            UPDATE omnia_kernel_runs
+            SET lease_expires_at=clock_timestamp() + INTERVAL '90 seconds',
+                updated_at=NOW()
+            WHERE id=%s AND status='running' AND lease_owner='worker-a'
+            """,
+            (run_id,),
+        )
+
+    with main.kernel_connection() as conn:
+        assert main.recover_expired_kernel_runs(conn) == 0
+        row = conn.execute(
+            """
+            SELECT status, lease_owner, lease_expires_at > clock_timestamp() AS lease_live
+            FROM omnia_kernel_runs WHERE id=%s
+            """,
+            (run_id,),
+        ).fetchone()
+
+    assert row["status"] == "running"
+    assert row["lease_owner"] == "worker-a"
+    assert row["lease_live"] is True
+
+
+def test_postgres_kernel_expired_lease_recovery_is_bounded_per_batch():
+    run_ids = [str(uuid.uuid4()) for _ in range(main.MAX_KERNEL_RECOVERY_BATCH + 1)]
+    with main.kernel_connection() as conn:
+        conn.cursor().executemany(
+            """
+            INSERT INTO omnia_kernel_runs
+                (id, task, status, trace, run_attempts, lease_owner, lease_expires_at)
+            VALUES (%s, %s, 'running', '[]'::jsonb, 1, 'stale-worker',
+                    clock_timestamp() - INTERVAL '1 second')
+            """,
+            [(run_id, f"bounded recovery test {index}") for index, run_id in enumerate(run_ids)],
+        )
+        recovered = main.recover_expired_kernel_runs(conn)
+
+    assert recovered == main.MAX_KERNEL_RECOVERY_BATCH
+    with main.kernel_connection() as conn:
+        rows = conn.execute(
+            "SELECT status, count(*) AS count FROM omnia_kernel_runs "
+            "WHERE id::text = ANY(%s) GROUP BY status",
+            (run_ids,),
+        ).fetchall()
+
+    counts = {row["status"]: row["count"] for row in rows}
+    assert counts == {
+        "queued": main.MAX_KERNEL_RECOVERY_BATCH,
+        "running": 1,
+    }
+
+    with main.kernel_connection() as conn:
+        recovered_remaining = main.recover_expired_kernel_runs(conn)
+    assert recovered_remaining == 1
+
+    with main.kernel_connection() as conn:
+        final_rows = conn.execute(
+            "SELECT status, count(*) AS count FROM omnia_kernel_runs "
+            "WHERE id::text = ANY(%s) GROUP BY status",
+            (run_ids,),
+        ).fetchall()
+    final_counts = {row["status"]: row["count"] for row in final_rows}
+    assert final_counts == {"queued": main.MAX_KERNEL_RECOVERY_BATCH + 1}
+
+
+def test_postgres_concurrent_duplicate_memory_relations_create_exactly_one_edge():
+    source = main.save_memory(
+        main.MemoryWrite(
+            text="Source memory for concurrent relation idempotency",
+            memory_kind="fact",
+            confidence=0.8,
+            task_id="memory-relation-concurrent-source",
+        ),
+        None,
+    )["item"]
+    target = main.save_memory(
+        main.MemoryWrite(
+            text="Target memory for concurrent relation idempotency",
+            memory_kind="fact",
+            confidence=0.8,
+            task_id="memory-relation-concurrent-target",
+        ),
+        None,
+    )["item"]
+
+    barrier = Barrier(2)
+
+    def create_relation():
+        barrier.wait(timeout=5)
+        try:
+            return main.create_memory_relation(
+                source["id"],
+                main.MemoryRelationWrite(
+                    target_memory_id=target["id"],
+                    relation_type="supports",
+                    confidence=0.9,
+                    rationale="Concurrent duplicate requests must create one explicit edge.",
+                ),
+                None,
+            )
+        except main.HTTPException as exc:
+            return exc
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(create_relation)
+        second = pool.submit(create_relation)
+        results = [first.result(timeout=10), second.result(timeout=10)]
+
+    successes = [result for result in results if isinstance(result, dict)]
+    conflicts = [
+        result for result in results
+        if isinstance(result, main.HTTPException) and result.status_code == 409
+    ]
+    assert len(successes) == 1
+    assert len(conflicts) == 1
+
+    with main.memory_connection() as conn:
+        edges = conn.execute(
+            "SELECT id FROM omnia_memory_relations "
+            "WHERE source_memory_id=%s AND target_memory_id=%s AND relation_type='supports'",
+            (source["id"], target["id"]),
+        ).fetchall()
+    assert len(edges) == 1
+
+
+def test_postgres_memory_and_provenance_write_roll_back_atomically():
+    memory_text = "Atomic memory provenance rollback regression"
+    constraint_name = "test_reject_memory_provenance_insert"
+    with main.memory_connection() as conn:
+        conn.execute(
+            f"ALTER TABLE omnia_memory_provenance ADD CONSTRAINT {constraint_name} "
+            "CHECK (memory_kind <> 'fact')"
+        )
+
+    try:
+        with pytest.raises(psycopg.errors.CheckViolation):
+            main.save_memory(
+                main.MemoryWrite(
+                    text=memory_text,
+                    memory_kind="fact",
+                    confidence=0.7,
+                    task_id="memory-atomicity-regression",
+                ),
+                None,
+            )
+    finally:
+        with main.memory_connection() as conn:
+            conn.execute(
+                f"ALTER TABLE omnia_memory_provenance DROP CONSTRAINT IF EXISTS {constraint_name}"
+            )
+
+    with main.memory_connection() as conn:
+        persisted = conn.execute(
+            "SELECT id FROM omnia_memory WHERE text=%s", (memory_text,)
+        ).fetchall()
+        provenance = conn.execute(
+            "SELECT memory_id FROM omnia_memory_provenance "
+            "WHERE task_id='memory-atomicity-regression'"
+        ).fetchall()
+    assert persisted == []
+    assert provenance == []
+
+def test_postgres_kernel_request_idempotency_race_persists_one_winning_run():
+    request_key = str(uuid.uuid4())
+    memory = ["same durable context"]
+    initial_trace = [
+        {"step": "accepted", "status": "completed", "detail": "accepted once"}
+    ]
+    barrier = Barrier(2)
+
+    def accept(run_id):
+        barrier.wait(timeout=5)
+        return main.create_kernel_run_record(
+            run_id,
+            "Concurrent idempotent kernel acceptance",
+            memory,
+            request_key,
+            initial_trace,
+        )
+
+    run_ids = [str(uuid.uuid4()), str(uuid.uuid4())]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(accept, run_ids[0])
+        second = pool.submit(accept, run_ids[1])
+        results = [first.result(timeout=10), second.result(timeout=10)]
+
+    persisted_ids = {str(result["id"]) for result in results}
+    assert len(persisted_ids) == 1
+    assert sorted(result["deduplicated"] for result in results) == [False, True]
+    winner_id = next(iter(persisted_ids))
+
+    with main.kernel_connection() as conn:
+        rows = conn.execute(
+            "SELECT id::text AS id, task, memory, status, trace, request_key::text AS request_key "
+            "FROM omnia_kernel_runs WHERE request_key=%s",
+            (request_key,),
+        ).fetchall()
+
+    assert len(rows) == 1
+    assert rows[0]["id"] == winner_id
+    assert rows[0]["task"] == "Concurrent idempotent kernel acceptance"
+    assert rows[0]["memory"] == memory
+    assert rows[0]["status"] == "queued"
+    assert rows[0]["trace"] == initial_trace
+    assert rows[0]["request_key"] == request_key
+
+    with pytest.raises(main.HTTPException) as conflict:
+        main.create_kernel_run_record(
+            str(uuid.uuid4()),
+            "Different task must not reuse the same idempotency key",
+            memory,
+            request_key,
+            initial_trace,
+        )
+    assert conflict.value.status_code == 409
+
+def test_postgres_kernel_idempotency_replays_completed_run_without_requeueing():
+    request_key = str(uuid.uuid4())
+    run_id = str(uuid.uuid4())
+    task = "Completed durable kernel request replay"
+    memory = ["stable request context"]
+    initial_trace = [{"step": "accepted", "status": "completed"}]
+
+    accepted = main.create_kernel_run_record(
+        run_id, task, memory, request_key, initial_trace
+    )
+    assert accepted["deduplicated"] is False
+    assert str(accepted["id"]) == run_id
+
+    worker_id = "completed-idempotency-worker-" + uuid.uuid4().hex
+    with main.kernel_connection() as conn:
+        claimed = main.claim_kernel_run(conn, worker_id)
+    assert str(claimed["id"]) == run_id
+
+    completed_trace = [
+        *initial_trace,
+        {"step": "final", "status": "completed", "summary": "durable result"},
+    ]
+    main.persist_kernel_run(
+        run_id, "completed", completed_trace, "durable result",
+        worker_id=worker_id,
+    )
+
+    replay = main.create_kernel_run_record(
+        str(uuid.uuid4()), task, memory, request_key, initial_trace
+    )
+    assert replay["deduplicated"] is True
+    assert str(replay["id"]) == run_id
+    assert replay["status"] == "completed"
+    assert replay["trace"] == completed_trace
+
+    with main.kernel_connection() as conn:
+        rows = conn.execute(
+            "SELECT id::text AS id, status, result FROM omnia_kernel_runs WHERE request_key=%s",
+            (request_key,),
+        ).fetchall()
+    assert rows == [{
+        "id": run_id,
+        "status": "completed",
+        "result": "durable result",
+    }]
+
+    with pytest.raises(main.HTTPException) as task_conflict:
+        main.create_kernel_run_record(
+            str(uuid.uuid4()), "different task", memory, request_key, initial_trace
+        )
+    assert task_conflict.value.status_code == 409
+
+    with pytest.raises(main.HTTPException) as memory_conflict:
+        main.create_kernel_run_record(
+            str(uuid.uuid4()), task, ["different context"], request_key, initial_trace
+        )
+    assert memory_conflict.value.status_code == 409

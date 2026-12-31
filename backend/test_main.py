@@ -67,6 +67,68 @@ def test_responses_image_input_preserves_conversation_history(monkeypatch):
     assert captured["input"][2]["content"][1]["type"] == "input_image"
 
 
+def test_extract_provider_web_source_links_reads_responses_annotations():
+    from types import SimpleNamespace
+
+    payload = SimpleNamespace(output=[
+        SimpleNamespace(content=[
+            SimpleNamespace(annotations=[
+                SimpleNamespace(url_citation=SimpleNamespace(
+                    url="https://example.org/source", title="Example source"
+                ))
+            ])
+        ])
+    ])
+    assert main.extract_provider_web_source_links(payload) == [
+        ("Example source", "https://example.org/source")
+    ]
+
+
+def test_extract_provider_web_source_links_ignores_invalid_and_duplicate_urls():
+    payload = {
+        "output": [{"content": [{"annotations": [
+            {"url_citation": {"url": "javascript:alert(1)", "title": "bad"}},
+            {"url_citation": {"url": "https://example.org/a", "title": "A"}},
+            {"url_citation": {"url": "https://example.org/a", "title": "A duplicate"}},
+        ]}]}]
+    }
+    assert main.extract_provider_web_source_links(payload) == [
+        ("A", "https://example.org/a")
+    ]
+
+def test_extract_provider_web_source_links_rejects_malformed_and_credential_urls():
+    payload = {
+        "output": [{"content": [{"annotations": [
+            {"type": "url_citation", "url": "https:///missing-host"},
+            {"type": "url_citation", "url": "https://example.org:invalid/path"},
+            {"type": "url_citation", "url": "https://user:pass@example.org/private"},
+            {"type": "url_citation", "url": "https://example.org/with space"},
+            {"type": "url_citation", "url": "https://example.org\\\\@evil.example/path"},
+            {"type": "url_citation", "url": "https://safe.example/source"},
+        ]}]}]
+    }
+    assert main.extract_provider_web_source_links(payload) == [
+        ("https://safe.example/source", "https://safe.example/source")
+    ]
+
+def test_extract_provider_web_source_links_bounds_url_and_sanitizes_title():
+    long_url = "https://example.org/" + ("a" * 2040)
+    payload = {
+        "output": [{"content": [{"annotations": [
+            {"type": "url_citation", "url": long_url, "title": "Too long URL"},
+            {"type": "url_citation", "url": "https://safe.example/source",
+             "title": "  Safe\\nTitle " + ("x" * 300)},
+        ]}]}]
+    }
+    links = main.extract_provider_web_source_links(payload)
+    assert len(links) == 1
+    assert links[0][1] == "https://safe.example/source"
+    assert len(links[0][0]) <= 240
+    assert links[0][0].startswith("Safe")
+    assert not any(ord(char) < 32 or ord(char) == 127 for char in links[0][0])
+
+
+
 def test_openrouter_default_fallbacks_do_not_select_paid_models():
     assert main.OPENROUTER_MODELS
     assert all(model == "openrouter/free" or model.endswith(":free") for model in main.OPENROUTER_MODELS)
@@ -84,10 +146,359 @@ def test_openrouter_free_router_is_registered_as_dynamic_vision_fallback(monkeyp
     assert main.is_image_capable_provider(dynamic)
 
 
+def test_telegram_configuration_subscribes_only_to_supported_message_updates(monkeypatch):
+    import asyncio
+
+    monkeypatch.setattr(main, "TELEGRAM_BOT_TOKEN", "test-bot-token")
+    monkeypatch.setattr(main, "TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret-long-enough")
+    monkeypatch.setattr(main, "TELEGRAM_ALLOWED_USER_IDS", {"123"})
+    monkeypatch.setattr(main, "DATABASE_URL", "postgresql://test")
+    captured = {}
+
+    class FakeResponse:
+        is_success = True
+        def json(self):
+            return {"ok": True}
+
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            return False
+        async def post(self, url, json):
+            captured["url"] = url
+            captured["json"] = json
+            return FakeResponse()
+
+    monkeypatch.setattr(main.httpx, "AsyncClient", FakeAsyncClient)
+    result = asyncio.run(main.configure_telegram(None))
+
+    assert result == {"configured": True, "webhook_set": True}
+    assert captured["json"]["allowed_updates"] == ["message"]
+    assert captured["json"]["drop_pending_updates"] is False
+
+
+def test_telegram_webhook_skips_completed_update_without_invoking_assistant(monkeypatch):
+    monkeypatch.setattr(main, "TELEGRAM_BOT_TOKEN", "test-bot-token")
+    monkeypatch.setattr(main, "TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret-long-enough")
+    monkeypatch.setattr(main, "TELEGRAM_ALLOWED_USER_IDS", {"123"})
+    monkeypatch.setattr(main, "available_providers", lambda: [{"id": "test-provider"}])
+    monkeypatch.setattr(main, "claim_telegram_update", lambda update_id, owner: "completed")
+
+    def unexpected_provider_call(*args, **kwargs):
+        raise AssertionError("A completed Telegram update must never invoke the assistant again")
+
+    monkeypatch.setattr(main, "route_with_web_research", unexpected_provider_call)
+    response = client.post(
+        "/v1/telegram/webhook",
+        headers={"X-Telegram-Bot-Api-Secret-Token": "test-webhook-secret-long-enough"},
+        json={"update_id": 9002, "message": {
+            "text": "Повторный запрос",
+            "from": {"id": 123},
+            "chat": {"id": 123, "type": "private"},
+        }},
+    )
+    assert response.status_code == 200
+    assert response.json() == {"ok": True}
+
+
+def test_telegram_webhook_requests_retry_while_same_update_is_processing(monkeypatch):
+    monkeypatch.setattr(main, "TELEGRAM_BOT_TOKEN", "test-bot-token")
+    monkeypatch.setattr(main, "TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret-long-enough")
+    monkeypatch.setattr(main, "TELEGRAM_ALLOWED_USER_IDS", {"123"})
+    monkeypatch.setattr(main, "available_providers", lambda: [{"id": "test-provider"}])
+    monkeypatch.setattr(main, "claim_telegram_update", lambda update_id, owner: "busy")
+
+    def unexpected_provider_call(*args, **kwargs):
+        raise AssertionError("A busy Telegram update must not invoke the assistant concurrently")
+
+    monkeypatch.setattr(main, "route_with_web_research", unexpected_provider_call)
+    response = client.post(
+        "/v1/telegram/webhook",
+        headers={"X-Telegram-Bot-Api-Secret-Token": "test-webhook-secret-long-enough"},
+        json={"update_id": 9003, "message": {
+            "text": "Параллельный повтор",
+            "from": {"id": 123},
+            "chat": {"id": 123, "type": "private"},
+        }},
+    )
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Telegram update is already being processed"
+
+
+def test_telegram_update_claim_uses_atomic_unique_key_and_expired_lease_recovery(monkeypatch):
+    statements = []
+
+    class FakeCursor:
+        def __init__(self, row=None):
+            self.row = row
+        def fetchone(self):
+            return self.row
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            statements.append((query, params))
+            if "INSERT INTO omnia_telegram_updates" in query:
+                return FakeCursor(None)
+            if "SELECT status FROM omnia_telegram_updates" in query:
+                return FakeCursor({"status": "completed"})
+            return FakeCursor()
+
+    monkeypatch.setattr(main, "telegram_update_connection", FakeConnection)
+    monkeypatch.setattr(main, "prune_telegram_updates", lambda conn: 0)
+    assert main.claim_telegram_update(9004, "worker-a") == "completed"
+    claim_statement = next(
+        (query, params) for query, params in statements
+        if "INSERT INTO omnia_telegram_updates" in query
+    )
+    claim_sql, claim_params = claim_statement
+    assert "ON CONFLICT (update_id) DO UPDATE" in claim_sql
+    assert "lease_expires_at <= clock_timestamp()" in claim_sql
+    assert "status='failed'" in claim_sql
+    assert "status='processing'" in claim_sql
+    assert any("SELECT status FROM omnia_telegram_updates" in query for query, _ in statements)
+    assert claim_params == (9004, "worker-a", main.TELEGRAM_UPDATE_LEASE_SECONDS)
+
+
+def test_telegram_lease_renewal_requires_owning_live_claim(monkeypatch):
+    statements = []
+
+    class FakeCursor:
+        rowcount = 1
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            statements.append((query, params))
+            return FakeCursor()
+
+    monkeypatch.setattr(main, "telegram_update_connection", FakeConnection)
+    assert main.renew_telegram_update(9006, "worker-a") is True
+    query, params = statements[0]
+    assert params == (main.TELEGRAM_UPDATE_LEASE_SECONDS, 9006, "worker-a")
+    assert "lease_owner=%s" in query
+    assert "lease_expires_at > clock_timestamp()" in query
+
+
+def test_telegram_lease_renewal_refuses_lost_or_expired_claim(monkeypatch):
+    statements = []
+
+    class FakeCursor:
+        rowcount = 0
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            statements.append((query, params))
+            return FakeCursor()
+
+    monkeypatch.setattr(main, "telegram_update_connection", FakeConnection)
+    assert main.renew_telegram_update(9007, "stale-worker") is False
+    assert "lease_expires_at > clock_timestamp()" in statements[0][0]
+
+
+
+def test_telegram_lease_heartbeat_stops_and_marks_lost_claim(monkeypatch):
+    renewals = iter([True, False])
+
+    async def no_wait(_seconds):
+        return None
+
+    monkeypatch.setattr(main.asyncio, "sleep", no_wait)
+    monkeypatch.setattr(main, "renew_telegram_update", lambda update_id, owner: next(renewals))
+    lease_lost = main.asyncio.Event()
+
+    asyncio.run(main.telegram_update_lease_heartbeat(9008, "worker-a", lease_lost))
+
+    assert lease_lost.is_set()
+
+
+def test_telegram_lease_heartbeat_marks_claim_lost_on_storage_error(monkeypatch):
+    async def no_wait(_seconds):
+        return None
+
+    def fail_renewal(update_id, owner):
+        raise RuntimeError("database connection details must not escape")
+
+    monkeypatch.setattr(main.asyncio, "sleep", no_wait)
+    monkeypatch.setattr(main, "renew_telegram_update", fail_renewal)
+    lease_lost = main.asyncio.Event()
+
+    asyncio.run(main.telegram_update_lease_heartbeat(9009, "worker-a", lease_lost))
+
+    assert lease_lost.is_set()
+
+def test_telegram_completion_requires_owning_live_lease(monkeypatch):
+    statements = []
+
+    class FakeCursor:
+        rowcount = 0
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            statements.append((query, params))
+            return FakeCursor()
+
+    monkeypatch.setattr(main, "telegram_update_connection", FakeConnection)
+    assert main.complete_telegram_update(9005, "stale-worker") is False
+    assert statements[0][1] == (9005, "stale-worker")
+    assert "lease_owner=%s" in statements[0][0]
+    assert "lease_expires_at > clock_timestamp()" in statements[0][0]
+
+
+def test_telegram_webhook_ignores_edited_messages_without_invoking_provider(monkeypatch):
+    monkeypatch.setattr(main, "TELEGRAM_BOT_TOKEN", "test-bot-token")
+    monkeypatch.setattr(main, "TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret-long-enough")
+    monkeypatch.setattr(main, "TELEGRAM_ALLOWED_USER_IDS", {"123"})
+
+    def unexpected_provider_call(*args, **kwargs):
+        raise AssertionError("Edited messages must not trigger a second AI response")
+
+    monkeypatch.setattr(main, "available_providers", unexpected_provider_call)
+    response = client.post(
+        "/v1/telegram/webhook",
+        headers={"X-Telegram-Bot-Api-Secret-Token": "test-webhook-secret-long-enough"},
+        json={"edited_message": {
+            "text": "Изменённый текст",
+            "from": {"id": 123},
+            "chat": {"id": 123, "type": "private"},
+        }},
+    )
+    assert response.status_code == 200
+    assert response.json() == {"ok": True}
+
+
+@pytest.mark.parametrize("payload", [[], None, {"message": []}, {"message": {"from": [], "chat": {}}}])
+def test_telegram_webhook_acknowledges_non_message_update_shapes(monkeypatch, payload):
+    monkeypatch.setattr(main, "TELEGRAM_BOT_TOKEN", "test-bot-token")
+    monkeypatch.setattr(main, "TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret-long-enough")
+    monkeypatch.setattr(main, "TELEGRAM_ALLOWED_USER_IDS", {"123"})
+
+    response = client.post(
+        "/v1/telegram/webhook",
+        headers={"X-Telegram-Bot-Api-Secret-Token": "test-webhook-secret-long-enough"},
+        json=payload,
+    )
+    assert response.status_code == 200
+    assert response.json() == {"ok": True}
+
+
+
+@pytest.mark.parametrize(
+    ("claim_state", "expected_status"),
+    [("completed", 200), ("busy", 503)],
+)
+def test_telegram_webhook_deduplication_skips_ai_work_for_completed_or_busy_updates(
+    monkeypatch, claim_state, expected_status
+):
+    monkeypatch.setattr(main, "TELEGRAM_BOT_TOKEN", "test-bot-token")
+    monkeypatch.setattr(main, "TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret-long-enough")
+    monkeypatch.setattr(main, "TELEGRAM_ALLOWED_USER_IDS", {"123"})
+    claimed = []
+    monkeypatch.setattr(
+        main, "claim_telegram_update",
+        lambda update_id, owner: claimed.append((update_id, owner)) or claim_state,
+    )
+
+    def unexpected_provider_call(*args, **kwargs):
+        raise AssertionError("A duplicate or actively leased update must not invoke the AI provider")
+
+    monkeypatch.setattr(main, "available_providers", unexpected_provider_call)
+    response = client.post(
+        "/v1/telegram/webhook",
+        headers={"X-Telegram-Bot-Api-Secret-Token": "test-webhook-secret-long-enough"},
+        json={"update_id": 9021, "message": {
+            "text": "Повторная доставка webhook",
+            "from": {"id": 123},
+            "chat": {"id": 123, "type": "private"},
+        }},
+    )
+
+    assert response.status_code == expected_status
+    assert claimed and claimed[0][0] == 9021
+    if claim_state == "completed":
+        assert response.json() == {"ok": True}
+    else:
+        assert response.status_code == 503
+
+
+def test_telegram_releases_update_claim_when_no_ai_provider_is_available(monkeypatch):
+    monkeypatch.setattr(main, "TELEGRAM_BOT_TOKEN", "test-bot-token")
+    monkeypatch.setattr(main, "TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret-long-enough")
+    monkeypatch.setattr(main, "TELEGRAM_ALLOWED_USER_IDS", {"123"})
+    claimed = []
+    released = []
+    monkeypatch.setattr(
+        main, "claim_telegram_update",
+        lambda update_id, owner: claimed.append((update_id, owner)) or "claimed",
+    )
+    monkeypatch.setattr(
+        main, "release_telegram_update",
+        lambda update_id, owner: released.append((update_id, owner)),
+    )
+    monkeypatch.setattr(main, "available_providers", lambda: [])
+
+    response = client.post(
+        "/v1/telegram/webhook",
+        headers={"X-Telegram-Bot-Api-Secret-Token": "test-webhook-secret-long-enough"},
+        json={"update_id": 9022, "message": {
+            "text": "Повтор после настройки провайдера",
+            "from": {"id": 123},
+            "chat": {"id": 123, "type": "private"},
+        }},
+    )
+
+    assert response.status_code == 503
+    assert claimed and released == claimed
+
+
+def test_telegram_returns_retryable_status_if_provider_unavailable_and_release_fails(monkeypatch):
+    monkeypatch.setattr(main, "TELEGRAM_BOT_TOKEN", "test-bot-token")
+    monkeypatch.setattr(main, "TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret-long-enough")
+    monkeypatch.setattr(main, "TELEGRAM_ALLOWED_USER_IDS", {"123"})
+    monkeypatch.setattr(main, "claim_telegram_update", lambda update_id, owner: "claimed")
+    monkeypatch.setattr(main, "available_providers", lambda: [])
+
+    def fail_release(update_id, owner):
+        raise RuntimeError("database connection details must not escape")
+
+    monkeypatch.setattr(main, "release_telegram_update", fail_release)
+    response = client.post(
+        "/v1/telegram/webhook",
+        headers={"X-Telegram-Bot-Api-Secret-Token": "test-webhook-secret-long-enough"},
+        json={"update_id": 9023, "message": {
+            "text": "Провайдер временно недоступен",
+            "from": {"id": 123},
+            "chat": {"id": 123, "type": "private"},
+        }},
+    )
+
+    assert response.status_code == 503
+    assert "database connection details" not in response.text
+
 def test_telegram_uses_shared_provider_router_without_openai_key(monkeypatch):
     monkeypatch.setattr(main, "TELEGRAM_BOT_TOKEN", "test-bot-token")
     monkeypatch.setattr(main, "TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret-long-enough")
     monkeypatch.setattr(main, "TELEGRAM_ALLOWED_USER_IDS", {"123"})
+    monkeypatch.setattr(main, "claim_telegram_update", lambda update_id, owner: "claimed")
+    monkeypatch.setattr(main, "complete_telegram_update", lambda update_id, owner: True)
+    monkeypatch.setattr(main, "release_telegram_update", lambda update_id, owner: None)
     monkeypatch.setattr(main, "API_KEY", "")
     monkeypatch.setattr(main, "available_providers", lambda: [{"id": "groq"}])
 
@@ -100,6 +511,8 @@ def test_telegram_uses_shared_provider_router_without_openai_key(monkeypatch):
     class FakeResponse:
         def raise_for_status(self):
             return None
+        def json(self):
+            return {"ok": True}
 
     class FakeAsyncClient:
         def __init__(self, *args, **kwargs):
@@ -118,7 +531,7 @@ def test_telegram_uses_shared_provider_router_without_openai_key(monkeypatch):
     response = client.post(
         "/v1/telegram/webhook",
         headers={"X-Telegram-Bot-Api-Secret-Token": "test-webhook-secret-long-enough"},
-        json={"message": {
+        json={"update_id": 9001, "message": {
             "text": "Найди актуальную информацию",
             "from": {"id": 123},
             "chat": {"id": 123, "type": "private"},
@@ -126,6 +539,53 @@ def test_telegram_uses_shared_provider_router_without_openai_key(monkeypatch):
     )
     assert response.status_code == 200
     assert response.json() == {"ok": True}
+
+
+@pytest.mark.parametrize("telegram_api_result", [{"ok": False, "description": "bot was blocked"}, [], None])
+def test_telegram_webhook_requires_positive_telegram_delivery_ack(monkeypatch, telegram_api_result):
+    monkeypatch.setattr(main, "TELEGRAM_BOT_TOKEN", "test-bot-token")
+    monkeypatch.setattr(main, "TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret-long-enough")
+    monkeypatch.setattr(main, "TELEGRAM_ALLOWED_USER_IDS", {"123"})
+    monkeypatch.setattr(main, "available_providers", lambda: [{"id": "test-provider"}])
+    monkeypatch.setattr(main, "claim_telegram_update", lambda update_id, owner: "claimed")
+    completed = []
+    released = []
+    monkeypatch.setattr(main, "complete_telegram_update", lambda update_id, owner: completed.append(update_id) or True)
+    monkeypatch.setattr(main, "release_telegram_update", lambda update_id, owner: released.append(update_id))
+
+    async def fake_route(*args, **kwargs):
+        return "Ответ", "test-provider/model"
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+        def json(self):
+            return telegram_api_result
+
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            return False
+        async def post(self, url, json):
+            return FakeResponse()
+
+    monkeypatch.setattr(main, "route_with_web_research", fake_route)
+    monkeypatch.setattr(main.httpx, "AsyncClient", FakeAsyncClient)
+    response = client.post(
+        "/v1/telegram/webhook",
+        headers={"X-Telegram-Bot-Api-Secret-Token": "test-webhook-secret-long-enough"},
+        json={"update_id": 9011, "message": {
+            "text": "Проверь доставку",
+            "from": {"id": 123},
+            "chat": {"id": 123, "type": "private"},
+        }},
+    )
+    assert response.status_code == 502
+    assert completed == []
+    assert released == [9011]
 
 
 @pytest.mark.parametrize("chat", [
@@ -197,6 +657,7 @@ def test_readiness_fails_closed_when_configured_storage_is_unavailable(monkeypat
             "persistent_history_ready": False,
             "reminders_storage_ready": True,
             "kernel_queue_storage_ready": True,
+            "kernel_worker_running": True,
             "push_storage_ready": False,
         }
 
@@ -217,6 +678,7 @@ def test_readiness_succeeds_when_configured_core_storage_is_healthy(monkeypatch)
             "persistent_history_ready": True,
             "reminders_storage_ready": True,
             "kernel_queue_storage_ready": True,
+            "kernel_worker_running": True,
             "push_storage_ready": False,
         }
 
@@ -225,6 +687,45 @@ def test_readiness_succeeds_when_configured_core_storage_is_healthy(monkeypatch)
     assert response.status_code == 200
     assert response.json()["ready"] is True
     assert response.json()["storage_mode"] == "persistent"
+
+
+def test_kernel_worker_health_requires_recent_successful_database_activity(monkeypatch):
+    class RunningTask:
+        def done(self):
+            return False
+
+    main.app.state.kernel_worker_task = RunningTask()
+    main.app.state.kernel_worker_last_activity_at = 100.0
+    monkeypatch.setattr(main.time, "monotonic", lambda: 200.0)
+    assert main.kernel_worker_is_healthy(main.app) is False
+
+    main.app.state.kernel_worker_last_activity_at = 150.0
+    assert main.kernel_worker_is_healthy(main.app) is True
+
+    main.app.state.kernel_worker_task = None
+    assert main.kernel_worker_is_healthy(main.app) is False
+
+
+def test_readiness_fails_closed_when_kernel_worker_is_not_running(monkeypatch):
+    monkeypatch.setattr(main, "DATABASE_URL", "postgresql://configured")
+    monkeypatch.setattr(main, "push_configured", lambda: False)
+
+    async def fake_health():
+        return {
+            "persistent_memory_ready": True,
+            "persistent_history_ready": True,
+            "reminders_storage_ready": True,
+            "kernel_queue_storage_ready": True,
+            "kernel_worker_running": False,
+            "push_storage_ready": False,
+        }
+
+    monkeypatch.setattr(main, "health", fake_health)
+    response = client.get("/ready")
+    assert response.status_code == 503
+    assert response.json()["ready"] is False
+    assert response.json()["checks"]["kernel_worker"] is False
+    assert response.json()["unavailable_components"] == ["kernel_worker"]
 
 
 def test_readiness_requires_push_storage_when_push_is_configured(monkeypatch):
@@ -728,6 +1229,40 @@ def test_untrusted_web_sources_are_bounded_json_and_escape_markup_injection():
     assert len(rendered) < 9000
 
 
+def test_fetch_search_sources_skips_malformed_and_duplicate_urls(monkeypatch):
+    captured = []
+
+    async def fake_fetch(item, query):
+        captured.append(item["url"])
+        return {"url": item["url"], "page_status": "page_readable"}
+
+    monkeypatch.setattr(main, "fetch_search_page", fake_fetch)
+    results = main.asyncio.run(main.fetch_search_sources([
+        {"url": "http://[malformed"},
+        {"url": "javascript:alert(1)"},
+        {"url": "https://EXAMPLE.org./first"},
+        {"url": "https://example.org/duplicate"},
+        {"url": "https://second.example/page"},
+        {"url": "https://third.example/page"},
+    ], "test", max_pages=2))
+
+    assert captured == [
+        "https://EXAMPLE.org./first",
+        "https://second.example/page",
+    ]
+    assert len(results) == 2
+
+
+def test_fetch_search_sources_returns_empty_for_non_positive_limit(monkeypatch):
+    async def unexpected_fetch(*args, **kwargs):
+        raise AssertionError("no pages should be fetched when the limit is zero")
+
+    monkeypatch.setattr(main, "fetch_search_page", unexpected_fetch)
+    assert main.asyncio.run(main.fetch_search_sources(
+        [{"url": "https://example.org/page"}], "test", max_pages=0
+    )) == []
+
+
 def test_research_route_uses_independent_search_results_and_any_model(monkeypatch):
     monkeypatch.setattr(main, "WEB_SEARCH_ENABLED", True)
 
@@ -792,6 +1327,66 @@ def test_document_extraction_requires_session():
         files={"file": ("notes.txt", b"hello", "text/plain")},
     )
     assert response.status_code == 401
+
+
+def test_extract_provider_web_source_links_accepts_responses_api_url_citation_shape():
+    payload = {
+        "output": [{
+            "type": "message",
+            "content": [{
+                "type": "output_text",
+                "text": "Проверенный ответ",
+                "annotations": [{
+                    "type": "url_citation",
+                    "url": "https://example.org/source",
+                    "title": "Проверенный источник",
+                    "start_index": 0,
+                    "end_index": 10,
+                }],
+            }],
+        }],
+    }
+
+    assert main.extract_provider_web_source_links(payload) == [
+        ("Проверенный источник", "https://example.org/source")
+    ]
+
+
+def test_extract_provider_web_source_links_accepts_nested_compatible_shape():
+    payload = {
+        "output": [{
+            "content": [{
+                "annotations": [{
+                    "url_citation": {
+                        "url": "https://example.org/nested",
+                        "title": "Совместимый источник",
+                    }
+                }],
+            }],
+        }],
+    }
+
+    assert main.extract_provider_web_source_links(payload) == [
+        ("Совместимый источник", "https://example.org/nested")
+    ]
+
+
+def test_extract_provider_web_source_links_ignores_non_http_and_deduplicates():
+    payload = {
+        "output": [{
+            "content": [{
+                "annotations": [
+                    {"type": "url_citation", "url": "javascript:alert(1)"},
+                    {"type": "url_citation", "url": "https://example.org/source"},
+                    {"type": "url_citation", "url": "https://example.org/source"},
+                ],
+            }],
+        }],
+    }
+
+    assert main.extract_provider_web_source_links(payload) == [
+        ("https://example.org/source", "https://example.org/source")
+    ]
 
 
 def test_tools_status_reports_web_search(monkeypatch):
@@ -1461,8 +2056,12 @@ def test_kernel_worker_bounds_crash_recovery_and_records_attempts():
     history_source = inspect.getsource(main.list_kernel_runs)
     assert "run_attempts INTEGER NOT NULL DEFAULT 0" in connection_source
     assert "ADD COLUMN IF NOT EXISTS run_attempts INTEGER NOT NULL DEFAULT 0" in connection_source
-    assert "run_attempts >= 3 THEN 'failed' ELSE 'queued'" in recovery_source
+    assert "FOR UPDATE SKIP LOCKED" in recovery_source
+    assert "LIMIT %s" in recovery_source
+    assert "MAX_KERNEL_RECOVERY_BATCH" in recovery_source
     assert "lease_expires_at <= clock_timestamp()" in recovery_source
+    assert "bound_kernel_trace_for_persistence" in recovery_source
+    assert 'json.dumps(trace, ensure_ascii=False, separators=(",", ":"))' in recovery_source
     assert "await claim_kernel_run_async(worker_id)" in worker_source
     assert "claim_kernel_run(conn, worker_id)" in claim_async_source
     assert "row.get(\"trace\")" in worker_source
@@ -1470,9 +2069,99 @@ def test_kernel_worker_bounds_crash_recovery_and_records_attempts():
     assert "run_attempts < 3" in claim_source
     assert "run_attempts=run_attempts+1" in claim_source
     assert "исчерпан лимит восстановлений" in recovery_source
-    assert "jsonb_build_array(jsonb_build_object(" in recovery_source
-    assert "'error','recovery_attempt_limit'" in recovery_source
+    assert '"recovery_attempt_limit"' in recovery_source
+    assert '"worker_lease_expired"' in recovery_source
     assert "completed_at,run_attempts FROM omnia_kernel_runs" in history_source
+
+def test_expired_kernel_recovery_bounds_trace_and_records_each_transition():
+    class Result:
+        def __init__(self, rows=None, rowcount=1):
+            self.rows = rows or []
+            self.rowcount = rowcount
+
+        def fetchall(self):
+            return self.rows
+
+    class FakeConnection:
+        def __init__(self, update_rowcount=1):
+            self.calls = []
+            self.update_rowcount = update_rowcount
+            self.rows = [
+                {
+                    "id": "run-requeue",
+                    "run_attempts": 1,
+                    "trace": [{"step": "oversized", "payload": "x" * 1_000_100}],
+                },
+                {
+                    "id": "run-terminal",
+                    "run_attempts": 3,
+                    "trace": [{"step": "accepted", "status": "completed"}],
+                },
+            ]
+
+        def execute(self, query, params=None):
+            self.calls.append((query, params))
+            if "SELECT id,run_attempts,trace" in query:
+                return Result(self.rows, rowcount=-1)
+            return Result(rowcount=self.update_rowcount)
+
+    conn = FakeConnection()
+    assert main.recover_expired_kernel_runs(conn) == 2
+    assert "LIMIT %s" in conn.calls[0][0]
+    assert conn.calls[0][1] == (main.MAX_KERNEL_RECOVERY_BATCH,)
+    assert main.MAX_KERNEL_RECOVERY_BATCH == 100
+    updates = [params for query, params in conn.calls if "UPDATE omnia_kernel_runs" in query]
+    assert len(updates) == 2
+
+    requeue = updates[0]
+    assert requeue[0] == "queued"
+    requeue_trace = json.loads(requeue[4])
+    assert len(requeue_trace) <= main.MAX_KERNEL_TRACE_ITEMS
+    assert len(json.dumps(requeue_trace, ensure_ascii=False).encode("utf-8")) <= main.MAX_KERNEL_TRACE_BYTES
+    assert any(item.get("step") == "recovery" and item.get("status") == "requeued" for item in requeue_trace)
+    assert any(item.get("step") == "trace_integrity_input" and item.get("status") == "degraded" for item in requeue_trace)
+
+    terminal = updates[1]
+    assert terminal[0] == "failed"
+    terminal_trace = json.loads(terminal[4])
+    assert any(item.get("step") == "recovery" and item.get("error") == "recovery_attempt_limit" for item in terminal_trace)
+
+    import pytest
+    failed_update = FakeConnection(update_rowcount=0)
+    with pytest.raises(RuntimeError, match="transition was not confirmed"):
+        main.recover_expired_kernel_runs(failed_update)
+
+
+def test_expired_kernel_recovery_marks_non_array_persisted_trace_as_degraded():
+    class Result:
+        def __init__(self, rows=None, rowcount=1):
+            self.rows = rows or []
+            self.rowcount = rowcount
+
+        def fetchall(self):
+            return self.rows
+
+    class FakeConnection:
+        def __init__(self, trace):
+            self.trace = trace
+            self.calls = []
+
+        def execute(self, query, params=None):
+            self.calls.append((query, params))
+            if "SELECT id,run_attempts,trace" in query:
+                return Result([{"id": "run-corrupt-trace", "run_attempts": 1, "trace": self.trace}])
+            return Result(rowcount=1)
+
+    for malformed_trace in ({"not": "an array"}, "not-json", None, []):
+        conn = FakeConnection(malformed_trace)
+        assert main.recover_expired_kernel_runs(conn) == 1
+        update = next(params for query, params in conn.calls if "UPDATE omnia_kernel_runs" in query)
+        recovered_trace = json.loads(update[4])
+        marker = next(item for item in recovered_trace if item.get("step") == "trace_integrity_input")
+        assert marker["status"] == "degraded"
+        assert any("missing, empty, or invalid during worker recovery" in issue for issue in marker["issues"])
+        assert any(item.get("step") == "recovery" for item in recovered_trace)
+
 
 def test_kernel_queue_poll_delay_uses_bounded_backoff():
     delay = 2.0
@@ -1554,6 +2243,47 @@ def test_kernel_persistence_always_scopes_updates_to_live_worker_lease(monkeypat
     assert captured["params"][-2:] == ("run-123", "worker-1")
 
 
+@pytest.mark.parametrize("status", ["completed", "failed"])
+def test_kernel_terminal_persistence_atomically_releases_lease_and_saves_result(monkeypatch, status):
+    captured = {}
+
+    class FakeCursor:
+        rowcount = 1
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, query, params=None):
+            captured["query"] = query
+            captured["params"] = params
+            return FakeCursor()
+
+    monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
+    main.persist_kernel_run(
+        "run-terminal", status, [{"step": "final", "status": status}],
+        "durable result", worker_id="worker-current",
+    )
+
+    query = captured["query"]
+    params = captured["params"]
+    assert "completed_at=CASE WHEN %s IN ('completed','failed') THEN NOW() ELSE NULL END" in query
+    assert "lease_owner=CASE WHEN %s IN ('completed','failed') THEN NULL ELSE lease_owner END" in query
+    assert "lease_expires_at=CASE WHEN %s IN ('completed','failed') THEN NULL ELSE lease_expires_at END" in query
+    assert params[:6] == (
+        status,
+        '[{"step":"final","status":"' + status + '"}]',
+        "durable result",
+        status,
+        status,
+        status,
+    )
+    assert params[-2:] == ("run-terminal", "worker-current")
+
+
 def test_kernel_persistence_fails_closed_on_unknown_or_missing_update(monkeypatch):
     class FakeCursor:
         def __init__(self, rowcount):
@@ -1575,6 +2305,30 @@ def test_kernel_persistence_fails_closed_on_unknown_or_missing_update(monkeypatc
         monkeypatch.setattr(main, "kernel_connection", lambda count=rowcount: FakeConnection(count))
         with pytest.raises(RuntimeError, match=message):
             main.persist_kernel_run("run-123", "running", [], worker_id="worker-1")
+
+
+@pytest.mark.parametrize("status", ["completed", "failed"])
+def test_kernel_terminal_persistence_refuses_to_overwrite_after_lease_loss(monkeypatch, status):
+    class FakeCursor:
+        rowcount = 0
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, query, params=None):
+            assert "WHERE id=%s AND lease_owner=%s AND lease_expires_at > clock_timestamp()" in query
+            return FakeCursor()
+
+    monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
+    with pytest.raises(main.KernelLeaseLost, match="lease lost"):
+        main.persist_kernel_run(
+            "run-terminal", status, [{"step": "final", "status": status}],
+            "stale result", worker_id="stale-worker",
+        )
 
 
 def test_kernel_lease_refresh_only_updates_running_jobs(monkeypatch):
@@ -1614,7 +2368,9 @@ def test_closed_kernel_persists_all_stages_and_final_result(monkeypatch):
                         lambda run_id, status, trace, result="", worker_id=None: persisted.append((status, trace, result, worker_id)))
     main.asyncio.run(main.run_closed_kernel("run-1", "Проверь задачу", [], "worker-1"))
     assert persisted[-1][0] == "completed"
-    assert persisted[-1][2] == "Итоговый проверенный ответ."
+    assert persisted[-1][2].endswith("Итоговый проверенный ответ.")
+    assert "ПРЕДУПРЕЖДЕНИЯ И ОГРАНИЧЕНИЯ ПРОВЕРКИ:" in persisted[-1][2]
+    assert "Структурированный план координатора не прошёл проверку" in persisted[-1][2]
     steps = [item["step"] for item in persisted[-1][1]]
     assert steps == ["accepted", "memory_retrieval", "planning_and_specialists", "independent_audit",
                      "deterministic_reasoning_checks", "targeted_correction", "final_synthesis"]
@@ -1648,7 +2404,9 @@ def test_closed_kernel_runs_correction_when_audit_is_not_explicitly_clear(monkey
     assert any("Исправь результат команды" in prompt for prompt in prompts)
     assert any("ПОВТОРНЫЙ АУДИТ ПОСЛЕ КОРРЕКТИРОВКИ" in prompt for prompt in prompts)
     assert persisted[-1][0] == "completed"
-    assert persisted[-1][2] == "Итог с открытым пунктом."
+    assert persisted[-1][2].endswith("Итог с открытым пунктом.")
+    assert "ПРЕДУПРЕЖДЕНИЯ И ОГРАНИЧЕНИЯ ПРОВЕРКИ:" in persisted[-1][2]
+    assert "Повторный аудит не подтвердил полное устранение замечаний" in persisted[-1][2]
     correction = next(item for item in persisted[-1][1] if item["step"] == "targeted_correction")
     post_audit = next(item for item in persisted[-1][1] if item["step"] == "post_correction_audit")
     assert correction["status"] == "completed"
@@ -1844,6 +2602,158 @@ def test_kernel_schema_migrations_run_once_per_process(monkeypatch):
     second.close()
 
 
+def test_reminder_receipt_loader_returns_persisted_endpoint_outcomes(monkeypatch):
+    statements = []
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            statements.append((query, params))
+            return self
+        def fetchall(self):
+            return [
+                {"endpoint": "https://push.example/a", "outcome": "delivered",
+                 "subscription_fingerprint": main.push_subscription_fingerprint("key-a", "auth-a")},
+                {"endpoint": "https://push.example/b", "outcome": "gone",
+                 "subscription_fingerprint": main.push_subscription_fingerprint("key-b", "auth-b")},
+            ]
+
+    monkeypatch.setattr(main, "reminder_connection", FakeConnection)
+    subscriptions = [
+        {"endpoint": "https://push.example/a", "p256dh": "key-a", "auth": "auth-a"},
+        {"endpoint": "https://push.example/b", "p256dh": "key-b", "auth": "auth-b"},
+    ]
+    receipts = main.load_reminder_delivery_receipts(42, subscriptions)
+    assert receipts == {
+        "https://push.example/a": "delivered",
+        "https://push.example/b": "gone",
+    }
+    assert statements[0][1] == (42,)
+    assert "WHERE reminder_id=%s" in statements[0][0]
+
+
+def test_reminder_receipt_writer_is_idempotent_and_validates_outcome(monkeypatch):
+    statements = []
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            statements.append((query, params))
+
+    monkeypatch.setattr(main, "reminder_connection", FakeConnection)
+    main.record_reminder_delivery_receipt(
+        42, "https://push.example/a", "delivered", "key-a", "auth-a"
+    )
+    query, params = statements[0]
+    assert params == (
+        42, "https://push.example/a", "delivered",
+        main.push_subscription_fingerprint("key-a", "auth-a"),
+    )
+    assert "ON CONFLICT (reminder_id, endpoint) DO UPDATE" in query
+    assert "subscription_fingerprint=EXCLUDED.subscription_fingerprint" in query
+    with pytest.raises(ValueError, match="outcome"):
+        main.record_reminder_delivery_receipt(
+            42, "https://push.example/a", "unknown", "key-a", "auth-a"
+        )
+
+
+def test_reminder_schema_creates_cascading_per_endpoint_receipts():
+    import inspect
+
+    source = inspect.getsource(main.reminder_connection)
+    assert "CREATE TABLE IF NOT EXISTS omnia_reminder_delivery_receipts" in source
+    assert "REFERENCES omnia_reminders(id) ON DELETE CASCADE" in source
+    assert "PRIMARY KEY (reminder_id, endpoint)" in source
+    assert "outcome IN ('delivered', 'gone')" in source
+    assert "ADD COLUMN IF NOT EXISTS subscription_fingerprint" in source
+
+
+def test_reminder_worker_logs_delivery_and_iteration_failures_without_sensitive_exception_text():
+    import inspect
+
+    source = inspect.getsource(main.reminder_worker)
+    assert "reminder_claim_lease_heartbeat" in source
+    assert "logger.error(" in source
+    assert "type(delivery_exc).__name__" in source
+    assert "type(worker_exc).__name__" in source
+    assert "logger.exception(" not in source
+
+
+def test_reminder_lease_heartbeat_renews_until_claim_is_lost(monkeypatch):
+    import asyncio
+
+    renewals = []
+    def renew(*_):
+        renewals.append(True)
+        return len(renewals) == 1
+
+    monkeypatch.setattr(main, "_renew_worker_reminder_claim", renew)
+    lease_lost = asyncio.Event()
+    asyncio.run(
+        main.reminder_claim_lease_heartbeat(
+            42, "worker-a", lease_lost, interval_seconds=0
+        )
+    )
+    assert len(renewals) == 2
+    assert lease_lost.is_set()
+
+
+def test_reminder_lease_heartbeat_fails_closed_on_renewal_error(monkeypatch):
+    import asyncio
+
+    def fail_renewal(*_):
+        raise RuntimeError("sensitive connection details must not be logged")
+
+    monkeypatch.setattr(main, "_renew_worker_reminder_claim", fail_renewal)
+    lease_lost = asyncio.Event()
+    asyncio.run(
+        main.reminder_claim_lease_heartbeat(
+            42, "worker-a", lease_lost, interval_seconds=0
+        )
+    )
+    assert lease_lost.is_set()
+
+
+def test_reminder_lease_heartbeat_stops_when_claim_is_lost(monkeypatch):
+    import asyncio
+
+    monkeypatch.setattr(main, "_renew_worker_reminder_claim", lambda *_: False)
+    lease_lost = asyncio.Event()
+    asyncio.run(
+        main.reminder_claim_lease_heartbeat(
+            42, "worker-a", lease_lost, interval_seconds=0
+        )
+    )
+    assert lease_lost.is_set()
+
+
+def test_reminder_delivered_count_ignores_unsubscribed_historical_endpoints():
+    subscriptions = [
+        {"endpoint": "https://push.example/current-a"},
+        {"endpoint": "https://push.example/current-b"},
+    ]
+    receipts = {
+        "https://push.example/old": "delivered",
+        "https://push.example/current-a": "gone",
+        "https://push.example/current-b": "delivered",
+    }
+    assert main.count_delivered_reminder_subscriptions(subscriptions, receipts) == 1
+
+
+def test_reminder_delivery_completes_only_after_all_subscriptions_resolve():
+    assert main.reminder_delivery_is_complete(3, 3, 2) is True
+    assert main.reminder_delivery_is_complete(3, 2, 2) is False
+    assert main.reminder_delivery_is_complete(3, 0, 0) is False
+    assert main.reminder_delivery_is_complete(0, 0, 0) is False
+    assert main.reminder_delivery_is_complete(2, 2, 0) is False
+
+
 def test_reminder_claim_uses_atomic_skip_locked_and_bounded_lease():
     statements = []
     params_seen = []
@@ -1885,7 +2795,39 @@ def test_reminder_claim_release_is_scoped_to_worker_and_ids():
     assert "delivery_lease_owner = %s" in statements[0][0]
 
 
-def test_reminder_delivery_completion_is_scoped_to_claim_owner():
+def test_reminder_claim_renewal_extends_only_an_owned_live_lease():
+    statements = []
+
+    class FakeConnection:
+        def execute(self, query, params=None):
+            statements.append((query, params))
+            return self
+        def fetchone(self):
+            return {"id": 7}
+
+    assert main.renew_reminder_claim(FakeConnection(), 7, "worker-a", lease_seconds=5000) is True
+    query, params = statements[0]
+    assert params == (900, 7, "worker-a")
+    assert "delivery_lease_owner = %s" in query
+    assert "delivery_lease_expires_at > clock_timestamp()" in query
+
+
+def test_reminder_claim_renewal_refuses_expired_or_reclaimed_lease():
+    statements = []
+
+    class FakeConnection:
+        def execute(self, query, params=None):
+            statements.append((query, params))
+            return self
+        def fetchone(self):
+            return None
+
+    assert main.renew_reminder_claim(FakeConnection(), 7, "stale-worker") is False
+    assert statements[0][1] == (300, 7, "stale-worker")
+    assert "delivery_lease_expires_at > clock_timestamp()" in statements[0][0]
+
+
+def test_reminder_delivery_completion_requires_owning_unexpired_claim():
     statements = []
     class FakeConnection:
         def execute(self, query, params=None):
@@ -1897,6 +2839,21 @@ def test_reminder_delivery_completion_is_scoped_to_claim_owner():
     assert main.complete_reminder_delivery(FakeConnection(), 7, "worker-a") is True
     assert statements[0][1] == (7, "worker-a")
     assert "delivery_lease_owner = %s" in statements[0][0]
+    assert "delivery_lease_expires_at > clock_timestamp()" in statements[0][0]
+
+
+def test_reminder_delivery_completion_refuses_expired_or_lost_claim():
+    statements = []
+    class FakeConnection:
+        def execute(self, query, params=None):
+            statements.append((query, params))
+            return self
+        def fetchone(self):
+            return None
+
+    assert main.complete_reminder_delivery(FakeConnection(), 7, "stale-worker") is False
+    assert statements[0][1] == (7, "stale-worker")
+    assert "delivery_lease_expires_at > clock_timestamp()" in statements[0][0]
 
 
 def test_history_and_push_migrations_use_cross_process_advisory_locks():
@@ -2051,6 +3008,34 @@ def test_kernel_execution_is_persisted_for_database_worker(monkeypatch):
     assert json.loads(inserted[0][4]) == ["контекст"]
 
 
+
+def test_kernel_initial_insert_returns_the_same_bounded_trace_it_persists(monkeypatch):
+    oversized_trace = [
+        {"step": "accepted", "status": "completed", "detail": "x" * (main.MAX_KERNEL_TRACE_BYTES + 100)}
+    ]
+    captured = {}
+
+    class FakeCursor:
+        def fetchone(self):
+            return None
+
+    class FakeConnection:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, query, params=None):
+            captured["query"] = query
+            captured["trace"] = json.loads(params[3])
+            return FakeCursor()
+
+    monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
+    result = main.create_kernel_run_record(
+        "run-initial-bound", "Проверь ядро", [], None, oversized_trace
+    )
+    assert result["trace"] == captured["trace"]
+    assert len(result["trace"]) <= main.MAX_KERNEL_TRACE_ITEMS
+    assert len(json.dumps(result["trace"], ensure_ascii=False, separators=(",", ":")).encode("utf-8")) <= main.MAX_KERNEL_TRACE_BYTES
+    assert any(item.get("step") == "trace_integrity_input" for item in result["trace"])
+
 def test_kernel_endpoint_requires_authenticated_session():
     assert client.post("/v1/kernel/execute", json={"task":"Проверь работу поиска"}).status_code == 401
     assert client.get("/v1/kernel/runs").status_code == 401
@@ -2108,6 +3093,50 @@ def test_kernel_idempotency_reuses_existing_run_before_rate_or_provider_checks(m
     mismatch = client.post("/v1/kernel/execute", headers=headers,
                            json={"task": "Другая задача", "memory": existing["memory"]})
     assert mismatch.status_code == 409
+
+
+def test_kernel_idempotency_replays_completed_run_through_execute_endpoint(monkeypatch):
+    monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct-password")
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    monkeypatch.setattr(main, "available_providers", lambda: [])
+    completed_trace = [
+        {"step": "accepted", "status": "completed"},
+        {"step": "independent_audit", "status": "completed", "summary": "Проверка завершена."},
+        {"step": "final", "status": "completed", "summary": "Сохранённый итог."},
+    ]
+    existing = {
+        "id": "33333333-3333-4333-8333-333333333333",
+        "task": "Повтори завершённую задачу",
+        "memory": ["неизменный контекст"],
+        "status": "completed",
+        "trace": completed_trace,
+    }
+
+    async def find_existing(request_key):
+        assert request_key == "44444444-4444-4444-8444-444444444444"
+        return existing
+
+    monkeypatch.setattr(main, "find_kernel_run_by_request_key_async", find_existing)
+    token = client.post("/v1/session", json={"password": "correct-password"}).json()["access_token"]
+    response = client.post(
+        "/v1/kernel/execute",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Idempotency-Key": "44444444-4444-4444-8444-444444444444",
+        },
+        json={"task": existing["task"], "memory": existing["memory"]},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["run_id"] == existing["id"]
+    assert payload["status"] == "completed"
+    assert payload["deduplicated"] is True
+    assert payload["steps"] == completed_trace
+    assert payload["poll_url"] == "/v1/kernel/runs"
+    # The UI obtains the durable result from history rather than trusting a
+    # duplicate execute response to contain a fresh execution result.
+    assert payload["final"] == ""
 
 
 def test_kernel_idempotency_rejects_non_uuid_key(monkeypatch):
@@ -2407,6 +3436,58 @@ def test_kernel_run_history_returns_ui_contract_fields(monkeypatch):
     assert item["completed_at"] == created.isoformat()
 
 
+def test_kernel_run_history_bounds_oversized_trace_response_and_marks_degradation(monkeypatch):
+    from datetime import datetime, timezone
+
+    created = datetime(2026, 12, 31, 12, 0, tzinfo=timezone.utc)
+    oversized = [{"step": "legacy", "status": "completed", "detail": "x" * (main.MAX_KERNEL_TRACE_BYTES + 100)}]
+
+    class FakeConnection:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, query): return self
+        def fetchall(self):
+            return [{"id": "run-legacy-large", "task": "Проверить старую историю", "status": "completed",
+                     "trace": oversized, "result": "Результат", "created_at": created, "completed_at": created}]
+
+    monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
+    item = main.list_kernel_runs(None)["items"][0]
+    serialized = json.dumps(item["trace"], ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    assert len(item["trace"]) <= main.MAX_KERNEL_TRACE_ITEMS
+    assert len(serialized) <= main.MAX_KERNEL_TRACE_BYTES
+    assert any(step.get("step") == "trace_integrity_input" for step in item["trace"])
+    assert item["partial"] is True
+    assert any("История ядра повреждена или усечена" in warning for warning in item["warnings"])
+
+@pytest.mark.parametrize("persisted_trace", [None, []])
+def test_kernel_run_history_reports_missing_or_empty_persisted_trace_as_degraded(monkeypatch, persisted_trace):
+    from datetime import datetime, timezone
+
+    created = datetime(2026, 12, 31, 12, 0, tzinfo=timezone.utc)
+
+    class FakeConnection:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, query): return self
+        def fetchall(self):
+            return [{
+                "id": "run-missing-trace",
+                "task": "Проверить отсутствующую историю",
+                "status": "completed",
+                "trace": persisted_trace,
+                "result": "Результат",
+                "created_at": created,
+                "completed_at": created,
+            }]
+
+    monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
+    item = main.list_kernel_runs(None)["items"][0]
+    assert item["trace"][-1]["step"] == "trace_integrity_input"
+    assert item["trace"][-1]["status"] == "degraded"
+    assert item["partial"] is True
+    assert any("persisted trace was missing or empty" in warning for warning in item["warnings"])
+
+
 @pytest.mark.parametrize("malformed_trace", [{"not": "an array"}, "not-a-json-array"])
 def test_kernel_run_history_reports_non_array_persisted_trace(monkeypatch, malformed_trace):
     from datetime import datetime, timezone
@@ -2437,7 +3518,9 @@ def test_kernel_run_history_reports_non_array_persisted_trace(monkeypatch, malfo
     monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
     response = main.list_kernel_runs(None)
 
-    assert response["items"][0]["trace"] == []
+    trace = response["items"][0]["trace"]
+    assert trace[-1]["step"] == "trace_integrity_input"
+    assert trace[-1]["status"] == "degraded"
     assert response["items"][0]["partial"] is True
     assert any(
         "История ядра повреждена или усечена" in warning
@@ -2567,7 +3650,7 @@ def test_active_object_context_returns_saved_image_data_url(monkeypatch):
     monkeypatch.setattr(main, "DATABASE_URL", "postgresql://test")
     monkeypatch.setattr(main, "history_connection", lambda: FakeConnection())
     context = main.get_active_object_context()
-    assert any("replace(encode(image_data,'base64'), E'\\n', '')" in query for query in queries)
+    assert any("replace(encode(image_data,'base64')" in query and "AS image_data_base64" in query for query in queries)
     assert context["image_data_url"] == "data:image/jpeg;base64," + encoded
     assert context["analysis"] == "Керамическая ваза"
 
@@ -2818,6 +3901,50 @@ def test_kernel_supervisor_cancels_heartbeat_after_success(monkeypatch):
     asyncio.run(scenario())
 
 
+def test_kernel_supervisor_cleans_up_both_children_when_parent_is_cancelled(monkeypatch):
+    import asyncio
+
+    heartbeat_started = asyncio.Event()
+    execution_started = asyncio.Event()
+    heartbeat_cancelled = asyncio.Event()
+    execution_cancelled = asyncio.Event()
+
+    async def live_heartbeat(run_id, worker_id=None):
+        heartbeat_started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            heartbeat_cancelled.set()
+            raise
+
+    async def long_model_work(run_id, task, memory, worker_id=None):
+        execution_started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            execution_cancelled.set()
+            raise
+
+    monkeypatch.setattr(main, "kernel_run_heartbeat", live_heartbeat)
+    monkeypatch.setattr(main, "run_closed_kernel", long_model_work)
+
+    async def scenario():
+        supervisor = asyncio.create_task(
+            main.run_kernel_task_with_lease("run-cancel", "task", [], "worker")
+        )
+        await asyncio.wait_for(
+            asyncio.gather(heartbeat_started.wait(), execution_started.wait()),
+            timeout=1,
+        )
+        supervisor.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await supervisor
+        assert heartbeat_cancelled.is_set()
+        assert execution_cancelled.is_set()
+
+    asyncio.run(scenario())
+
+
 def test_kernel_heartbeat_stops_when_worker_loses_lease(monkeypatch):
     import asyncio
     monkeypatch.setattr(main, "refresh_kernel_lease", lambda run_id, worker_id=None: False)
@@ -2845,7 +3972,7 @@ def test_kernel_heartbeat_stops_before_unconfirmed_lease_safety_deadline(monkeyp
     with pytest.raises(main.KernelLeaseLost, match="could not confirm lease"):
         asyncio.run(main.kernel_run_heartbeat("run-123", "worker-1", lease_safety_window=0))
 
-    assert refresh_calls == [("run-123", "worker-1")]
+    assert refresh_calls == []
 
 
 def test_kernel_lease_refresh_fails_closed_when_rowcount_is_unknown(monkeypatch):
@@ -3029,8 +4156,8 @@ def test_kernel_memory_retrieval_failure_is_visible_but_nonfatal(monkeypatch):
         ],
     ))
     assert any("Контекст долговременной памяти недоступен" in prompt for prompt in prompts)
-    assert any("Входной контекст был ограничен" in prompt for prompt in prompts)
     assert persisted[-1][1] == "completed"
+    assert "Входной контекст памяти был ограничен" in persisted[-1][3]
     assert any(step["step"] == "memory_retrieval" and step["status"] == "degraded"
                for step in persisted[-1][2])
 
@@ -3129,6 +4256,50 @@ def test_kernel_run_diagnostics_reports_partial_agents_and_degraded_memory():
     assert any("Долговременная память" in warning for warning in result["warnings"])
     assert any("Повторный аудит" in warning for warning in result["warnings"])
 
+def test_kernel_run_diagnostics_ignores_malformed_agent_conflict_count():
+    result = main.kernel_run_diagnostics([
+        {"step": "planning_and_specialists", "status": "completed",
+         "partial": False, "failed_agents": [],
+         "statement_conflicts": {"conflict_count": "corrupt"}},
+        {"step": "final_synthesis", "status": "completed"},
+    ])
+    assert result["partial"] is False
+    assert result["warnings"] == []
+
+
+def test_kernel_run_diagnostics_reports_truncated_agent_conflict_analysis():
+    result = main.kernel_run_diagnostics([
+        {"step": "planning_and_specialists", "status": "completed",
+         "partial": False, "failed_agents": [],
+         "statement_conflicts": {
+             "status": "no_explicit_conflicts_detected",
+             "conflict_count": 0,
+             "conflicts": [],
+             "analysis_truncated": True,
+             "scope": "bounded_lexical_opposite_polarity_heuristic_not_semantic_verification",
+         }},
+        {"step": "final_synthesis", "status": "completed"},
+    ])
+    assert result["partial"] is True
+    assert any("часть фрагментов ответов не сравнивалась" in warning for warning in result["warnings"])
+
+
+def test_kernel_run_diagnostics_preserves_possible_agent_conflict_warning():
+    result = main.kernel_run_diagnostics([
+        {"step": "planning_and_specialists", "status": "completed",
+         "partial": True, "failed_agents": [],
+         "statement_conflicts": {
+             "status": "possible_conflicts_detected",
+             "conflict_count": 1,
+             "conflicts": [{"agents": ["analyst", "engineer"], "status": "possible_conflict"}],
+             "scope": "bounded_lexical_opposite_polarity_heuristic_not_semantic_verification",
+         }},
+        {"step": "independent_audit", "status": "completed"},
+        {"step": "final_synthesis", "status": "completed"},
+    ])
+    assert result["partial"] is True
+    assert any("возможные противоречия между агентами" in warning for warning in result["warnings"])
+
 
 def test_kernel_audit_stage_is_marked_needs_attention_when_auditor_finds_open_issues(monkeypatch):
     persisted = []
@@ -3170,6 +4341,9 @@ def test_kernel_audit_stage_is_marked_needs_attention_when_auditor_finds_open_is
     diagnostics = main.kernel_run_diagnostics(persisted[-1][2], "completed")
     assert diagnostics["partial"] is True
     assert any("Независимый аудит выявил" in warning for warning in diagnostics["warnings"])
+    # The final model deliberately omits audit caveats; kernel diagnostics must still reach the user.
+    assert persisted[-1][3].startswith("ПРЕДУПРЕЖДЕНИЯ И ОГРАНИЧЕНИЯ ПРОВЕРКИ:")
+    assert "Независимый аудит выявил незакрытые замечания" in persisted[-1][3]
 
 
 def test_kernel_run_diagnostics_clears_initial_findings_after_successful_revalidation():
@@ -3512,6 +4686,38 @@ def test_team_aborts_and_cancels_sibling_agents_when_checkpoint_persistence_fail
     asyncio.run(scenario())
 
 
+def test_agent_attempt_checkpoint_is_durable_before_provider_call(monkeypatch):
+    import asyncio
+
+    monkeypatch.setattr(main, "available_providers", lambda: [{"id": "test-provider", "model": "test-model"}])
+    monkeypatch.setattr(main, "select_team_specialists", lambda task, coordinator_plan="": [])
+    provider_called = []
+    saved = []
+
+    async def fake_route(messages, instructions, max_tokens, **kwargs):
+        provider_called.append(True)
+        return "План", "test-provider:test-model"
+
+    async def fail_running_checkpoint(result):
+        saved.append(dict(result))
+        if result["status"] == "running":
+            raise RuntimeError("cannot persist attempt marker")
+
+    async def scenario():
+        with pytest.raises(RuntimeError, match="cannot persist attempt marker"):
+            await main._run_team_impl(
+                main.TeamRequest(task="Проверь сохранение попытки"),
+                None,
+                None,
+                progress_callback=fail_running_checkpoint,
+            )
+        assert saved and saved[0]["status"] == "running"
+        assert provider_called == []
+
+    monkeypatch.setattr(main, "route_ai_request", fake_route)
+    asyncio.run(scenario())
+
+
 def test_closed_kernel_hands_saved_checkpoints_to_team_after_recovery(monkeypatch):
     captured = {}
     persisted = []
@@ -3556,11 +4762,11 @@ def test_closed_kernel_hands_saved_checkpoints_to_team_after_recovery(monkeypatc
         {"step": "agent_checkpoint", "agent": "coordinator", "status": "completed",
          "model": "saved-model", "reply": "Сохранённый план",
          "checkpoint_fingerprint": "a" * 64,
-         "reply_sha256": main.hashlib.sha256(("a" * 64 + "\\0" + "Сохранённый план").encode()).hexdigest()},
+         "reply_sha256": main.hashlib.sha256(("a" * 64 + "\0" + "Сохранённый план").encode()).hexdigest()},
         {"step": "agent_checkpoint", "agent": "researcher", "status": "completed",
          "model": "saved-research", "reply": "Сохранённое исследование",
          "checkpoint_fingerprint": "b" * 64,
-         "reply_sha256": main.hashlib.sha256(("b" * 64 + "\\0" + "Сохранённое исследование").encode()).hexdigest()},
+         "reply_sha256": main.hashlib.sha256(("b" * 64 + "\0" + "Сохранённое исследование").encode()).hexdigest()},
     ]
     main.asyncio.run(
         main.run_closed_kernel(
@@ -3609,7 +4815,7 @@ def test_team_reuses_completed_agent_checkpoints_without_repeating_provider_call
 
     async def save_checkpoint(item):
         checkpoints[item["agent"]] = dict(item)
-        callback_calls.append(item["agent"])
+        callback_calls.append((item["agent"], item["status"]))
 
     async def unexpected_route(*args, **kwargs):
         raise AssertionError("matching checkpoint must not trigger a provider call")
@@ -3634,7 +4840,11 @@ def test_team_reuses_completed_agent_checkpoints_without_repeating_provider_call
         ]
         assert all(item["status"] == "completed" and item.get("resumed") for item in resumed["stages"])
         assert resumed["stages"][1]["reply"] == "Исследование"
-        assert callback_calls == ["coordinator", "researcher", "engineer", "analyst"]
+        expected_agents = {"coordinator", "researcher", "engineer", "analyst"}
+        assert {agent for agent, _ in callback_calls} == expected_agents
+        for agent in expected_agents:
+            events = [status for name, status in callback_calls if name == agent]
+            assert events == ["running", "completed"]
 
     monkeypatch.setattr(main, "route_ai_request", first_route)
     monkeypatch.setattr(main, "route_with_web_research", first_research)
@@ -3812,7 +5022,12 @@ def test_team_recomputes_analyst_when_any_specialist_checkpoint_is_missing(monke
         assert result["stages"][2].get("resumed") is not True
         assert result["stages"][3]["reply"] == "Новый анализ с учётом свежей проверки"
         assert result["stages"][3].get("resumed") is not True
-        assert [item["agent"] for item in saved] == ["engineer", "analyst"]
+        assert [(item["agent"], item["status"]) for item in saved] == [
+            ("engineer", "running"),
+            ("engineer", "completed"),
+            ("analyst", "running"),
+            ("analyst", "completed"),
+        ]
 
     monkeypatch.setattr(main, "route_ai_request", first_route)
     monkeypatch.setattr(main, "route_with_web_research", first_research)
@@ -3894,7 +5109,7 @@ def test_team_marks_unverified_research_route_as_failed_not_completed(monkeypatc
         assert "источники не удалось проверить" in researcher["error"].casefold()
         assert result["partial"] is True
         assert [item["agent"] for item in result["failed_agents"]] == ["researcher"]
-        saved_researcher = next(item for item in checkpoints if item["agent"] == "researcher")
+        saved_researcher = next(item for item in checkpoints if item["agent"] == "researcher" and item["status"] == "failed")
         assert saved_researcher["status"] == "failed"
 
     monkeypatch.setattr(main, "route_ai_request", fake_route)
@@ -3942,7 +5157,7 @@ def test_team_does_not_fall_back_to_unverified_text_when_research_route_raises(m
         assert result["partial"] is True
         assert [item["agent"] for item in result["failed_agents"]] == ["researcher"]
         assert len(text_only_prompts) == 2
-        assert [item["agent"] for item in checkpoints] == ["coordinator", "researcher", "analyst"]
+        assert [item["agent"] for item in checkpoints if item["status"] != "running"] == ["coordinator", "researcher", "analyst"]
 
     monkeypatch.setattr(main, "route_ai_request", fake_route)
     monkeypatch.setattr(main, "route_with_web_research", failed_research)
@@ -4591,6 +5806,69 @@ def test_model_capability_contract_does_not_treat_provider_name_as_audio_or_embe
 
 
 
+def test_team_statement_conflicts_flags_opposite_agent_claims_without_calling_them_proven():
+    conflicts = main.summarize_team_statement_conflicts([
+        {"agent": "engineer", "status": "completed", "reply": "Сервер доступен для подключения."},
+        {"agent": "analyst", "status": "completed", "reply": "Сервер не доступен для подключения."},
+        {"agent": "researcher", "status": "failed", "reply": "Сервер не доступен."},
+    ])
+
+    assert conflicts["status"] == "possible_conflicts_detected"
+    assert conflicts["conflict_count"] == 1
+    assert conflicts["conflicts"] == [
+        {"agents": ["analyst", "engineer"], "status": "possible_conflict"}
+    ]
+    assert "not_semantic_verification" in conflicts["scope"]
+    assert conflicts["reported_conflicts_truncated"] is False
+
+    consistent = main.summarize_team_statement_conflicts([
+        {"agent": "engineer", "status": "completed", "reply": "Сервер доступен для подключения."},
+        {"agent": "analyst", "status": "completed", "reply": "Сервер доступен для подключения."},
+    ])
+    assert consistent["status"] == "no_explicit_conflicts_detected"
+    assert consistent["conflict_count"] == 0
+
+
+def test_team_statement_conflicts_reports_backend_truncation_over_fifty_pairs():
+    results = [
+        {
+            "agent": f"agent-{index:02d}",
+            "status": "completed",
+            "reply": (
+                "Сервер доступен для подключения."
+                if index < 8
+                else "Сервер не доступен для подключения."
+            ),
+        }
+        for index in range(16)
+    ]
+
+    conflicts = main.summarize_team_statement_conflicts(results)
+
+    assert conflicts["status"] == "possible_conflicts_detected"
+    assert conflicts["conflict_count"] == 64
+    assert len(conflicts["conflicts"]) == 50
+    assert conflicts["reported_conflicts_truncated"] is True
+
+
+def test_team_model_diversity_reports_same_model_without_claiming_independence():
+    same_model = main.summarize_team_model_diversity([
+        {"agent": "researcher", "model": "provider:model-a", "status": "completed"},
+        {"agent": "analyst", "model": "provider:model-a", "status": "completed"},
+    ])
+    assert same_model["distinct_model_count"] == 1
+    assert same_model["reviewer_model_distinct_from_prior_agents"] is False
+    assert "not_independent_evidence" in same_model["scope"]
+
+    different_model = main.summarize_team_model_diversity([
+        {"agent": "researcher", "model": "provider:model-a", "status": "completed"},
+        {"agent": "analyst", "model": "provider:model-b", "status": "completed"},
+        {"agent": "engineer", "model": "provider:model-c", "status": "failed"},
+    ])
+    assert different_model["distinct_model_count"] == 2
+    assert different_model["reviewer_model_distinct_from_prior_agents"] is True
+
+
 def test_memory_conflicts_are_flagged_conservatively_and_never_discarded():
     items = [
         {"id": 10, "text": "Объект найден камерой"},
@@ -4618,6 +5896,21 @@ def test_memory_conflict_polarity_is_scoped_to_matching_clause():
     assert result[0]["conflicts_with"] == [21]
     assert result[1]["conflict_status"] == "possible_conflict"
     assert result[1]["conflicts_with"] == [20]
+
+
+def test_memory_conflict_detects_russian_auxiliary_negation():
+    items = [
+        {"id": 22, "text": "Первый объект найден камерой"},
+        {"id": 23, "text": "Первый объект не был найден камерой"},
+        {"id": 24, "text": "Второй объект будет найден камерой"},
+        {"id": 25, "text": "Второй объект не будет найден камерой"},
+    ]
+    result = main.annotate_memory_conflicts(items)
+
+    assert result[0]["conflicts_with"] == [23]
+    assert result[1]["conflicts_with"] == [22]
+    assert result[2]["conflicts_with"] == [25]
+    assert result[3]["conflicts_with"] == [24]
 
 
 def test_memory_conflict_does_not_compare_negations_from_unrelated_clauses():
@@ -5495,7 +6788,7 @@ def test_history_reminder_and_push_schema_ddl_runs_once_per_process(monkeypatch)
 
     cases = [
         (main.history_connection, "CREATE TABLE IF NOT EXISTS omnia_chat_messages", 2),
-        (main.reminder_connection, "CREATE TABLE IF NOT EXISTS omnia_reminders", 7),
+        (main.reminder_connection, "CREATE TABLE IF NOT EXISTS omnia_reminders", 10),
         (main.push_connection, "CREATE TABLE IF NOT EXISTS omnia_push_subscriptions", 2),
     ]
     for connect, expected_ddl, expected_statements in cases:
@@ -5625,6 +6918,30 @@ def test_kernel_heartbeat_requires_explicit_worker_identity():
 
     with pytest.raises(TypeError):
         asyncio.run(main.kernel_run_heartbeat("run-123"))
+
+
+def test_kernel_heartbeat_stops_work_when_lease_refresh_stalls(monkeypatch):
+    import asyncio
+    import time
+
+    original_sleep = asyncio.sleep
+
+    async def immediate_sleep(_delay):
+        await original_sleep(0)
+
+    async def stalled_refresh(_run_id, _worker_id):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(main.asyncio, "sleep", immediate_sleep)
+    monkeypatch.setattr(main, "refresh_kernel_lease_async", stalled_refresh)
+    started = time.monotonic()
+
+    with pytest.raises(main.KernelLeaseLost, match="safety deadline"):
+        asyncio.run(main.kernel_run_heartbeat(
+            "run-stalled-refresh", "worker-stalled", lease_safety_window=0.02
+        ))
+
+    assert time.monotonic() - started < 1.0
 
 
 def test_symbolic_logic_entails_conclusion_and_returns_no_counterexample():
@@ -6479,6 +7796,25 @@ def test_kernel_audit_rejects_zero_headers_with_unresolved_issue_in_body():
         "НЕЗАКРЫТЫЕ ЗАМЕЧАНИЯ: 0\n"
         "НЕПОДТВЕРЖДЁННЫЕ УТВЕРЖДЕНИЯ: 0\n"
         "- Не подтверждена дата выпуска.\n"
+    )
+    assert main.kernel_audit_requires_correction(audit)
+
+
+@pytest.mark.parametrize(
+    "unresolved_text",
+    [
+        "Не удалось подтвердить дату выпуска.",
+        "Не смогли проверить первичный документ.",
+        "Невозможно подтвердить происхождение предмета.",
+        "Недостаточно доказательств для вывода.",
+    ],
+)
+def test_kernel_audit_rejects_zero_headers_when_body_admits_verification_gap(unresolved_text):
+    audit = (
+        "СТАТУС: ПРОВЕРЕНО\\n"
+        "НЕЗАКРЫТЫЕ ЗАМЕЧАНИЯ: 0\\n"
+        "НЕПОДТВЕРЖДЁННЫЕ УТВЕРЖДЕНИЯ: 0\\n"
+        + unresolved_text
     )
     assert main.kernel_audit_requires_correction(audit)
 
@@ -8270,6 +9606,42 @@ def test_format_memory_for_prompt_preserves_retrieval_truncation_metadata():
     assert '"conflict_analysis_truncated":true' in rendered
 
 
+def test_kernel_diagnostics_preserves_input_limit_but_resets_prior_retrieval_warning():
+    diagnostics = main.kernel_run_diagnostics([
+        {
+            "step": "memory_input",
+            "status": "degraded",
+            "detail": "Исходный контекст был ограничен.",
+        },
+        {
+            "step": "memory_retrieval",
+            "status": "degraded",
+            "detail": "Предыдущая попытка: база данных временно недоступна.",
+        },
+        {"step": "recovery", "status": "resumed"},
+        {"step": "memory_retrieval", "status": "completed"},
+        {"step": "final_synthesis", "status": "completed"},
+    ], "completed")
+
+    assert diagnostics["partial"] is True
+    assert any("часть предоставленных сведений не передана ядру" in item
+               for item in diagnostics["warnings"])
+    assert not any("извлечение было неполным" in item
+                   for item in diagnostics["warnings"])
+
+
+def test_kernel_diagnostics_exposes_bounded_input_memory_warning():
+    diagnostics = main.kernel_run_diagnostics([
+        {
+            "step": "memory_input",
+            "status": "degraded",
+            "detail": "Входной контекст был ограничен: превышен допустимый размер.",
+        }
+    ], "completed")
+    assert diagnostics["partial"] is True
+    assert any("часть предоставленных сведений не передана ядру" in warning for warning in diagnostics["warnings"])
+
+
 def test_kernel_diagnostics_exposes_partial_memory_retrieval_detail():
     diagnostics = main.kernel_run_diagnostics([
         {
@@ -8815,7 +10187,7 @@ def test_team_executes_validated_plan_steps_in_dependency_order(monkeypatch):
         assert [item["agent"] for item in result["stages"]] == [
             "coordinator", "plan_step:research", "plan_step:verify", "analyst"
         ]
-        assert [item["agent"] for item in checkpoints] == [
+        assert [item["agent"] for item in checkpoints if item["status"] != "running"] == [
             "coordinator", "plan_step:research", "plan_step:verify", "analyst"
         ]
         verify_prompt = next(prompt for prompt in prompts if "Текущий этап: Проверь техническую реализацию" in prompt)
@@ -8847,9 +10219,9 @@ def test_kernel_binds_plan_acceptance_audit_to_durable_execution_outputs():
     import inspect
 
     source = inspect.getsource(main.run_closed_kernel)
-    assert "bind_plan_audit_to_execution_evidence(" in source
-    assert 'plan_result.get("execution")' in source
-    assert 'plan_execution_status in {"completed", "partial"}' in source
+    assert source.count("bind_plan_audit_to_execution_evidence(") >= 2
+    assert source.count('plan_result.get("execution")') >= 2
+    assert source.count('plan_execution_status in {"completed", "partial"}') >= 2
 
 
 
@@ -8860,7 +10232,7 @@ def test_kernel_resume_uses_latest_integrity_valid_completed_checkpoint():
         "step": "agent_checkpoint", "agent": "engineer", "status": "completed",
         "model": "provider:model", "reply": reply,
         "checkpoint_fingerprint": fingerprint,
-        "reply_sha256": main.hashlib.sha256((fingerprint + "\\0" + reply).encode()).hexdigest(),
+        "reply_sha256": main.hashlib.sha256((fingerprint + "\0" + reply).encode()).hexdigest(),
     }
     newer_failed = {
         "step": "agent_checkpoint", "agent": "engineer", "status": "failed",
@@ -8884,12 +10256,12 @@ def test_kernel_resume_prefers_newest_valid_checkpoint_and_ignores_bad_records()
         "step": "agent_checkpoint", "agent": "analyst", "status": "completed",
         "model": "provider:model", "reply": first_reply,
         "checkpoint_fingerprint": first_fingerprint,
-        "reply_sha256": main.hashlib.sha256((first_fingerprint + "\\0" + first_reply).encode()).hexdigest(),
+        "reply_sha256": main.hashlib.sha256((first_fingerprint + "\0" + first_reply).encode()).hexdigest(),
     }
     second = {
         **first, "reply": second_reply,
         "checkpoint_fingerprint": second_fingerprint,
-        "reply_sha256": main.hashlib.sha256((second_fingerprint + "\\0" + second_reply).encode()).hexdigest(),
+        "reply_sha256": main.hashlib.sha256((second_fingerprint + "\0" + second_reply).encode()).hexdigest(),
     }
     malformed = {**second, "reply_sha256": "invalid"}
     selected = main.collect_resumable_agent_checkpoints([first, second, malformed])
@@ -8980,7 +10352,7 @@ def test_kernel_resume_rejects_oversized_checkpoint_metadata(field, value):
         "reply": reply,
         "checkpoint_fingerprint": fingerprint,
         "reply_sha256": main.hashlib.sha256(
-            (fingerprint + "\\0" + reply).encode()
+            (fingerprint + "\0" + reply).encode()
         ).hexdigest(),
     }
     malformed = {**valid, field: value}
@@ -9031,6 +10403,15 @@ def test_kernel_trace_normalizer_bounds_history_and_ignores_non_object_items():
     assert normalized[-1] == {"index": 509}
 
 
+@pytest.mark.parametrize("persisted_trace", [None, []])
+def test_kernel_worker_handoff_marks_missing_or_empty_trace_degraded(persisted_trace):
+    prepared = main.prepare_kernel_trace_for_worker(persisted_trace)
+    marker = prepared[-1]
+    assert marker["step"] == "trace_integrity_input"
+    assert marker["status"] == "degraded"
+    assert any("missing or empty before worker execution" in issue for issue in marker["issues"])
+
+
 def test_kernel_worker_handoff_preserves_trace_integrity_findings():
     malformed = [{"step": "accepted", "status": "completed"}, "corrupt-entry"]
     prepared = main.prepare_kernel_trace_for_worker(malformed)
@@ -9060,6 +10441,152 @@ def test_kernel_worker_handoff_preserves_trace_integrity_findings():
     ]
 
 
+def test_kernel_trace_persistence_bounds_payload_and_preserves_integrity_marker():
+    trace = [{"step": "event", "index": index} for index in range(510)] + ["corrupt-entry"]
+    bounded = main.bound_kernel_trace_for_persistence(trace)
+
+    assert len(bounded) == main.MAX_KERNEL_TRACE_ITEMS
+    assert bounded[0] == {"step": "event", "index": 11}
+    assert bounded[-1]["step"] == "trace_integrity_input"
+    assert bounded[-1]["status"] == "degraded"
+    assert bounded[-1]["issues"] == [
+        "1 malformed trace entries were discarded",
+        f"trace exceeded the {main.MAX_KERNEL_TRACE_ITEMS}-entry history window; older entries were truncated",
+    ]
+
+    restored, issues = main.restore_kernel_trace_for_execution(bounded)
+    assert len(restored) == main.MAX_KERNEL_TRACE_ITEMS - 1
+    assert issues == bounded[-1]["issues"]
+
+
+def test_kernel_run_creation_bounds_initial_trace_before_first_persist(monkeypatch):
+    class FakeConnection:
+        def __init__(self):
+            self.params = None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, query, params):
+            self.params = params
+            return None
+
+    connection = FakeConnection()
+    monkeypatch.setattr(main, "kernel_connection", lambda: connection)
+    oversized_trace = [
+        {"step": "event", "payload": "x" * (main.MAX_KERNEL_TRACE_BYTES + 100)}
+    ]
+
+    created = main.create_kernel_run_record(
+        "run-initial-trace-boundary", "Проверь ограничение истории", [], None, oversized_trace
+    )
+
+    persisted_trace = json.loads(connection.params[3])
+    encoded = json.dumps(persisted_trace, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    assert created["trace"] == persisted_trace
+    assert len(json.dumps(created["trace"], ensure_ascii=False, separators=(",", ":")).encode("utf-8")) <= main.MAX_KERNEL_TRACE_BYTES
+    assert created["trace"][-1]["step"] == "trace_integrity_input"
+    assert len(encoded) <= main.MAX_KERNEL_TRACE_BYTES
+    assert persisted_trace[-1]["step"] == "trace_integrity_input"
+    assert persisted_trace[-1]["status"] == "degraded"
+
+
+def test_kernel_trace_persistence_enforces_serialized_byte_budget():
+    trace = [
+        {"step": "small", "index": 1},
+        {"step": "large", "payload": "x" * (main.MAX_KERNEL_TRACE_BYTES + 100)},
+        {"step": "small", "index": 2},
+    ]
+    bounded = main.bound_kernel_trace_for_persistence(trace)
+    encoded = main.json.dumps(bounded, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+    assert len(encoded) <= main.MAX_KERNEL_TRACE_BYTES
+    assert bounded[-1]["step"] == "trace_integrity_input"
+    assert bounded[-1]["status"] == "degraded"
+    assert any("persistence budget" in issue for issue in bounded[-1]["issues"])
+    assert [item.get("index") for item in bounded[:-1]] == [1, 2]
+
+
+def test_kernel_trace_byte_budget_matches_compact_json_persistence():
+    import inspect
+
+    trace = [{
+        "step": "wide",
+        "payload": {f"k{index:05d}": "v" * 8 for index in range(46_000)},
+    }]
+    bounded = main.bound_kernel_trace_for_persistence(trace)
+    compact_size = len(json.dumps(
+        bounded, ensure_ascii=False, separators=(",", ":")
+    ).encode("utf-8"))
+    default_size = len(json.dumps(bounded, ensure_ascii=False).encode("utf-8"))
+
+    assert compact_size <= main.MAX_KERNEL_TRACE_BYTES
+    assert default_size > main.MAX_KERNEL_TRACE_BYTES
+    assert 'separators=(",", ":")' in inspect.getsource(main.persist_kernel_run)
+    assert 'separators=(",", ":")' in inspect.getsource(main.create_kernel_run_record)
+    assert 'separators=(",", ":")' in inspect.getsource(main.recover_expired_kernel_runs)
+
+
+def test_kernel_trace_persistence_reserves_marker_slot_and_bounds_unicode_marker_bytes():
+    trace = [
+        {"step": "event", "index": index}
+        for index in range(main.MAX_KERNEL_TRACE_ITEMS)
+    ]
+    trace.append({
+        "step": "trace_integrity_input",
+        "status": "degraded",
+        "issues": ["ошибка" * 100],
+    })
+    bounded = main.bound_kernel_trace_for_persistence(trace)
+    encoded = main.json.dumps(bounded, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+    assert len(bounded) <= main.MAX_KERNEL_TRACE_ITEMS
+    assert len(encoded) <= main.MAX_KERNEL_TRACE_BYTES
+    assert bounded[-1]["step"] == "trace_integrity_input"
+    assert len([item for item in bounded if item.get("step") == "event"]) == main.MAX_KERNEL_TRACE_ITEMS - 1
+
+
+def test_kernel_trace_persistence_discards_non_json_values_and_marks_degraded():
+    trace = [
+        {"step": "valid", "index": 1},
+        {"step": "invalid", "payload": object()},
+    ]
+    bounded = main.bound_kernel_trace_for_persistence(trace)
+
+    assert bounded[0] == {"step": "valid", "index": 1}
+    assert bounded[-1]["step"] == "trace_integrity_input"
+    assert bounded[-1]["status"] == "degraded"
+    assert any("non-JSON trace entries" in issue for issue in bounded[-1]["issues"])
+
+
+def test_kernel_trace_persistence_discards_recursive_values_without_crashing():
+    recursive_payload = {}
+    recursive_payload["self"] = recursive_payload
+    trace = [
+        {"step": "valid", "index": 1},
+        {"step": "recursive", "payload": recursive_payload},
+    ]
+
+    bounded = main.bound_kernel_trace_for_persistence(trace)
+
+    assert bounded[0] == {"step": "valid", "index": 1}
+    assert bounded[-1]["step"] == "trace_integrity_input"
+    assert bounded[-1]["status"] == "degraded"
+    assert any("non-JSON trace entries" in issue for issue in bounded[-1]["issues"])
+
+
+def test_kernel_trace_persistence_keeps_existing_integrity_findings():
+    trace = [
+        {"step": "event", "index": 1},
+        {"step": "trace_integrity_input", "status": "degraded", "issues": ["earlier truncation"]},
+    ]
+    bounded = main.bound_kernel_trace_for_persistence(trace)
+    assert bounded[-1]["issues"] == ["earlier truncation"]
+
+
 def test_kernel_trace_integrity_reports_malformed_and_truncated_history():
     assert main.kernel_trace_integrity_issues(None) == []
     assert main.kernel_trace_integrity_issues([{"step": "accepted"}]) == []
@@ -9070,6 +10597,39 @@ def test_kernel_trace_integrity_reports_malformed_and_truncated_history():
     assert main.kernel_trace_integrity_issues(oversized) == [
         f"trace exceeded the {main.MAX_KERNEL_TRACE_ITEMS}-entry history window; older entries were truncated"
     ]
+
+
+
+@pytest.mark.parametrize(
+    "marker,expected_issue",
+    [
+        (
+            {"step": "trace_integrity_input", "status": "unknown", "issues": []},
+            "invalid status",
+        ),
+        (
+            {"step": "trace_integrity_input", "status": "completed", "issues": ["history lost"]},
+            "inconsistent completed status",
+        ),
+        (
+            {"step": "trace_integrity_input", "status": "degraded", "issues": [None]},
+            "malformed issue entries",
+        ),
+        (
+            {"step": "trace_integrity_input", "status": "degraded"},
+            "degraded integrity marker",
+        ),
+    ],
+)
+def test_kernel_trace_integrity_rejects_malformed_persisted_markers(marker, expected_issue):
+    issues = main.kernel_trace_integrity_issues([{"step": "accepted"}, marker])
+
+    assert any(expected_issue in issue for issue in issues)
+    restored, restored_issues = main.restore_kernel_trace_for_execution(
+        [{"step": "accepted"}, marker]
+    )
+    assert restored == [{"step": "accepted"}]
+    assert any(expected_issue in issue for issue in restored_issues)
 
 
 def test_kernel_run_diagnostics_warns_when_trace_history_is_malformed_or_truncated():
@@ -9194,6 +10754,40 @@ def test_async_database_routes_offload_sync_postgres_operations():
     image_source = inspect.getsource(main.analyze_image)
     assert "asyncio.to_thread(" in image_source
     assert "save_active_object_context" in image_source
+
+
+def test_stale_push_cleanup_is_conditional_on_original_subscription_keys(monkeypatch):
+    captured = {}
+
+    class Connection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+
+        def executemany(self, query, params):
+            captured["query"] = query
+            captured["params"] = params
+
+    monkeypatch.setattr(main, "push_connection", lambda: Connection())
+    snapshot = [{
+        "endpoint": "https://push.example/endpoint",
+        "p256dh": "old-public-key",
+        "auth": "old-auth-key",
+    }]
+    main._delete_stale_push_subscriptions_if_unchanged(snapshot)
+
+    assert "AND p256dh = %s AND auth = %s" in captured["query"]
+    assert captured["params"] == [
+        ("https://push.example/endpoint", "old-public-key", "old-auth-key")
+    ]
+
+
+    import inspect
+
+    worker_source = inspect.getsource(main.reminder_worker)
+    assert worker_source.count("stale.append(row)") == 2
+    assert 'stale.append(row["endpoint"])' not in worker_source
 
 
 def test_reminder_worker_database_helpers_are_synchronous_and_bounded():
@@ -9489,6 +11083,21 @@ def test_idempotent_kernel_replay_preserves_valid_saved_trace():
     assert main.restore_idempotent_kernel_steps(stored_trace) == stored_trace
 
 
+def test_idempotent_kernel_replay_bounds_oversized_saved_trace():
+    stored_trace = [
+        {"step": "accepted", "status": "completed"},
+        {"step": "legacy-large", "payload": "x" * (main.MAX_KERNEL_TRACE_BYTES + 100)},
+    ]
+
+    steps = main.restore_idempotent_kernel_steps(stored_trace)
+    encoded = json.dumps(steps, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+    assert len(encoded) <= main.MAX_KERNEL_TRACE_BYTES
+    assert steps[-1]["step"] == "trace_integrity_input"
+    assert steps[-1]["status"] == "degraded"
+    assert any("persistence budget" in issue for issue in steps[-1]["issues"])
+
+
 
 def test_kernel_lease_loss_while_persisting_failure_is_not_swallowed(monkeypatch):
     async def empty_context(task):
@@ -9517,3 +11126,269 @@ def test_kernel_lease_loss_while_persisting_failure_is_not_swallowed(monkeypatch
         ))
 
     assert persisted_statuses == ["running", "failed"]
+
+@pytest.mark.parametrize("completion_outcome", ["lost", "storage_error"])
+def test_telegram_acknowledges_confirmed_delivery_when_completion_record_fails(
+    monkeypatch, completion_outcome
+):
+    monkeypatch.setattr(main, "TELEGRAM_BOT_TOKEN", "test-bot-token")
+    monkeypatch.setattr(main, "TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret-long-enough")
+    monkeypatch.setattr(main, "TELEGRAM_ALLOWED_USER_IDS", {"123"})
+    monkeypatch.setattr(main, "available_providers", lambda: [{"id": "test-provider"}])
+    monkeypatch.setattr(main, "claim_telegram_update", lambda update_id, owner: "claimed")
+    released = []
+    monkeypatch.setattr(
+        main, "release_telegram_update",
+        lambda update_id, owner: released.append(update_id),
+    )
+
+    def fail_completion(update_id, owner):
+        if completion_outcome == "storage_error":
+            raise RuntimeError("private database details")
+        return False
+
+    monkeypatch.setattr(main, "complete_telegram_update", fail_completion)
+
+    async def fake_route(*args, **kwargs):
+        return "Ответ доставлен", "test-provider/model"
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"ok": True}
+
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, json):
+            assert url.endswith("/sendMessage")
+            return FakeResponse()
+
+    monkeypatch.setattr(main, "route_with_web_research", fake_route)
+    monkeypatch.setattr(main.httpx, "AsyncClient", FakeAsyncClient)
+    response = client.post(
+        "/v1/telegram/webhook",
+        headers={"X-Telegram-Bot-Api-Secret-Token": "test-webhook-secret-long-enough"},
+        json={"update_id": 9031, "message": {
+            "text": "Проверь защиту от повторной отправки",
+            "from": {"id": 123},
+            "chat": {"id": 123, "type": "private"},
+        }},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"ok": True}
+    assert released == []
+
+def test_kernel_checkpoint_recovery_ignores_interrupted_attempt_without_shadowing_valid_result():
+    fingerprint = "c" * 64
+    reply = "Проверенный ранее ответ агента"
+    digest = main.hashlib.sha256((fingerprint + "\0" + reply).encode("utf-8")).hexdigest()
+    trace = [
+        {
+            "step": "agent_checkpoint",
+            "agent": "researcher:step-1",
+            "status": "completed",
+            "model": "provider:model",
+            "reply": reply,
+            "checkpoint_fingerprint": fingerprint,
+            "reply_sha256": digest,
+        },
+        {
+            "step": "agent_checkpoint",
+            "agent": "researcher:step-1",
+            "status": "running",
+            "model": "provider:model",
+            "reply": "",
+            "checkpoint_fingerprint": fingerprint,
+            "reply_sha256": "",
+        },
+        {
+            "step": "agent_checkpoint",
+            "agent": "researcher:step-2",
+            "status": "running",
+            "model": "provider:model",
+            "reply": "",
+            "checkpoint_fingerprint": "d" * 64,
+            "reply_sha256": "",
+        },
+    ]
+
+    recovered = main.collect_resumable_agent_checkpoints(trace)
+
+    assert set(recovered) == {"researcher:step-1"}
+    assert recovered["researcher:step-1"]["reply"] == reply
+    assert recovered["researcher:step-1"]["status"] == "completed"
+
+def test_provider_source_annotation_parser_handles_direct_and_wrapped_shapes():
+    from types import SimpleNamespace
+
+    direct = {"type": "url_citation", "url": "https://direct.example/source", "title": "Direct"}
+    wrapped = SimpleNamespace(url_citation=SimpleNamespace(
+        url="https://wrapped.example/source", title="Wrapped"
+    ))
+    assert main.normalize_provider_web_source_annotation(direct) == (
+        "Direct", "https://direct.example/source"
+    )
+    assert main.normalize_provider_web_source_annotation(wrapped) == (
+        "Wrapped", "https://wrapped.example/source"
+    )
+    assert main.normalize_provider_web_source_annotation({
+        "type": "other", "url": "https://ignored.example/source"
+    }) is None
+
+
+def test_provider_source_extractor_deduplicates_dict_and_sdk_annotations():
+    from types import SimpleNamespace
+
+    payload = SimpleNamespace(output=[
+        SimpleNamespace(content=[
+            SimpleNamespace(annotations=[
+                {"type": "url_citation", "url": "https://direct.example/a", "title": "Direct"},
+                SimpleNamespace(url_citation=SimpleNamespace(
+                    url="https://wrapped.example/b", title="Wrapped"
+                )),
+                SimpleNamespace(type="url_citation", url="https://direct.example/a", title="Duplicate"),
+                {"type": "other", "url": "https://ignored.example/c", "title": "Ignored"},
+            ])
+        ])
+    ])
+    assert main.extract_provider_web_source_links(payload) == [
+        ("Direct", "https://direct.example/a"),
+        ("Wrapped", "https://wrapped.example/b"),
+    ]
+
+
+def test_provider_citation_normalization_rejects_unsafe_urls_and_bounds_titles():
+    assert main.normalize_provider_web_source_link("https://user:pass@example.org/x", "bad") is None
+    assert main.normalize_provider_web_source_link("https://example.org:bad/x", "bad") is None
+    assert main.normalize_provider_web_source_link("https://example.org/<x>", "bad") is None
+    normalized = main.normalize_provider_web_source_link(
+        "https://safe.example/source", "  Safe\n[title]\x01 " + ("x" * 300)
+    )
+    assert normalized is not None
+    assert normalized[1] == "https://safe.example/source"
+    assert len(normalized[0]) <= 240
+    assert "\n" not in normalized[0]
+    assert "\x01" not in normalized[0]
+
+
+def test_provider_citation_markdown_renderer_escapes_title_and_delimits_url():
+    rendered = main.format_provider_web_source_links([
+        ("title [with]\\ syntax", "https://example.org/a_(b)")
+    ])
+    assert rendered == "- [title \\[with\\]\\\\ syntax](<https://example.org/a_(b)>)"
+
+def test_memory_graph_retrieval_preserves_incoming_declared_contradiction(monkeypatch):
+    from datetime import datetime, timezone
+
+    class Result:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def fetchall(self):
+            return self.rows
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, query, params=None):
+            if "FROM omnia_memory m LEFT JOIN" in query:
+                return Result([{
+                    "id": 22,
+                    "text": "Текущая выбранная запись",
+                    "created_at": datetime(2026, 12, 30, tzinfo=timezone.utc),
+                    "full_text_score": 0.9,
+                    "memory_kind": "note",
+                    "source": "user_input",
+                    "confidence": None,
+                    "task_id": None,
+                    "verification_status": "unverified",
+                }])
+            if "FROM omnia_memory_evidence" in query:
+                return Result([])
+            if "FROM omnia_memory_relations r" in query:
+                return Result([{
+                    "id": 91,
+                    "source_memory_id": 11,
+                    "target_memory_id": 22,
+                    "relation_type": "contradicts",
+                    "confidence": 0.7,
+                    "rationale": "Автор явно отметил противоречие.",
+                    "created_by": "creator",
+                    "source_text": "Связанная исходная запись",
+                    "target_text": "Текущая выбранная запись",
+                    "source_relations_truncated": False,
+                    "target_relations_truncated": False,
+                }])
+            raise AssertionError("Unexpected memory query")
+
+    monkeypatch.setattr(main, "memory_connection", lambda: FakeConnection())
+    items = main.retrieve_relevant_memories("текущая выбранная запись", limit=1)
+
+    assert len(items) == 1
+    assert items[0]["conflict_status"] == "declared_conflict"
+    assert items[0]["conflicts_with"] == [11]
+    assert items[0]["relations"] == [{
+        "relation_id": 91,
+        "relation_type": "contradicts",
+        "confidence": 0.7,
+        "rationale": "Автор явно отметил противоречие.",
+        "declared_by": "creator",
+        "direction": "incoming",
+        "related_memory_id": 11,
+        "related_text": "Связанная исходная запись",
+    }]
+
+
+def test_kernel_run_diagnostics_reports_interrupted_and_exhausted_recovery():
+    requeued = main.kernel_run_diagnostics([
+        {"step": "recovery", "status": "requeued", "error": "worker_lease_expired"},
+    ], "queued")
+    assert requeued["partial"] is True
+    assert any("поставлен на повторное выполнение" in warning for warning in requeued["warnings"])
+
+    exhausted = main.kernel_run_diagnostics([
+        {"step": "recovery", "status": "failed", "error": "recovery_attempt_limit"},
+    ], "failed")
+    assert exhausted["partial"] is True
+    assert any("исчерпан лимит попыток" in warning for warning in exhausted["warnings"])
+
+
+
+def test_kernel_worker_activity_is_not_marked_when_lease_commit_fails(monkeypatch):
+    class Cursor:
+        rowcount = 1
+
+    class FailingCommitConnection:
+        def __enter__(self):
+            return self
+
+        def execute(self, _query, _params):
+            return Cursor()
+
+        def __exit__(self, exc_type, exc, traceback):
+            if exc_type is None:
+                raise RuntimeError("simulated transaction commit failure")
+            return False
+
+    monkeypatch.setattr(main.app.state, "kernel_worker_last_activity_at", 123.0, raising=False)
+    monkeypatch.setattr(main, "kernel_connection", FailingCommitConnection)
+
+    with pytest.raises(RuntimeError, match="simulated transaction commit failure"):
+        main.refresh_kernel_lease("commit-failure-run", "commit-failure-worker")
+
+    assert main.app.state.kernel_worker_last_activity_at == 123.0
