@@ -11139,21 +11139,21 @@ def test_provider_source_annotation_parser_handles_direct_and_wrapped_shapes():
     }) is None
 
 
-def test_provider_source_extractor_deduplicates_direct_and_wrapped_annotations():
+def test_provider_source_extractor_deduplicates_dict_and_sdk_annotations():
     from types import SimpleNamespace
 
-    payload = {
-        "output": [{
-            "content": [{
-                "annotations": [
-                    {"type": "url_citation", "url": "https://direct.example/a", "title": "Direct"},
-                    {"url_citation": {"url": "https://wrapped.example/b", "title": "Wrapped"}},
-                    {"type": "url_citation", "url": "https://direct.example/a", "title": "Duplicate"},
-                    {"type": "other", "url": "https://ignored.example/c", "title": "Ignored"},
-                ]
-            }]
-        }]
-    }
+    payload = SimpleNamespace(output=[
+        SimpleNamespace(content=[
+            SimpleNamespace(annotations=[
+                {"type": "url_citation", "url": "https://direct.example/a", "title": "Direct"},
+                SimpleNamespace(url_citation=SimpleNamespace(
+                    url="https://wrapped.example/b", title="Wrapped"
+                )),
+                SimpleNamespace(type="url_citation", url="https://direct.example/a", title="Duplicate"),
+                {"type": "other", "url": "https://ignored.example/c", "title": "Ignored"},
+            ])
+        ])
+    ])
     assert main.extract_provider_web_source_links(payload) == [
         ("Direct", "https://direct.example/a"),
         ("Wrapped", "https://wrapped.example/b"),
