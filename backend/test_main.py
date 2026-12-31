@@ -4039,8 +4039,8 @@ def test_kernel_memory_retrieval_failure_is_visible_but_nonfatal(monkeypatch):
         ],
     ))
     assert any("Контекст долговременной памяти недоступен" in prompt for prompt in prompts)
-    assert any("Входной контекст был ограничен" in prompt for prompt in prompts)
     assert persisted[-1][1] == "completed"
+    assert "Входной контекст памяти был ограничен" in persisted[-1][3]
     assert any(step["step"] == "memory_retrieval" and step["status"] == "degraded"
                for step in persisted[-1][2])
 
