@@ -7196,6 +7196,13 @@ def _complete_worker_reminder_delivery(reminder_id: int, worker_id: str) -> bool
         return complete_reminder_delivery(conn, reminder_id, worker_id)
 
 
+def count_delivered_reminder_subscriptions(
+    subscriptions: list[dict[str, object]], receipts: dict[str, str]
+) -> int:
+    """Count successful receipts only for endpoints in the current subscription snapshot."""
+    return sum(1 for row in subscriptions if receipts.get(row["endpoint"]) == "delivered")
+
+
 def reminder_delivery_is_complete(subscription_count: int, resolved_count: int, delivered_count: int) -> bool:
     """Only complete a reminder after every subscription has a resolved outcome."""
     return (
@@ -7223,7 +7230,7 @@ async def reminder_worker():
                             receipts = await asyncio.to_thread(
                                 load_reminder_delivery_receipts, reminder["id"]
                             )
-                            delivered = sum(1 for outcome in receipts.values() if outcome == "delivered")
+                            delivered = count_delivered_reminder_subscriptions(subscriptions, receipts)
                             resolved = 0
                             stale: list[str] = []
                             payload = json.dumps({
