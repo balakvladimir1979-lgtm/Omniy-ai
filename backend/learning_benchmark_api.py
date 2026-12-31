@@ -669,6 +669,7 @@ def build_learning_benchmark_router(
                             case["query"],
                             manifest["parameters"]["result_limit"],
                             manifest_payload,
+                            connection=conn,
                         )
                     except (TypeError, ValueError) as exc:
                         raise HTTPException(status_code=422, detail=f"Retrieval execution failed for {case['query_id']}") from exc
