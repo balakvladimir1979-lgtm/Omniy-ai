@@ -7513,6 +7513,25 @@ def test_kernel_audit_rejects_zero_headers_with_unresolved_issue_in_body():
     assert main.kernel_audit_requires_correction(audit)
 
 
+@pytest.mark.parametrize(
+    "unresolved_text",
+    [
+        "Не удалось подтвердить дату выпуска.",
+        "Не смогли проверить первичный документ.",
+        "Невозможно подтвердить происхождение предмета.",
+        "Недостаточно доказательств для вывода.",
+    ],
+)
+def test_kernel_audit_rejects_zero_headers_when_body_admits_verification_gap(unresolved_text):
+    audit = (
+        "СТАТУС: ПРОВЕРЕНО\\n"
+        "НЕЗАКРЫТЫЕ ЗАМЕЧАНИЯ: 0\\n"
+        "НЕПОДТВЕРЖДЁННЫЕ УТВЕРЖДЕНИЯ: 0\\n"
+        + unresolved_text
+    )
+    assert main.kernel_audit_requires_correction(audit)
+
+
 def test_kernel_audit_accepts_zero_headers_with_explicit_no_issue_body():
     audit = (
         "СТАТУС: ПРОВЕРЕНО\n"
