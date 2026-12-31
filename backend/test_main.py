@@ -10012,6 +10012,33 @@ def test_async_database_routes_offload_sync_postgres_operations():
     assert "save_active_object_context" in image_source
 
 
+def test_stale_push_cleanup_is_conditional_on_original_subscription_keys(monkeypatch):
+    captured = {}
+
+    class Connection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+
+        def executemany(self, query, params):
+            captured["query"] = query
+            captured["params"] = params
+
+    monkeypatch.setattr(main, "push_connection", lambda: Connection())
+    snapshot = [{
+        "endpoint": "https://push.example/endpoint",
+        "p256dh": "old-public-key",
+        "auth": "old-auth-key",
+    }]
+    main._delete_stale_push_subscriptions_if_unchanged(snapshot)
+
+    assert "AND p256dh = %s AND auth = %s" in captured["query"]
+    assert captured["params"] == [
+        ("https://push.example/endpoint", "old-public-key", "old-auth-key")
+    ]
+
+
 def test_reminder_worker_database_helpers_are_synchronous_and_bounded():
     import inspect
 
