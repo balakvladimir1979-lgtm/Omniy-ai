@@ -1510,3 +1510,41 @@ def test_postgres_concurrent_duplicate_memory_relations_create_exactly_one_edge(
             (source["id"], target["id"]),
         ).fetchall()
     assert len(edges) == 1
+
+
+def test_postgres_memory_and_provenance_write_roll_back_atomically():
+    memory_text = "Atomic memory provenance rollback regression"
+    constraint_name = "test_reject_memory_provenance_insert"
+    with main.memory_connection() as conn:
+        conn.execute(
+            f"ALTER TABLE omnia_memory_provenance ADD CONSTRAINT {constraint_name} "
+            "CHECK (memory_kind <> 'fact')"
+        )
+
+    try:
+        with pytest.raises(psycopg.errors.CheckViolation):
+            main.save_memory(
+                main.MemoryWrite(
+                    text=memory_text,
+                    memory_kind="fact",
+                    confidence=0.7,
+                    task_id="memory-atomicity-regression",
+                ),
+                None,
+            )
+    finally:
+        with main.memory_connection() as conn:
+            conn.execute(
+                f"ALTER TABLE omnia_memory_provenance DROP CONSTRAINT IF EXISTS {constraint_name}"
+            )
+
+    with main.memory_connection() as conn:
+        persisted = conn.execute(
+            "SELECT id FROM omnia_memory WHERE text=%s", (memory_text,)
+        ).fetchall()
+        provenance = conn.execute(
+            "SELECT memory_id FROM omnia_memory_provenance "
+            "WHERE task_id='memory-atomicity-regression'"
+        ).fetchall()
+    assert persisted == []
+    assert provenance == []
