@@ -5799,11 +5799,9 @@ async def run_closed_kernel(
     try:
         try:
             remembered, learned, retrieval_errors = await retrieve_kernel_context_async(task)
-            input_limits = [
-                str(item.get("detail") or "") for item in trace
-                if item.get("step") == "memory_input" and item.get("status") == "degraded"
-            ]
-            retrieval_limits = input_limits + memory_retrieval_limit_reasons(remembered, learned) + retrieval_errors
+            # Input-memory truncation is reported by the memory_input trace event.
+            # Keep retrieval diagnostics scoped to the retrieval operation itself.
+            retrieval_limits = memory_retrieval_limit_reasons(remembered, learned) + retrieval_errors
             if retrieval_limits:
                 memory_state = "degraded"
                 memory_diagnostics = "Извлечение контекста памяти и уроков частичное: " + "; ".join(retrieval_limits) + "."
