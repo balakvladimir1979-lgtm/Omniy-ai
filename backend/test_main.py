@@ -458,6 +458,30 @@ def test_chat_rate_limit(monkeypatch):
     assert client.post("/v1/chat", headers=headers, json=payload).status_code == 429
 
 
+def test_cors_preflight_allows_kernel_idempotency_header():
+    from fastapi.middleware.cors import CORSMiddleware
+
+    cors_app = CORSMiddleware(
+        app=main.app,
+        allow_origins=["https://client.example"],
+        allow_credentials=False,
+        allow_methods=["GET", "POST"],
+        allow_headers=main.CORS_ALLOWED_HEADERS,
+    )
+    cors_client = TestClient(cors_app)
+    response = cors_client.options(
+        "/v1/kernel/execute",
+        headers={
+            "Origin": "https://client.example",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "authorization,content-type,idempotency-key",
+        },
+    )
+
+    assert response.status_code == 200
+    assert "idempotency-key" in response.headers["access-control-allow-headers"].lower()
+
+
 def test_security_headers_are_present():
     response = client.get("/health")
     assert response.headers["x-content-type-options"] == "nosniff"
