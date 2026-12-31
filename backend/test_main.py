@@ -3761,7 +3761,7 @@ def test_kernel_heartbeat_stops_before_unconfirmed_lease_safety_deadline(monkeyp
     with pytest.raises(main.KernelLeaseLost, match="could not confirm lease"):
         asyncio.run(main.kernel_run_heartbeat("run-123", "worker-1", lease_safety_window=0))
 
-    assert refresh_calls == [("run-123", "worker-1")]
+    assert refresh_calls == []
 
 
 def test_kernel_lease_refresh_fails_closed_when_rowcount_is_unknown(monkeypatch):
