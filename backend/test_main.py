@@ -4135,6 +4135,17 @@ def test_kernel_run_diagnostics_reports_partial_agents_and_degraded_memory():
     assert any("Долговременная память" in warning for warning in result["warnings"])
     assert any("Повторный аудит" in warning for warning in result["warnings"])
 
+def test_kernel_run_diagnostics_ignores_malformed_agent_conflict_count():
+    result = main.kernel_run_diagnostics([
+        {"step": "planning_and_specialists", "status": "completed",
+         "partial": False, "failed_agents": [],
+         "statement_conflicts": {"conflict_count": "corrupt"}},
+        {"step": "final_synthesis", "status": "completed"},
+    ])
+    assert result["partial"] is False
+    assert result["warnings"] == []
+
+
 def test_kernel_run_diagnostics_preserves_possible_agent_conflict_warning():
     result = main.kernel_run_diagnostics([
         {"step": "planning_and_specialists", "status": "completed",
