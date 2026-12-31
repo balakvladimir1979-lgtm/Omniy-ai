@@ -6803,6 +6803,12 @@ def kernel_run_diagnostics(trace: object, run_status: str = "") -> dict[str, obj
                 "История выполнения ядра повреждена или усечена; полнота прежних этапов не подтверждена."
                 + (" Подробности: " + detail[:400] if detail else "")
             )
+        elif name == "memory_input" and status == "degraded":
+            detail = str(step.get("detail") or "").strip()
+            warnings.append(
+                "Входной контекст памяти был ограничен до обработки; часть предоставленных сведений не передана ядру."
+                + (" Подробности: " + detail[:400] if detail else "")
+            )
         elif name == "memory_retrieval" and status == "degraded":
             detail = str(step.get("detail") or "").strip()
             warnings.append(
