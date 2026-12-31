@@ -2698,13 +2698,20 @@ if (teamForm) teamForm.addEventListener("submit", async event => {
     const data = await response.json();
     if (!response.ok) throw new Error(data.detail || "Не удалось запустить команду");
     const result = document.createElement("div");
+    const teamWarnings = [];
     if (data.partial) {
+      const failed = (data.failed_agents || []).map(item => item.agent + (item.error ? ": " + item.error : "")).join("; ");
+      teamWarnings.push("ЧАСТИЧНЫЙ РЕЗУЛЬТАТ: не все агенты завершили работу." + (failed ? " Сбои: " + failed : ""));
+    }
+    if (data.memory_context_status === "degraded") {
+      teamWarnings.push("КОНТЕКСТ ДОЛГОВРЕМЕННОЙ ПАМЯТИ ЗАГРУЖЕН НЕ ПОЛНОСТЬЮ: часть записей, связей, свидетельств или одобренных уроков могла быть пропущена. Важные выводы следует сверить с исходными данными.");
+    }
+    teamWarnings.forEach(message => {
       const warning = document.createElement("p");
       warning.className = "hint";
-      const failed = (data.failed_agents || []).map(item => item.agent + (item.error ? ": " + item.error : "")).join("; ");
-      warning.textContent = "ЧАСТИЧНЫЙ РЕЗУЛЬТАТ: не все агенты завершили работу." + (failed ? " Сбои: " + failed : "");
+      warning.textContent = message;
       result.append(warning);
-    }
+    });
     (data.stages || []).forEach(stage => {
       const section = document.createElement("section");
       const heading = document.createElement("h4");
