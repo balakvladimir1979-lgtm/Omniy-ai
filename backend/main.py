@@ -6878,6 +6878,18 @@ async def telegram_webhook(request: Request, secret_token: str | None = Header(d
     enforce_rate_limit("telegram:" + sender_id, CHAT_RATE_LIMIT, 60)
     if not available_providers():
         raise HTTPException(status_code=503, detail="AI provider key is not configured")
+    update_id = update.get("update_id")
+    if type(update_id) is not int or update_id < 0:
+        # Valid Telegram message updates always carry an integer update_id.
+        # A malformed payload is acknowledged but never processed without a replay key.
+        return {"ok": True}
+    lease_owner = uuid.uuid4().hex
+    claim_state = claim_telegram_update(update_id, lease_owner)
+    if claim_state == "completed":
+        return {"ok": True}
+    if claim_state != "claimed":
+        # Ask Telegram to retry after the active worker finishes or its lease expires.
+        raise HTTPException(status_code=503, detail="Telegram update is already being processed")
     try:
         instructions = (
             "Ты OMNIA AI 3.0 — личная система ИИ создателя. Отвечай по-русски, честно и конкретно. "
@@ -6898,8 +6910,14 @@ async def telegram_webhook(request: Request, secret_token: str | None = Header(d
                 json={"chat_id": chat["id"], "text": answer},
             )
             response.raise_for_status()
+        if not complete_telegram_update(update_id, lease_owner):
+            raise RuntimeError("Telegram update lease was lost before completion could be recorded")
         return {"ok": True}
     except Exception as exc:
+        try:
+            release_telegram_update(update_id, lease_owner)
+        except Exception:
+            logger.exception("Failed to release Telegram update claim %s", update_id)
         raise HTTPException(status_code=502, detail="Telegram reply could not be delivered") from exc
 
 
