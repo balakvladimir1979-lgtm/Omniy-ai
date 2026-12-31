@@ -3627,14 +3627,25 @@ def test_team_reuses_completed_agent_checkpoints_without_repeating_provider_call
         monkeypatch.setattr(main, "route_ai_request", unexpected_route)
         monkeypatch.setattr(main, "route_with_web_research", unexpected_route)
         resumed = await main._run_team_impl(
-            request, None, None, resume_checkpoints=checkpoints
+            request, None, None, progress_callback=save_checkpoint,
+            resume_checkpoints=checkpoints
         )
         assert [item["agent"] for item in resumed["stages"]] == [
             "coordinator", "researcher", "engineer", "analyst"
         ]
         assert all(item["status"] == "completed" and item.get("resumed") for item in resumed["stages"])
         assert resumed["stages"][1]["reply"] == "Исследование"
-        assert callback_calls == ["coordinator", "researcher", "engineer", "analyst"]
+        assert callback_calls == [
+            "coordinator", "researcher", "engineer", "analyst",
+            "coordinator", "researcher", "engineer", "analyst",
+        ]
+        assert all(item.get("reply_sha256") for item in checkpoints.values())
+        assert all(
+            item["reply_sha256"] == main.hashlib.sha256(
+                (item["checkpoint_fingerprint"] + "\\0" + item["reply"]).encode()
+            ).hexdigest()
+            for item in checkpoints.values()
+        )
 
     monkeypatch.setattr(main, "route_ai_request", first_route)
     monkeypatch.setattr(main, "route_with_web_research", first_research)
