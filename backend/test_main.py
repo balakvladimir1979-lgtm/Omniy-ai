@@ -11139,6 +11139,27 @@ def test_provider_source_annotation_parser_handles_direct_and_wrapped_shapes():
     }) is None
 
 
+def test_provider_source_extractor_deduplicates_direct_and_wrapped_annotations():
+    from types import SimpleNamespace
+
+    payload = {
+        "output": [{
+            "content": [{
+                "annotations": [
+                    {"type": "url_citation", "url": "https://direct.example/a", "title": "Direct"},
+                    {"url_citation": {"url": "https://wrapped.example/b", "title": "Wrapped"}},
+                    {"type": "url_citation", "url": "https://direct.example/a", "title": "Duplicate"},
+                    {"type": "other", "url": "https://ignored.example/c", "title": "Ignored"},
+                ]
+            }]
+        }]
+    }
+    assert main.extract_provider_web_source_links(payload) == [
+        ("Direct", "https://direct.example/a"),
+        ("Wrapped", "https://wrapped.example/b"),
+    ]
+
+
 def test_provider_citation_normalization_rejects_unsafe_urls_and_bounds_titles():
     assert main.normalize_provider_web_source_link("https://user:pass@example.org/x", "bad") is None
     assert main.normalize_provider_web_source_link("https://example.org:bad/x", "bad") is None
