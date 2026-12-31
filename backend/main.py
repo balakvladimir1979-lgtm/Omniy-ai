@@ -6107,7 +6107,7 @@ def create_kernel_run_record(
     initial_trace: list[dict[str, object]],
 ) -> dict[str, object]:
     """Persist a queued run and atomically resolve a concurrent idempotency-key winner."""
-    serialized_trace = json.dumps(initial_trace, ensure_ascii=False)
+    serialized_trace = json.dumps(bound_kernel_trace_for_persistence(initial_trace), ensure_ascii=False)
     serialized_memory = json.dumps(memory, ensure_ascii=False)
     with kernel_connection() as conn:
         if request_key:
