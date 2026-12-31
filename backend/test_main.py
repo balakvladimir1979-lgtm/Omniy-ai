@@ -11121,6 +11121,24 @@ def test_kernel_checkpoint_recovery_ignores_interrupted_attempt_without_shadowin
     assert recovered["researcher:step-1"]["reply"] == reply
     assert recovered["researcher:step-1"]["status"] == "completed"
 
+def test_provider_source_annotation_parser_handles_direct_and_wrapped_shapes():
+    from types import SimpleNamespace
+
+    direct = {"type": "url_citation", "url": "https://direct.example/source", "title": "Direct"}
+    wrapped = SimpleNamespace(url_citation=SimpleNamespace(
+        url="https://wrapped.example/source", title="Wrapped"
+    ))
+    assert main.normalize_provider_web_source_annotation(direct) == (
+        "Direct", "https://direct.example/source"
+    )
+    assert main.normalize_provider_web_source_annotation(wrapped) == (
+        "Wrapped", "https://wrapped.example/source"
+    )
+    assert main.normalize_provider_web_source_annotation({
+        "type": "other", "url": "https://ignored.example/source"
+    }) is None
+
+
 def test_provider_citation_normalization_rejects_unsafe_urls_and_bounds_titles():
     assert main.normalize_provider_web_source_link("https://user:pass@example.org/x", "bad") is None
     assert main.normalize_provider_web_source_link("https://example.org:bad/x", "bad") is None
