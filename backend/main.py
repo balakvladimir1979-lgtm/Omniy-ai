@@ -5306,7 +5306,8 @@ def persist_kernel_run(run_id: str, status: str, trace: list[dict[str, object]],
             "WHERE id=%s AND lease_owner=%s AND lease_expires_at > clock_timestamp()"
         )
         params: tuple[object, ...] = (
-            status, json.dumps(trace, ensure_ascii=False), result, status, status, status, run_id, worker_id
+            status, json.dumps(bound_kernel_trace_for_persistence(trace), ensure_ascii=False),
+            result, status, status, status, run_id, worker_id
         )
         updated = conn.execute(query, params)
         rowcount = getattr(updated, "rowcount", None)
@@ -5443,6 +5444,37 @@ def prepare_kernel_trace_for_worker(trace: object) -> list[dict[str, object]]:
         "issues": issues[:5],
     })
     return normalized
+
+
+def bound_kernel_trace_for_persistence(trace: object) -> list[dict[str, object]]:
+    """Keep durable kernel history bounded without silently losing integrity findings."""
+    issues = kernel_trace_integrity_issues(trace)
+    normalized = normalize_kernel_trace(trace)
+    prior_issues = []
+    if isinstance(trace, list):
+        for item in trace:
+            if isinstance(item, dict) and item.get("step") == "trace_integrity_input":
+                raw_issues = item.get("issues")
+                if isinstance(raw_issues, list):
+                    prior_issues.extend(
+                        value[:300] for value in raw_issues[:5]
+                        if isinstance(value, str) and value.strip()
+                    )
+    combined_issues = list(dict.fromkeys([*prior_issues, *issues]))
+    if not combined_issues:
+        return normalized
+    normalized = [
+        item for item in normalized
+        if item.get("step") != "trace_integrity_input"
+    ]
+    marker = {
+        "step": "trace_integrity_input",
+        "status": "degraded",
+        "issues": combined_issues[:5],
+    }
+    # Reserve one slot for the integrity marker so the next worker can recover
+    # the warning even after the raw history has been truncated.
+    return [*normalized[-(MAX_KERNEL_TRACE_ITEMS - 1):], marker]
 
 
 def restore_kernel_trace_for_execution(trace: object) -> tuple[list[dict[str, object]], list[str]]:
