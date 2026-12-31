@@ -357,6 +357,53 @@ def test_telegram_uses_shared_provider_router_without_openai_key(monkeypatch):
     {"id": -100123, "type": "supergroup"},
     {"id": 456, "type": "private"},
 ])
+@pytest.mark.parametrize("telegram_api_result", [{"ok": False, "description": "bot was blocked"}, [], None])
+def test_telegram_webhook_requires_positive_telegram_delivery_ack(monkeypatch, telegram_api_result):
+    monkeypatch.setattr(main, "TELEGRAM_BOT_TOKEN", "test-bot-token")
+    monkeypatch.setattr(main, "TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret-long-enough")
+    monkeypatch.setattr(main, "TELEGRAM_ALLOWED_USER_IDS", {"123"})
+    monkeypatch.setattr(main, "available_providers", lambda: [{"id": "test-provider"}])
+    monkeypatch.setattr(main, "claim_telegram_update", lambda update_id, owner: "claimed")
+    completed = []
+    released = []
+    monkeypatch.setattr(main, "complete_telegram_update", lambda update_id, owner: completed.append(update_id) or True)
+    monkeypatch.setattr(main, "release_telegram_update", lambda update_id, owner: released.append(update_id))
+
+    async def fake_route(*args, **kwargs):
+        return "Ответ", "test-provider/model"
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+        def json(self):
+            return telegram_api_result
+
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            return False
+        async def post(self, url, json):
+            return FakeResponse()
+
+    monkeypatch.setattr(main, "route_with_web_research", fake_route)
+    monkeypatch.setattr(main.httpx, "AsyncClient", FakeAsyncClient)
+    response = client.post(
+        "/v1/telegram/webhook",
+        headers={"X-Telegram-Bot-Api-Secret-Token": "test-webhook-secret-long-enough"},
+        json={"update_id": 9011, "message": {
+            "text": "Проверь доставку",
+            "from": {"id": 123},
+            "chat": {"id": 123, "type": "private"},
+        }},
+    )
+    assert response.status_code == 502
+    assert completed == []
+    assert released == [9011]
+
+
 def test_telegram_webhook_rejects_non_private_or_mismatched_chat(monkeypatch, chat):
     monkeypatch.setattr(main, "TELEGRAM_BOT_TOKEN", "test-bot-token")
     monkeypatch.setattr(main, "TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret-long-enough")
