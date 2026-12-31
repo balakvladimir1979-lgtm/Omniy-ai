@@ -6684,6 +6684,136 @@ def list_kernel_runs(_: None = Depends(require_session)) -> dict[str,object]:
             "policy":"bounded_internal_agent_execution_no_unapproved_external_side_effects"}
 
 
+_telegram_update_schema_ready = False
+_telegram_update_schema_lock = Lock()
+TELEGRAM_UPDATE_LEASE_SECONDS = 600
+
+
+def telegram_update_connection():
+    """Open PostgreSQL storage for durable Telegram webhook deduplication."""
+    global _telegram_update_schema_ready
+    if not DATABASE_URL:
+        raise HTTPException(status_code=503, detail="Telegram update storage is not configured")
+    conn = None
+    try:
+        conn = psycopg.connect(
+            DATABASE_URL,
+            connect_timeout=5,
+            options="-c statement_timeout=15000 -c lock_timeout=5000",
+            row_factory=dict_row,
+        )
+        if not _telegram_update_schema_ready:
+            with _telegram_update_schema_lock:
+                if not _telegram_update_schema_ready:
+                    conn.execute("SELECT pg_advisory_xact_lock(1330790734, 8)")
+                    conn.execute("""
+                        CREATE TABLE IF NOT EXISTS omnia_telegram_updates (
+                            update_id BIGINT PRIMARY KEY,
+                            status TEXT NOT NULL CHECK (status IN ('processing','completed','failed')),
+                            lease_owner TEXT,
+                            lease_expires_at TIMESTAMPTZ,
+                            attempts INTEGER NOT NULL DEFAULT 1,
+                            created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+                            updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+                            completed_at TIMESTAMPTZ
+                        )
+                    """)
+                    conn.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_omnia_telegram_updates_retention "
+                        "ON omnia_telegram_updates (completed_at) WHERE status='completed'"
+                    )
+                    conn.commit()
+                    _telegram_update_schema_ready = True
+        return conn
+    except Exception as exc:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+        raise HTTPException(status_code=503, detail="Telegram update storage is unavailable") from exc
+
+
+def claim_telegram_update(update_id: int, lease_owner: str) -> str:
+    """Atomically claim an update; return claimed, completed, or busy."""
+    with telegram_update_connection() as conn:
+        claimed = conn.execute(
+            """
+                INSERT INTO omnia_telegram_updates
+                    (update_id,status,lease_owner,lease_expires_at,attempts)
+                VALUES (%s,'processing',%s,
+                    clock_timestamp() + make_interval(secs => %s),1)
+                ON CONFLICT (update_id) DO UPDATE
+                SET status='processing',lease_owner=EXCLUDED.lease_owner,
+                    lease_expires_at=EXCLUDED.lease_expires_at,
+                    attempts=omnia_telegram_updates.attempts + 1,
+                    updated_at=clock_timestamp(),completed_at=NULL
+                WHERE omnia_telegram_updates.status='failed'
+                   OR (omnia_telegram_updates.status='processing'
+                       AND (omnia_telegram_updates.lease_expires_at IS NULL
+                            OR omnia_telegram_updates.lease_expires_at <= clock_timestamp()))
+                RETURNING update_id
+            """,
+            (update_id, lease_owner, TELEGRAM_UPDATE_LEASE_SECONDS),
+        ).fetchone()
+        if claimed:
+            return "claimed"
+        existing = conn.execute(
+            "SELECT status FROM omnia_telegram_updates WHERE update_id=%s",
+            (update_id,),
+        ).fetchone()
+        if existing and existing.get("status") == "completed":
+            return "completed"
+        return "busy"
+
+
+def complete_telegram_update(update_id: int, lease_owner: str) -> bool:
+    with telegram_update_connection() as conn:
+        updated = conn.execute(
+            """
+                UPDATE omnia_telegram_updates
+                SET status='completed',lease_owner=NULL,lease_expires_at=NULL,
+                    completed_at=clock_timestamp(),updated_at=clock_timestamp()
+                WHERE update_id=%s AND status='processing' AND lease_owner=%s
+                  AND lease_expires_at > clock_timestamp()
+            """,
+            (update_id, lease_owner),
+        )
+        return getattr(updated, "rowcount", 0) == 1
+
+
+def release_telegram_update(update_id: int, lease_owner: str) -> None:
+    with telegram_update_connection() as conn:
+        conn.execute(
+            """
+                UPDATE omnia_telegram_updates
+                SET status='failed',lease_owner=NULL,lease_expires_at=NULL,
+                    updated_at=clock_timestamp()
+                WHERE update_id=%s AND status='processing' AND lease_owner=%s
+            """,
+            (update_id, lease_owner),
+        )
+
+
+def prune_telegram_updates(conn) -> int:
+    """Bound retention cleanup work while preserving a 30-day replay window."""
+    result = conn.execute(
+        """
+            WITH expired AS (
+                SELECT update_id FROM omnia_telegram_updates
+                WHERE status='completed'
+                  AND completed_at < clock_timestamp() - INTERVAL '30 days'
+                ORDER BY completed_at
+                LIMIT 100
+            )
+            DELETE FROM omnia_telegram_updates AS updates
+            USING expired
+            WHERE updates.update_id=expired.update_id
+        """
+    )
+    return max(0, int(getattr(result, "rowcount", 0) or 0))
+
+
 @app.get("/v1/telegram/status")
 async def telegram_status(_: None = Depends(require_session)) -> dict[str, object]:
     configured = bool(TELEGRAM_BOT_TOKEN and len(TELEGRAM_WEBHOOK_SECRET) >= 16 and TELEGRAM_ALLOWED_USER_IDS)
