@@ -11126,18 +11126,17 @@ def test_provider_citation_normalization_rejects_unsafe_urls_and_bounds_titles()
     assert main.normalize_provider_web_source_link("https://example.org:bad/x", "bad") is None
     assert main.normalize_provider_web_source_link("https://example.org/<x>", "bad") is None
     normalized = main.normalize_provider_web_source_link(
-        "https://safe.example/source", "  Safe\\n[title]\\x01 " + ("x" * 300)
+        "https://safe.example/source", "  Safe\n[title]\x01 " + ("x" * 300)
     )
     assert normalized is not None
     assert normalized[1] == "https://safe.example/source"
     assert len(normalized[0]) <= 240
-    assert "\\n" not in normalized[0]
-    assert "\\x01" not in normalized[0]
+    assert "\n" not in normalized[0]
+    assert "\x01" not in normalized[0]
 
 
 def test_provider_citation_markdown_renderer_escapes_title_and_delimits_url():
     rendered = main.format_provider_web_source_links([
-        ("title [with]\\\\ syntax", "https://example.org/a_(b)")
+        ("title [with]\\ syntax", "https://example.org/a_(b)")
     ])
-    assert rendered == "- [title \\[with\\]\\\\\\\\ syntax](<https://example.org/a_(b)>)"
-\n
+    assert rendered == "- [title \\[with\\]\\\\ syntax](<https://example.org/a_(b)>)"
