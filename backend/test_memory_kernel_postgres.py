@@ -626,6 +626,48 @@ def test_postgres_kernel_worker_lease_rejects_stale_owner_and_persists_owner_res
     assert row["lease_expires_at"] is None
 
 
+
+def test_postgres_kernel_expired_lease_cannot_be_renewed_or_persisted_by_same_worker():
+    run_id = str(uuid.uuid4())
+    with main.kernel_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO omnia_kernel_runs
+                (id, task, status, trace, lease_owner, lease_expires_at)
+            VALUES (
+                %s, %s, 'running', '[]'::jsonb, %s,
+                clock_timestamp() - INTERVAL '1 second'
+            )
+            """,
+            (run_id, "Expired kernel lease must remain fenced", "worker-stale"),
+        )
+
+    assert main.refresh_kernel_lease(run_id, "worker-stale") is False
+    with pytest.raises(RuntimeError, match="lease lost"):
+        main.persist_kernel_run(
+            run_id,
+            "running",
+            [{"step": "stale_write", "status": "completed"}],
+            worker_id="worker-stale",
+        )
+
+    with main.kernel_connection() as conn:
+        row = conn.execute(
+            """
+            SELECT status, trace, lease_owner,
+                   lease_expires_at <= clock_timestamp() AS lease_expired
+            FROM omnia_kernel_runs WHERE id=%s
+            """,
+            (run_id,),
+        ).fetchone()
+
+    assert row["status"] == "running"
+    assert row["trace"] == []
+    assert row["lease_owner"] == "worker-stale"
+    assert row["lease_expired"] is True
+
+
+
 def test_postgres_kernel_closed_loop_persists_team_audit_and_final_synthesis(monkeypatch):
     run_id = str(uuid.uuid4())
     with main.kernel_connection() as conn:
