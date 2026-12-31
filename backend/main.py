@@ -6737,6 +6737,7 @@ def telegram_update_connection():
 def claim_telegram_update(update_id: int, lease_owner: str) -> str:
     """Atomically claim an update; return claimed, completed, or busy."""
     with telegram_update_connection() as conn:
+        prune_telegram_updates(conn)
         claimed = conn.execute(
             """
                 INSERT INTO omnia_telegram_updates
@@ -6816,14 +6817,20 @@ def prune_telegram_updates(conn) -> int:
 
 @app.get("/v1/telegram/status")
 async def telegram_status(_: None = Depends(require_session)) -> dict[str, object]:
-    configured = bool(TELEGRAM_BOT_TOKEN and len(TELEGRAM_WEBHOOK_SECRET) >= 16 and TELEGRAM_ALLOWED_USER_IDS)
-    return {"configured": configured, "allowed_users_count": len(TELEGRAM_ALLOWED_USER_IDS)}
+    configured = bool(
+        TELEGRAM_BOT_TOKEN and len(TELEGRAM_WEBHOOK_SECRET) >= 16
+        and TELEGRAM_ALLOWED_USER_IDS and DATABASE_URL
+    )
+    return {"configured": configured, "allowed_users_count": len(TELEGRAM_ALLOWED_USER_IDS),
+            "persistent_update_deduplication": bool(DATABASE_URL)}
 
 
 @app.post("/v1/telegram/configure")
 async def configure_telegram(_: None = Depends(require_session)) -> dict[str, object]:
     if not TELEGRAM_BOT_TOKEN or len(TELEGRAM_WEBHOOK_SECRET) < 16 or not TELEGRAM_ALLOWED_USER_IDS:
         raise HTTPException(status_code=503, detail="Add Telegram bot token and allowed user ID in Railway variables first")
+    if not DATABASE_URL:
+        raise HTTPException(status_code=503, detail="PostgreSQL is required for durable Telegram update deduplication")
     webhook_url = "https://omnia-ai-mobile-production.up.railway.app/v1/telegram/webhook"
     try:
         async with httpx.AsyncClient(timeout=20.0) as client:
@@ -7761,6 +7768,7 @@ def system_diagnostics(_: None = Depends(require_session)) -> dict[str, object]:
             ("TELEGRAM_BOT_TOKEN", bool(TELEGRAM_BOT_TOKEN)),
             ("TELEGRAM_WEBHOOK_SECRET", len(TELEGRAM_WEBHOOK_SECRET) >= 16),
             ("TELEGRAM_ALLOWED_USER_IDS", bool(TELEGRAM_ALLOWED_USER_IDS)),
+            ("DATABASE_URL (Telegram replay protection)", bool(DATABASE_URL)),
         ) if not present
     ]
     return {
