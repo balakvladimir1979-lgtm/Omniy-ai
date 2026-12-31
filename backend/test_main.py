@@ -11366,3 +11366,34 @@ def test_kernel_run_diagnostics_reports_interrupted_and_exhausted_recovery():
     ], "failed")
     assert exhausted["partial"] is True
     assert any("исчерпан лимит попыток" in warning for warning in exhausted["warnings"])
+
+
+
+def test_kernel_worker_activity_is_not_marked_when_lease_commit_fails(monkeypatch):
+    class Cursor:
+        rowcount = 1
+
+    class FailingCommitConnection:
+        def __enter__(self):
+            return self
+
+        def execute(self, _query, _params):
+            return Cursor()
+
+        def __exit__(self, exc_type, exc, traceback):
+            if exc_type is None:
+                raise RuntimeError("simulated transaction commit failure")
+            return False
+
+    previous_activity = getattr(main.app.state, "kernel_worker_last_activity_at", None)
+    main.app.state.kernel_worker_last_activity_at = 123.0
+    monkeypatch.setattr(main, "kernel_connection", FailingCommitConnection)
+
+    with pytest.raises(RuntimeError, match="simulated transaction commit failure"):
+        main.refresh_kernel_lease("commit-failure-run", "commit-failure-worker")
+
+    assert main.app.state.kernel_worker_last_activity_at == 123.0
+    if previous_activity is None:
+        delattr(main.app.state, "kernel_worker_last_activity_at")
+    else:
+        main.app.state.kernel_worker_last_activity_at = previous_activity
