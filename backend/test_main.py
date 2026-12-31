@@ -2617,7 +2617,8 @@ def test_kernel_run_history_bounds_oversized_trace_response_and_marks_degradatio
     assert item["partial"] is True
     assert any("История ядра повреждена или усечена" in warning for warning in item["warnings"])
 
-def test_kernel_run_history_reports_missing_persisted_trace_as_degraded(monkeypatch):
+@pytest.mark.parametrize("persisted_trace", [None, []])
+def test_kernel_run_history_reports_missing_or_empty_persisted_trace_as_degraded(monkeypatch, persisted_trace):
     from datetime import datetime, timezone
 
     created = datetime(2026, 12, 31, 12, 0, tzinfo=timezone.utc)
@@ -2631,7 +2632,7 @@ def test_kernel_run_history_reports_missing_persisted_trace_as_degraded(monkeypa
                 "id": "run-missing-trace",
                 "task": "Проверить отсутствующую историю",
                 "status": "completed",
-                "trace": None,
+                "trace": persisted_trace,
                 "result": "Результат",
                 "created_at": created,
                 "completed_at": created,
@@ -2642,7 +2643,7 @@ def test_kernel_run_history_reports_missing_persisted_trace_as_degraded(monkeypa
     assert item["trace"][-1]["step"] == "trace_integrity_input"
     assert item["trace"][-1]["status"] == "degraded"
     assert item["partial"] is True
-    assert any("persisted trace was missing" in warning for warning in item["warnings"])
+    assert any("persisted trace was missing or empty" in warning for warning in item["warnings"])
 
 
 @pytest.mark.parametrize("malformed_trace", [{"not": "an array"}, "not-a-json-array"])
