@@ -4647,7 +4647,7 @@ def test_team_reuses_completed_agent_checkpoints_without_repeating_provider_call
 
     async def save_checkpoint(item):
         checkpoints[item["agent"]] = dict(item)
-        callback_calls.append(item["agent"])
+        callback_calls.append((item["agent"], item["status"]))
 
     async def unexpected_route(*args, **kwargs):
         raise AssertionError("matching checkpoint must not trigger a provider call")
@@ -4672,7 +4672,11 @@ def test_team_reuses_completed_agent_checkpoints_without_repeating_provider_call
         ]
         assert all(item["status"] == "completed" and item.get("resumed") for item in resumed["stages"])
         assert resumed["stages"][1]["reply"] == "Исследование"
-        assert callback_calls == ["coordinator", "researcher", "engineer", "analyst"]
+        assert callback_calls == [
+            (agent, status)
+            for agent in ("coordinator", "researcher", "engineer", "analyst")
+            for status in ("running", "completed")
+        ]
 
     monkeypatch.setattr(main, "route_ai_request", first_route)
     monkeypatch.setattr(main, "route_with_web_research", first_research)
@@ -4850,7 +4854,12 @@ def test_team_recomputes_analyst_when_any_specialist_checkpoint_is_missing(monke
         assert result["stages"][2].get("resumed") is not True
         assert result["stages"][3]["reply"] == "Новый анализ с учётом свежей проверки"
         assert result["stages"][3].get("resumed") is not True
-        assert [item["agent"] for item in saved] == ["engineer", "analyst"]
+        assert [(item["agent"], item["status"]) for item in saved] == [
+            ("engineer", "running"),
+            ("engineer", "completed"),
+            ("analyst", "running"),
+            ("analyst", "completed"),
+        ]
 
     monkeypatch.setattr(main, "route_ai_request", first_route)
     monkeypatch.setattr(main, "route_with_web_research", first_research)
