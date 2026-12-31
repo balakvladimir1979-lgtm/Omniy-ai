@@ -6718,7 +6718,12 @@ async def telegram_webhook(request: Request, secret_token: str | None = Header(d
         raise HTTPException(status_code=503, detail="Telegram integration is not fully configured")
     if not secret_token or not hmac.compare_digest(secret_token, TELEGRAM_WEBHOOK_SECRET):
         raise HTTPException(status_code=403, detail="Invalid webhook secret")
-    update = await request.json()
+    try:
+        update = await request.json()
+    except ValueError:
+        # Telegram may retry malformed/empty webhook bodies; acknowledge them
+        # without invoking the assistant or turning a bad payload into a 500.
+        return {"ok": True}
     if not isinstance(update, dict):
         return {"ok": True}
     # Process only new messages. Telegram edits are separate updates and must
