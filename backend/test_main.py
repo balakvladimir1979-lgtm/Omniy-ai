@@ -1466,7 +1466,7 @@ def test_kernel_worker_bounds_crash_recovery_and_records_attempts():
     assert "MAX_KERNEL_RECOVERY_BATCH" in recovery_source
     assert "lease_expires_at <= clock_timestamp()" in recovery_source
     assert "bound_kernel_trace_for_persistence" in recovery_source
-    assert "json.dumps(trace, ensure_ascii=False)" in recovery_source
+    assert 'json.dumps(trace, ensure_ascii=False, separators=(",", ":"))' in recovery_source
     assert "await claim_kernel_run_async(worker_id)" in worker_source
     assert "claim_kernel_run(conn, worker_id)" in claim_async_source
     assert "row.get(\"trace\")" in worker_source
