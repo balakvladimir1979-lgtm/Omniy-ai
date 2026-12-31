@@ -131,3 +131,19 @@ def test_postgres_telegram_update_retention_prunes_only_old_completed_rows():
         active = conn.execute("SELECT status FROM omnia_telegram_updates WHERE update_id=%s", (active_id,)).fetchone()
     assert old is None
     assert active == ("processing",)
+
+def test_postgres_telegram_update_retry_increments_attempts_after_failed_claim():
+    update_id = new_update_id()
+    assert main.claim_telegram_update(update_id, "worker-a") == "claimed"
+    main.release_telegram_update(update_id, "worker-a")
+
+    assert main.claim_telegram_update(update_id, "worker-b") == "claimed"
+    with psycopg.connect(DATABASE_URL) as conn:
+        row = conn.execute(
+            "SELECT status, lease_owner, attempts "
+            "FROM omnia_telegram_updates WHERE update_id=%s",
+            (update_id,),
+        ).fetchone()
+
+    assert row == ("processing", "worker-b", 2)
+    assert main.complete_telegram_update(update_id, "worker-b") is True
