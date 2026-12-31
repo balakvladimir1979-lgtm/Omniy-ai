@@ -4150,6 +4150,23 @@ def test_kernel_run_diagnostics_ignores_malformed_agent_conflict_count():
     assert result["warnings"] == []
 
 
+def test_kernel_run_diagnostics_reports_truncated_agent_conflict_analysis():
+    result = main.kernel_run_diagnostics([
+        {"step": "planning_and_specialists", "status": "completed",
+         "partial": False, "failed_agents": [],
+         "statement_conflicts": {
+             "status": "no_explicit_conflicts_detected",
+             "conflict_count": 0,
+             "conflicts": [],
+             "analysis_truncated": True,
+             "scope": "bounded_lexical_opposite_polarity_heuristic_not_semantic_verification",
+         }},
+        {"step": "final_synthesis", "status": "completed"},
+    ])
+    assert result["partial"] is True
+    assert any("часть фрагментов ответов не сравнивалась" in warning for warning in result["warnings"])
+
+
 def test_kernel_run_diagnostics_preserves_possible_agent_conflict_warning():
     result = main.kernel_run_diagnostics([
         {"step": "planning_and_specialists", "status": "completed",
