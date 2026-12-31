@@ -6777,6 +6777,10 @@ def kernel_run_diagnostics(trace: object, run_status: str = "") -> dict[str, obj
                 warnings.append(
                     "Обнаружены возможные противоречия между агентами; требуется проверка исходных утверждений."
                 )
+            if conflict_data.get("analysis_truncated") is True:
+                warnings.append(
+                    "Проверка противоречий между агентами была ограничена; часть фрагментов ответов не сравнивалась."
+                )
         if name == "planning_and_specialists" and (step.get("partial") or step.get("failed_agents")):
             raw_failed_agents = step.get("failed_agents")
             agents = (
