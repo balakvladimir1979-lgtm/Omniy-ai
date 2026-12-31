@@ -6731,6 +6731,13 @@ def kernel_run_diagnostics(trace: object, run_status: str = "") -> dict[str, obj
         default=-1,
     )
     current_steps = steps[attempt_start:] if attempt_start >= 0 else steps
+    # Input-memory limits describe the original request payload, not a retrieval
+    # attempt. Preserve those warnings even when a resumed attempt starts later.
+    prior_input_steps = [
+        step for step in steps[:attempt_start]
+        if isinstance(step, dict) and step.get("step") == "memory_input"
+    ] if attempt_start >= 0 else []
+    diagnostic_steps = prior_input_steps + current_steps
     initial_structured_check_failed = any(
         isinstance(step, dict)
         and step.get("step") == "deterministic_reasoning_checks"
@@ -6763,7 +6770,7 @@ def kernel_run_diagnostics(trace: object, run_status: str = "") -> dict[str, obj
     warnings: list[str] = [
         "История ядра повреждена или усечена: " + "; ".join(integrity_issues) + "."
     ] if integrity_issues else []
-    for step in current_steps:
+    for step in diagnostic_steps:
         if not isinstance(step, dict):
             continue
         name = str(step.get("step") or "")
