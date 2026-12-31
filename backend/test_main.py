@@ -325,6 +325,8 @@ def test_telegram_uses_shared_provider_router_without_openai_key(monkeypatch):
     class FakeResponse:
         def raise_for_status(self):
             return None
+        def json(self):
+            return {"ok": True}
 
     class FakeAsyncClient:
         def __init__(self, *args, **kwargs):
