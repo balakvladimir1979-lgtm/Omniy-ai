@@ -7186,6 +7186,23 @@ def _delete_stale_push_subscriptions(endpoints: list[str]) -> None:
         conn.executemany("DELETE FROM omnia_push_subscriptions WHERE endpoint = %s", [(endpoint,) for endpoint in endpoints])
 
 
+def _delete_stale_push_subscriptions_if_unchanged(
+    subscriptions: list[dict[str, object]],
+) -> None:
+    """Remove stale endpoints only if their stored browser keys still match the failed snapshot."""
+    if not subscriptions:
+        return
+    with push_connection() as conn:
+        conn.executemany(
+            "DELETE FROM omnia_push_subscriptions "
+            "WHERE endpoint = %s AND p256dh = %s AND auth = %s",
+            [
+                (row["endpoint"], row["p256dh"], row["auth"])
+                for row in subscriptions
+            ],
+        )
+
+
 def _renew_worker_reminder_claim(reminder_id: int, worker_id: str) -> bool:
     with reminder_connection() as conn:
         return renew_reminder_claim(conn, reminder_id, worker_id, lease_seconds=300)
@@ -7232,7 +7249,7 @@ async def reminder_worker():
                             )
                             delivered = count_delivered_reminder_subscriptions(subscriptions, receipts)
                             resolved = 0
-                            stale: list[str] = []
+                            stale: list[dict[str, object]] = []
                             payload = json.dumps({
                                 "title": "Напоминание OMNIA",
                                 "body": reminder["title"],
@@ -7260,7 +7277,7 @@ async def reminder_worker():
                                             reminder["id"], row["endpoint"], "gone",
                                         )
                                         receipts[row["endpoint"]] = "gone"
-                                        stale.append(row["endpoint"])
+                                        stale.append(row)
                                         resolved += 1
                                         continue
                                     await asyncio.to_thread(
@@ -7290,7 +7307,7 @@ async def reminder_worker():
                                     )
                                     continue
                             if stale:
-                                await asyncio.to_thread(_delete_stale_push_subscriptions, stale)
+                                await asyncio.to_thread(_delete_stale_push_subscriptions_if_unchanged, stale)
                             # Durable per-endpoint receipts let retries skip subscriptions
                             # whose push provider already accepted the notification.
                             if reminder_delivery_is_complete(len(subscriptions), resolved, delivered):
