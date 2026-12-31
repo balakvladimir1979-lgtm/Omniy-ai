@@ -5381,10 +5381,8 @@ def restore_idempotent_kernel_steps(trace: object) -> list[dict[str, object]]:
             raw_trace = json.loads(raw_trace)
         except (TypeError, ValueError):
             raw_trace = None
-    if isinstance(raw_trace, list):
-        steps = [dict(item) for item in raw_trace if isinstance(item, dict)]
-        if steps:
-            return steps
+    if isinstance(raw_trace, list) and raw_trace and all(isinstance(item, dict) for item in raw_trace):
+        return [dict(item) for item in raw_trace]
     return [{
         "step": "trace_integrity",
         "status": "degraded",

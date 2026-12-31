@@ -9401,6 +9401,7 @@ def test_memory_evidence_candidate_window_truncation_is_reported(monkeypatch):
         "not-a-json-array",
         "[]",
         [None, "malformed-entry"],
+        [{"step": "accepted", "status": "completed"}, "malformed-entry"],
     ],
 )
 def test_idempotent_kernel_replay_does_not_claim_success_for_missing_or_corrupt_trace(stored_trace):
