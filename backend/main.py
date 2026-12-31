@@ -6938,7 +6938,14 @@ async def telegram_webhook(request: Request, secret_token: str | None = Header(d
         # Ask Telegram to retry after the active worker finishes or its lease expires.
         raise HTTPException(status_code=503, detail="Telegram update is already being processed")
     if not available_providers():
-        release_telegram_update(update_id, lease_owner)
+        try:
+            release_telegram_update(update_id, lease_owner)
+        except Exception as release_exc:
+            # Preserve Telegram's retryable response without leaking DB details.
+            logger.error(
+                "Failed to release Telegram update claim %s (%s)",
+                update_id, type(release_exc).__name__,
+            )
         raise HTTPException(status_code=503, detail="AI provider key is not configured")
     telegram_lease_lost = asyncio.Event()
     heartbeat_task = asyncio.create_task(
