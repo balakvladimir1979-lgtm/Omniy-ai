@@ -736,6 +736,8 @@ async def fetch_search_page(item: dict[str,str], query: str, max_bytes: int = 65
 async def fetch_search_sources(results: list[dict[str,str]], query: str, max_pages: int = 6) -> list[dict[str,object]]:
     selected, seen_domains = [], set()
     page_limit = max(0, min(max_pages, 6))
+    if page_limit == 0:
+        return []
     for item in results:
         if not isinstance(item, dict):
             continue
