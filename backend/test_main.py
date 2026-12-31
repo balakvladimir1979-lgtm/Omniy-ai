@@ -1480,8 +1480,9 @@ def test_kernel_worker_bounds_crash_recovery_and_records_attempts():
 
 def test_expired_kernel_recovery_bounds_trace_and_records_each_transition():
     class Result:
-        def __init__(self, rows=None):
+        def __init__(self, rows=None, rowcount=1):
             self.rows = rows or []
+            self.rowcount = rowcount
 
         def fetchall(self):
             return self.rows
@@ -1505,8 +1506,8 @@ def test_expired_kernel_recovery_bounds_trace_and_records_each_transition():
         def execute(self, query, params=None):
             self.calls.append((query, params))
             if "SELECT id,run_attempts,trace" in query:
-                return Result(self.rows)
-            return Result()
+                return Result(self.rows, rowcount=-1)
+            return Result(rowcount=1)
 
     conn = FakeConnection()
     assert main.recover_expired_kernel_runs(conn) == 2
