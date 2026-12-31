@@ -4587,6 +4587,7 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
                 "status": "completed",
                 "error": "",
                 "checkpoint_fingerprint": checkpoint_fingerprint,
+                "reply_sha256": cached_reply_digest,
                 "resumed": True,
             }
         try:
