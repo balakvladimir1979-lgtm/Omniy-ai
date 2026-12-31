@@ -4329,6 +4329,12 @@ class AgentRequest(BaseModel):
     task: str = Field(min_length=3, max_length=8000)
     memory: list[MemoryContextItem] = Field(default_factory=list, max_length=30)
 
+    @model_validator(mode="after")
+    def reject_blank_task(self):
+        if not self.task.strip():
+            raise ValueError("Agent task must contain non-whitespace text")
+        return self
+
 
 AGENT_INSTRUCTIONS = {
     "coordinator": "Ты координатор OMNIA. Разбей исходную задачу на 2–5 этапов, определи зависимости, риски и критерии готовности. В конце обязательно добавь OMNIA_PLAN_JSON: и один JSON-объект строго с полями objective, steps, acceptance_criteria, risks. Каждый элемент steps — объект с полями id, action, depends_on, acceptance_criteria; id — короткий латинский идентификатор, depends_on — список id этапов. Не добавляй поля tools, commands или actions. План — только описание, не разрешение выполнять внешние действия. Не утверждай, что выполнил действия, которых не выполнял.",
@@ -4372,6 +4378,12 @@ async def run_agent(request: AgentRequest, http_request: Request, _: None = Depe
 class TeamRequest(BaseModel):
     task: str = Field(min_length=3, max_length=8000)
     memory: list[MemoryContextItem] = Field(default_factory=list, max_length=30)
+
+    @model_validator(mode="after")
+    def reject_blank_task(self):
+        if not self.task.strip():
+            raise ValueError("Team task must contain non-whitespace text")
+        return self
 
 
 def select_team_specialists(task: str, coordinator_plan: str = "") -> list[tuple[str, str]]:
