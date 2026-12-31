@@ -3054,6 +3054,50 @@ def test_kernel_idempotency_reuses_existing_run_before_rate_or_provider_checks(m
     assert mismatch.status_code == 409
 
 
+def test_kernel_idempotency_replays_completed_run_through_execute_endpoint(monkeypatch):
+    monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct-password")
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    monkeypatch.setattr(main, "available_providers", lambda: [])
+    completed_trace = [
+        {"step": "accepted", "status": "completed"},
+        {"step": "independent_audit", "status": "completed", "summary": "Проверка завершена."},
+        {"step": "final", "status": "completed", "summary": "Сохранённый итог."},
+    ]
+    existing = {
+        "id": "33333333-3333-4333-8333-333333333333",
+        "task": "Повтори завершённую задачу",
+        "memory": ["неизменный контекст"],
+        "status": "completed",
+        "trace": completed_trace,
+    }
+
+    async def find_existing(request_key):
+        assert request_key == "44444444-4444-4444-8444-444444444444"
+        return existing
+
+    monkeypatch.setattr(main, "find_kernel_run_by_request_key_async", find_existing)
+    token = client.post("/v1/session", json={"password": "correct-password"}).json()["access_token"]
+    response = client.post(
+        "/v1/kernel/execute",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Idempotency-Key": "44444444-4444-4444-8444-444444444444",
+        },
+        json={"task": existing["task"], "memory": existing["memory"]},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["run_id"] == existing["id"]
+    assert payload["status"] == "completed"
+    assert payload["deduplicated"] is True
+    assert payload["steps"] == completed_trace
+    assert payload["poll_url"] == "/v1/kernel/runs"
+    # The UI obtains the durable result from history rather than trusting a
+    # duplicate execute response to contain a fresh execution result.
+    assert payload["final"] == ""
+
+
 def test_kernel_idempotency_rejects_non_uuid_key(monkeypatch):
     monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct-password")
     monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
