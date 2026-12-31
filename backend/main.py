@@ -1275,6 +1275,7 @@ STATIC_DIR = Path(os.getenv("OMNIA_STATIC_DIR", str(Path(__file__).resolve().par
 async def app_lifespan(application: FastAPI):
     """Start and stop background workers through FastAPI's supported lifespan API."""
     application.state.reminder_worker_task = asyncio.create_task(reminder_worker())
+    application.state.kernel_worker_last_activity_at = None
     application.state.kernel_worker_task = asyncio.create_task(kernel_worker())
     try:
         yield
@@ -3668,8 +3669,7 @@ async def health() -> dict[str, object]:
     database_state = await asyncio.to_thread(_health_database_snapshot)
     worker = getattr(app.state, "reminder_worker_task", None)
     worker_running = bool(worker and not worker.done())
-    kernel_worker = getattr(app.state, "kernel_worker_task", None)
-    kernel_worker_running = bool(kernel_worker and not kernel_worker.done())
+    kernel_worker_running = kernel_worker_is_healthy(app)
     return {"status": "ok", "service": APP_NAME, "model_configured": bool(available_providers()),
             "configured_model_providers": [item["id"] for item in available_providers()],
             "login_configured": bool(len(LOGIN_PASSWORD) >= 12 and len(SESSION_SECRET.encode("utf-8")) >= 32),
@@ -6502,7 +6502,10 @@ def refresh_kernel_lease(run_id: str, worker_id: str) -> bool:
         rowcount = getattr(updated, "rowcount", None)
         # Continuing model work is safe only after PostgreSQL confirms that
         # exactly one still-live lease was renewed.
-        return rowcount == 1
+        if rowcount == 1:
+            mark_kernel_worker_activity()
+            return True
+        return False
 
 
 async def refresh_kernel_lease_async(run_id: str, worker_id: str) -> bool:
@@ -6709,12 +6712,33 @@ def claim_kernel_run(conn, worker_id: str):
     ).fetchone()
 
 
+KERNEL_WORKER_HEALTH_MAX_AGE_SECONDS = 90.0
+
+
+def mark_kernel_worker_activity() -> None:
+    """Record successful durable queue/lease I/O as evidence of worker progress."""
+    app.state.kernel_worker_last_activity_at = time.monotonic()
+
+
+def kernel_worker_is_healthy(application, now: float | None = None) -> bool:
+    """Require a live worker task and recent successful database-backed progress."""
+    task = getattr(application.state, "kernel_worker_task", None)
+    last_activity = getattr(application.state, "kernel_worker_last_activity_at", None)
+    if task is None or task.done() or not isinstance(last_activity, (int, float)):
+        return False
+    current = time.monotonic() if now is None else now
+    age = current - float(last_activity)
+    return 0 <= age <= KERNEL_WORKER_HEALTH_MAX_AGE_SECONDS
+
+
 async def claim_kernel_run_async(worker_id: str):
     """Recover and claim queued work without blocking the async event loop."""
     def claim():
         with kernel_connection() as conn:
             recover_expired_kernel_runs(conn)
-            return claim_kernel_run(conn, worker_id)
+            row = claim_kernel_run(conn, worker_id)
+            mark_kernel_worker_activity()
+            return row
 
     return await asyncio.to_thread(claim)
 
