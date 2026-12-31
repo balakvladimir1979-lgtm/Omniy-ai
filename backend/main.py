@@ -1177,6 +1177,42 @@ DIAGNOSTIC_RATE_LIMIT = int(os.getenv("OMNIA_DIAGNOSTIC_RATE_LIMIT", "3"))
 RATE_LIMIT_BUCKETS: dict[str, deque[float]] = defaultdict(deque)
 ALLOWED_ORIGINS = [x.strip() for x in os.getenv("OMNIA_ALLOWED_ORIGINS", "").split(",") if x.strip()]
 STATIC_DIR = Path(os.getenv("OMNIA_STATIC_DIR", str(Path(__file__).resolve().parent.parent))).resolve()
+APP_BACKGROUND_CANCEL_TIMEOUT_SECONDS = 1.0
+
+
+def _consume_app_background_task_result(task: asyncio.Task) -> None:
+    """Retrieve an exception if a cancellation-resistant worker finishes after shutdown."""
+    try:
+        task.exception()
+    except (asyncio.CancelledError, Exception):
+        pass
+
+
+async def _cancel_app_background_tasks_bounded(tasks: list[asyncio.Task]) -> None:
+    """Cancel all application workers together without an unbounded shutdown wait."""
+    import logging
+
+    pending = set()
+    for task in tasks:
+        if task.done():
+            _consume_app_background_task_result(task)
+            continue
+        task.cancel()
+        task.add_done_callback(_consume_app_background_task_result)
+        pending.add(task)
+    if not pending:
+        return
+    _done, still_running = await asyncio.wait(
+        pending, timeout=APP_BACKGROUND_CANCEL_TIMEOUT_SECONDS
+    )
+    if still_running:
+        logging.getLogger("omnia.lifecycle").error(
+            "%d application background worker(s) did not stop within %.1f seconds",
+            len(still_running),
+            APP_BACKGROUND_CANCEL_TIMEOUT_SECONDS,
+        )
+
+
 @asynccontextmanager
 async def app_lifespan(application: FastAPI):
     """Start and stop background workers through FastAPI's supported lifespan API."""
@@ -1189,11 +1225,7 @@ async def app_lifespan(application: FastAPI):
             task for task_name in ("reminder_worker_task", "kernel_worker_task")
             if (task := getattr(application.state, task_name, None)) is not None
         ]
-        for task in tasks:
-            if not task.done():
-                task.cancel()
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
+        await _cancel_app_background_tasks_bounded(tasks)
 
 
 app = FastAPI(title=APP_NAME, version="0.3.0", lifespan=app_lifespan)
