@@ -2379,6 +2379,41 @@ def test_reminder_worker_logs_delivery_and_iteration_failures_without_sensitive_
     assert "logger.exception(" not in source
 
 
+def test_reminder_lease_heartbeat_renews_until_claim_is_lost(monkeypatch):
+    import asyncio
+
+    renewals = []
+    def renew(*_):
+        renewals.append(True)
+        return len(renewals) == 1
+
+    monkeypatch.setattr(main, "_renew_worker_reminder_claim", renew)
+    lease_lost = asyncio.Event()
+    asyncio.run(
+        main.reminder_claim_lease_heartbeat(
+            42, "worker-a", lease_lost, interval_seconds=0
+        )
+    )
+    assert len(renewals) == 2
+    assert lease_lost.is_set()
+
+
+def test_reminder_lease_heartbeat_fails_closed_on_renewal_error(monkeypatch):
+    import asyncio
+
+    def fail_renewal(*_):
+        raise RuntimeError("sensitive connection details must not be logged")
+
+    monkeypatch.setattr(main, "_renew_worker_reminder_claim", fail_renewal)
+    lease_lost = asyncio.Event()
+    asyncio.run(
+        main.reminder_claim_lease_heartbeat(
+            42, "worker-a", lease_lost, interval_seconds=0
+        )
+    )
+    assert lease_lost.is_set()
+
+
 def test_reminder_lease_heartbeat_stops_when_claim_is_lost(monkeypatch):
     import asyncio
 
