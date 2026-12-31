@@ -2319,6 +2319,19 @@ def test_reminder_schema_creates_cascading_per_endpoint_receipts():
     assert "outcome IN ('delivered', 'gone')" in source
 
 
+def test_reminder_delivered_count_ignores_unsubscribed_historical_endpoints():
+    subscriptions = [
+        {"endpoint": "https://push.example/current-a"},
+        {"endpoint": "https://push.example/current-b"},
+    ]
+    receipts = {
+        "https://push.example/old": "delivered",
+        "https://push.example/current-a": "gone",
+        "https://push.example/current-b": "delivered",
+    }
+    assert main.count_delivered_reminder_subscriptions(subscriptions, receipts) == 1
+
+
 def test_reminder_delivery_completes_only_after_all_subscriptions_resolve():
     assert main.reminder_delivery_is_complete(3, 3, 2) is True
     assert main.reminder_delivery_is_complete(3, 2, 2) is False
