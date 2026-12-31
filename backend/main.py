@@ -6925,8 +6925,6 @@ async def telegram_webhook(request: Request, secret_token: str | None = Header(d
     if chat.get("type") != "private" or str(chat.get("id", "")) != sender_id:
         raise HTTPException(status_code=403, detail="Telegram assistant is available only in the owner's private chat")
     enforce_rate_limit("telegram:" + sender_id, CHAT_RATE_LIMIT, 60)
-    if not available_providers():
-        raise HTTPException(status_code=503, detail="AI provider key is not configured")
     update_id = update.get("update_id")
     if type(update_id) is not int or update_id < 0:
         # Valid Telegram message updates always carry an integer update_id.
@@ -6944,6 +6942,8 @@ async def telegram_webhook(request: Request, secret_token: str | None = Header(d
         telegram_update_lease_heartbeat(update_id, lease_owner, telegram_lease_lost)
     )
     try:
+        if not available_providers():
+            raise HTTPException(status_code=503, detail="AI provider key is not configured")
         instructions = (
             "Ты OMNIA AI 3.0 — личная система ИИ создателя. Отвечай по-русски, честно и конкретно. "
             "Разделяй подтверждённые факты, выводы и гипотезы. Не утверждай, что инструменты работают, "
