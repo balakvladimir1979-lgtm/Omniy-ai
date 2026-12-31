@@ -491,6 +491,111 @@ def test_postgres_retrieval_benchmark_executes_live_baseline_and_candidate():
     assert tampered_baseline.json()["detail"] == "Stored baseline strategy fingerprint or identity mismatch"
 
 
+
+def test_postgres_retrieval_benchmark_uses_one_repeatable_read_lesson_snapshot(monkeypatch):
+    client = TestClient(main.app)
+    with main.learning_connection() as conn:
+        lesson = conn.execute(
+            """
+            INSERT INTO omnia_learning_lessons(category, lesson, evidence)
+            VALUES (%s, %s, %s)
+            RETURNING id
+            """,
+            (
+                "reasoning",
+                "снимок benchmark стабильный урок",
+                "доказательство для согласованного снимка поиска",
+            ),
+        ).fetchone()
+
+    dataset_payload = {
+        "schema_version": 1,
+        "dataset_id": "retrieval-repeatable-read-v1",
+        "cases": [
+            {
+                "query_id": f"snapshot-q{index}",
+                "query": "снимок benchmark стабильный урок",
+                "relevant_ids": [lesson["id"]],
+                "annotation_basis": "Изолированная запись PostgreSQL для проверки согласованности снимка.",
+            }
+            for index in (1, 2)
+        ],
+    }
+    dataset = client.post(
+        "/v1/learning/benchmarks/datasets", json={"dataset": dataset_payload}
+    )
+    assert dataset.status_code == 200
+
+    baseline_manifest = sample_strategy()
+    baseline = client.post(
+        "/v1/learning/benchmarks/strategies",
+        json={"manifest": baseline_manifest},
+    )
+    assert baseline.status_code == 200
+
+    candidate_manifest = sample_strategy()
+    candidate_manifest["version"] = "1.1.0"
+    candidate_manifest["description"] = "Same retrieval parameters for snapshot isolation test"
+    candidate = client.post(
+        "/v1/learning/benchmarks/strategies",
+        json={"manifest": candidate_manifest},
+    )
+    assert candidate.status_code == 200
+
+    original_retrieval = main.retrieve_relevant_learning_lessons
+    mutation = {"done": False}
+
+    def mutate_after_first_retrieval(query, limit, *, strategy_manifest=None, connection=None):
+        result = original_retrieval(
+            query,
+            limit,
+            strategy_manifest=strategy_manifest,
+            connection=connection,
+        )
+        if not mutation["done"]:
+            mutation["done"] = True
+            with main.learning_connection() as writer:
+                writer.execute(
+                    """
+                    UPDATE omnia_learning_lessons
+                    SET lesson = %s, evidence = %s
+                    WHERE id = %s
+                    """,
+                    ("изменённая запись", "теперь не соответствует запросу", lesson["id"]),
+                )
+        return result
+
+    monkeypatch.setattr(
+        main, "retrieve_relevant_learning_lessons", mutate_after_first_retrieval
+    )
+    executed = client.post(
+        "/v1/learning/benchmarks/retrieval-runs",
+        json={
+            "dataset_id": dataset.json()["item"]["dataset_id"],
+            "dataset_fingerprint": dataset.json()["item"]["fingerprint"],
+            "baseline_strategy_id": "lexical-postgres",
+            "baseline_strategy_version": "1.0.0",
+            "candidate_strategy_id": "lexical-postgres",
+            "candidate_strategy_version": "1.1.0",
+            "k": 1,
+            "max_regression": 0.0,
+        },
+    )
+    assert executed.status_code == 200
+    assert mutation["done"] is True
+    execution = executed.json()["result"]["execution"]
+    for query_id in ("snapshot-q1", "snapshot-q2"):
+        assert execution["baseline_by_query"][query_id] == [lesson["id"]]
+        assert execution["candidate_by_query"][query_id] == [lesson["id"]]
+
+    with main.learning_connection() as conn:
+        changed = conn.execute(
+            "SELECT lesson FROM omnia_learning_lessons WHERE id = %s",
+            (lesson["id"],),
+        ).fetchone()
+    assert changed["lesson"] == "изменённая запись"
+
+
 def test_postgres_retrieval_benchmark_rejects_identical_baseline_and_candidate():
     client = TestClient(main.app)
     response = client.post(
