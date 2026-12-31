@@ -111,6 +111,21 @@ def test_extract_provider_web_source_links_rejects_malformed_and_credential_urls
         ("https://safe.example/source", "https://safe.example/source")
     ]
 
+def test_extract_provider_web_source_links_bounds_url_and_sanitizes_title():
+    long_url = "https://example.org/" + ("a" * 2040)
+    payload = {
+        "output": [{"content": [{"annotations": [
+            {"type": "url_citation", "url": long_url, "title": "Too long URL"},
+            {"type": "url_citation", "url": "https://safe.example/source",
+             "title": "  Safe\\nTitle " + ("x" * 300)},
+        ]}]}]
+    }
+    links = main.extract_provider_web_source_links(payload)
+    assert len(links) == 1
+    assert links[0][1] == "https://safe.example/source"
+    assert len(links[0][0]) == 240
+    assert "\\n" not in links[0][0]
+
 
 
 def test_openrouter_default_fallbacks_do_not_select_paid_models():
