@@ -5373,6 +5373,25 @@ async def retrieve_kernel_context_async(task: str):
     return remembered, learned, retrieval_errors
 
 
+def restore_idempotent_kernel_steps(trace: object) -> list[dict[str, object]]:
+    """Restore a saved idempotent trace without disguising missing history as success."""
+    raw_trace = trace
+    if isinstance(raw_trace, str):
+        try:
+            raw_trace = json.loads(raw_trace)
+        except (TypeError, ValueError):
+            raw_trace = None
+    if isinstance(raw_trace, list):
+        steps = [dict(item) for item in raw_trace if isinstance(item, dict)]
+        if steps:
+            return steps
+    return [{
+        "step": "trace_integrity",
+        "status": "degraded",
+        "detail": "Исходный запуск найден, но его сохранённая история отсутствует или повреждена; восстановить шаги достоверно невозможно.",
+    }]
+
+
 MAX_KERNEL_TRACE_ITEMS = 500
 
 
@@ -6084,21 +6103,7 @@ async def execute_closed_kernel(request: KernelTaskRequest, http_request: Reques
             raise HTTPException(status_code=422, detail="Idempotency-Key must be a UUID") from exc
 
     def existing_run_steps(existing: dict[str, object]) -> list[dict[str, object]]:
-        raw_trace = existing.get("trace")
-        if isinstance(raw_trace, str):
-            try:
-                raw_trace = json.loads(raw_trace)
-            except (TypeError, ValueError):
-                raw_trace = None
-        if isinstance(raw_trace, list):
-            steps = [dict(item) for item in raw_trace if isinstance(item, dict)]
-            if steps:
-                return steps
-        return [{
-            "step":"accepted",
-            "status":"completed",
-            "detail":"Повторный запрос распознан; используется исходный запуск.",
-        }]
+        return restore_idempotent_kernel_steps(existing.get("trace"))
 
     # A client retry must recover the original run, including its durable trace,
     # even if a provider went offline or the rate limit was reached after acceptance.
