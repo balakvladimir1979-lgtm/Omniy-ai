@@ -72,6 +72,39 @@ def test_postgres_telegram_update_expired_lease_can_be_reclaimed():
     assert main.complete_telegram_update(update_id, "recovery-worker") is True
 
 
+
+def test_postgres_telegram_update_lease_renewal_and_release_are_owner_fenced():
+    update_id = new_update_id()
+    assert main.claim_telegram_update(update_id, "worker-a") == "claimed"
+
+    # A different worker cannot extend or release the current owner's lease.
+    assert main.renew_telegram_update(update_id, "worker-b") is False
+    main.release_telegram_update(update_id, "worker-b")
+    with psycopg.connect(DATABASE_URL) as conn:
+        row = conn.execute(
+            "SELECT status,lease_owner FROM omnia_telegram_updates WHERE update_id=%s",
+            (update_id,),
+        ).fetchone()
+    assert row == ("processing", "worker-a")
+
+    assert main.renew_telegram_update(update_id, "worker-a") is True
+    with psycopg.connect(DATABASE_URL) as conn:
+        conn.execute(
+            "UPDATE omnia_telegram_updates SET lease_expires_at=clock_timestamp()-INTERVAL '1 second' WHERE update_id=%s",
+            (update_id,),
+        )
+
+    # An expired lease cannot be revived by its former owner.
+    assert main.renew_telegram_update(update_id, "worker-a") is False
+    assert main.claim_telegram_update(update_id, "worker-b") == "claimed"
+    main.release_telegram_update(update_id, "worker-a")
+    with psycopg.connect(DATABASE_URL) as conn:
+        row = conn.execute(
+            "SELECT status,lease_owner FROM omnia_telegram_updates WHERE update_id=%s",
+            (update_id,),
+        ).fetchone()
+    assert row == ("processing", "worker-b")
+
 def test_postgres_telegram_update_failed_claim_can_be_retried():
     update_id = new_update_id()
     assert main.claim_telegram_update(update_id, "worker-a") == "claimed"
