@@ -6009,9 +6009,18 @@ async def run_closed_kernel(
                     post_correction_audit, structured_reasoning
                 )
                 post_plan_acceptance_audit = (
-                    extract_plan_acceptance_audit(post_correction_audit, plan_result["plan"])
+                    bind_plan_audit_to_execution_evidence(
+                        extract_plan_acceptance_audit(post_correction_audit, plan_result["plan"]),
+                        plan_result["plan"],
+                        plan_result.get("execution"),
+                    )
                     if plan_result.get("status") == "valid"
-                    else {"status": "not_required", "requires_attention": False, "steps": []}
+                    and plan_execution_status in {"completed", "partial"}
+                    else (
+                        extract_plan_acceptance_audit(post_correction_audit, plan_result["plan"])
+                        if plan_result.get("status") == "valid"
+                        else {"status": "not_required", "requires_attention": False, "steps": []}
+                    )
                 )
                 post_correction_audit_clear = (
                     not kernel_audit_requires_correction(post_correction_audit)
