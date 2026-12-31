@@ -1189,3 +1189,31 @@ def test_kernel_run_acceptance_insert_does_not_block_event_loop(monkeypatch):
         monkeypatch,
         "create_kernel_run_record",
     )
+
+def test_postgres_kernel_expired_lease_recovery_is_bounded_per_batch():
+    run_ids = [str(uuid.uuid4()) for _ in range(main.MAX_KERNEL_RECOVERY_BATCH + 1)]
+    with main.kernel_connection() as conn:
+        conn.executemany(
+            """
+            INSERT INTO omnia_kernel_runs
+                (id, task, status, trace, run_attempts, lease_owner, lease_expires_at)
+            VALUES (%s, %s, 'running', '[]'::jsonb, 1, 'stale-worker',
+                    clock_timestamp() - INTERVAL '1 second')
+            """,
+            [(run_id, f"bounded recovery test {index}") for index, run_id in enumerate(run_ids)],
+        )
+        recovered = main.recover_expired_kernel_runs(conn)
+
+    assert recovered == main.MAX_KERNEL_RECOVERY_BATCH
+    with main.kernel_connection() as conn:
+        rows = conn.execute(
+            "SELECT status, count(*) AS count FROM omnia_kernel_runs "
+            "WHERE id::text = ANY(%s) GROUP BY status",
+            (run_ids,),
+        ).fetchall()
+
+    counts = {row["status"]: row["count"] for row in rows}
+    assert counts == {
+        "queued": main.MAX_KERNEL_RECOVERY_BATCH,
+        "running": 1,
+    }
