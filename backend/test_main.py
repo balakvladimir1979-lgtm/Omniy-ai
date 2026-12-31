@@ -2599,7 +2599,7 @@ def test_chat_reports_degraded_status_when_persistent_memory_retrieval_fails(mon
     main.TeamRequest,
     main.KernelTaskRequest,
 ])
-@pytest.mark.parametrize("task", ["   ", "\\n\\t  ", "     \\r\\n"])
+@pytest.mark.parametrize("task", ["   ", "\n\t  ", "     \r\n"])
 def test_agent_team_and_kernel_requests_reject_whitespace_only_tasks(request_model, task):
     from pydantic import ValidationError
 
