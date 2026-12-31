@@ -374,6 +374,31 @@ def test_telegram_releases_update_claim_when_no_ai_provider_is_available(monkeyp
     assert response.status_code == 503
     assert claimed and released == claimed
 
+
+def test_telegram_returns_retryable_status_if_provider_unavailable_and_release_fails(monkeypatch):
+    monkeypatch.setattr(main, "TELEGRAM_BOT_TOKEN", "test-bot-token")
+    monkeypatch.setattr(main, "TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret-long-enough")
+    monkeypatch.setattr(main, "TELEGRAM_ALLOWED_USER_IDS", {"123"})
+    monkeypatch.setattr(main, "claim_telegram_update", lambda update_id, owner: "claimed")
+    monkeypatch.setattr(main, "available_providers", lambda: [])
+
+    def fail_release(update_id, owner):
+        raise RuntimeError("database connection details must not escape")
+
+    monkeypatch.setattr(main, "release_telegram_update", fail_release)
+    response = client.post(
+        "/v1/telegram/webhook",
+        headers={"X-Telegram-Bot-Api-Secret-Token": "test-webhook-secret-long-enough"},
+        json={"update_id": 9023, "message": {
+            "text": "Провайдер временно недоступен",
+            "from": {"id": 123},
+            "chat": {"id": 123, "type": "private"},
+        }},
+    )
+
+    assert response.status_code == 503
+    assert "database connection details" not in response.text
+
 def test_telegram_uses_shared_provider_router_without_openai_key(monkeypatch):
     monkeypatch.setattr(main, "TELEGRAM_BOT_TOKEN", "test-bot-token")
     monkeypatch.setattr(main, "TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret-long-enough")
