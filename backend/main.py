@@ -6638,10 +6638,15 @@ def list_kernel_runs(_: None = Depends(require_session)) -> dict[str,object]:
     items = []
     for row in rows:
         raw_trace = row.get("trace")
-        # Keep the original persisted value for diagnostics: replacing malformed
-        # JSON with [] first would hide evidence that the durable history is corrupt.
-        trace = bound_kernel_trace_for_persistence(raw_trace) if raw_trace is not None else []
-        diagnostics = kernel_run_diagnostics(raw_trace, str(row.get("status") or ""))
+        # A missing persisted value is corruption too; do not present it as a
+        # complete empty history in the API or its diagnostics.
+        diagnostic_trace = raw_trace if raw_trace is not None else [{
+            "step": "trace_integrity_input",
+            "status": "degraded",
+            "issues": ["persisted trace was missing from the kernel run history"],
+        }]
+        trace = bound_kernel_trace_for_persistence(diagnostic_trace)
+        diagnostics = kernel_run_diagnostics(diagnostic_trace, str(row.get("status") or ""))
         items.append({
             **row, "id": str(row["id"]), "trace": trace,
             "created_at": row["created_at"].isoformat(),
