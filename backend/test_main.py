@@ -5744,6 +5744,28 @@ def test_team_statement_conflicts_flags_opposite_agent_claims_without_calling_th
     assert consistent["conflict_count"] == 0
 
 
+def test_team_statement_conflicts_reports_backend_truncation_over_fifty_pairs():
+    results = [
+        {
+            "agent": f"agent-{index:02d}",
+            "status": "completed",
+            "reply": (
+                "Сервер доступен для подключения."
+                if index < 8
+                else "Сервер не доступен для подключения."
+            ),
+        }
+        for index in range(16)
+    ]
+
+    conflicts = main.summarize_team_statement_conflicts(results)
+
+    assert conflicts["status"] == "possible_conflicts_detected"
+    assert conflicts["conflict_count"] == 50
+    assert len(conflicts["conflicts"]) == 50
+    assert conflicts["reported_conflicts_truncated"] is True
+
+
 def test_team_model_diversity_reports_same_model_without_claiming_independence():
     same_model = main.summarize_team_model_diversity([
         {"agent": "researcher", "model": "provider:model-a", "status": "completed"},
