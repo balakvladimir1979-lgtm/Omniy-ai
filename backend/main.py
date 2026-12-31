@@ -6606,7 +6606,7 @@ def list_kernel_runs(_: None = Depends(require_session)) -> dict[str,object]:
         raw_trace = row.get("trace")
         # Keep the original persisted value for diagnostics: replacing malformed
         # JSON with [] first would hide evidence that the durable history is corrupt.
-        trace = raw_trace if isinstance(raw_trace, list) else []
+        trace = bound_kernel_trace_for_persistence(raw_trace) if isinstance(raw_trace, list) else []
         diagnostics = kernel_run_diagnostics(raw_trace, str(row.get("status") or ""))
         items.append({
             **row, "id": str(row["id"]), "trace": trace,
