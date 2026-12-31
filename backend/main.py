@@ -6792,8 +6792,12 @@ async def telegram_update_lease_heartbeat(
         await asyncio.sleep(60)
         try:
             renewed = await asyncio.to_thread(renew_telegram_update, update_id, lease_owner)
-        except Exception:
-            logger.exception("Telegram update lease renewal failed for update %s", update_id)
+        except Exception as exc:
+            # Database/driver exception details can contain connection metadata.
+            logger.error(
+                "Telegram update lease renewal failed for update %s (%s)",
+                update_id, type(exc).__name__,
+            )
             lease_lost.set()
             return
         if not renewed:
@@ -6967,8 +6971,12 @@ async def telegram_webhook(request: Request, secret_token: str | None = Header(d
     except Exception as exc:
         try:
             release_telegram_update(update_id, lease_owner)
-        except Exception:
-            logger.exception("Failed to release Telegram update claim %s", update_id)
+        except Exception as release_exc:
+            # Do not log driver exception text or connection details.
+            logger.error(
+                "Failed to release Telegram update claim %s (%s)",
+                update_id, type(release_exc).__name__,
+            )
         raise HTTPException(status_code=502, detail="Telegram reply could not be delivered") from exc
     finally:
         heartbeat_task.cancel()
@@ -7303,10 +7311,11 @@ async def reminder_worker():
                                         receipts[row["endpoint"]] = "gone"
                                         stale.append(row)
                                         resolved += 1
-                                except Exception:
-                                    logger.exception(
-                                        "Reminder %s delivery attempt failed; endpoint outcome remains unresolved",
-                                        reminder["id"],
+                                except Exception as delivery_exc:
+                                    # Push provider errors may embed the private endpoint URL/token.
+                                    logger.error(
+                                        "Reminder %s delivery attempt failed; endpoint outcome remains unresolved (%s)",
+                                        reminder["id"], type(delivery_exc).__name__,
                                     )
                                     continue
                             if stale:
@@ -7324,8 +7333,11 @@ async def reminder_worker():
                                         "Reminder %s lease was lost before delivery completion",
                                         reminder["id"],
                                     )
-        except Exception:
-            logger.exception("Reminder worker iteration failed")
+        except Exception as worker_exc:
+            # Avoid logging provider/endpoint details from nested failures.
+            logger.error(
+                "Reminder worker iteration failed (%s)", type(worker_exc).__name__
+            )
         await asyncio.sleep(20)
 
 
