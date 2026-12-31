@@ -2295,7 +2295,9 @@ def test_closed_kernel_persists_all_stages_and_final_result(monkeypatch):
                         lambda run_id, status, trace, result="", worker_id=None: persisted.append((status, trace, result, worker_id)))
     main.asyncio.run(main.run_closed_kernel("run-1", "Проверь задачу", [], "worker-1"))
     assert persisted[-1][0] == "completed"
-    assert persisted[-1][2] == "Итоговый проверенный ответ."
+    assert persisted[-1][2].endswith("Итоговый проверенный ответ.")
+    assert "ПРЕДУПРЕЖДЕНИЯ И ОГРАНИЧЕНИЯ ПРОВЕРКИ:" in persisted[-1][2]
+    assert "Структурированный план координатора не прошёл проверку" in persisted[-1][2]
     steps = [item["step"] for item in persisted[-1][1]]
     assert steps == ["accepted", "memory_retrieval", "planning_and_specialists", "independent_audit",
                      "deterministic_reasoning_checks", "targeted_correction", "final_synthesis"]
@@ -2329,7 +2331,9 @@ def test_closed_kernel_runs_correction_when_audit_is_not_explicitly_clear(monkey
     assert any("Исправь результат команды" in prompt for prompt in prompts)
     assert any("ПОВТОРНЫЙ АУДИТ ПОСЛЕ КОРРЕКТИРОВКИ" in prompt for prompt in prompts)
     assert persisted[-1][0] == "completed"
-    assert persisted[-1][2] == "Итог с открытым пунктом."
+    assert persisted[-1][2].endswith("Итог с открытым пунктом.")
+    assert "ПРЕДУПРЕЖДЕНИЯ И ОГРАНИЧЕНИЯ ПРОВЕРКИ:" in persisted[-1][2]
+    assert "Повторный аудит не подтвердил полное устранение замечаний" in persisted[-1][2]
     correction = next(item for item in persisted[-1][1] if item["step"] == "targeted_correction")
     post_audit = next(item for item in persisted[-1][1] if item["step"] == "post_correction_audit")
     assert correction["status"] == "completed"
@@ -3529,7 +3533,7 @@ def test_active_object_context_returns_saved_image_data_url(monkeypatch):
     monkeypatch.setattr(main, "DATABASE_URL", "postgresql://test")
     monkeypatch.setattr(main, "history_connection", lambda: FakeConnection())
     context = main.get_active_object_context()
-    assert any("replace(encode(image_data,'base64'), E'\\n', '')" in query for query in queries)
+    assert any("replace(encode(image_data,'base64')" in query and "AS image_data_base64" in query for query in queries)
     assert context["image_data_url"] == "data:image/jpeg;base64," + encoded
     assert context["analysis"] == "Керамическая ваза"
 
