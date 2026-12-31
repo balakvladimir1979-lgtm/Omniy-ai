@@ -6725,6 +6725,11 @@ def telegram_update_connection():
                         "CREATE INDEX IF NOT EXISTS idx_omnia_telegram_updates_retention "
                         "ON omnia_telegram_updates (completed_at) WHERE status='completed'"
                     )
+                    conn.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_omnia_telegram_updates_stale_retention "
+                        "ON omnia_telegram_updates (updated_at) "
+                        "WHERE status IN ('failed','processing')"
+                    )
                     conn.commit()
                     _telegram_update_schema_ready = True
         return conn
