@@ -7180,6 +7180,7 @@ async def reminder_worker():
                     if subscriptions:
                         for reminder in pending:
                             delivered = 0
+                            resolved = 0
                             stale: list[str] = []
                             payload = json.dumps({
                                 "title": "Напоминание OMNIA",
@@ -7200,25 +7201,37 @@ async def reminder_worker():
                                 try:
                                     if not await is_safe_push_endpoint(row["endpoint"]):
                                         stale.append(row["endpoint"])
+                                        resolved += 1
                                         continue
                                     await asyncio.to_thread(
                                         webpush, subscription_info=subscription, data=payload,
                                         vapid_private_key=VAPID_PRIVATE_KEY, vapid_claims={"sub": VAPID_SUBJECT}
                                     )
                                     delivered += 1
+                                    resolved += 1
                                 except WebPushException as exc:
                                     if exc.response is not None and exc.response.status_code in (404, 410):
                                         stale.append(row["endpoint"])
+                                        resolved += 1
                                 except Exception:
                                     continue
                             if stale:
                                 await asyncio.to_thread(_delete_stale_push_subscriptions, stale)
-                            if delivered:
-                                await asyncio.to_thread(
+                            # Do not mark the reminder sent while any subscription has a
+                            # transient/unknown outcome; the next lease owner must retry it.
+                            # Successful endpoints may receive a duplicate on retry until
+                            # per-subscription durable delivery receipts are implemented.
+                            if resolved == len(subscriptions) and delivered:
+                                completed = await asyncio.to_thread(
                                     _complete_worker_reminder_delivery,
                                     reminder["id"],
                                     REMINDER_WORKER_ID,
                                 )
+                                if not completed:
+                                    logger.warning(
+                                        "Reminder %s lease was lost before delivery completion",
+                                        reminder["id"],
+                                    )
         except Exception:
             pass
         await asyncio.sleep(20)
