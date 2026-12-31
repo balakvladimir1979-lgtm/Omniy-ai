@@ -1557,14 +1557,14 @@ def test_expired_kernel_recovery_marks_non_array_persisted_trace_as_degraded():
                 return Result([{"id": "run-corrupt-trace", "run_attempts": 1, "trace": self.trace}])
             return Result(rowcount=1)
 
-    for malformed_trace in ({"not": "an array"}, "not-json", None):
+    for malformed_trace in ({"not": "an array"}, "not-json", None, []):
         conn = FakeConnection(malformed_trace)
         assert main.recover_expired_kernel_runs(conn) == 1
         update = next(params for query, params in conn.calls if "UPDATE omnia_kernel_runs" in query)
         recovered_trace = json.loads(update[4])
         marker = next(item for item in recovered_trace if item.get("step") == "trace_integrity_input")
         assert marker["status"] == "degraded"
-        assert any("invalid format during worker recovery" in issue for issue in marker["issues"])
+        assert any("missing, empty, or invalid during worker recovery" in issue for issue in marker["issues"])
         assert any(item.get("step") == "recovery" for item in recovered_trace)
 
 
