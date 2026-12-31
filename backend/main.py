@@ -6259,6 +6259,18 @@ async def run_closed_kernel(
             trace[-1]["error"] = type(final_error).__name__
             trace[-1]["model"] = final_model
             trace[-1]["summary"] = final[:6000]
+        # Keep safety diagnostics in the user-facing result, not only in the trace
+        # or in model instructions that the final synthesizer may omit.
+        final_diagnostics = kernel_run_diagnostics(trace, "completed")
+        final_warnings = final_diagnostics.get("warnings") or []
+        if final_warnings:
+            warning_block = (
+                "ПРЕДУПРЕЖДЕНИЯ И ОГРАНИЧЕНИЯ ПРОВЕРКИ:\\n"
+                + "\\n".join("- " + str(item) for item in final_warnings[:20])
+                + "\\n\\n"
+            )
+            final = warning_block + str(final or "")
+            trace[-1]["summary"] = str(final)[:6000]
         await persist_progress("completed", str(final or ""))
     except KernelLeaseLost:
         # Lease loss is a control-flow event, not a normal execution failure.
