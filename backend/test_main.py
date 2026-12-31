@@ -10621,3 +10621,65 @@ def test_kernel_lease_loss_while_persisting_failure_is_not_swallowed(monkeypatch
         ))
 
     assert persisted_statuses == ["running", "failed"]
+
+@pytest.mark.parametrize("completion_outcome", ["lost", "storage_error"])
+def test_telegram_acknowledges_confirmed_delivery_when_completion_record_fails(
+    monkeypatch, completion_outcome
+):
+    monkeypatch.setattr(main, "TELEGRAM_BOT_TOKEN", "test-bot-token")
+    monkeypatch.setattr(main, "TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret-long-enough")
+    monkeypatch.setattr(main, "TELEGRAM_ALLOWED_USER_IDS", {"123"})
+    monkeypatch.setattr(main, "available_providers", lambda: [{"id": "test-provider"}])
+    monkeypatch.setattr(main, "claim_telegram_update", lambda update_id, owner: "claimed")
+    released = []
+    monkeypatch.setattr(
+        main, "release_telegram_update",
+        lambda update_id, owner: released.append(update_id),
+    )
+
+    def fail_completion(update_id, owner):
+        if completion_outcome == "storage_error":
+            raise RuntimeError("private database details")
+        return False
+
+    monkeypatch.setattr(main, "complete_telegram_update", fail_completion)
+
+    async def fake_route(*args, **kwargs):
+        return "Ответ доставлен", "test-provider/model"
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"ok": True}
+
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, json):
+            assert url.endswith("/sendMessage")
+            return FakeResponse()
+
+    monkeypatch.setattr(main, "route_with_web_research", fake_route)
+    monkeypatch.setattr(main.httpx, "AsyncClient", FakeAsyncClient)
+    response = client.post(
+        "/v1/telegram/webhook",
+        headers={"X-Telegram-Bot-Api-Secret-Token": "test-webhook-secret-long-enough"},
+        json={"update_id": 9031, "message": {
+            "text": "Проверь защиту от повторной отправки",
+            "from": {"id": 123},
+            "chat": {"id": 123, "type": "private"},
+        }},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"ok": True}
+    assert released == []
