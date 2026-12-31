@@ -6875,13 +6875,14 @@ def claim_due_reminders(conn, worker_id: str, limit: int = 10, lease_seconds: in
 
 
 def complete_reminder_delivery(conn, reminder_id: int, worker_id: str) -> bool:
-    """Mark delivery only while this worker still owns the reminder claim."""
+    """Mark delivery only while this worker owns an unexpired reminder claim."""
     if not isinstance(worker_id, str) or not worker_id.strip():
         raise ValueError("Reminder worker identity is required")
     row = conn.execute("""
         UPDATE omnia_reminders
         SET sent_at = NOW(), delivery_lease_owner = NULL, delivery_lease_expires_at = NULL
         WHERE id = %s AND sent_at IS NULL AND delivery_lease_owner = %s
+          AND delivery_lease_expires_at > clock_timestamp()
         RETURNING id
     """, (reminder_id, worker_id)).fetchone()
     return row is not None
