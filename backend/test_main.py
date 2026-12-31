@@ -5667,6 +5667,21 @@ def test_memory_conflict_polarity_is_scoped_to_matching_clause():
     assert result[1]["conflicts_with"] == [20]
 
 
+def test_memory_conflict_detects_russian_auxiliary_negation():
+    items = [
+        {"id": 22, "text": "Объект найден камерой"},
+        {"id": 23, "text": "Объект не был найден камерой"},
+        {"id": 24, "text": "Объект будет найден камерой"},
+        {"id": 25, "text": "Объект не будет найден камерой"},
+    ]
+    result = main.annotate_memory_conflicts(items)
+
+    assert result[0]["conflicts_with"] == [23]
+    assert result[1]["conflicts_with"] == [22]
+    assert result[2]["conflicts_with"] == [25]
+    assert result[3]["conflicts_with"] == [24]
+
+
 def test_memory_conflict_does_not_compare_negations_from_unrelated_clauses():
     items = [
         {"id": 30, "text": "Объект найден камерой, но нет доступа к сети"},
