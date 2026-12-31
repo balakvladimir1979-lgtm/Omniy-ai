@@ -119,6 +119,30 @@ def test_postgres_reminder_claims_are_exclusive_and_expired_claims_recover():
     assert [row["id"] for row in reclaimed] == [reclaimed_id]
 
 
+def test_postgres_reminder_delivery_receipts_are_durable_idempotent_and_cascade():
+    endpoint = "https://fcm.googleapis.com/fcm/send/integration-receipt"
+    with main.reminder_connection() as conn:
+        reminder = conn.execute(
+            "INSERT INTO omnia_reminders(title, due_at) VALUES (%s, NOW()) RETURNING id",
+            ("receipt-integration",),
+        ).fetchone()
+    reminder_id = reminder["id"]
+
+    main.record_reminder_delivery_receipt(reminder_id, endpoint, "delivered")
+    main.record_reminder_delivery_receipt(reminder_id, endpoint, "delivered")
+    assert main.load_reminder_delivery_receipts(reminder_id) == {endpoint: "delivered"}
+
+    with main.reminder_connection() as conn:
+        count = conn.execute(
+            "SELECT COUNT(*) AS total FROM omnia_reminder_delivery_receipts WHERE reminder_id=%s",
+            (reminder_id,),
+        ).fetchone()["total"]
+        assert count == 1
+        conn.execute("DELETE FROM omnia_reminders WHERE id=%s", (reminder_id,))
+
+    assert main.load_reminder_delivery_receipts(reminder_id) == {}
+
+
 def test_postgres_memory_write_list_search_and_delete_round_trip():
     saved = main.save_memory(
         main.MemoryWrite(
