@@ -4,7 +4,7 @@ Not imported by the backend and not copied into its images. Design, limits and
 the external processes it needs: docs/TASK_DISPATCHER_RFC.md.
 
 Safety rule: elapsed time never releases a task's scopes or concurrency slot.
-Only a terminal runner status, a definite launch rejection or an operator does,
+Only a terminal runner status, a rejection of the first launch attempt or an operator does,
 because an expired lease proves the dispatcher is silent, not that the agent is.
 """
 
@@ -38,6 +38,8 @@ CREATE TABLE IF NOT EXISTS tasks (
     run_no INTEGER NOT NULL DEFAULT 1,
     failures INTEGER NOT NULL DEFAULT 0,
     launch_errors INTEGER NOT NULL DEFAULT 0,
+    launch_attempts INTEGER NOT NULL DEFAULT 0,
+    rejections INTEGER NOT NULL DEFAULT 0,
     not_before REAL NOT NULL DEFAULT 0,
     owner TEXT,
     token INTEGER NOT NULL DEFAULT 0,
@@ -52,6 +54,12 @@ CREATE TABLE IF NOT EXISTS journal (
     event TEXT NOT NULL,
     detail TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS launches (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id INTEGER NOT NULL REFERENCES tasks(id),
+    at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 
 
@@ -132,9 +140,14 @@ class TaskQueue:
 
     def __init__(self, path: str, *, max_concurrent: int = 1, lease_seconds: float = 120,
                  backoff_seconds: float = 30, max_backoff_seconds: float = 3600,
-                 max_launch_errors: int = 5, clock: Callable[[], float] = time.time):
+                 max_launch_errors: int = 5, max_launches: int = 24,
+                 budget_window_seconds: float = 86400, clock: Callable[[], float] = time.time):
         if max_concurrent < 1 or lease_seconds <= 0 or max_launch_errors < 1:
             raise ValueError("Concurrency, lease and launch error limits must be positive")
+        if max_launches < 1 or budget_window_seconds <= 0:
+            raise ValueError("Launch budget and its window must be positive")
+        self.max_launches = max_launches
+        self.budget_window_seconds = budget_window_seconds
         self.path = path
         self.max_concurrent = max_concurrent
         self.lease_seconds = lease_seconds
@@ -145,6 +158,10 @@ class TaskQueue:
         conn = sqlite3.connect(path, timeout=30)
         try:
             conn.executescript("PRAGMA journal_mode=WAL;" + SCHEMA)
+            # Task ids restart in a new database; the runner remembers old launch keys.
+            with conn:
+                conn.execute("INSERT OR IGNORE INTO meta VALUES ('queue_id',?)", (uuid.uuid4().hex,))
+            self.queue_id = conn.execute("SELECT value FROM meta WHERE key='queue_id'").fetchone()[0]
         finally:
             conn.close()
 
@@ -196,7 +213,7 @@ class TaskQueue:
             return task_id
 
     def _claim_of(self, row) -> Claim:
-        launch_key = f"omnia-task-{row['id']}-run-{row['run_no']}"
+        launch_key = f"omnia-{self.queue_id}-task-{row['id']}-run-{row['run_no']}"
         data = {"taskId": row["id"], "run": row["run_no"], "scopes": json.loads(row["scopes"]),
                 "task": json.loads(row["payload"])}
         return Claim(row["id"], row["token"], launch_key, row["handle"], data)
@@ -207,6 +224,10 @@ class TaskQueue:
             now = self.clock()
             held = conn.execute("SELECT scopes FROM tasks WHERE state IN ('active','blocked')").fetchall()
             if len(held) >= self.max_concurrent:
+                return None
+            spent = conn.execute("SELECT COUNT(*) FROM launches WHERE at>?",
+                                 (now - self.budget_window_seconds,)).fetchone()[0]
+            if spent >= self.max_launches:
                 return None
             reserved = [scope for row in held for scope in json.loads(row["scopes"])]
             queued = conn.execute(
@@ -220,8 +241,9 @@ class TaskQueue:
                     continue
                 conn.execute(
                     "UPDATE tasks SET state='active',owner=?,token=token+1,lease_expires=?,"
-                    "handle=NULL,launch_errors=0 WHERE id=?",
+                    "handle=NULL,launch_errors=0,launch_attempts=0 WHERE id=?",
                     (owner, now + self.lease_seconds, row["id"]))
+                conn.execute("INSERT INTO launches(task_id,at) VALUES (?,?)", (row["id"], now))
                 claimed = conn.execute("SELECT * FROM tasks WHERE id=?", (row["id"],)).fetchone()
                 self._log(conn, row["id"], "claimed", owner=owner, run=row["run_no"])
                 return self._claim_of(claimed)
@@ -256,40 +278,69 @@ class TaskQueue:
             raise LeaseLost(f"Lease lost for task {claim.task_id}")
         return row
 
+    def begin_launch(self, claim: Claim, owner: str) -> None:
+        """Persist the attempt before start(), so a crash cannot hide it."""
+        with self._tx() as conn:
+            self._owned(conn, claim, owner)
+            conn.execute("UPDATE tasks SET launch_attempts=launch_attempts+1 WHERE id=?",
+                         (claim.task_id,))
+
     def record_launch(self, claim: Claim, owner: str, handle: str) -> None:
         with self._tx() as conn:
             self._owned(conn, claim, owner)
-            conn.execute("UPDATE tasks SET handle=?,launch_errors=0,not_before=0 WHERE id=?",
+            conn.execute("UPDATE tasks SET handle=?,launch_errors=0,rejections=0,not_before=0 WHERE id=?",
                          (handle, claim.task_id))
             self._log(conn, claim.task_id, "launched", handle=handle, launch_key=claim.launch_key)
 
     def record_launch_error(self, claim: Claim, owner: str, error: str) -> None:
         """The outcome of start() is unknown: keep the slot and retry the same key."""
         with self._tx() as conn:
-            row = self._owned(conn, claim, owner)
-            count = row["launch_errors"] + 1
-            state = "blocked" if count >= self.max_launch_errors else "active"
-            conn.execute("UPDATE tasks SET state=?,launch_errors=?,not_before=? WHERE id=?",
-                         (state, count, self.clock() + self._backoff(count), claim.task_id))
-            self._log(conn, claim.task_id, "blocked" if state == "blocked" else "launch_unknown",
-                      error=error)
+            self._unknown_launch(conn, self._owned(conn, claim, owner), error)
 
-    def _finish(self, conn, row, succeeded: bool, result: str, *, ran: bool) -> None:
+    def _unknown_launch(self, conn, row, error: str) -> None:
+        count = row["launch_errors"] + 1
+        state = "blocked" if count >= self.max_launch_errors else "active"
+        conn.execute("UPDATE tasks SET state=?,launch_errors=?,not_before=? WHERE id=?",
+                     (state, count, self.clock() + self._backoff(count), row["id"]))
+        self._log(conn, row["id"], "blocked" if state == "blocked" else "launch_unknown",
+                  error=error)
+
+    def record_launch_rejected(self, claim: Claim, owner: str, reason: str) -> None:
+        """start() created no run. That says nothing about earlier attempts.
+
+        A rejected first attempt is requeued without using the task's failure
+        budget: nothing ran. After an earlier unconfirmed attempt the run may
+        exist, so the slot and scopes stay held.
+        """
+        with self._tx() as conn:
+            row = self._owned(conn, claim, owner)
+            if row["launch_attempts"] > 1:
+                self._unknown_launch(conn, row, "LaunchRejected")
+                return
+            count = row["rejections"] + 1
+            conn.execute(
+                "UPDATE tasks SET state='queued',rejections=?,not_before=?,result=?,"
+                "owner=NULL,lease_expires=NULL WHERE id=?",
+                (count, self.clock() + self._backoff(count), f"launch rejected: {reason}"[:4000],
+                 row["id"]))
+            conn.execute("DELETE FROM launches WHERE id=(SELECT MAX(id) FROM launches WHERE task_id=?)",
+                         (row["id"],))
+            self._log(conn, row["id"], "rejected", reason=reason[:4000])
+
+    def _finish(self, conn, row, succeeded: bool, result: str) -> None:
         failures = row["failures"] + (0 if succeeded else 1)
         state = "succeeded" if succeeded else ("failed" if failures >= row["max_failures"] else "queued")
         not_before = self.clock() + self._backoff(failures) if state == "queued" else 0
-        # run_no advances only when a run existed, so a late start() for a rejected
-        # key is picked up by the next claim instead of becoming a second run.
         conn.execute(
             "UPDATE tasks SET state=?,failures=?,run_no=run_no+?,not_before=?,result=?,"
             "owner=NULL,lease_expires=NULL,handle=NULL WHERE id=?",
-            (state, failures, int(ran and state == "queued"), not_before, result, row["id"]))
+            (state, failures, int(state == "queued"), not_before, result, row["id"]))
         self._log(conn, row["id"], "succeeded" if succeeded else "failed",
                   result=result, next_state=state)
 
-    def finish(self, claim: Claim, owner: str, *, succeeded: bool, result: str, ran: bool = True) -> None:
+    def finish(self, claim: Claim, owner: str, *, succeeded: bool, result: str) -> None:
         with self._tx() as conn:
-            self._finish(conn, self._owned(conn, claim, owner), succeeded, result, ran=ran)
+            self._finish(conn, self._owned(conn, claim, owner), succeeded, result)
 
     def resolve_blocked(self, task_id: int, *, outcome: str, note: str, handle: str = "") -> None:
         """Operator decision for a blocked task, made after inspecting the runner."""
@@ -309,7 +360,7 @@ class TaskQueue:
                 conn.execute("UPDATE tasks SET state='queued',owner=NULL,lease_expires=NULL,"
                              "launch_errors=0,not_before=0 WHERE id=?", (task_id,))
             else:
-                self._finish(conn, {**dict(row), "max_failures": 1}, False, note, ran=True)
+                self._finish(conn, {**dict(row), "max_failures": 1}, False, note)
 
     def task(self, task_id: int) -> dict:
         with self._tx() as conn:
@@ -356,12 +407,13 @@ class Dispatcher:
             logger.warning("Lease lost for task %s; leaving it to the new owner", claim.task_id)
 
     def _launch(self, claim: Claim) -> None:
+        self.queue.begin_launch(claim, self.owner)
         try:
             handle = self.runner.start(claim.launch_key, claim.data)
             if not isinstance(handle, str) or not handle:
                 raise ValueError("Runner returned no handle")
         except LaunchRejected as exc:
-            self.queue.finish(claim, self.owner, succeeded=False, result=f"launch rejected: {exc}", ran=False)
+            self.queue.record_launch_rejected(claim, self.owner, str(exc))
         except Exception as exc:
             # Exception text may carry credentials from the transport; store the type only.
             logger.warning("Launch outcome unknown for task %s (%s)", claim.task_id, type(exc).__name__)

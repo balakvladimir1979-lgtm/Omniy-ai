@@ -200,7 +200,8 @@ def test_failed_runs_back_off_with_new_keys_until_exhausted(make_queue, clock):
     assert len(runner.runs) == 1
     clock.now += 31
     dispatcher.tick()
-    assert list(runner.runs) == ["omnia-task-1-run-1", "omnia-task-1-run-2"]
+    prefix = f"omnia-{queue.queue_id}-task-1-run-"
+    assert list(runner.runs) == [prefix + "1", prefix + "2"]
     runner.statuses["run-2"] = RunStatus("failed")
     dispatcher.tick()
     assert queue.task(task)["state"] == "failed"
@@ -216,7 +217,7 @@ def test_rejected_launch_reuses_the_key(make_queue, clock):
     runner.start_error = None
     clock.now += 31
     dispatcher.tick()
-    assert list(runner.runs) == ["omnia-task-1-run-1"]
+    assert list(runner.runs) == [f"omnia-{queue.queue_id}-task-1-run-1"]
 
 
 def test_run_forever_wakes_on_event(make_queue):
@@ -233,3 +234,66 @@ def test_run_forever_wakes_on_event(make_queue):
     dispatcher.wake()
     thread.join(5)
     assert not thread.is_alive()
+
+
+def test_rejection_after_an_unconfirmed_launch_keeps_the_scope(make_queue, clock):
+    queue, runner = make_queue(max_concurrent=2), FakeRunner()
+    task, waiting = add(queue, "a", "path:x"), add(queue, "b", "path:x")
+    runner.die_after_start = True  # the run exists, the handle was never recorded
+    with pytest.raises(KeyboardInterrupt):
+        Dispatcher(queue, runner).tick()
+    clock.now += 121
+    runner.start_error = LaunchRejected("task limit")
+    Dispatcher(queue, runner).tick()
+    assert queue.task(task)["state"] == "active"
+    assert queue.task(waiting)["state"] == "queued"
+
+
+def test_rejected_launches_never_exhaust_the_failure_budget(make_queue, clock):
+    queue, runner = make_queue(), FakeRunner()
+    task = add(queue, "a", max_failures=2)
+    runner.start_error = LaunchRejected("task limit")
+    dispatcher = Dispatcher(queue, runner)
+    for _ in range(6):
+        dispatcher.tick()
+        clock.now += 3601
+    assert queue.task(task)["state"] == "queued"
+    assert queue.task(task)["failures"] == 0
+    runner.start_error = None
+    dispatcher.tick()
+    assert queue.task(task)["state"] == "active"
+
+
+def test_recreated_queue_does_not_reuse_launch_keys(tmp_path, clock):
+    runner = FakeRunner()
+    for name in ("old.db", "new.db"):
+        queue = TaskQueue(str(tmp_path / name), clock=clock)
+        add(queue, name)
+        Dispatcher(queue, runner).tick()
+    assert len(runner.runs) == 2
+
+
+def test_launch_budget_stops_new_runs_until_the_window_passes(make_queue, clock):
+    queue, runner = make_queue(max_launches=1, budget_window_seconds=1000), FakeRunner()
+    add(queue, "a")
+    second = add(queue, "b")
+    dispatcher = Dispatcher(queue, runner)
+    dispatcher.tick()
+    runner.statuses["run-1"] = RunStatus("succeeded")
+    dispatcher.tick()
+    assert queue.task(second)["state"] == "queued"
+    clock.now += 1001
+    dispatcher.tick()
+    assert queue.task(second)["state"] == "active"
+
+
+def test_rejected_launch_does_not_spend_the_budget(make_queue, clock):
+    queue, runner = make_queue(max_launches=1), FakeRunner()
+    task = add(queue, "a")
+    runner.start_error = LaunchRejected("task limit")
+    dispatcher = Dispatcher(queue, runner)
+    dispatcher.tick()
+    runner.start_error = None
+    clock.now += 31
+    dispatcher.tick()
+    assert queue.task(task)["state"] == "active"
