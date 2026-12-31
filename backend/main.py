@@ -4611,7 +4611,7 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
         )
         expected_reply_digest = (
             hashlib.sha256(
-                (cached_checkpoint_fingerprint + "\\0" + cached_reply).encode("utf-8")
+                (cached_checkpoint_fingerprint + "\0" + cached_reply).encode("utf-8")
             ).hexdigest()
             if isinstance(cached_reply, str) and 0 < len(cached_reply) <= 4500 else ""
         )
@@ -4681,7 +4681,7 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
         result["checkpoint_fingerprint"] = checkpoint_fingerprint
         checkpoint_reply = str(result.get("reply") or "")[:4500]
         result["reply_sha256"] = (
-            hashlib.sha256((checkpoint_fingerprint + "\\0" + checkpoint_reply).encode("utf-8")).hexdigest()
+            hashlib.sha256((checkpoint_fingerprint + "\0" + checkpoint_reply).encode("utf-8")).hexdigest()
             if checkpoint_reply else ""
         )
         if progress_callback is not None:
@@ -5671,7 +5671,7 @@ def collect_resumable_agent_checkpoints(trace: object) -> dict[str, dict[str, ob
         ):
             continue
         expected_digest = hashlib.sha256(
-            (fingerprint + "\\0" + reply).encode("utf-8")
+            (fingerprint + "\0" + reply).encode("utf-8")
         ).hexdigest()
         if not hmac.compare_digest(digest, expected_digest):
             continue
