@@ -6817,6 +6817,16 @@ def kernel_run_diagnostics(trace: object, run_status: str = "") -> dict[str, obj
             continue
         name = str(step.get("step") or "")
         status = str(step.get("status") or "")
+        if name == "recovery" and status == "requeued":
+            warnings.append(
+                "Запуск ядра был прерван после истечения аренды исполнителя и поставлен на повторное выполнение; "
+                "результат ещё не завершён."
+            )
+        elif name == "recovery" and status == "failed":
+            warnings.append(
+                "Запуск ядра остановлен при восстановлении: исчерпан лимит попыток; "
+                "полученный результат не считается успешно завершённым."
+            )
         if name == "planning_and_specialists" and isinstance(step.get("statement_conflicts"), dict):
             conflict_data = step["statement_conflicts"]
             raw_conflict_count = conflict_data.get("conflict_count")
