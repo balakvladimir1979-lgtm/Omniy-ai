@@ -689,6 +689,23 @@ def test_readiness_succeeds_when_configured_core_storage_is_healthy(monkeypatch)
     assert response.json()["storage_mode"] == "persistent"
 
 
+def test_kernel_worker_health_requires_recent_successful_database_activity(monkeypatch):
+    class RunningTask:
+        def done(self):
+            return False
+
+    main.app.state.kernel_worker_task = RunningTask()
+    main.app.state.kernel_worker_last_activity_at = 100.0
+    monkeypatch.setattr(main.time, "monotonic", lambda: 200.0)
+    assert main.kernel_worker_is_healthy(main.app) is False
+
+    main.app.state.kernel_worker_last_activity_at = 150.0
+    assert main.kernel_worker_is_healthy(main.app) is True
+
+    main.app.state.kernel_worker_task = None
+    assert main.kernel_worker_is_healthy(main.app) is False
+
+
 def test_readiness_fails_closed_when_kernel_worker_is_not_running(monkeypatch):
     monkeypatch.setattr(main, "DATABASE_URL", "postgresql://configured")
     monkeypatch.setattr(main, "push_configured", lambda: False)
