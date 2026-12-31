@@ -5638,6 +5638,28 @@ def test_model_capability_contract_does_not_treat_provider_name_as_audio_or_embe
 
 
 
+def test_team_statement_conflicts_flags_opposite_agent_claims_without_calling_them_proven():
+    conflicts = main.summarize_team_statement_conflicts([
+        {"agent": "engineer", "status": "completed", "reply": "Сервер доступен для подключения."},
+        {"agent": "analyst", "status": "completed", "reply": "Сервер не доступен для подключения."},
+        {"agent": "researcher", "status": "failed", "reply": "Сервер не доступен."},
+    ])
+
+    assert conflicts["status"] == "possible_conflicts_detected"
+    assert conflicts["conflict_count"] == 1
+    assert conflicts["conflicts"] == [
+        {"agents": ["analyst", "engineer"], "status": "possible_conflict"}
+    ]
+    assert "not_semantic_verification" in conflicts["scope"]
+
+    consistent = main.summarize_team_statement_conflicts([
+        {"agent": "engineer", "status": "completed", "reply": "Сервер доступен для подключения."},
+        {"agent": "analyst", "status": "completed", "reply": "Сервер доступен для подключения."},
+    ])
+    assert consistent["status"] == "no_explicit_conflicts_detected"
+    assert consistent["conflict_count"] == 0
+
+
 def test_team_model_diversity_reports_same_model_without_claiming_independence():
     same_model = main.summarize_team_model_diversity([
         {"agent": "researcher", "model": "provider:model-a", "status": "completed"},
