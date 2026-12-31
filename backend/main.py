@@ -2437,7 +2437,8 @@ _MAX_MEMORY_CONFLICT_CLAUSES = 16
 def annotate_memory_conflicts(items: list[dict[str, object]]) -> list[dict[str, object]]:
     """Flag near-identical clauses with opposite explicit negation; never delete either memory."""
     negation_pattern = re.compile(
-        r"\bне\s+(?:найден\w*|существу\w*|подтвержд\w*|работа\w*|доступ\w*|"
+        r"\bне\s+(?:(?:был|была|было|были|есть|будет|будут)\s+)?"
+        r"(?:найден\w*|существу\w*|подтвержд\w*|работа\w*|доступ\w*|"
         r"подключ\w*|верн\w*|обнаружен\w*|выполнен\w*|сохранен\w*|создан\w*|"
         r"активен|активна|активно|включен\w*|открыт\w*|закрыт\w*)"
         r"|\b(?:нет|отсутству\w*)\b"
@@ -2451,6 +2452,7 @@ def annotate_memory_conflicts(items: list[dict[str, object]]) -> list[dict[str, 
     )
     token_pattern = re.compile(r"[a-zа-яё0-9]{3,}")
     negation_token_pattern = re.compile(r"\b(?:не|нет|not|no)\b", re.IGNORECASE)
+    russian_auxiliary_tokens = {"был", "была", "было", "были", "есть", "будет", "будут"}
     # A negation belongs to its clause, not to the entire memory sentence.
     # Split only at strong clause boundaries; do not attempt full NLP parsing.
     clause_split_pattern = re.compile(
@@ -2464,6 +2466,9 @@ def annotate_memory_conflicts(items: list[dict[str, object]]) -> list[dict[str, 
         clauses = []
         for clause in clause_split_pattern.split(value):
             tokens = set(token_pattern.findall(negation_token_pattern.sub(" ", clause)))
+            # Auxiliary tense words should not lower similarity when one memory
+            # says "найден", while another says "не был найден".
+            tokens.difference_update(russian_auxiliary_tokens)
             if len(tokens) < 2:
                 continue
             clauses.append((bool(negation_pattern.search(clause)), tokens))
