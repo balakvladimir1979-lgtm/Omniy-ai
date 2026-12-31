@@ -6500,12 +6500,11 @@ def refresh_kernel_lease(run_id: str, worker_id: str) -> bool:
         params: tuple[object, ...] = (run_id, worker_id)
         updated = conn.execute(query, params)
         rowcount = getattr(updated, "rowcount", None)
-        # Continuing model work is safe only after PostgreSQL confirms that
-        # exactly one still-live lease was renewed.
-        if rowcount == 1:
-            mark_kernel_worker_activity()
-            return True
-        return False
+    # Mark activity only after the connection context successfully commits.
+    if rowcount == 1:
+        mark_kernel_worker_activity()
+        return True
+    return False
 
 
 async def refresh_kernel_lease_async(run_id: str, worker_id: str) -> bool:
@@ -6737,8 +6736,10 @@ async def claim_kernel_run_async(worker_id: str):
         with kernel_connection() as conn:
             recover_expired_kernel_runs(conn)
             row = claim_kernel_run(conn, worker_id)
-            mark_kernel_worker_activity()
-            return row
+        # Connection exit commits the recovery/claim transaction. Only then
+        # may this count as evidence that the worker is making durable progress.
+        mark_kernel_worker_activity()
+        return row
 
     return await asyncio.to_thread(claim)
 
