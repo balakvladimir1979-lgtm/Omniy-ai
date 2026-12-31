@@ -9909,7 +9909,7 @@ def test_kernel_resume_uses_latest_integrity_valid_completed_checkpoint():
         "step": "agent_checkpoint", "agent": "engineer", "status": "completed",
         "model": "provider:model", "reply": reply,
         "checkpoint_fingerprint": fingerprint,
-        "reply_sha256": main.hashlib.sha256((fingerprint + "\\0" + reply).encode()).hexdigest(),
+        "reply_sha256": main.hashlib.sha256((fingerprint + "\0" + reply).encode()).hexdigest(),
     }
     newer_failed = {
         "step": "agent_checkpoint", "agent": "engineer", "status": "failed",
