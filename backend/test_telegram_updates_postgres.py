@@ -147,3 +147,33 @@ def test_postgres_telegram_update_retry_increments_attempts_after_failed_claim()
 
     assert row == ("processing", "worker-b", 2)
     assert main.complete_telegram_update(update_id, "worker-b") is True
+
+def test_postgres_telegram_update_retention_prunes_stale_failed_and_processing_rows():
+    failed_id, active_id = new_update_id(), new_update_id()
+    assert main.claim_telegram_update(failed_id, "worker-failed") == "claimed"
+    main.release_telegram_update(failed_id, "worker-failed")
+    assert main.claim_telegram_update(active_id, "worker-active") == "claimed"
+
+    with psycopg.connect(DATABASE_URL) as conn:
+        conn.execute(
+            "UPDATE omnia_telegram_updates "
+            "SET updated_at=clock_timestamp()-INTERVAL '31 days' "
+            "WHERE update_id=%s",
+            (failed_id,),
+        )
+        conn.execute(
+            "UPDATE omnia_telegram_updates "
+            "SET updated_at=clock_timestamp()-INTERVAL '31 days', "
+            "lease_expires_at=clock_timestamp()-INTERVAL '1 second' "
+            "WHERE update_id=%s",
+            (active_id,),
+        )
+        main.prune_telegram_updates(conn)
+
+    with psycopg.connect(DATABASE_URL) as conn:
+        remaining = conn.execute(
+            "SELECT update_id FROM omnia_telegram_updates WHERE update_id = ANY(%s)",
+            ([failed_id, active_id],),
+        ).fetchall()
+
+    assert remaining == []
