@@ -6151,7 +6151,7 @@ def test_history_reminder_and_push_schema_ddl_runs_once_per_process(monkeypatch)
 
     cases = [
         (main.history_connection, "CREATE TABLE IF NOT EXISTS omnia_chat_messages", 2),
-        (main.reminder_connection, "CREATE TABLE IF NOT EXISTS omnia_reminders", 7),
+        (main.reminder_connection, "CREATE TABLE IF NOT EXISTS omnia_reminders", 9),
         (main.push_connection, "CREATE TABLE IF NOT EXISTS omnia_push_subscriptions", 2),
     ]
     for connect, expected_ddl, expected_statements in cases:
