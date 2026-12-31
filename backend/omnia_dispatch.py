@@ -142,7 +142,7 @@ def validate_changed_paths(scopes: list[str], changed_paths: list[str]) -> None:
     folded_scopes = [scope.casefold() for scope in path_scopes]
     for path in changed_paths:
         if (not isinstance(path, str) or not path or path.startswith("/")
-                or "\\" in path or "\\x00" in path):
+                or "\\" in path or "\0" in path):
             raise ScopeViolation(f"Invalid repository-relative changed path: {path!r}")
         parts = path.split("/")
         if any(part in ("", ".", "..") for part in parts):
