@@ -1548,3 +1548,57 @@ def test_postgres_memory_and_provenance_write_roll_back_atomically():
         ).fetchall()
     assert persisted == []
     assert provenance == []
+
+def test_postgres_kernel_request_idempotency_race_persists_one_winning_run():
+    request_key = str(uuid.uuid4())
+    memory = ["same durable context"]
+    initial_trace = [
+        {"step": "accepted", "status": "completed", "detail": "accepted once"}
+    ]
+    barrier = Barrier(2)
+
+    def accept(run_id):
+        barrier.wait(timeout=5)
+        return main.create_kernel_run_record(
+            run_id,
+            "Concurrent idempotent kernel acceptance",
+            memory,
+            request_key,
+            initial_trace,
+        )
+
+    run_ids = [str(uuid.uuid4()), str(uuid.uuid4())]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(accept, run_ids[0])
+        second = pool.submit(accept, run_ids[1])
+        results = [first.result(timeout=10), second.result(timeout=10)]
+
+    persisted_ids = {str(result["id"]) for result in results}
+    assert len(persisted_ids) == 1
+    assert sorted(result["deduplicated"] for result in results) == [False, True]
+    winner_id = next(iter(persisted_ids))
+
+    with main.kernel_connection() as conn:
+        rows = conn.execute(
+            "SELECT id::text AS id, task, memory, status, trace, request_key::text AS request_key "
+            "FROM omnia_kernel_runs WHERE request_key=%s",
+            (request_key,),
+        ).fetchall()
+
+    assert len(rows) == 1
+    assert rows[0]["id"] == winner_id
+    assert rows[0]["task"] == "Concurrent idempotent kernel acceptance"
+    assert rows[0]["memory"] == memory
+    assert rows[0]["status"] == "queued"
+    assert rows[0]["trace"] == initial_trace
+    assert rows[0]["request_key"] == request_key
+
+    with pytest.raises(main.HTTPException) as conflict:
+        main.create_kernel_run_record(
+            str(uuid.uuid4()),
+            "Different task must not reuse the same idempotency key",
+            memory,
+            request_key,
+            initial_trace,
+        )
+    assert conflict.value.status_code == 409
