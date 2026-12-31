@@ -728,6 +728,40 @@ def test_untrusted_web_sources_are_bounded_json_and_escape_markup_injection():
     assert len(rendered) < 9000
 
 
+def test_fetch_search_sources_skips_malformed_and_duplicate_urls(monkeypatch):
+    captured = []
+
+    async def fake_fetch(item, query):
+        captured.append(item["url"])
+        return {"url": item["url"], "page_status": "page_readable"}
+
+    monkeypatch.setattr(main, "fetch_search_page", fake_fetch)
+    results = main.asyncio.run(main.fetch_search_sources([
+        {"url": "http://[malformed"},
+        {"url": "javascript:alert(1)"},
+        {"url": "https://EXAMPLE.org./first"},
+        {"url": "https://example.org/duplicate"},
+        {"url": "https://second.example/page"},
+        {"url": "https://third.example/page"},
+    ], "test", max_pages=2))
+
+    assert captured == [
+        "https://EXAMPLE.org./first",
+        "https://second.example/page",
+    ]
+    assert len(results) == 2
+
+
+def test_fetch_search_sources_returns_empty_for_non_positive_limit(monkeypatch):
+    async def unexpected_fetch(*args, **kwargs):
+        raise AssertionError("no pages should be fetched when the limit is zero")
+
+    monkeypatch.setattr(main, "fetch_search_page", unexpected_fetch)
+    assert main.asyncio.run(main.fetch_search_sources(
+        [{"url": "https://example.org/page"}], "test", max_pages=0
+    )) == []
+
+
 def test_research_route_uses_independent_search_results_and_any_model(monkeypatch):
     monkeypatch.setattr(main, "WEB_SEARCH_ENABLED", True)
 
