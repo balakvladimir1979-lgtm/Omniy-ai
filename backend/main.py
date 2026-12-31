@@ -912,15 +912,18 @@ def extract_provider_web_source_links(payload) -> list[tuple[str, str]]:
                 if isinstance(url, str):
                     # Provider annotations are external input. Accept only
                     # absolute HTTP(S) URLs with a real host and no userinfo.
+                    parsed_url = None
+                    valid_host = False
                     try:
                         parsed_url = urlsplit(url)
                         hostname = parsed_url.hostname
                         parsed_url.port  # Force validation of malformed ports.
                         valid_host = bool(hostname and hostname.encode("idna"))
                     except (ValueError, UnicodeError):
-                        valid_host = False
+                        pass
                     if (
-                        parsed_url.scheme.casefold() in {"http", "https"}
+                        parsed_url is not None
+                        and parsed_url.scheme.casefold() in {"http", "https"}
                         and valid_host
                         and parsed_url.username is None
                         and parsed_url.password is None
