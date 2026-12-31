@@ -1537,6 +1537,37 @@ def test_expired_kernel_recovery_bounds_trace_and_records_each_transition():
         main.recover_expired_kernel_runs(failed_update)
 
 
+def test_expired_kernel_recovery_marks_non_array_persisted_trace_as_degraded():
+    class Result:
+        def __init__(self, rows=None, rowcount=1):
+            self.rows = rows or []
+            self.rowcount = rowcount
+
+        def fetchall(self):
+            return self.rows
+
+    class FakeConnection:
+        def __init__(self, trace):
+            self.trace = trace
+            self.calls = []
+
+        def execute(self, query, params=None):
+            self.calls.append((query, params))
+            if "SELECT id,run_attempts,trace" in query:
+                return Result([{"id": "run-corrupt-trace", "run_attempts": 1, "trace": self.trace}])
+            return Result(rowcount=1)
+
+    for malformed_trace in ({"not": "an array"}, "not-json", None):
+        conn = FakeConnection(malformed_trace)
+        assert main.recover_expired_kernel_runs(conn) == 1
+        update = next(params for query, params in conn.calls if "UPDATE omnia_kernel_runs" in query)
+        recovered_trace = json.loads(update[4])
+        marker = next(item for item in recovered_trace if item.get("step") == "trace_integrity_input")
+        assert marker["status"] == "degraded"
+        assert any("invalid format during worker recovery" in issue for issue in marker["issues"])
+        assert any(item.get("step") == "recovery" for item in recovered_trace)
+
+
 def test_kernel_queue_poll_delay_uses_bounded_backoff():
     delay = 2.0
     observed = []
