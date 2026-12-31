@@ -1256,6 +1256,66 @@ def test_document_extraction_requires_session():
     assert response.status_code == 401
 
 
+def test_extract_provider_web_source_links_accepts_responses_api_url_citation_shape():
+    payload = {
+        "output": [{
+            "type": "message",
+            "content": [{
+                "type": "output_text",
+                "text": "Проверенный ответ",
+                "annotations": [{
+                    "type": "url_citation",
+                    "url": "https://example.org/source",
+                    "title": "Проверенный источник",
+                    "start_index": 0,
+                    "end_index": 10,
+                }],
+            }],
+        }],
+    }
+
+    assert main.extract_provider_web_source_links(payload) == [
+        ("Проверенный источник", "https://example.org/source")
+    ]
+
+
+def test_extract_provider_web_source_links_accepts_nested_compatible_shape():
+    payload = {
+        "output": [{
+            "content": [{
+                "annotations": [{
+                    "url_citation": {
+                        "url": "https://example.org/nested",
+                        "title": "Совместимый источник",
+                    }
+                }],
+            }],
+        }],
+    }
+
+    assert main.extract_provider_web_source_links(payload) == [
+        ("Совместимый источник", "https://example.org/nested")
+    ]
+
+
+def test_extract_provider_web_source_links_ignores_non_http_and_deduplicates():
+    payload = {
+        "output": [{
+            "content": [{
+                "annotations": [
+                    {"type": "url_citation", "url": "javascript:alert(1)"},
+                    {"type": "url_citation", "url": "https://example.org/source"},
+                    {"type": "url_citation", "url": "https://example.org/source"},
+                ],
+            }],
+        }],
+    }
+
+    assert main.extract_provider_web_source_links(payload) == [
+        ("https://example.org/source", "https://example.org/source")
+    ]
+
+
 def test_tools_status_reports_web_search(monkeypatch):
     monkeypatch.setattr(main, "API_KEY", "test-key")
     monkeypatch.setattr(main, "WEB_SEARCH_ENABLED", True)
