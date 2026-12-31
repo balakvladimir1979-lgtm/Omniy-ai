@@ -2498,8 +2498,6 @@ def test_kernel_run_history_returns_ui_contract_fields(monkeypatch):
     assert item["completed_at"] == created.isoformat()
 
 
-@pytest.mark.parametrize("malformed_trace", [{"not": "an array"}, "not-a-json-array"])
-
 def test_kernel_run_history_bounds_oversized_trace_response_and_marks_degradation(monkeypatch):
     from datetime import datetime, timezone
 
@@ -2523,6 +2521,7 @@ def test_kernel_run_history_bounds_oversized_trace_response_and_marks_degradatio
     assert item["partial"] is True
     assert any("История ядра повреждена или усечена" in warning for warning in item["warnings"])
 
+@pytest.mark.parametrize("malformed_trace", [{"not": "an array"}, "not-a-json-array"])
 def test_kernel_run_history_reports_non_array_persisted_trace(monkeypatch, malformed_trace):
     from datetime import datetime, timezone
 
