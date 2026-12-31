@@ -2717,6 +2717,12 @@ if (teamForm) teamForm.addEventListener("submit", async event => {
     if (conflictSummary && conflictSummary.analysis_truncated === true) {
       teamWarnings.push("ПРОВЕРКА ПРОТИВОРЕЧИЙ БЫЛА ОГРАНИЧЕНА: часть фрагментов ответов не сравнивалась.");
     }
+    if (conflictSummary && (
+      conflictSummary.reported_conflicts_truncated === true ||
+      (Number.isFinite(conflictSummary.conflict_count) && conflictSummary.conflict_count > 20)
+    )) {
+      teamWarnings.push("СПИСОК ПРОТИВОРЕЧИЙ ПОКАЗАН НЕ ПОЛНОСТЬЮ: в интерфейсе отображается ограниченное число найденных пар агентов.");
+    }
     teamWarnings.forEach(message => {
       const warning = document.createElement("p");
       warning.className = "hint";
