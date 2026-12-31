@@ -9185,6 +9185,39 @@ def test_kernel_trace_persistence_bounds_payload_and_preserves_integrity_marker(
     assert issues == bounded[-1]["issues"]
 
 
+def test_kernel_run_creation_bounds_initial_trace_before_first_persist(monkeypatch):
+    class FakeConnection:
+        def __init__(self):
+            self.params = None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, query, params):
+            self.params = params
+            return None
+
+    connection = FakeConnection()
+    monkeypatch.setattr(main, "kernel_connection", lambda: connection)
+    oversized_trace = [
+        {"step": "event", "payload": "x" * (main.MAX_KERNEL_TRACE_BYTES + 100)}
+    ]
+
+    created = main.create_kernel_run_record(
+        "run-initial-trace-boundary", "Проверь ограничение истории", [], None, oversized_trace
+    )
+
+    persisted_trace = json.loads(connection.params[3])
+    encoded = json.dumps(persisted_trace, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    assert created["trace"] is oversized_trace
+    assert len(encoded) <= main.MAX_KERNEL_TRACE_BYTES
+    assert persisted_trace[-1]["step"] == "trace_integrity_input"
+    assert persisted_trace[-1]["status"] == "degraded"
+
+
 def test_kernel_trace_persistence_enforces_serialized_byte_budget():
     trace = [
         {"step": "small", "index": 1},
