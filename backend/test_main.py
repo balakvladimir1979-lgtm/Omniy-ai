@@ -9466,6 +9466,18 @@ def test_format_memory_for_prompt_preserves_retrieval_truncation_metadata():
     assert '"conflict_analysis_truncated":true' in rendered
 
 
+def test_kernel_diagnostics_exposes_bounded_input_memory_warning():
+    diagnostics = main.kernel_run_diagnostics([
+        {
+            "step": "memory_input",
+            "status": "degraded",
+            "detail": "Входной контекст был ограничен: превышен допустимый размер.",
+        }
+    ], "completed")
+    assert diagnostics["partial"] is True
+    assert any("часть предоставленных сведений не передана ядру" in warning for warning in diagnostics["warnings"])
+
+
 def test_kernel_diagnostics_exposes_partial_memory_retrieval_detail():
     diagnostics = main.kernel_run_diagnostics([
         {
