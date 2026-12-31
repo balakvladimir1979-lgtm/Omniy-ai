@@ -4203,6 +4203,9 @@ def test_kernel_audit_stage_is_marked_needs_attention_when_auditor_finds_open_is
     diagnostics = main.kernel_run_diagnostics(persisted[-1][2], "completed")
     assert diagnostics["partial"] is True
     assert any("Независимый аудит выявил" in warning for warning in diagnostics["warnings"])
+    # The final model deliberately omits audit caveats; kernel diagnostics must still reach the user.
+    assert persisted[-1][3].startswith("ПРЕДУПРЕЖДЕНИЯ И ОГРАНИЧЕНИЯ ПРОВЕРКИ:")
+    assert "Независимый аудит выявил незакрытые замечания" in persisted[-1][3]
 
 
 def test_kernel_run_diagnostics_clears_initial_findings_after_successful_revalidation():
