@@ -266,6 +266,74 @@ def test_memory_retention_skips_parent_locked_during_evidence_submission():
     assert evidence["items"][0]["evidence_status"] == "submitted"
 
 
+def test_memory_retention_skips_parent_locked_during_relation_creation():
+    with main.memory_connection() as conn:
+        source = conn.execute(
+            "INSERT INTO omnia_memory(text) VALUES(%s) RETURNING id",
+            ("Old memory protected by concurrent relation creation",),
+        ).fetchone()
+        source_id = source["id"]
+        for index in range(200):
+            conn.execute(
+                "INSERT INTO omnia_memory(text) VALUES(%s)",
+                (f"Relation retention filler memory {index}",),
+            )
+        target = conn.execute(
+            "INSERT INTO omnia_memory(text) VALUES(%s) RETURNING id",
+            ("Newest target memory for the relation retention race",),
+        ).fetchone()
+        target_id = target["id"]
+
+    started = Event()
+
+    def save_new_memory():
+        started.set()
+        return main.save_memory(
+            main.MemoryWrite(
+                text="New memory triggers retention while a relation writer holds a parent",
+                memory_kind="note",
+                confidence=0.5,
+                task_id="memory-retention-concurrent-relation",
+            ),
+            None,
+        )
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        with main.memory_connection() as conn:
+            conn.execute(
+                "SELECT id FROM omnia_memory WHERE id=%s FOR KEY SHARE",
+                (source_id,),
+            ).fetchone()
+            future = executor.submit(save_new_memory)
+            assert started.wait(timeout=3)
+            saved = future.result(timeout=5)
+            assert saved["item"]["id"]
+            relation = main.create_memory_relation(
+                source_id,
+                main.MemoryRelationWrite(
+                    target_memory_id=target_id,
+                    relation_type="related_to",
+                    confidence=0.8,
+                    rationale="Both records describe the same documented subject.",
+                ),
+                None,
+            )
+            assert relation["item"]["source_memory_id"] == source_id
+            assert relation["item"]["target_memory_id"] == target_id
+
+    with main.memory_connection() as conn:
+        retained = conn.execute(
+            "SELECT id FROM omnia_memory WHERE id=%s", (source_id,)
+        ).fetchone()
+        edge = conn.execute(
+            "SELECT id FROM omnia_memory_relations "
+            "WHERE source_memory_id=%s AND target_memory_id=%s AND relation_type='related_to'",
+            (source_id, target_id),
+        ).fetchone()
+    assert retained is not None
+    assert edge is not None
+
+
 def test_postgres_memory_delete_is_blocked_by_submitted_evidence():
     saved = main.save_memory(
         main.MemoryWrite(
