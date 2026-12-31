@@ -5456,7 +5456,7 @@ def kernel_trace_integrity_issues(trace: object) -> list[str]:
         encoded_size = len(json.dumps(
             trace, ensure_ascii=False, separators=(",", ":"), allow_nan=False
         ).encode("utf-8"))
-    except (TypeError, ValueError, UnicodeError):
+    except (TypeError, ValueError, UnicodeError, RecursionError):
         encoded_size = MAX_KERNEL_TRACE_BYTES + 1
     if encoded_size > MAX_KERNEL_TRACE_BYTES:
         issues.append(
@@ -5519,7 +5519,7 @@ def bound_kernel_trace_for_persistence(trace: object) -> list[dict[str, object]]
             encoded = json.dumps(
                 item, ensure_ascii=False, separators=(",", ":"), allow_nan=False
             ).encode("utf-8")
-        except (TypeError, ValueError, UnicodeEncodeError):
+        except (TypeError, ValueError, UnicodeEncodeError, RecursionError):
             continue
         serializable.append((item, len(encoded)))
 
