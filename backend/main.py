@@ -7298,7 +7298,7 @@ async def reminder_worker():
                                             reminder["id"], row["endpoint"], "gone",
                                         )
                                         receipts[row["endpoint"]] = "gone"
-                                        stale.append(row["endpoint"])
+                                        stale.append(row)
                                         resolved += 1
                                 except Exception:
                                     logger.exception(
