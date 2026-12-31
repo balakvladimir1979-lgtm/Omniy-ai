@@ -101,3 +101,55 @@ def test_postgres_recovery_fences_expired_worker_from_heartbeat_and_result_write
     assert row["status"] == "queued"
     assert row["result"] == ""
     assert row["lease_owner"] is None
+
+def test_postgres_terminal_persist_and_heartbeat_race_preserves_terminal_result(kernel_database):
+    run_id = str(uuid.uuid4())
+    worker = "terminal-race-worker-" + uuid.uuid4().hex
+    with main.kernel_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO omnia_kernel_runs
+                (id, task, status, trace, memory, lease_owner, lease_expires_at, run_attempts)
+            VALUES (%s, %s, 'running', %s::jsonb, '[]'::jsonb, %s,
+                    clock_timestamp() + INTERVAL '60 seconds', 1)
+            """,
+            (run_id, "terminal persistence and heartbeat race", '[{"step":"started"}]', worker),
+        )
+
+    barrier = Barrier(2)
+
+    def finish():
+        barrier.wait(timeout=5)
+        main.persist_kernel_run(
+            run_id,
+            "completed",
+            [{"step": "final", "status": "completed"}],
+            "confirmed terminal result",
+            worker_id=worker,
+        )
+        return "completed"
+
+    def heartbeat():
+        barrier.wait(timeout=5)
+        return main.refresh_kernel_lease(run_id, worker)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        finish_future = pool.submit(finish)
+        heartbeat_future = pool.submit(heartbeat)
+        assert finish_future.result(timeout=10) == "completed"
+        heartbeat_result = heartbeat_future.result(timeout=10)
+
+    assert heartbeat_result in {True, False}
+    with main.kernel_connection() as conn:
+        row = conn.execute(
+            "SELECT status, result, lease_owner, lease_expires_at, trace "
+            "FROM omnia_kernel_runs WHERE id=%s",
+            (run_id,),
+        ).fetchone()
+
+    assert row["status"] == "completed"
+    assert row["result"] == "confirmed terminal result"
+    assert row["lease_owner"] is None
+    assert row["lease_expires_at"] is None
+    assert row["trace"][-1]["step"] == "final"
+
