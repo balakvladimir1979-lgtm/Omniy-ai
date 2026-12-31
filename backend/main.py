@@ -1218,9 +1218,10 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 
 
 app.add_middleware(SecurityHeadersMiddleware)
+CORS_ALLOWED_HEADERS = ["Authorization", "Content-Type", "Idempotency-Key"]
 if ALLOWED_ORIGINS:
     app.add_middleware(CORSMiddleware, allow_origins=ALLOWED_ORIGINS, allow_credentials=False,
-                       allow_methods=["GET", "POST"], allow_headers=["Authorization", "Content-Type"])
+                       allow_methods=["GET", "POST"], allow_headers=CORS_ALLOWED_HEADERS)
 
 
 _rate_limit_schema_ready = False
