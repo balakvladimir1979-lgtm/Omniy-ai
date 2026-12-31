@@ -6543,6 +6543,30 @@ def test_kernel_heartbeat_requires_explicit_worker_identity():
         asyncio.run(main.kernel_run_heartbeat("run-123"))
 
 
+def test_kernel_heartbeat_stops_work_when_lease_refresh_stalls(monkeypatch):
+    import asyncio
+    import time
+
+    original_sleep = asyncio.sleep
+
+    async def immediate_sleep(_delay):
+        await original_sleep(0)
+
+    async def stalled_refresh(_run_id, _worker_id):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(main.asyncio, "sleep", immediate_sleep)
+    monkeypatch.setattr(main, "refresh_kernel_lease_async", stalled_refresh)
+    started = time.monotonic()
+
+    with pytest.raises(main.KernelLeaseLost, match="safety deadline"):
+        asyncio.run(main.kernel_run_heartbeat(
+            "run-stalled-refresh", "worker-stalled", lease_safety_window=0.02
+        ))
+
+    assert time.monotonic() - started < 1.0
+
+
 def test_symbolic_logic_entails_conclusion_and_returns_no_counterexample():
     result = main.evaluate_argument(["A", "A -> B"], "B")
     assert result["status"] == "entailed"
