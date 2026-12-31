@@ -230,3 +230,39 @@ def test_postgres_telegram_update_retention_prunes_stale_failed_and_processing_r
     assert stale_index is not None
     assert "updated_at" in stale_index[0]
     assert "failed" in stale_index[0] and "processing" in stale_index[0]
+
+
+
+def test_postgres_telegram_retention_skips_rows_locked_by_live_worker_transition():
+    update_id = new_update_id()
+    assert main.claim_telegram_update(update_id, "worker-a") == "claimed"
+    with psycopg.connect(DATABASE_URL) as conn:
+        conn.execute(
+            "UPDATE omnia_telegram_updates "
+            "SET updated_at=clock_timestamp()-INTERVAL '31 days', "
+            "lease_expires_at=clock_timestamp()-INTERVAL '1 second' "
+            "WHERE update_id=%s",
+            (update_id,),
+        )
+
+    with psycopg.connect(DATABASE_URL) as lock_conn:
+        lock_conn.execute(
+            "SELECT update_id FROM omnia_telegram_updates "
+            "WHERE update_id=%s FOR UPDATE",
+            (update_id,),
+        ).fetchone()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            prune_future = pool.submit(
+                lambda: main.prune_telegram_updates(psycopg.connect(DATABASE_URL))
+            )
+            # The pruning transaction must skip a row locked by another worker,
+            # rather than queue behind it and later delete a newly reclaimed lease.
+            assert prune_future.result(timeout=5) == 0
+
+    assert main.claim_telegram_update(update_id, "worker-b") == "claimed"
+    with psycopg.connect(DATABASE_URL) as conn:
+        row = conn.execute(
+            "SELECT status,lease_owner FROM omnia_telegram_updates WHERE update_id=%s",
+            (update_id,),
+        ).fetchone()
+    assert row == ("processing", "worker-b")
