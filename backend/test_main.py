@@ -9875,6 +9875,21 @@ def test_idempotent_kernel_replay_preserves_valid_saved_trace():
     assert main.restore_idempotent_kernel_steps(stored_trace) == stored_trace
 
 
+def test_idempotent_kernel_replay_bounds_oversized_saved_trace():
+    stored_trace = [
+        {"step": "accepted", "status": "completed"},
+        {"step": "legacy-large", "payload": "x" * (main.MAX_KERNEL_TRACE_BYTES + 100)},
+    ]
+
+    steps = main.restore_idempotent_kernel_steps(stored_trace)
+    encoded = json.dumps(steps, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+    assert len(encoded) <= main.MAX_KERNEL_TRACE_BYTES
+    assert steps[-1]["step"] == "trace_integrity_input"
+    assert steps[-1]["status"] == "degraded"
+    assert any("persistence budget" in issue for issue in steps[-1]["issues"])
+
+
 
 def test_kernel_lease_loss_while_persisting_failure_is_not_swallowed(monkeypatch):
     async def empty_context(task):
