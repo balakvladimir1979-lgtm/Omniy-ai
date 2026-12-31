@@ -96,6 +96,22 @@ def test_extract_provider_web_source_links_ignores_invalid_and_duplicate_urls():
         ("A", "https://example.org/a")
     ]
 
+def test_extract_provider_web_source_links_rejects_malformed_and_credential_urls():
+    payload = {
+        "output": [{"content": [{"annotations": [
+            {"type": "url_citation", "url": "https:///missing-host"},
+            {"type": "url_citation", "url": "https://example.org:invalid/path"},
+            {"type": "url_citation", "url": "https://user:pass@example.org/private"},
+            {"type": "url_citation", "url": "https://example.org/with space"},
+            {"type": "url_citation", "url": "https://example.org\\\\@evil.example/path"},
+            {"type": "url_citation", "url": "https://safe.example/source"},
+        ]}]}]
+    }
+    assert main.extract_provider_web_source_links(payload) == [
+        ("https://safe.example/source", "https://safe.example/source")
+    ]
+
+
 
 def test_openrouter_default_fallbacks_do_not_select_paid_models():
     assert main.OPENROUTER_MODELS
