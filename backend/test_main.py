@@ -9517,3 +9517,24 @@ def test_kernel_lease_loss_while_persisting_failure_is_not_swallowed(monkeypatch
         ))
 
     assert persisted_statuses == ["running", "failed"]
+
+
+def test_symbolic_logic_request_matches_engine_formula_size_limits():
+    from pydantic import ValidationError
+
+    # Each individual premise and the conclusion share the engine's 2,000-char cap.
+    main.LogicEvaluationRequest(premises=["A" * 2000], conclusion="B")
+    with pytest.raises(ValidationError):
+        main.LogicEvaluationRequest(premises=["A" * 2001], conclusion="B")
+
+    # The HTTP request model now enforces the same 8,000-char aggregate cap
+    # as evaluate_argument, before invoking the symbolic evaluator.
+    main.LogicEvaluationRequest(
+        premises=["A" * 2000, "B" * 2000, "C" * 2000],
+        conclusion="D" * 2000,
+    )
+    with pytest.raises(ValidationError, match="8,000 characters"):
+        main.LogicEvaluationRequest(
+            premises=["A" * 2000, "B" * 2000, "C" * 2000, "D" * 2000],
+            conclusion="E",
+        )
