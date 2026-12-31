@@ -121,11 +121,38 @@ def test_telegram_uses_shared_provider_router_without_openai_key(monkeypatch):
         json={"message": {
             "text": "Найди актуальную информацию",
             "from": {"id": 123},
-            "chat": {"id": 456},
+            "chat": {"id": 123, "type": "private"},
         }},
     )
     assert response.status_code == 200
     assert response.json() == {"ok": True}
+
+
+@pytest.mark.parametrize("chat", [
+    {"id": -100123, "type": "supergroup"},
+    {"id": 456, "type": "private"},
+])
+def test_telegram_webhook_rejects_non_private_or_mismatched_chat(monkeypatch, chat):
+    monkeypatch.setattr(main, "TELEGRAM_BOT_TOKEN", "test-bot-token")
+    monkeypatch.setattr(main, "TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret-long-enough")
+    monkeypatch.setattr(main, "TELEGRAM_ALLOWED_USER_IDS", {"123"})
+
+    def unexpected_provider_call(*args, **kwargs):
+        raise AssertionError("Group or mismatched chat must be rejected before invoking the AI provider")
+
+    monkeypatch.setattr(main, "available_providers", unexpected_provider_call)
+    response = client.post(
+        "/v1/telegram/webhook",
+        headers={"X-Telegram-Bot-Api-Secret-Token": "test-webhook-secret-long-enough"},
+        json={"message": {
+            "text": "Личный вопрос",
+            "from": {"id": 123},
+            "chat": chat,
+        }},
+    )
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == "Telegram assistant is available only in the owner's private chat"
 
 
 def test_health_does_not_expose_secrets():
