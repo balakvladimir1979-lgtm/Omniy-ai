@@ -9132,9 +9132,9 @@ def test_kernel_binds_plan_acceptance_audit_to_durable_execution_outputs():
     import inspect
 
     source = inspect.getsource(main.run_closed_kernel)
-    assert "bind_plan_audit_to_execution_evidence(" in source
-    assert 'plan_result.get("execution")' in source
-    assert 'plan_execution_status in {"completed", "partial"}' in source
+    assert source.count("bind_plan_audit_to_execution_evidence(") >= 2
+    assert source.count('plan_result.get("execution")') >= 2
+    assert source.count('plan_execution_status in {"completed", "partial"}') >= 2
 
 
 
