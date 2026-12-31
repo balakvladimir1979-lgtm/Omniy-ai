@@ -1466,13 +1466,13 @@ class DiscreteCausalEffectRequest(BaseModel):
 
 
 class LogicEvaluationRequest(BaseModel):
-    premises: list[str] = Field(default_factory=list, max_length=50)
+    premises: list[Annotated[str, Field(max_length=2000)]] = Field(default_factory=list, max_length=50)
     conclusion: str = Field(min_length=1, max_length=2000)
 
     @model_validator(mode="after")
     def limit_total_formula_input(self):
-        if sum(len(item) for item in self.premises) + len(self.conclusion) > 12000:
-            raise ValueError("Combined formula input exceeds 12,000 characters")
+        if sum(len(item) for item in self.premises) + len(self.conclusion) > 8000:
+            raise ValueError("Combined formula input exceeds 8,000 characters")
         return self
 
 
