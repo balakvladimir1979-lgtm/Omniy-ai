@@ -2262,6 +2262,14 @@ def test_kernel_schema_migrations_run_once_per_process(monkeypatch):
     second.close()
 
 
+def test_reminder_delivery_completes_only_after_all_subscriptions_resolve():
+    assert main.reminder_delivery_is_complete(3, 3, 2) is True
+    assert main.reminder_delivery_is_complete(3, 2, 2) is False
+    assert main.reminder_delivery_is_complete(3, 0, 0) is False
+    assert main.reminder_delivery_is_complete(0, 0, 0) is False
+    assert main.reminder_delivery_is_complete(2, 2, 0) is False
+
+
 def test_reminder_claim_uses_atomic_skip_locked_and_bounded_lease():
     statements = []
     params_seen = []
