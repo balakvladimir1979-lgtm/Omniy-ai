@@ -923,6 +923,7 @@ def extract_provider_web_source_links(payload) -> list[tuple[str, str]]:
                         pass
                     if (
                         parsed_url is not None
+                        and len(url) <= 2048
                         and parsed_url.scheme.casefold() in {"http", "https"}
                         and valid_host
                         and parsed_url.username is None
@@ -930,9 +931,14 @@ def extract_provider_web_source_links(payload) -> list[tuple[str, str]]:
                         and not any(ord(char) <= 32 or ord(char) == 127 for char in url)
                         and "\\" not in url
                     ):
-                        title = read(citation, "title") or url
+                        raw_title = read(citation, "title")
+                        title = str(raw_title or url)
+                        title = "".join(
+                            char for char in title
+                            if ord(char) >= 32 and ord(char) != 127
+                        )[:240].strip() or url
                         if url not in [entry[1] for entry in links]:
-                            links.append((str(title), url))
+                            links.append((title, url))
     return links
 
 
