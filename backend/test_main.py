@@ -4135,6 +4135,22 @@ def test_kernel_run_diagnostics_reports_partial_agents_and_degraded_memory():
     assert any("Долговременная память" in warning for warning in result["warnings"])
     assert any("Повторный аудит" in warning for warning in result["warnings"])
 
+def test_kernel_run_diagnostics_preserves_possible_agent_conflict_warning():
+    result = main.kernel_run_diagnostics([
+        {"step": "planning_and_specialists", "status": "completed",
+         "partial": True, "failed_agents": [],
+         "statement_conflicts": {
+             "status": "possible_conflicts_detected",
+             "conflict_count": 1,
+             "conflicts": [{"agents": ["analyst", "engineer"], "status": "possible_conflict"}],
+             "scope": "bounded_lexical_opposite_polarity_heuristic_not_semantic_verification",
+         }},
+        {"step": "independent_audit", "status": "completed"},
+        {"step": "final_synthesis", "status": "completed"},
+    ])
+    assert result["partial"] is True
+    assert any("возможные противоречия между агентами" in warning for warning in result["warnings"])
+
 
 def test_kernel_audit_stage_is_marked_needs_attention_when_auditor_finds_open_issues(monkeypatch):
     persisted = []
