@@ -1450,3 +1450,63 @@ def test_postgres_kernel_expired_lease_recovery_is_bounded_per_batch():
         ).fetchall()
     final_counts = {row["status"]: row["count"] for row in final_rows}
     assert final_counts == {"queued": main.MAX_KERNEL_RECOVERY_BATCH + 1}
+
+
+def test_postgres_concurrent_duplicate_memory_relations_create_exactly_one_edge():
+    source = main.save_memory(
+        main.MemoryWrite(
+            text="Source memory for concurrent relation idempotency",
+            memory_kind="fact",
+            confidence=0.8,
+            task_id="memory-relation-concurrent-source",
+        ),
+        None,
+    )["item"]
+    target = main.save_memory(
+        main.MemoryWrite(
+            text="Target memory for concurrent relation idempotency",
+            memory_kind="fact",
+            confidence=0.8,
+            task_id="memory-relation-concurrent-target",
+        ),
+        None,
+    )["item"]
+
+    barrier = Barrier(2)
+
+    def create_relation():
+        barrier.wait(timeout=5)
+        try:
+            return main.create_memory_relation(
+                source["id"],
+                main.MemoryRelationWrite(
+                    target_memory_id=target["id"],
+                    relation_type="supports",
+                    confidence=0.9,
+                    rationale="Concurrent duplicate requests must create one explicit edge.",
+                ),
+                None,
+            )
+        except main.HTTPException as exc:
+            return exc
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(create_relation)
+        second = pool.submit(create_relation)
+        results = [first.result(timeout=10), second.result(timeout=10)]
+
+    successes = [result for result in results if isinstance(result, dict)]
+    conflicts = [
+        result for result in results
+        if isinstance(result, main.HTTPException) and result.status_code == 409
+    ]
+    assert len(successes) == 1
+    assert len(conflicts) == 1
+
+    with main.memory_connection() as conn:
+        edges = conn.execute(
+            "SELECT id FROM omnia_memory_relations "
+            "WHERE source_memory_id=%s AND target_memory_id=%s AND relation_type='supports'",
+            (source["id"], target["id"]),
+        ).fetchall()
+    assert len(edges) == 1
