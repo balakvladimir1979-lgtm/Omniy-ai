@@ -2356,6 +2356,44 @@ def test_kernel_run_history_returns_ui_contract_fields(monkeypatch):
     assert item["completed_at"] == created.isoformat()
 
 
+@pytest.mark.parametrize("malformed_trace", [{"not": "an array"}, "not-a-json-array"])
+def test_kernel_run_history_reports_non_array_persisted_trace(monkeypatch, malformed_trace):
+    from datetime import datetime, timezone
+
+    created = datetime(2026, 12, 31, 12, 0, tzinfo=timezone.utc)
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, query):
+            return self
+
+        def fetchall(self):
+            return [{
+                "id": "run-corrupt",
+                "task": "Проверить целостность истории",
+                "status": "completed",
+                "trace": malformed_trace,
+                "result": "Сохранённый результат.",
+                "created_at": created,
+                "completed_at": created,
+            }]
+
+    monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
+    response = main.list_kernel_runs(None)
+
+    assert response["items"][0]["trace"] == []
+    assert response["items"][0]["partial"] is True
+    assert any(
+        "История ядра повреждена или усечена" in warning
+        for warning in response["items"][0]["warnings"]
+    )
+
+
 
 def test_fullscreen_scanner_shows_only_real_pixel_contour_not_static_frames():
     html = (main.STATIC_DIR / "index.html").read_text(encoding="utf-8")
