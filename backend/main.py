@@ -6700,7 +6700,7 @@ async def configure_telegram(_: None = Depends(require_session)) -> dict[str, ob
             response = await client.post(
                 "https://api.telegram.org/bot" + TELEGRAM_BOT_TOKEN + "/setWebhook",
                 json={"url": webhook_url, "secret_token": TELEGRAM_WEBHOOK_SECRET,
-                      "allowed_updates": ["message", "edited_message"], "drop_pending_updates": False},
+                      "allowed_updates": ["message"], "drop_pending_updates": False},
             )
             result = response.json()
         if not response.is_success or not result.get("ok"):
