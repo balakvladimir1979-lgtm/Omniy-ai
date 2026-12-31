@@ -1602,3 +1602,62 @@ def test_postgres_kernel_request_idempotency_race_persists_one_winning_run():
             initial_trace,
         )
     assert conflict.value.status_code == 409
+
+def test_postgres_kernel_idempotency_replays_completed_run_without_requeueing():
+    request_key = str(uuid.uuid4())
+    run_id = str(uuid.uuid4())
+    task = "Completed durable kernel request replay"
+    memory = ["stable request context"]
+    initial_trace = [{"step": "accepted", "status": "completed"}]
+
+    accepted = main.create_kernel_run_record(
+        run_id, task, memory, request_key, initial_trace
+    )
+    assert accepted["deduplicated"] is False
+    assert str(accepted["id"]) == run_id
+
+    worker_id = "completed-idempotency-worker-" + uuid.uuid4().hex
+    with main.kernel_connection() as conn:
+        claimed = main.claim_kernel_run(conn, worker_id)
+    assert str(claimed["id"]) == run_id
+
+    completed_trace = [
+        *initial_trace,
+        {"step": "final", "status": "completed", "summary": "durable result"},
+    ]
+    main.persist_kernel_run(
+        run_id, "completed", completed_trace, "durable result",
+        worker_id=worker_id,
+    )
+
+    replay = main.create_kernel_run_record(
+        str(uuid.uuid4()), task, memory, request_key, initial_trace
+    )
+    assert replay["deduplicated"] is True
+    assert str(replay["id"]) == run_id
+    assert replay["status"] == "completed"
+    assert replay["trace"] == completed_trace
+
+    with main.kernel_connection() as conn:
+        rows = conn.execute(
+            "SELECT id::text AS id, status, result FROM omnia_kernel_runs WHERE request_key=%s",
+            (request_key,),
+        ).fetchall()
+    assert rows == [{
+        "id": run_id,
+        "status": "completed",
+        "result": "durable result",
+    }]
+
+    with pytest.raises(main.HTTPException) as task_conflict:
+        main.create_kernel_run_record(
+            str(uuid.uuid4()), "different task", memory, request_key, initial_trace
+        )
+    assert task_conflict.value.status_code == 409
+
+    with pytest.raises(main.HTTPException) as memory_conflict:
+        main.create_kernel_run_record(
+            str(uuid.uuid4()), task, ["different context"], request_key, initial_trace
+        )
+    assert memory_conflict.value.status_code == 409
+
