@@ -84,6 +84,43 @@ def test_openrouter_free_router_is_registered_as_dynamic_vision_fallback(monkeyp
     assert main.is_image_capable_provider(dynamic)
 
 
+def test_telegram_webhook_ignores_edited_messages_without_invoking_provider(monkeypatch):
+    monkeypatch.setattr(main, "TELEGRAM_BOT_TOKEN", "test-bot-token")
+    monkeypatch.setattr(main, "TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret-long-enough")
+    monkeypatch.setattr(main, "TELEGRAM_ALLOWED_USER_IDS", {"123"})
+
+    def unexpected_provider_call(*args, **kwargs):
+        raise AssertionError("Edited messages must not trigger a second AI response")
+
+    monkeypatch.setattr(main, "available_providers", unexpected_provider_call)
+    response = client.post(
+        "/v1/telegram/webhook",
+        headers={"X-Telegram-Bot-Api-Secret-Token": "test-webhook-secret-long-enough"},
+        json={"edited_message": {
+            "text": "Изменённый текст",
+            "from": {"id": 123},
+            "chat": {"id": 123, "type": "private"},
+        }},
+    )
+    assert response.status_code == 200
+    assert response.json() == {"ok": True}
+
+
+@pytest.mark.parametrize("payload", [[], None, {"message": []}, {"message": {"from": [], "chat": {}}}])
+def test_telegram_webhook_acknowledges_non_message_update_shapes(monkeypatch, payload):
+    monkeypatch.setattr(main, "TELEGRAM_BOT_TOKEN", "test-bot-token")
+    monkeypatch.setattr(main, "TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret-long-enough")
+    monkeypatch.setattr(main, "TELEGRAM_ALLOWED_USER_IDS", {"123"})
+
+    response = client.post(
+        "/v1/telegram/webhook",
+        headers={"X-Telegram-Bot-Api-Secret-Token": "test-webhook-secret-long-enough"},
+        json=payload,
+    )
+    assert response.status_code == 200
+    assert response.json() == {"ok": True}
+
+
 def test_telegram_uses_shared_provider_router_without_openai_key(monkeypatch):
     monkeypatch.setattr(main, "TELEGRAM_BOT_TOKEN", "test-bot-token")
     monkeypatch.setattr(main, "TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret-long-enough")
