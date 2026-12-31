@@ -2854,14 +2854,29 @@ if(kernelForm)kernelForm.addEventListener("submit",async event=>{
     try{const saved=JSON.parse(sessionStorage.getItem(pendingStorageKey)||"null");if(saved?.key===pending.key)sessionStorage.removeItem(pendingStorageKey);}catch(_){}
     const trace=Array.isArray(completedRun.trace)?completedRun.trace:[];
     const wrap=document.createElement("div");
-    const status=document.createElement("p");status.className="hint";status.textContent="Статус: "+completedRun.status+" · ID: "+runId;
+    const status=document.createElement("p");status.className="hint";status.textContent="Статус: "+completedRun.status+
+      (completedRun.partial?" · ЧАСТИЧНО ПРОВЕРЕННЫЙ РЕЗУЛЬТАТ":"")+" · ID: "+runId;
+    const warnings=Array.isArray(completedRun.warnings)?completedRun.warnings:[];
+    const warningList=document.createElement("ul");
+    warningList.className="hint";
+    for(const warning of warnings){
+      const li=document.createElement("li");
+      li.textContent=String(warning);
+      warningList.append(li);
+    }
     const steps=document.createElement("ol");
     for(const step of trace){const li=document.createElement("li");li.textContent=step.step+" — "+step.status+(step.agents?" · "+step.agents.join(", "):"");steps.append(li);}
     const auditTitle=document.createElement("h4");auditTitle.textContent="Независимый аудит";
     const audit=document.createElement("p");audit.style.whiteSpace="pre-wrap";audit.textContent=trace.find(step=>step.step==="independent_audit")?.summary||"Аудит не завершён или не вернул текст.";
     const finalTitle=document.createElement("h4");finalTitle.textContent="Итог ядра";
     const final=document.createElement("p");final.style.whiteSpace="pre-wrap";final.textContent=completedRun.result||"Итог не сформирован.";
-    wrap.append(status,steps,auditTitle,audit,finalTitle,final);target.replaceChildren(wrap);
+    wrap.append(status);
+    if(warnings.length){
+      const warningTitle=document.createElement("h4");
+      warningTitle.textContent="Предупреждения и ограничения проверки";
+      wrap.append(warningTitle,warningList);
+    }
+    wrap.append(steps,auditTitle,audit,finalTitle,final);target.replaceChildren(wrap);
   }catch(error){target.textContent=error.message||"Ошибка выполнения ядра.";}
   finally{button.disabled=false;refreshKernelHistory();}
 });
