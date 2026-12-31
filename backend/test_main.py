@@ -2881,6 +2881,50 @@ def test_kernel_supervisor_cancels_heartbeat_after_success(monkeypatch):
     asyncio.run(scenario())
 
 
+def test_kernel_supervisor_cleans_up_both_children_when_parent_is_cancelled(monkeypatch):
+    import asyncio
+
+    heartbeat_started = asyncio.Event()
+    execution_started = asyncio.Event()
+    heartbeat_cancelled = asyncio.Event()
+    execution_cancelled = asyncio.Event()
+
+    async def live_heartbeat(run_id, worker_id=None):
+        heartbeat_started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            heartbeat_cancelled.set()
+            raise
+
+    async def long_model_work(run_id, task, memory, worker_id=None):
+        execution_started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            execution_cancelled.set()
+            raise
+
+    monkeypatch.setattr(main, "kernel_run_heartbeat", live_heartbeat)
+    monkeypatch.setattr(main, "run_closed_kernel", long_model_work)
+
+    async def scenario():
+        supervisor = asyncio.create_task(
+            main.run_kernel_task_with_lease("run-cancel", "task", [], "worker")
+        )
+        await asyncio.wait_for(
+            asyncio.gather(heartbeat_started.wait(), execution_started.wait()),
+            timeout=1,
+        )
+        supervisor.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await supervisor
+        assert heartbeat_cancelled.is_set()
+        assert execution_cancelled.is_set()
+
+    asyncio.run(scenario())
+
+
 def test_kernel_heartbeat_stops_when_worker_loses_lease(monkeypatch):
     import asyncio
     monkeypatch.setattr(main, "refresh_kernel_lease", lambda run_id, worker_id=None: False)
