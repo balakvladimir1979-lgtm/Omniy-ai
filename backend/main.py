@@ -7219,6 +7219,31 @@ def _renew_worker_reminder_claim(reminder_id: int, worker_id: str) -> bool:
         return renew_reminder_claim(conn, reminder_id, worker_id, lease_seconds=300)
 
 
+async def reminder_claim_lease_heartbeat(
+    reminder_id: int,
+    worker_id: str,
+    lease_lost: asyncio.Event,
+    interval_seconds: float = 60.0,
+) -> None:
+    """Keep a reminder claim live while a potentially slow push request is in flight."""
+    while True:
+        await asyncio.sleep(interval_seconds)
+        try:
+            renewed = await asyncio.to_thread(
+                _renew_worker_reminder_claim, reminder_id, worker_id
+            )
+        except Exception as exc:
+            logger.error(
+                "Reminder %s lease renewal failed (%s)",
+                reminder_id, type(exc).__name__,
+            )
+            lease_lost.set()
+            return
+        if not renewed:
+            lease_lost.set()
+            return
+
+
 def _complete_worker_reminder_delivery(reminder_id: int, worker_id: str) -> bool:
     with reminder_connection() as conn:
         return complete_reminder_delivery(conn, reminder_id, worker_id)
@@ -7291,10 +7316,22 @@ async def reminder_worker():
                                         stale.append(row)
                                         resolved += 1
                                         continue
-                                    await asyncio.to_thread(
-                                        webpush, subscription_info=subscription, data=payload,
-                                        vapid_private_key=VAPID_PRIVATE_KEY, vapid_claims={"sub": VAPID_SUBJECT}
+                                    push_lease_lost = asyncio.Event()
+                                    push_heartbeat_task = asyncio.create_task(
+                                        reminder_claim_lease_heartbeat(
+                                            reminder["id"], REMINDER_WORKER_ID, push_lease_lost
+                                        )
                                     )
+                                    try:
+                                        await asyncio.to_thread(
+                                            webpush, subscription_info=subscription, data=payload,
+                                            vapid_private_key=VAPID_PRIVATE_KEY, vapid_claims={"sub": VAPID_SUBJECT}
+                                        )
+                                    finally:
+                                        push_heartbeat_task.cancel()
+                                        await asyncio.gather(
+                                            push_heartbeat_task, return_exceptions=True
+                                        )
                                     await asyncio.to_thread(
                                         record_reminder_delivery_receipt,
                                         reminder["id"], row["endpoint"], "delivered",
@@ -7302,6 +7339,10 @@ async def reminder_worker():
                                     receipts[row["endpoint"]] = "delivered"
                                     delivered += 1
                                     resolved += 1
+                                    if push_lease_lost.is_set():
+                                        # Preserve the accepted-delivery receipt, then stop before
+                                        # attempting another endpoint without a confirmed lease.
+                                        break
                                 except WebPushException as exc:
                                     if exc.response is not None and exc.response.status_code in (404, 410):
                                         await asyncio.to_thread(
