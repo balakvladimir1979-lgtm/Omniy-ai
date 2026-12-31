@@ -67,6 +67,36 @@ def test_responses_image_input_preserves_conversation_history(monkeypatch):
     assert captured["input"][2]["content"][1]["type"] == "input_image"
 
 
+def test_extract_provider_web_source_links_reads_responses_annotations():
+    from types import SimpleNamespace
+
+    payload = SimpleNamespace(output=[
+        SimpleNamespace(content=[
+            SimpleNamespace(annotations=[
+                SimpleNamespace(url_citation=SimpleNamespace(
+                    url="https://example.org/source", title="Example source"
+                ))
+            ])
+        ])
+    ])
+    assert main.extract_provider_web_source_links(payload) == [
+        ("Example source", "https://example.org/source")
+    ]
+
+
+def test_extract_provider_web_source_links_ignores_invalid_and_duplicate_urls():
+    payload = {
+        "output": [{"content": [{"annotations": [
+            {"url_citation": {"url": "javascript:alert(1)", "title": "bad"}},
+            {"url_citation": {"url": "https://example.org/a", "title": "A"}},
+            {"url_citation": {"url": "https://example.org/a", "title": "A duplicate"}},
+        ]}]}]
+    }
+    assert main.extract_provider_web_source_links(payload) == [
+        ("A", "https://example.org/a")
+    ]
+
+
 def test_openrouter_default_fallbacks_do_not_select_paid_models():
     assert main.OPENROUTER_MODELS
     assert all(model == "openrouter/free" or model.endswith(":free") for model in main.OPENROUTER_MODELS)
