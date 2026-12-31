@@ -204,6 +204,49 @@ def test_telegram_update_claim_uses_atomic_unique_key_and_expired_lease_recovery
     assert claim_params == (9004, "worker-a", main.TELEGRAM_UPDATE_LEASE_SECONDS)
 
 
+def test_telegram_lease_renewal_requires_owning_live_claim(monkeypatch):
+    statements = []
+
+    class FakeCursor:
+        rowcount = 1
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            statements.append((query, params))
+            return FakeCursor()
+
+    monkeypatch.setattr(main, "telegram_update_connection", FakeConnection)
+    assert main.renew_telegram_update(9006, "worker-a") is True
+    query, params = statements[0]
+    assert params == (main.TELEGRAM_UPDATE_LEASE_SECONDS, 9006, "worker-a")
+    assert "lease_owner=%s" in query
+    assert "lease_expires_at > clock_timestamp()" in query
+
+
+def test_telegram_lease_renewal_refuses_lost_or_expired_claim(monkeypatch):
+    statements = []
+
+    class FakeCursor:
+        rowcount = 0
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            statements.append((query, params))
+            return FakeCursor()
+
+    monkeypatch.setattr(main, "telegram_update_connection", FakeConnection)
+    assert main.renew_telegram_update(9007, "stale-worker") is False
+    assert "lease_expires_at > clock_timestamp()" in statements[0][0]
+
+
 def test_telegram_completion_requires_owning_live_lease(monkeypatch):
     statements = []
 
