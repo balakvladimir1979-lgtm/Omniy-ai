@@ -954,12 +954,14 @@ def extract_provider_web_source_links(payload) -> list[tuple[str, str]]:
         return getattr(value, key, default)
 
     links = []
+    seen_urls = set()
     for item in read(payload, "output", []) or []:
         for content in read(item, "content", []) or []:
             for annotation in read(content, "annotations", []) or []:
                 normalized = normalize_provider_web_source_annotation(annotation)
-                if normalized and normalized[1] not in [entry[1] for entry in links]:
+                if normalized and normalized[1] not in seen_urls:
                     links.append(normalized)
+                    seen_urls.add(normalized[1])
     return links
 
 async def route_ai_request(messages, instructions, max_output_tokens, image_data_url=None, image_data_urls=None, enable_web_search=False, preferred_provider=None, request_timeout=25.0, max_provider_attempts=None, allowed_provider_ids=None):
