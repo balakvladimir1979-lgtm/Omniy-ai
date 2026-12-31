@@ -6546,9 +6546,14 @@ async def telegram_webhook(request: Request, secret_token: str | None = Header(d
     text = message.get("text")
     if not text or not chat.get("id"):
         return {"ok": True}
-    if str(sender.get("id", "")) not in TELEGRAM_ALLOWED_USER_IDS:
+    sender_id = str(sender.get("id", ""))
+    if sender_id not in TELEGRAM_ALLOWED_USER_IDS:
         raise HTTPException(status_code=403, detail="Telegram user is not allowed")
-    enforce_rate_limit("telegram:" + str(sender.get("id", "")), CHAT_RATE_LIMIT, 60)
+    # The allowlist identifies the human sender, not the destination chat.
+    # Never echo private assistant replies into groups or channels.
+    if chat.get("type") != "private" or str(chat.get("id", "")) != sender_id:
+        raise HTTPException(status_code=403, detail="Telegram assistant is available only in the owner's private chat")
+    enforce_rate_limit("telegram:" + sender_id, CHAT_RATE_LIMIT, 60)
     if not available_providers():
         raise HTTPException(status_code=503, detail="AI provider key is not configured")
     try:
