@@ -170,7 +170,7 @@ def test_postgres_reminder_delivery_receipts_are_durable_idempotent_and_cascade(
         assert count == 1
         conn.execute("DELETE FROM omnia_reminders WHERE id=%s", (reminder_id,))
 
-    assert main.load_reminder_delivery_receipts(reminder_id) == {}
+    assert main.load_reminder_delivery_receipts(reminder_id, [rotated_subscription]) == {}
 
 
 def test_postgres_memory_write_list_search_and_delete_round_trip():
