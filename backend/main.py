@@ -6421,14 +6421,14 @@ def recover_expired_kernel_runs(conn) -> int:
                 raw_trace = json.loads(raw_trace)
             except (TypeError, ValueError):
                 raw_trace = None
-        if isinstance(raw_trace, list):
+        if isinstance(raw_trace, list) and raw_trace:
             recovery_input_trace = raw_trace
         else:
             recovery_input_trace = [{
                 "step": "trace_integrity_input",
                 "status": "degraded",
                 "issues": [
-                    "persisted trace had an invalid format during worker recovery; prior history was discarded"
+                    "persisted trace was missing, empty, or invalid during worker recovery; prior history may be incomplete"
                 ],
             }]
         trace = bound_kernel_trace_for_persistence(
