@@ -5669,10 +5669,10 @@ def test_memory_conflict_polarity_is_scoped_to_matching_clause():
 
 def test_memory_conflict_detects_russian_auxiliary_negation():
     items = [
-        {"id": 22, "text": "Объект найден камерой"},
-        {"id": 23, "text": "Объект не был найден камерой"},
-        {"id": 24, "text": "Объект будет найден камерой"},
-        {"id": 25, "text": "Объект не будет найден камерой"},
+        {"id": 22, "text": "Первый объект найден камерой"},
+        {"id": 23, "text": "Первый объект не был найден камерой"},
+        {"id": 24, "text": "Второй объект будет найден камерой"},
+        {"id": 25, "text": "Второй объект не будет найден камерой"},
     ]
     result = main.annotate_memory_conflicts(items)
 
