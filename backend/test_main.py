@@ -248,8 +248,7 @@ def test_telegram_lease_renewal_refuses_lost_or_expired_claim(monkeypatch):
 
 
 
-@pytest.mark.asyncio
-async def test_telegram_lease_heartbeat_stops_and_marks_lost_claim(monkeypatch):
+def test_telegram_lease_heartbeat_stops_and_marks_lost_claim(monkeypatch):
     renewals = iter([True, False])
 
     async def no_wait(_seconds):
@@ -259,13 +258,12 @@ async def test_telegram_lease_heartbeat_stops_and_marks_lost_claim(monkeypatch):
     monkeypatch.setattr(main, "renew_telegram_update", lambda update_id, owner: next(renewals))
     lease_lost = main.asyncio.Event()
 
-    await main.telegram_update_lease_heartbeat(9008, "worker-a", lease_lost)
+    asyncio.run(main.telegram_update_lease_heartbeat(9008, "worker-a", lease_lost))
 
     assert lease_lost.is_set()
 
 
-@pytest.mark.asyncio
-async def test_telegram_lease_heartbeat_marks_claim_lost_on_storage_error(monkeypatch):
+def test_telegram_lease_heartbeat_marks_claim_lost_on_storage_error(monkeypatch):
     async def no_wait(_seconds):
         return None
 
@@ -276,7 +274,7 @@ async def test_telegram_lease_heartbeat_marks_claim_lost_on_storage_error(monkey
     monkeypatch.setattr(main, "renew_telegram_update", fail_renewal)
     lease_lost = main.asyncio.Event()
 
-    await main.telegram_update_lease_heartbeat(9009, "worker-a", lease_lost)
+    asyncio.run(main.telegram_update_lease_heartbeat(9009, "worker-a", lease_lost))
 
     assert lease_lost.is_set()
 
