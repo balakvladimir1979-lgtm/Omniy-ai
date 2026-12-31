@@ -925,10 +925,9 @@ def format_provider_web_source_links(links: list[tuple[str, str]]) -> str:
     """Render validated citations without allowing titles to alter Markdown."""
     rendered = []
     for title, url in links:
-        safe_title = title.replace("\\\\", "\\\\\\\\").replace("[", "\\\\[").replace("]", "\\\\]")
+        safe_title = title.replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]")
         rendered.append(f"- [{safe_title}](<{url}>)")
-    return "\\n".join(rendered)
-
+    return "\n".join(rendered)
 
 def extract_provider_web_source_links(payload) -> list[tuple[str, str]]:
     """Extract explicit URL citations from Responses API annotations."""
