@@ -1,3 +1,4 @@
+import sqlite3
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
@@ -297,3 +298,57 @@ def test_rejected_launch_does_not_spend_the_budget(make_queue, clock):
     clock.now += 31
     dispatcher.tick()
     assert queue.task(task)["state"] == "active"
+
+
+def test_existing_queue_schema_is_migrated_without_losing_tasks(tmp_path, clock):
+    path = tmp_path / "queue.db"
+    # Schema from the first dispatcher revision (#455), before launch accounting
+    # and the meta table were introduced in #456.
+    conn = sqlite3.connect(path)
+    conn.executescript("""
+        CREATE TABLE tasks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            dedupe_key TEXT NOT NULL UNIQUE,
+            payload TEXT NOT NULL,
+            scopes TEXT NOT NULL,
+            priority INTEGER NOT NULL,
+            max_failures INTEGER NOT NULL,
+            state TEXT NOT NULL DEFAULT 'queued'
+                CHECK (state IN ('queued','active','blocked','succeeded','failed')),
+            run_no INTEGER NOT NULL DEFAULT 1,
+            failures INTEGER NOT NULL DEFAULT 0,
+            launch_errors INTEGER NOT NULL DEFAULT 0,
+            not_before REAL NOT NULL DEFAULT 0,
+            owner TEXT,
+            token INTEGER NOT NULL DEFAULT 0,
+            lease_expires REAL,
+            handle TEXT,
+            result TEXT
+        );
+        CREATE TABLE journal (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            task_id INTEGER NOT NULL REFERENCES tasks(id),
+            at REAL NOT NULL,
+            event TEXT NOT NULL,
+            detail TEXT NOT NULL
+        );
+        INSERT INTO tasks(dedupe_key,payload,scopes,priority,max_failures)
+        VALUES ('before-upgrade','{"goal":"keep me"}','["topic:upgrade"]',0,3);
+        INSERT INTO journal(task_id,at,event,detail)
+        VALUES (1,1000,'enqueued','{}');
+    """)
+    conn.close()
+
+    queue = TaskQueue(str(path), clock=clock)
+    task = queue.task(1)
+    assert task["dedupe_key"] == "before-upgrade"
+    assert task["payload"] == '{"goal":"keep me"}'
+    assert task["launch_attempts"] == 0
+    assert task["rejections"] == 0
+    assert [event["event"] for event in queue.journal(1)] == ["enqueued"]
+
+    # The upgraded database is usable by the new dispatcher, not merely readable.
+    runner = FakeRunner()
+    Dispatcher(queue, runner).tick()
+    assert queue.task(1)["state"] == "active"
+    assert len(runner.runs) == 1
