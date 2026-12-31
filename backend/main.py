@@ -3693,6 +3693,7 @@ async def readiness():
         "persistent_history": health_state["persistent_history_ready"],
         "reminders_storage": health_state["reminders_storage_ready"],
         "kernel_queue_storage": health_state["kernel_queue_storage_ready"],
+        "kernel_worker": health_state.get("kernel_worker_running", False),
     }
     if push_configured():
         checks["push_storage"] = health_state["push_storage_ready"]
@@ -3702,7 +3703,7 @@ async def readiness():
             name: checks[name]
             for name in (
                 "persistent_memory", "persistent_history",
-                "reminders_storage", "kernel_queue_storage",
+                "reminders_storage", "kernel_queue_storage", "kernel_worker",
             )
         })
     if push_configured():
