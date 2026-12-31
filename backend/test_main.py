@@ -11202,3 +11202,68 @@ def test_provider_citation_markdown_renderer_escapes_title_and_delimits_url():
         ("title [with]\\ syntax", "https://example.org/a_(b)")
     ])
     assert rendered == "- [title \\[with\\]\\\\ syntax](<https://example.org/a_(b)>)"
+
+def test_memory_graph_retrieval_preserves_incoming_declared_contradiction(monkeypatch):
+    from datetime import datetime, timezone
+
+    class Result:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def fetchall(self):
+            return self.rows
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, query, params=None):
+            if "FROM omnia_memory m LEFT JOIN" in query:
+                return Result([{
+                    "id": 22,
+                    "text": "Текущая выбранная запись",
+                    "created_at": datetime(2026, 12, 30, tzinfo=timezone.utc),
+                    "full_text_score": 0.9,
+                    "memory_kind": "note",
+                    "source": "user_input",
+                    "confidence": None,
+                    "task_id": None,
+                    "verification_status": "unverified",
+                }])
+            if "FROM omnia_memory_evidence" in query:
+                return Result([])
+            if "FROM omnia_memory_relations r" in query:
+                return Result([{
+                    "id": 91,
+                    "source_memory_id": 11,
+                    "target_memory_id": 22,
+                    "relation_type": "contradicts",
+                    "confidence": 0.7,
+                    "rationale": "Автор явно отметил противоречие.",
+                    "created_by": "creator",
+                    "source_text": "Связанная исходная запись",
+                    "target_text": "Текущая выбранная запись",
+                    "source_relations_truncated": False,
+                    "target_relations_truncated": False,
+                }])
+            raise AssertionError("Unexpected memory query")
+
+    monkeypatch.setattr(main, "memory_connection", lambda: FakeConnection())
+    items = main.retrieve_relevant_memories("текущая выбранная запись", limit=1)
+
+    assert len(items) == 1
+    assert items[0]["conflict_status"] == "declared_conflict"
+    assert items[0]["conflicts_with"] == [11]
+    assert items[0]["relations"] == [{
+        "relation_id": 91,
+        "relation_type": "contradicts",
+        "confidence": 0.7,
+        "rationale": "Автор явно отметил противоречие.",
+        "declared_by": "creator",
+        "direction": "incoming",
+        "related_memory_id": 11,
+        "related_text": "Связанная исходная запись",
+    }]
