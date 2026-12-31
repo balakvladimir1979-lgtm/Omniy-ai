@@ -4926,6 +4926,7 @@ def summarize_team_statement_conflicts(results: list[dict[str, object]]) -> dict
         "conflicts": conflicts[:50],
         "scope": "bounded_lexical_opposite_polarity_heuristic_not_semantic_verification",
         "analysis_truncated": any(item.get("conflict_analysis_truncated") for item in records),
+        "reported_conflicts_truncated": len(conflicts) > 50,
     }
 
 
