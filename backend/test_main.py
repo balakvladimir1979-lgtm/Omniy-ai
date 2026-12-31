@@ -1712,6 +1712,30 @@ def test_kernel_persistence_fails_closed_on_unknown_or_missing_update(monkeypatc
             main.persist_kernel_run("run-123", "running", [], worker_id="worker-1")
 
 
+@pytest.mark.parametrize("status", ["completed", "failed"])
+def test_kernel_terminal_persistence_refuses_to_overwrite_after_lease_loss(monkeypatch, status):
+    class FakeCursor:
+        rowcount = 0
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, query, params=None):
+            assert "WHERE id=%s AND lease_owner=%s AND lease_expires_at > clock_timestamp()" in query
+            return FakeCursor()
+
+    monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
+    with pytest.raises(main.KernelLeaseLost, match="lease lost"):
+        main.persist_kernel_run(
+            "run-terminal", status, [{"step": "final", "status": status}],
+            "stale result", worker_id="stale-worker",
+        )
+
+
 def test_kernel_lease_refresh_only_updates_running_jobs(monkeypatch):
     captured = {}
     class FakeConnection:
