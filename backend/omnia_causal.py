@@ -182,6 +182,12 @@ def check_d_separation(
         if not isinstance(values, list) or (not allow_empty and not values):
             qualifier = "a list" if allow_empty else "a non-empty list"
             raise CausalGraphError(f"{label} must be {qualifier}")
+        # Each group is a subset of the declared graph nodes. Enforce the same
+        # hard bound before iterating or building sets from untrusted input.
+        if len(values) > _MAX_NODES:
+            raise CausalGraphError(
+                f"{label} cannot exceed the {_MAX_NODES}-node graph limit"
+            )
         if any(not isinstance(value, str) or value not in node_set for value in values):
             raise CausalGraphError(f"Every {label} entry must be a declared node")
         if len(set(values)) != len(values):
