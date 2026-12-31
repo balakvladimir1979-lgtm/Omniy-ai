@@ -16,6 +16,7 @@ from learning_strategy_api import ensure_strategy_schema, ensure_strategy_run_li
 
 
 MAX_POSTGRES_BIGINT = 9_223_372_036_854_775_807
+MIN_GOVERNANCE_BENCHMARK_QUERIES = 5
 PositiveRankId = Annotated[StrictInt, Field(gt=0, le=MAX_POSTGRES_BIGINT)]
 RankingList = Annotated[list[PositiveRankId], Field(max_length=10000)]
 
@@ -427,6 +428,22 @@ def load_active_learning_strategy_manifest(conn) -> dict[str, object] | None:
     ):
         raise ValueError("active strategy fingerprint or identity mismatch")
     return manifest
+
+
+def require_minimum_governance_query_coverage(verified_run: dict[str, object]) -> int:
+    """Require a small multi-query floor before benchmark evidence can govern live strategy."""
+    dataset = verified_run.get("dataset")
+    content = dataset.get("content") if isinstance(dataset, dict) else None
+    cases = content.get("cases") if isinstance(content, dict) else None
+    if not isinstance(cases, list) or len(cases) < MIN_GOVERNANCE_BENCHMARK_QUERIES:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Strategy governance requires at least "
+                f"{MIN_GOVERNANCE_BENCHMARK_QUERIES} verified benchmark queries"
+            ),
+        )
+    return len(cases)
 
 
 def build_learning_benchmark_router(
@@ -935,6 +952,7 @@ def build_learning_benchmark_router(
             raise HTTPException(status_code=422, detail="strategy identity must not be blank")
 
         verified_run = get_run(run_id=request.benchmark_run_id, _=None)
+        require_minimum_governance_query_coverage(verified_run)
         run_item = verified_run["item"]
         integrity = verified_run["integrity"]
         if run_item["strategy_id"] != strategy_id or run_item["strategy_version"] != version:
@@ -1088,6 +1106,7 @@ def build_learning_benchmark_router(
         if not strategy_id or not version:
             raise HTTPException(status_code=422, detail="strategy identity must not be blank")
         verified_run = get_run(run_id=request.benchmark_run_id, _=None)
+        require_minimum_governance_query_coverage(verified_run)
         integrity = verified_run["integrity"]
         run_item = verified_run["item"]
         if run_item["strategy_id"] != strategy_id or run_item["strategy_version"] != version:
