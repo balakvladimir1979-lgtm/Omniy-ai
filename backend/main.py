@@ -909,10 +909,27 @@ def extract_provider_web_source_links(payload) -> list[tuple[str, str]]:
                     citation = annotation
                 citation = citation or {}
                 url = read(citation, "url")
-                if isinstance(url, str) and url.startswith(("https://", "http://")):
-                    title = read(citation, "title") or url
-                    if url not in [entry[1] for entry in links]:
-                        links.append((str(title), url))
+                if isinstance(url, str):
+                    # Provider annotations are external input. Accept only
+                    # absolute HTTP(S) URLs with a real host and no userinfo.
+                    try:
+                        parsed_url = urlsplit(url)
+                        hostname = parsed_url.hostname
+                        parsed_url.port  # Force validation of malformed ports.
+                        valid_host = bool(hostname and hostname.encode("idna"))
+                    except (ValueError, UnicodeError):
+                        valid_host = False
+                    if (
+                        parsed_url.scheme.casefold() in {"http", "https"}
+                        and valid_host
+                        and parsed_url.username is None
+                        and parsed_url.password is None
+                        and not any(ord(char) <= 32 or ord(char) == 127 for char in url)
+                        and "\\" not in url
+                    ):
+                        title = read(citation, "title") or url
+                        if url not in [entry[1] for entry in links]:
+                            links.append((str(title), url))
     return links
 
 
