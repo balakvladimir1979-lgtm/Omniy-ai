@@ -6640,10 +6640,10 @@ def list_kernel_runs(_: None = Depends(require_session)) -> dict[str,object]:
         raw_trace = row.get("trace")
         # A missing persisted value is corruption too; do not present it as a
         # complete empty history in the API or its diagnostics.
-        diagnostic_trace = raw_trace if raw_trace is not None else [{
+        diagnostic_trace = raw_trace if raw_trace not in (None, []) else [{
             "step": "trace_integrity_input",
             "status": "degraded",
-            "issues": ["persisted trace was missing from the kernel run history"],
+            "issues": ["persisted trace was missing or empty in the kernel run history"],
         }]
         trace = bound_kernel_trace_for_persistence(diagnostic_trace)
         diagnostics = kernel_run_diagnostics(diagnostic_trace, str(row.get("status") or ""))
