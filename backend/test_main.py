@@ -2262,6 +2262,63 @@ def test_kernel_schema_migrations_run_once_per_process(monkeypatch):
     second.close()
 
 
+def test_reminder_receipt_loader_returns_persisted_endpoint_outcomes(monkeypatch):
+    statements = []
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            statements.append((query, params))
+            return self
+        def fetchall(self):
+            return [
+                {"endpoint": "https://push.example/a", "outcome": "delivered"},
+                {"endpoint": "https://push.example/b", "outcome": "gone"},
+            ]
+
+    monkeypatch.setattr(main, "reminder_connection", FakeConnection)
+    receipts = main.load_reminder_delivery_receipts(42)
+    assert receipts == {
+        "https://push.example/a": "delivered",
+        "https://push.example/b": "gone",
+    }
+    assert statements[0][1] == (42,)
+    assert "WHERE reminder_id=%s" in statements[0][0]
+
+
+def test_reminder_receipt_writer_is_idempotent_and_validates_outcome(monkeypatch):
+    statements = []
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            statements.append((query, params))
+
+    monkeypatch.setattr(main, "reminder_connection", FakeConnection)
+    main.record_reminder_delivery_receipt(42, "https://push.example/a", "delivered")
+    query, params = statements[0]
+    assert params == (42, "https://push.example/a", "delivered")
+    assert "ON CONFLICT (reminder_id, endpoint) DO UPDATE" in query
+    with pytest.raises(ValueError, match="outcome"):
+        main.record_reminder_delivery_receipt(42, "https://push.example/a", "unknown")
+
+
+def test_reminder_schema_creates_cascading_per_endpoint_receipts():
+    import inspect
+
+    source = inspect.getsource(main.reminder_connection)
+    assert "CREATE TABLE IF NOT EXISTS omnia_reminder_delivery_receipts" in source
+    assert "REFERENCES omnia_reminders(id) ON DELETE CASCADE" in source
+    assert "PRIMARY KEY (reminder_id, endpoint)" in source
+    assert "outcome IN ('delivered', 'gone')" in source
+
+
 def test_reminder_delivery_completes_only_after_all_subscriptions_resolve():
     assert main.reminder_delivery_is_complete(3, 3, 2) is True
     assert main.reminder_delivery_is_complete(3, 2, 2) is False
