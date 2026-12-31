@@ -5761,7 +5761,7 @@ def test_team_statement_conflicts_reports_backend_truncation_over_fifty_pairs():
     conflicts = main.summarize_team_statement_conflicts(results)
 
     assert conflicts["status"] == "possible_conflicts_detected"
-    assert conflicts["conflict_count"] == 50
+    assert conflicts["conflict_count"] == 64
     assert len(conflicts["conflicts"]) == 50
     assert conflicts["reported_conflicts_truncated"] is True
 
