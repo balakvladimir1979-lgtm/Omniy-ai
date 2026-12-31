@@ -7044,6 +7044,21 @@ def claim_due_reminders(conn, worker_id: str, limit: int = 10, lease_seconds: in
     """, (bounded_limit, worker_id, bounded_lease)).fetchall()
 
 
+def renew_reminder_claim(conn, reminder_id: int, worker_id: str, lease_seconds: int = 300) -> bool:
+    """Extend a reminder lease only while the caller still owns a live claim."""
+    if not isinstance(worker_id, str) or not worker_id.strip():
+        raise ValueError("Reminder worker identity is required")
+    bounded_lease = max(30, min(int(lease_seconds), 900))
+    row = conn.execute("""
+        UPDATE omnia_reminders
+        SET delivery_lease_expires_at = clock_timestamp() + (%s * INTERVAL '1 second')
+        WHERE id = %s AND sent_at IS NULL AND delivery_lease_owner = %s
+          AND delivery_lease_expires_at > clock_timestamp()
+        RETURNING id
+    """, (bounded_lease, reminder_id, worker_id)).fetchone()
+    return row is not None
+
+
 def complete_reminder_delivery(conn, reminder_id: int, worker_id: str) -> bool:
     """Mark delivery only while this worker owns an unexpired reminder claim."""
     if not isinstance(worker_id, str) or not worker_id.strip():
@@ -7097,6 +7112,11 @@ def _delete_stale_push_subscriptions(endpoints: list[str]) -> None:
         conn.executemany("DELETE FROM omnia_push_subscriptions WHERE endpoint = %s", [(endpoint,) for endpoint in endpoints])
 
 
+def _renew_worker_reminder_claim(reminder_id: int, worker_id: str) -> bool:
+    with reminder_connection() as conn:
+        return renew_reminder_claim(conn, reminder_id, worker_id, lease_seconds=300)
+
+
 def _complete_worker_reminder_delivery(reminder_id: int, worker_id: str) -> bool:
     with reminder_connection() as conn:
         return complete_reminder_delivery(conn, reminder_id, worker_id)
@@ -7126,6 +7146,14 @@ async def reminder_worker():
                                 "tag": "omnia-reminder-" + str(reminder["id"])
                             }, ensure_ascii=False)
                             for row in subscriptions:
+                                # Do not send after lease expiry or after another worker reclaimed this reminder.
+                                owns_live_claim = await asyncio.to_thread(
+                                    _renew_worker_reminder_claim,
+                                    reminder["id"],
+                                    REMINDER_WORKER_ID,
+                                )
+                                if not owns_live_claim:
+                                    break
                                 subscription = {"endpoint": row["endpoint"], "keys": {"p256dh": row["p256dh"], "auth": row["auth"]}}
                                 try:
                                     if not await is_safe_push_endpoint(row["endpoint"]):
