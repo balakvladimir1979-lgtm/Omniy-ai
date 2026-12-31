@@ -5306,7 +5306,7 @@ def persist_kernel_run(run_id: str, status: str, trace: list[dict[str, object]],
             "WHERE id=%s AND lease_owner=%s AND lease_expires_at > clock_timestamp()"
         )
         params: tuple[object, ...] = (
-            status, json.dumps(bound_kernel_trace_for_persistence(trace), ensure_ascii=False),
+            status, json.dumps(bound_kernel_trace_for_persistence(trace), ensure_ascii=False, separators=(",", ":")),
             result, status, status, status, run_id, worker_id
         )
         updated = conn.execute(query, params)
@@ -6132,7 +6132,7 @@ def create_kernel_run_record(
 ) -> dict[str, object]:
     """Persist a queued run and atomically resolve a concurrent idempotency-key winner."""
     bounded_initial_trace = bound_kernel_trace_for_persistence(initial_trace)
-    serialized_trace = json.dumps(bounded_initial_trace, ensure_ascii=False)
+    serialized_trace = json.dumps(bounded_initial_trace, ensure_ascii=False, separators=(",", ":"))
     serialized_memory = json.dumps(memory, ensure_ascii=False)
     with kernel_connection() as conn:
         if request_key:
@@ -6448,7 +6448,7 @@ def recover_expired_kernel_runs(conn) -> int:
                     trace=%s::jsonb,lease_owner=NULL,lease_expires_at=NULL
                 WHERE id=%s AND status='running'
             """,
-            (status, status, status, result_text, json.dumps(trace, ensure_ascii=False), row["id"]),
+            (status, status, status, result_text, json.dumps(trace, ensure_ascii=False, separators=(",", ":")), row["id"]),
         )
         if getattr(updated, "rowcount", None) != 1:
             raise RuntimeError(
