@@ -5433,6 +5433,16 @@ def kernel_trace_integrity_issues(trace: object) -> list[str]:
         issues.append(
             f"trace exceeded the {MAX_KERNEL_TRACE_ITEMS}-entry history window; older entries were truncated"
         )
+    try:
+        encoded_size = len(json.dumps(
+            trace, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+        ).encode("utf-8"))
+    except (TypeError, ValueError, UnicodeError):
+        encoded_size = MAX_KERNEL_TRACE_BYTES + 1
+    if encoded_size > MAX_KERNEL_TRACE_BYTES:
+        issues.append(
+            f"trace exceeded the {MAX_KERNEL_TRACE_BYTES}-byte persistence budget; entries were discarded"
+        )
     # A bounded persisted trace may already have been shortened to fit the
     # byte budget. Its integrity marker is the durable evidence of that loss.
     for item in trace:
