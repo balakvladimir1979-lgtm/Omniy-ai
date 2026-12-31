@@ -6719,11 +6719,19 @@ async def telegram_webhook(request: Request, secret_token: str | None = Header(d
     if not secret_token or not hmac.compare_digest(secret_token, TELEGRAM_WEBHOOK_SECRET):
         raise HTTPException(status_code=403, detail="Invalid webhook secret")
     update = await request.json()
-    message = update.get("message") or update.get("edited_message") or {}
-    sender = message.get("from") or {}
-    chat = message.get("chat") or {}
+    if not isinstance(update, dict):
+        return {"ok": True}
+    # Process only new messages. Telegram edits are separate updates and must
+    # not trigger a second AI response for a message already handled.
+    message = update.get("message")
+    if not isinstance(message, dict):
+        return {"ok": True}
+    sender = message.get("from")
+    chat = message.get("chat")
+    if not isinstance(sender, dict) or not isinstance(chat, dict):
+        return {"ok": True}
     text = message.get("text")
-    if not text or not chat.get("id"):
+    if not isinstance(text, str) or not text.strip() or not chat.get("id"):
         return {"ok": True}
     sender_id = str(sender.get("id", ""))
     if sender_id not in TELEGRAM_ALLOWED_USER_IDS:
