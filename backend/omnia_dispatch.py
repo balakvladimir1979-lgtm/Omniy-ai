@@ -158,8 +158,17 @@ class TaskQueue:
         conn = sqlite3.connect(path, timeout=30)
         try:
             conn.executescript("PRAGMA journal_mode=WAL;" + SCHEMA)
-            # Task ids restart in a new database; the runner remembers old launch keys.
+            # CREATE TABLE IF NOT EXISTS does not add columns to a queue created by
+            # an older dispatcher. Migrate it before any query uses the new fields.
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(tasks)")}
             with conn:
+                if "launch_attempts" not in columns:
+                    conn.execute(
+                        "ALTER TABLE tasks ADD COLUMN launch_attempts INTEGER NOT NULL DEFAULT 0")
+                if "rejections" not in columns:
+                    conn.execute(
+                        "ALTER TABLE tasks ADD COLUMN rejections INTEGER NOT NULL DEFAULT 0")
+                # Task ids restart in a new database; the runner remembers old launch keys.
                 conn.execute("INSERT OR IGNORE INTO meta VALUES ('queue_id',?)", (uuid.uuid4().hex,))
             self.queue_id = conn.execute("SELECT value FROM meta WHERE key='queue_id'").fetchone()[0]
         finally:
