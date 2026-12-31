@@ -735,13 +735,27 @@ async def fetch_search_page(item: dict[str,str], query: str, max_bytes: int = 65
 
 async def fetch_search_sources(results: list[dict[str,str]], query: str, max_pages: int = 6) -> list[dict[str,object]]:
     selected, seen_domains = [], set()
+    page_limit = max(0, min(max_pages, 6))
     for item in results:
-        host = (urlsplit(item.get("url","")).hostname or "").lower()
-        if not host or host in seen_domains: continue
+        if not isinstance(item, dict):
+            continue
+        raw_url = item.get("url")
+        if not isinstance(raw_url, str):
+            continue
+        try:
+            parsed = urlsplit(raw_url)
+            host = (parsed.hostname or "").encode("idna").decode("ascii").rstrip(".").casefold()
+        except (ValueError, UnicodeError):
+            continue
+        if parsed.scheme.casefold() not in {"http", "https"} or not host or host in seen_domains:
+            continue
         seen_domains.add(host)
         selected.append(item)
-        if len(selected) >= max_pages: break
-    return await asyncio.gather(*(fetch_search_page(item,query) for item in selected))
+        if len(selected) >= page_limit:
+            break
+    if not selected:
+        return []
+    return await asyncio.gather(*(fetch_search_page(item, query) for item in selected))
 
 
 def format_untrusted_web_sources(results: list[dict[str, object]]) -> str:
