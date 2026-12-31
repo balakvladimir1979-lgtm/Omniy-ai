@@ -11267,3 +11267,17 @@ def test_memory_graph_retrieval_preserves_incoming_declared_contradiction(monkey
         "related_memory_id": 11,
         "related_text": "Связанная исходная запись",
     }]
+
+
+def test_kernel_run_diagnostics_reports_interrupted_and_exhausted_recovery():
+    requeued = main.kernel_run_diagnostics([
+        {"step": "recovery", "status": "requeued", "error": "worker_lease_expired"},
+    ], "queued")
+    assert requeued["partial"] is True
+    assert any("поставлен на повторное выполнение" in warning for warning in requeued["warnings"])
+
+    exhausted = main.kernel_run_diagnostics([
+        {"step": "recovery", "status": "failed", "error": "recovery_attempt_limit"},
+    ], "failed")
+    assert exhausted["partial"] is True
+    assert any("исчерпан лимит попыток" in warning for warning in exhausted["warnings"])
