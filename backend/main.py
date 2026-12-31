@@ -6857,6 +6857,7 @@ def prune_telegram_updates(conn) -> int:
                             OR lease_expires_at <= clock_timestamp()))
                 ORDER BY updated_at
                 LIMIT 100
+                FOR UPDATE SKIP LOCKED
             )
             DELETE FROM omnia_telegram_updates AS updates
             USING expired
