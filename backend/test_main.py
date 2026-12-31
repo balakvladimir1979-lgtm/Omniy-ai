@@ -2368,12 +2368,14 @@ def test_reminder_schema_creates_cascading_per_endpoint_receipts():
     assert "outcome IN ('delivered', 'gone')" in source
 
 
-def test_reminder_worker_logs_delivery_and_iteration_failures():
+def test_reminder_worker_logs_delivery_and_iteration_failures_without_sensitive_exception_text():
     import inspect
 
     source = inspect.getsource(main.reminder_worker)
-    assert 'logger.exception(\n                                        "Reminder %s delivery attempt failed' in source
-    assert 'logger.exception("Reminder worker iteration failed")' in source
+    assert "logger.error(" in source
+    assert "type(delivery_exc).__name__" in source
+    assert "type(worker_exc).__name__" in source
+    assert "logger.exception(" not in source
 
 
 def test_reminder_delivered_count_ignores_unsubscribed_historical_endpoints():
