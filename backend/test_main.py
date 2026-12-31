@@ -5542,6 +5542,40 @@ def test_fastapi_lifespan_starts_and_stops_background_workers(monkeypatch):
     asyncio.run(scenario())
 
 
+def test_fastapi_lifespan_bounds_shutdown_when_worker_suppresses_cancellation(monkeypatch):
+    started = asyncio.Event()
+    cancellation_seen = asyncio.Event()
+    release = asyncio.Event()
+    finished = asyncio.Event()
+
+    async def resistant_worker():
+        started.set()
+        try:
+            await release.wait()
+        except asyncio.CancelledError:
+            cancellation_seen.set()
+            await release.wait()
+        finally:
+            finished.set()
+
+    async def idle_worker():
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(main, "reminder_worker", resistant_worker)
+    monkeypatch.setattr(main, "kernel_worker", idle_worker)
+
+    async def scenario():
+        async with main.app_lifespan(main.app):
+            await asyncio.wait_for(started.wait(), timeout=2)
+        assert cancellation_seen.is_set()
+        assert not main.app.state.reminder_worker_task.done()
+        release.set()
+        await asyncio.wait_for(finished.wait(), timeout=1)
+        await asyncio.wait_for(main.app.state.reminder_worker_task, timeout=1)
+
+    asyncio.run(scenario())
+
+
 def test_fastapi_lifespan_cancels_every_worker_when_one_shutdown_fails(monkeypatch):
     started = {"reminder": asyncio.Event(), "kernel": asyncio.Event()}
     stopped = {"reminder": asyncio.Event(), "kernel": asyncio.Event()}
