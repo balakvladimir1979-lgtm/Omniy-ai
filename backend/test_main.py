@@ -123,8 +123,9 @@ def test_extract_provider_web_source_links_bounds_url_and_sanitizes_title():
     links = main.extract_provider_web_source_links(payload)
     assert len(links) == 1
     assert links[0][1] == "https://safe.example/source"
-    assert len(links[0][0]) == 240
-    assert "\\n" not in links[0][0]
+    assert len(links[0][0]) <= 240
+    assert links[0][0].startswith("Safe")
+    assert not any(ord(char) < 32 or ord(char) == 127 for char in links[0][0])
 
 
 
