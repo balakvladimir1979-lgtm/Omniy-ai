@@ -7034,10 +7034,12 @@ def reminder_connection():
                             reminder_id BIGINT NOT NULL REFERENCES omnia_reminders(id) ON DELETE CASCADE,
                             endpoint TEXT NOT NULL,
                             outcome TEXT NOT NULL CHECK (outcome IN ('delivered', 'gone')),
+                            subscription_fingerprint TEXT NOT NULL DEFAULT '',
                             recorded_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
                             PRIMARY KEY (reminder_id, endpoint)
                         )
                     """)
+                    conn.execute("ALTER TABLE omnia_reminder_delivery_receipts ADD COLUMN IF NOT EXISTS subscription_fingerprint TEXT NOT NULL DEFAULT ''")
                     conn.execute("CREATE INDEX IF NOT EXISTS idx_omnia_reminder_delivery_receipts_recorded ON omnia_reminder_delivery_receipts (recorded_at)")
                     conn.execute("CREATE INDEX IF NOT EXISTS idx_omnia_reminders_claimable ON omnia_reminders (due_at, delivery_lease_expires_at) WHERE sent_at IS NULL")
                     conn.execute("CREATE INDEX IF NOT EXISTS idx_omnia_reminders_pending_due ON omnia_reminders (due_at) WHERE sent_at IS NULL")
@@ -7166,25 +7168,57 @@ def _load_push_subscriptions() -> list[dict[str, object]]:
         return conn.execute("SELECT endpoint, p256dh, auth FROM omnia_push_subscriptions").fetchall()
 
 
-def load_reminder_delivery_receipts(reminder_id: int) -> dict[str, str]:
+def push_subscription_fingerprint(p256dh: str, auth: str) -> str:
+    """Bind a delivery receipt to the exact browser subscription key pair."""
+    if not isinstance(p256dh, str) or not isinstance(auth, str) or not p256dh or not auth:
+        raise ValueError("Push subscription keys are required for delivery receipts")
+    payload = json.dumps([p256dh, auth], ensure_ascii=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def load_reminder_delivery_receipts(
+    reminder_id: int,
+    subscriptions: list[dict[str, object]],
+) -> dict[str, str]:
+    """Load only receipts matching the currently registered key pair for each endpoint."""
     with reminder_connection() as conn:
         rows = conn.execute(
-            "SELECT endpoint, outcome FROM omnia_reminder_delivery_receipts WHERE reminder_id=%s",
+            "SELECT endpoint, outcome, subscription_fingerprint "
+            "FROM omnia_reminder_delivery_receipts WHERE reminder_id=%s",
             (reminder_id,),
         ).fetchall()
-    return {row["endpoint"]: row["outcome"] for row in rows}
+    current_fingerprints = {
+        row["endpoint"]: push_subscription_fingerprint(row["p256dh"], row["auth"])
+        for row in subscriptions
+        if isinstance(row.get("endpoint"), str)
+    }
+    return {
+        row["endpoint"]: row["outcome"]
+        for row in rows
+        if current_fingerprints.get(row["endpoint"]) == row["subscription_fingerprint"]
+    }
 
 
-def record_reminder_delivery_receipt(reminder_id: int, endpoint: str, outcome: str) -> None:
+def record_reminder_delivery_receipt(
+    reminder_id: int,
+    endpoint: str,
+    outcome: str,
+    p256dh: str,
+    auth: str,
+) -> None:
     if outcome not in {"delivered", "gone"}:
         raise ValueError("Unsupported reminder delivery receipt outcome")
+    fingerprint = push_subscription_fingerprint(p256dh, auth)
     with reminder_connection() as conn:
         conn.execute(
-            """INSERT INTO omnia_reminder_delivery_receipts (reminder_id, endpoint, outcome)
-               VALUES (%s, %s, %s)
+            """INSERT INTO omnia_reminder_delivery_receipts
+                   (reminder_id, endpoint, outcome, subscription_fingerprint)
+               VALUES (%s, %s, %s, %s)
                ON CONFLICT (reminder_id, endpoint) DO UPDATE
-               SET outcome=EXCLUDED.outcome, recorded_at=clock_timestamp()""",
-            (reminder_id, endpoint, outcome),
+               SET outcome=EXCLUDED.outcome,
+                   subscription_fingerprint=EXCLUDED.subscription_fingerprint,
+                   recorded_at=clock_timestamp()""",
+            (reminder_id, endpoint, outcome, fingerprint),
         )
 
 
@@ -7284,7 +7318,7 @@ async def reminder_worker():
                     if subscriptions:
                         for reminder in pending:
                             receipts = await asyncio.to_thread(
-                                load_reminder_delivery_receipts, reminder["id"]
+                                load_reminder_delivery_receipts, reminder["id"], subscriptions
                             )
                             delivered = count_delivered_reminder_subscriptions(subscriptions, receipts)
                             resolved = 0
@@ -7314,6 +7348,7 @@ async def reminder_worker():
                                         await asyncio.to_thread(
                                             record_reminder_delivery_receipt,
                                             reminder["id"], row["endpoint"], "gone",
+                                            row["p256dh"], row["auth"],
                                         )
                                         receipts[row["endpoint"]] = "gone"
                                         stale.append(row)
@@ -7338,6 +7373,7 @@ async def reminder_worker():
                                     await asyncio.to_thread(
                                         record_reminder_delivery_receipt,
                                         reminder["id"], row["endpoint"], "delivered",
+                                        row["p256dh"], row["auth"],
                                     )
                                     receipts[row["endpoint"]] = "delivered"
                                     delivered += 1
@@ -7351,6 +7387,7 @@ async def reminder_worker():
                                         await asyncio.to_thread(
                                             record_reminder_delivery_receipt,
                                             reminder["id"], row["endpoint"], "gone",
+                                            row["p256dh"], row["auth"],
                                         )
                                         receipts[row["endpoint"]] = "gone"
                                         stale.append(row)
