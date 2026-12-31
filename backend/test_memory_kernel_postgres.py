@@ -128,9 +128,39 @@ def test_postgres_reminder_delivery_receipts_are_durable_idempotent_and_cascade(
         ).fetchone()
     reminder_id = reminder["id"]
 
-    main.record_reminder_delivery_receipt(reminder_id, endpoint, "delivered")
-    main.record_reminder_delivery_receipt(reminder_id, endpoint, "delivered")
-    assert main.load_reminder_delivery_receipts(reminder_id) == {endpoint: "delivered"}
+    original_subscription = {
+        "endpoint": endpoint, "p256dh": "original-public-key", "auth": "original-auth-key"
+    }
+    rotated_subscription = {
+        "endpoint": endpoint, "p256dh": "rotated-public-key", "auth": "rotated-auth-key"
+    }
+
+    main.record_reminder_delivery_receipt(
+        reminder_id, endpoint, "delivered",
+        original_subscription["p256dh"], original_subscription["auth"],
+    )
+    main.record_reminder_delivery_receipt(
+        reminder_id, endpoint, "delivered",
+        original_subscription["p256dh"], original_subscription["auth"],
+    )
+    assert main.load_reminder_delivery_receipts(reminder_id, [original_subscription]) == {
+        endpoint: "delivered"
+    }
+    # A late receipt from an in-flight worker using the old keys must not
+    # suppress delivery to a newly registered subscription at the same endpoint.
+    assert main.load_reminder_delivery_receipts(reminder_id, [rotated_subscription]) == {}
+    main.record_reminder_delivery_receipt(
+        reminder_id, endpoint, "delivered",
+        original_subscription["p256dh"], original_subscription["auth"],
+    )
+    assert main.load_reminder_delivery_receipts(reminder_id, [rotated_subscription]) == {}
+    main.record_reminder_delivery_receipt(
+        reminder_id, endpoint, "delivered",
+        rotated_subscription["p256dh"], rotated_subscription["auth"],
+    )
+    assert main.load_reminder_delivery_receipts(reminder_id, [rotated_subscription]) == {
+        endpoint: "delivered"
+    }
 
     with main.reminder_connection() as conn:
         count = conn.execute(
