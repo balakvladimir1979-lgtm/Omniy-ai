@@ -191,11 +191,11 @@ def test_telegram_update_claim_uses_atomic_unique_key_and_expired_lease_recovery
     monkeypatch.setattr(main, "telegram_update_connection", FakeConnection)
     monkeypatch.setattr(main, "prune_telegram_updates", lambda conn: 0)
     assert main.claim_telegram_update(9004, "worker-a") == "completed"
-    claim_sql = statements[1][0]
+    claim_sql = statements[0][0]
     assert "ON CONFLICT (update_id) DO UPDATE" in claim_sql
     assert "lease_expires_at <= clock_timestamp()" in claim_sql
     assert "status='completed'" in claim_sql
-    assert statements[1][1] == (9004, "worker-a", main.TELEGRAM_UPDATE_LEASE_SECONDS)
+    assert statements[0][1] == (9004, "worker-a", main.TELEGRAM_UPDATE_LEASE_SECONDS)
 
 
 def test_telegram_completion_requires_owning_live_lease(monkeypatch):
