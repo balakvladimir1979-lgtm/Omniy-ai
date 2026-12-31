@@ -2114,6 +2114,34 @@ def test_kernel_execution_is_persisted_for_database_worker(monkeypatch):
     assert json.loads(inserted[0][4]) == ["контекст"]
 
 
+
+def test_kernel_initial_insert_returns_the_same_bounded_trace_it_persists(monkeypatch):
+    oversized_trace = [
+        {"step": "accepted", "status": "completed", "detail": "x" * (main.MAX_KERNEL_TRACE_BYTES + 100)}
+    ]
+    captured = {}
+
+    class FakeCursor:
+        def fetchone(self):
+            return None
+
+    class FakeConnection:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, query, params=None):
+            captured["query"] = query
+            captured["trace"] = json.loads(params[3])
+            return FakeCursor()
+
+    monkeypatch.setattr(main, "kernel_connection", lambda: FakeConnection())
+    result = main.create_kernel_run_record(
+        "run-initial-bound", "Проверь ядро", [], None, oversized_trace
+    )
+    assert result["trace"] == captured["trace"]
+    assert len(result["trace"]) <= main.MAX_KERNEL_TRACE_ITEMS
+    assert len(json.dumps(result["trace"], ensure_ascii=False, separators=(",", ":")).encode("utf-8")) <= main.MAX_KERNEL_TRACE_BYTES
+    assert any(item.get("step") == "trace_integrity_input" for item in result["trace"])
+
 def test_kernel_endpoint_requires_authenticated_session():
     assert client.post("/v1/kernel/execute", json={"task":"Проверь работу поиска"}).status_code == 401
     assert client.get("/v1/kernel/runs").status_code == 401
