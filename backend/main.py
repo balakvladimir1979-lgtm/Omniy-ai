@@ -6849,8 +6849,12 @@ def prune_telegram_updates(conn) -> int:
                 SELECT update_id FROM omnia_telegram_updates
                 WHERE (status='completed'
                        AND completed_at < clock_timestamp() - INTERVAL '30 days')
-                   OR (status IN ('failed','processing')
+                   OR (status='failed'
                        AND updated_at < clock_timestamp() - INTERVAL '30 days')
+                   OR (status='processing'
+                       AND updated_at < clock_timestamp() - INTERVAL '30 days'
+                       AND (lease_expires_at IS NULL
+                            OR lease_expires_at <= clock_timestamp()))
                 ORDER BY updated_at
                 LIMIT 100
             )
