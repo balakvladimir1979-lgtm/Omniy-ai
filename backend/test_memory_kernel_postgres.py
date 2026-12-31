@@ -798,6 +798,17 @@ def test_postgres_expired_kernel_lease_recovery_requeues_or_fails_at_attempt_lim
     assert retry["lease_owner"] is None
     assert retry["lease_expires_at"] is None
     assert retry["completed_at"] is None
+    assert any(
+        item.get("step") == "recovery" and item.get("status") == "requeued"
+        for item in retry["trace"]
+        if isinstance(item, dict)
+    )
+    assert any(
+        item.get("step") == "trace_integrity_input"
+        and item.get("status") == "degraded"
+        for item in retry["trace"]
+        if isinstance(item, dict)
+    )
 
     for run_id in (exhausted_id, missing_lease_id):
         failed = by_id[run_id]
