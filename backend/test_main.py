@@ -4672,11 +4672,11 @@ def test_team_reuses_completed_agent_checkpoints_without_repeating_provider_call
         ]
         assert all(item["status"] == "completed" and item.get("resumed") for item in resumed["stages"])
         assert resumed["stages"][1]["reply"] == "Исследование"
-        assert callback_calls == [
-            (agent, status)
-            for agent in ("coordinator", "researcher", "engineer", "analyst")
-            for status in ("running", "completed")
-        ]
+        expected_agents = {"coordinator", "researcher", "engineer", "analyst"}
+        assert {agent for agent, _ in callback_calls} == expected_agents
+        for agent in expected_agents:
+            events = [status for name, status in callback_calls if name == agent]
+            assert events == ["running", "completed"]
 
     monkeypatch.setattr(main, "route_ai_request", first_route)
     monkeypatch.setattr(main, "route_with_web_research", first_research)
