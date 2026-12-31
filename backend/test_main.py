@@ -9318,6 +9318,26 @@ def test_kernel_trace_persistence_enforces_serialized_byte_budget():
     assert [item.get("index") for item in bounded[:-1]] == [1, 2]
 
 
+def test_kernel_trace_byte_budget_matches_compact_json_persistence():
+    import inspect
+
+    trace = [{
+        "step": "wide",
+        "payload": {f"k{index:05d}": "v" * 8 for index in range(46_000)},
+    }]
+    bounded = main.bound_kernel_trace_for_persistence(trace)
+    compact_size = len(json.dumps(
+        bounded, ensure_ascii=False, separators=(",", ":")
+    ).encode("utf-8"))
+    default_size = len(json.dumps(bounded, ensure_ascii=False).encode("utf-8"))
+
+    assert compact_size <= main.MAX_KERNEL_TRACE_BYTES
+    assert default_size > main.MAX_KERNEL_TRACE_BYTES
+    assert 'separators=(",", ":")' in inspect.getsource(main.persist_kernel_run)
+    assert 'separators=(",", ":")' in inspect.getsource(main.create_kernel_run_record)
+    assert 'separators=(",", ":")' in inspect.getsource(main.recover_expired_kernel_runs)
+
+
 def test_kernel_trace_persistence_reserves_marker_slot_and_bounds_unicode_marker_bytes():
     trace = [
         {"step": "event", "index": index}
