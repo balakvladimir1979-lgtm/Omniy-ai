@@ -6363,27 +6363,57 @@ def next_kernel_poll_delay(current: float) -> float:
 
 
 def recover_expired_kernel_runs(conn) -> int:
-    """Requeue expired worker leases, or fail jobs that exhausted bounded recovery attempts."""
-    result = conn.execute(
+    """Requeue expired worker leases while keeping every recovery write bounded and auditable."""
+    expired_rows = conn.execute(
         """
-            UPDATE omnia_kernel_runs
-            SET status=CASE WHEN run_attempts >= 3 THEN 'failed' ELSE 'queued' END,
-                updated_at=NOW(),
-                completed_at=CASE WHEN run_attempts >= 3 THEN NOW() ELSE NULL END,
-                result=CASE WHEN run_attempts >= 3
-                    THEN 'Задача остановлена: исчерпан лимит восстановлений после сбоев.'
-                    ELSE result END,
-                trace=CASE WHEN run_attempts >= 3 THEN trace ||
-                    jsonb_build_array(jsonb_build_object(
-                        'step','recovery','status','failed',
-                        'error','recovery_attempt_limit',
-                        'detail','Достигнут лимит в 3 попытки; задача завершена без бесконечного перезапуска.'
-                    )) ELSE trace END,
-                lease_owner=NULL,lease_expires_at=NULL
-            WHERE status='running' AND (lease_expires_at IS NULL OR lease_expires_at <= clock_timestamp())
+            SELECT id,run_attempts,trace
+            FROM omnia_kernel_runs
+            WHERE status='running'
+              AND (lease_expires_at IS NULL OR lease_expires_at <= clock_timestamp())
+            ORDER BY updated_at,id
+            FOR UPDATE SKIP LOCKED
         """
-    )
-    return max(0, int(getattr(result, "rowcount", 0) or 0))
+    ).fetchall()
+    recovered = 0
+    for row in expired_rows:
+        terminal = int(row.get("run_attempts") or 0) >= 3
+        recovery_event = {
+            "step": "recovery",
+            "status": "failed" if terminal else "requeued",
+            "error": "recovery_attempt_limit" if terminal else "worker_lease_expired",
+            "detail": (
+                "Достигнут лимит в 3 попытки; задача завершена без бесконечного перезапуска."
+                if terminal else
+                "Срок аренды исполнителя истёк; задача возвращена в очередь для ограниченного повтора."
+            ),
+        }
+        raw_trace = row.get("trace")
+        if isinstance(raw_trace, str):
+            try:
+                raw_trace = json.loads(raw_trace)
+            except (TypeError, ValueError):
+                raw_trace = None
+        trace = bound_kernel_trace_for_persistence(
+            [*(raw_trace if isinstance(raw_trace, list) else []), recovery_event]
+        )
+        status = "failed" if terminal else "queued"
+        result_text = (
+            "Задача остановлена: исчерпан лимит восстановлений после сбоев."
+            if terminal else None
+        )
+        conn.execute(
+            """
+                UPDATE omnia_kernel_runs
+                SET status=%s,updated_at=NOW(),
+                    completed_at=CASE WHEN %s='failed' THEN NOW() ELSE NULL END,
+                    result=CASE WHEN %s='failed' THEN %s ELSE result END,
+                    trace=%s::jsonb,lease_owner=NULL,lease_expires_at=NULL
+                WHERE id=%s AND status='running'
+            """,
+            (status, status, status, result_text, json.dumps(trace, ensure_ascii=False), row["id"]),
+        )
+        recovered += 1
+    return recovered
 
 
 def claim_kernel_run(conn, worker_id: str):
