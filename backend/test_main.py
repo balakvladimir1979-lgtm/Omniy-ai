@@ -2260,6 +2260,38 @@ def test_reminder_claim_release_is_scoped_to_worker_and_ids():
     assert "delivery_lease_owner = %s" in statements[0][0]
 
 
+def test_reminder_claim_renewal_extends_only_an_owned_live_lease():
+    statements = []
+
+    class FakeConnection:
+        def execute(self, query, params=None):
+            statements.append((query, params))
+            return self
+        def fetchone(self):
+            return {"id": 7}
+
+    assert main.renew_reminder_claim(FakeConnection(), 7, "worker-a", lease_seconds=5000) is True
+    query, params = statements[0]
+    assert params == (900, 7, "worker-a")
+    assert "delivery_lease_owner = %s" in query
+    assert "delivery_lease_expires_at > clock_timestamp()" in query
+
+
+def test_reminder_claim_renewal_refuses_expired_or_reclaimed_lease():
+    statements = []
+
+    class FakeConnection:
+        def execute(self, query, params=None):
+            statements.append((query, params))
+            return self
+        def fetchone(self):
+            return None
+
+    assert main.renew_reminder_claim(FakeConnection(), 7, "stale-worker") is False
+    assert statements[0][1] == (300, 7, "stale-worker")
+    assert "delivery_lease_expires_at > clock_timestamp()" in statements[0][0]
+
+
 def test_reminder_delivery_completion_requires_owning_unexpired_claim():
     statements = []
     class FakeConnection:
