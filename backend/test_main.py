@@ -9391,3 +9391,31 @@ def test_memory_evidence_candidate_window_truncation_is_reported(monkeypatch):
     rendered = main.format_memory_for_prompt(items[0])
     assert '"evidence_status":"degraded"' in rendered
     assert rendered.count('"source_name":"Источник') == 5
+
+
+
+@pytest.mark.parametrize(
+    "stored_trace",
+    [
+        {"not": "an array"},
+        "not-a-json-array",
+        "[]",
+        [None, "malformed-entry"],
+    ],
+)
+def test_idempotent_kernel_replay_does_not_claim_success_for_missing_or_corrupt_trace(stored_trace):
+    steps = main.restore_idempotent_kernel_steps(stored_trace)
+
+    assert len(steps) == 1
+    assert steps[0]["step"] == "trace_integrity"
+    assert steps[0]["status"] == "degraded"
+    assert "невозможно" in steps[0]["detail"]
+
+
+def test_idempotent_kernel_replay_preserves_valid_saved_trace():
+    stored_trace = [
+        {"step": "accepted", "status": "completed"},
+        {"step": "research", "status": "completed"},
+    ]
+
+    assert main.restore_idempotent_kernel_steps(stored_trace) == stored_trace
