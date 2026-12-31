@@ -5638,6 +5638,24 @@ def test_model_capability_contract_does_not_treat_provider_name_as_audio_or_embe
 
 
 
+def test_team_model_diversity_reports_same_model_without_claiming_independence():
+    same_model = main.summarize_team_model_diversity([
+        {"agent": "researcher", "model": "provider:model-a", "status": "completed"},
+        {"agent": "analyst", "model": "provider:model-a", "status": "completed"},
+    ])
+    assert same_model["distinct_model_count"] == 1
+    assert same_model["reviewer_model_distinct_from_prior_agents"] is False
+    assert "not_independent_evidence" in same_model["scope"]
+
+    different_model = main.summarize_team_model_diversity([
+        {"agent": "researcher", "model": "provider:model-a", "status": "completed"},
+        {"agent": "analyst", "model": "provider:model-b", "status": "completed"},
+        {"agent": "engineer", "model": "provider:model-c", "status": "failed"},
+    ])
+    assert different_model["distinct_model_count"] == 2
+    assert different_model["reviewer_model_distinct_from_prior_agents"] is True
+
+
 def test_memory_conflicts_are_flagged_conservatively_and_never_discarded():
     items = [
         {"id": 10, "text": "Объект найден камерой"},
