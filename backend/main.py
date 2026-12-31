@@ -4643,6 +4643,20 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
                 "checkpoint_fingerprint": checkpoint_fingerprint,
                 "resumed": True,
             }
+        if progress_callback is not None:
+            # Record the attempt before contacting a provider. A worker crash
+            # during the external request must remain visible but never resumable
+            # as a completed checkpoint. Keep this outside the provider try/except
+            # so a durable-write failure aborts the run instead of being masked.
+            await progress_callback({
+                "agent": checkpoint_key,
+                "reply": "",
+                "model": "",
+                "status": "running",
+                "error": "",
+                "checkpoint_fingerprint": checkpoint_fingerprint,
+                "reply_sha256": "",
+            })
         try:
             async with semaphore:
                 if agent_name in {"researcher", "archaeology_historian", "antiquarian", "financier", "lawyer"}:
