@@ -6760,7 +6760,8 @@ def kernel_run_diagnostics(trace: object, run_status: str = "") -> dict[str, obj
         status = str(step.get("status") or "")
         if name == "planning_and_specialists" and isinstance(step.get("statement_conflicts"), dict):
             conflict_data = step["statement_conflicts"]
-            if int(conflict_data.get("conflict_count") or 0) > 0:
+            raw_conflict_count = conflict_data.get("conflict_count")
+            if isinstance(raw_conflict_count, int) and not isinstance(raw_conflict_count, bool) and raw_conflict_count > 0:
                 warnings.append(
                     "Обнаружены возможные противоречия между агентами; требуется проверка исходных утверждений."
                 )
