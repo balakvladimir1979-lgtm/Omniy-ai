@@ -251,10 +251,12 @@ def test_postgres_telegram_retention_skips_rows_locked_by_live_worker_transition
             "WHERE update_id=%s FOR UPDATE",
             (update_id,),
         ).fetchone()
+        def prune_in_own_transaction():
+            with psycopg.connect(DATABASE_URL) as prune_conn:
+                return main.prune_telegram_updates(prune_conn)
+
         with ThreadPoolExecutor(max_workers=1) as pool:
-            prune_future = pool.submit(
-                lambda: main.prune_telegram_updates(psycopg.connect(DATABASE_URL))
-            )
+            prune_future = pool.submit(prune_in_own_transaction)
             # The pruning transaction must skip a row locked by another worker,
             # rather than queue behind it and later delete a newly reclaimed lease.
             assert prune_future.result(timeout=5) == 0
