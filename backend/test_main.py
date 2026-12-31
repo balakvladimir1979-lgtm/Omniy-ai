@@ -10039,6 +10039,13 @@ def test_stale_push_cleanup_is_conditional_on_original_subscription_keys(monkeyp
     ]
 
 
+    import inspect
+
+    worker_source = inspect.getsource(main.reminder_worker)
+    assert worker_source.count("stale.append(row)") == 2
+    assert 'stale.append(row["endpoint"])' not in worker_source
+
+
 def test_reminder_worker_database_helpers_are_synchronous_and_bounded():
     import inspect
 
