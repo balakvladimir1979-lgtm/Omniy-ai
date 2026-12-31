@@ -175,5 +175,14 @@ def test_postgres_telegram_update_retention_prunes_stale_failed_and_processing_r
             "SELECT update_id FROM omnia_telegram_updates WHERE update_id = ANY(%s)",
             ([failed_id, active_id],),
         ).fetchall()
+        stale_index = conn.execute(
+            "SELECT indexdef FROM pg_indexes "
+            "WHERE schemaname=current_schema() "
+            "AND tablename='omnia_telegram_updates' "
+            "AND indexname='idx_omnia_telegram_updates_stale_retention'"
+        ).fetchone()
 
     assert remaining == []
+    assert stale_index is not None
+    assert "updated_at" in stale_index[0]
+    assert "failed" in stale_index[0] and "processing" in stale_index[0]
