@@ -5463,6 +5463,8 @@ def kernel_trace_integrity_issues(trace: object) -> list[str]:
 def prepare_kernel_trace_for_worker(trace: object) -> list[dict[str, object]]:
     """Normalize persisted history while carrying any integrity loss into the kernel."""
     issues = kernel_trace_integrity_issues(trace)
+    if trace in (None, []):
+        issues.append("persisted trace was missing or empty before worker execution")
     normalized = normalize_kernel_trace(trace)
     normalized.append({
         "step": "trace_integrity_input",
