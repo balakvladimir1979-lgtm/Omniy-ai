@@ -5501,15 +5501,23 @@ def kernel_trace_integrity_issues(trace: object) -> list[str]:
     for item in trace:
         if not isinstance(item, dict) or item.get("step") != "trace_integrity_input":
             continue
-        if item.get("status") == "degraded":
-            raw_issues = item.get("issues")
+        marker_status = item.get("status")
+        raw_issues = item.get("issues")
+        if marker_status == "degraded":
             if isinstance(raw_issues, list):
                 issues.extend(
                     value[:300] for value in raw_issues[:5]
                     if isinstance(value, str) and value.strip()
                 )
-            if not raw_issues:
+                if any(not isinstance(value, str) or not value.strip() for value in raw_issues):
+                    issues.append("persisted trace integrity marker contains malformed issue entries")
+            if not isinstance(raw_issues, list) or not raw_issues:
                 issues.append("persisted trace carries a degraded integrity marker")
+        elif marker_status == "completed":
+            if not isinstance(raw_issues, list) or raw_issues:
+                issues.append("persisted trace integrity marker has an inconsistent completed status")
+        else:
+            issues.append("persisted trace integrity marker has an invalid status")
     return list(dict.fromkeys(issues))
 
 
