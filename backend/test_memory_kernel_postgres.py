@@ -1193,7 +1193,7 @@ def test_kernel_run_acceptance_insert_does_not_block_event_loop(monkeypatch):
 def test_postgres_kernel_expired_lease_recovery_is_bounded_per_batch():
     run_ids = [str(uuid.uuid4()) for _ in range(main.MAX_KERNEL_RECOVERY_BATCH + 1)]
     with main.kernel_connection() as conn:
-        conn.executemany(
+        conn.cursor().executemany(
             """
             INSERT INTO omnia_kernel_runs
                 (id, task, status, trace, run_attempts, lease_owner, lease_expires_at)
