@@ -6404,7 +6404,7 @@ def recover_expired_kernel_runs(conn) -> int:
             "Задача остановлена: исчерпан лимит восстановлений после сбоев."
             if terminal else None
         )
-        conn.execute(
+        updated = conn.execute(
             """
                 UPDATE omnia_kernel_runs
                 SET status=%s,updated_at=NOW(),
@@ -6415,6 +6415,10 @@ def recover_expired_kernel_runs(conn) -> int:
             """,
             (status, status, status, result_text, json.dumps(trace, ensure_ascii=False), row["id"]),
         )
+        if getattr(updated, "rowcount", None) != 1:
+            raise RuntimeError(
+                "Kernel recovery transition was not confirmed; refusing to count an unverified recovery"
+            )
         recovered += 1
     return recovered
 
