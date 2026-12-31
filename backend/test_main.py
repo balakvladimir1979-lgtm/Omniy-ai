@@ -9264,7 +9264,9 @@ def test_kernel_run_creation_bounds_initial_trace_before_first_persist(monkeypat
 
     persisted_trace = json.loads(connection.params[3])
     encoded = json.dumps(persisted_trace, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    assert created["trace"] is oversized_trace
+    assert created["trace"] == persisted_trace
+    assert len(json.dumps(created["trace"], ensure_ascii=False, separators=(",", ":")).encode("utf-8")) <= main.MAX_KERNEL_TRACE_BYTES
+    assert created["trace"][-1]["step"] == "trace_integrity_input"
     assert len(encoded) <= main.MAX_KERNEL_TRACE_BYTES
     assert persisted_trace[-1]["step"] == "trace_integrity_input"
     assert persisted_trace[-1]["status"] == "degraded"
