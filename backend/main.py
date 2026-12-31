@@ -6958,6 +6958,9 @@ async def telegram_webhook(request: Request, secret_token: str | None = Header(d
                 json={"chat_id": chat["id"], "text": answer},
             )
             response.raise_for_status()
+            telegram_result = response.json()
+            if not isinstance(telegram_result, dict) or telegram_result.get("ok") is not True:
+                raise RuntimeError("Telegram API did not confirm message delivery")
         if telegram_lease_lost.is_set() or not complete_telegram_update(update_id, lease_owner):
             raise RuntimeError("Telegram update lease was lost before completion could be recorded")
         return {"ok": True}
