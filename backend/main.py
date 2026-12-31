@@ -7284,6 +7284,10 @@ async def reminder_worker():
                                         stale.append(row["endpoint"])
                                         resolved += 1
                                 except Exception:
+                                    logger.exception(
+                                        "Reminder %s delivery attempt failed; endpoint outcome remains unresolved",
+                                        reminder["id"],
+                                    )
                                     continue
                             if stale:
                                 await asyncio.to_thread(_delete_stale_push_subscriptions, stale)
@@ -7301,7 +7305,7 @@ async def reminder_worker():
                                         reminder["id"],
                                     )
         except Exception:
-            pass
+            logger.exception("Reminder worker iteration failed")
         await asyncio.sleep(20)
 
 
