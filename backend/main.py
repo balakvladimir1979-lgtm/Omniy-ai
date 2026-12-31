@@ -6937,13 +6937,14 @@ async def telegram_webhook(request: Request, secret_token: str | None = Header(d
     if claim_state != "claimed":
         # Ask Telegram to retry after the active worker finishes or its lease expires.
         raise HTTPException(status_code=503, detail="Telegram update is already being processed")
+    if not available_providers():
+        release_telegram_update(update_id, lease_owner)
+        raise HTTPException(status_code=503, detail="AI provider key is not configured")
     telegram_lease_lost = asyncio.Event()
     heartbeat_task = asyncio.create_task(
         telegram_update_lease_heartbeat(update_id, lease_owner, telegram_lease_lost)
     )
     try:
-        if not available_providers():
-            raise HTTPException(status_code=503, detail="AI provider key is not configured")
         instructions = (
             "Ты OMNIA AI 3.0 — личная система ИИ создателя. Отвечай по-русски, честно и конкретно. "
             "Разделяй подтверждённые факты, выводы и гипотезы. Не утверждай, что инструменты работают, "
