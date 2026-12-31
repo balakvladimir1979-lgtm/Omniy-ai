@@ -9060,6 +9060,33 @@ def test_kernel_worker_handoff_preserves_trace_integrity_findings():
     ]
 
 
+def test_kernel_trace_persistence_bounds_payload_and_preserves_integrity_marker():
+    trace = [{"step": "event", "index": index} for index in range(510)] + ["corrupt-entry"]
+    bounded = main.bound_kernel_trace_for_persistence(trace)
+
+    assert len(bounded) == main.MAX_KERNEL_TRACE_ITEMS
+    assert bounded[0] == {"step": "event", "index": 11}
+    assert bounded[-1]["step"] == "trace_integrity_input"
+    assert bounded[-1]["status"] == "degraded"
+    assert bounded[-1]["issues"] == [
+        "1 malformed trace entries were discarded",
+        f"trace exceeded the {main.MAX_KERNEL_TRACE_ITEMS}-entry history window; older entries were truncated",
+    ]
+
+    restored, issues = main.restore_kernel_trace_for_execution(bounded)
+    assert len(restored) == main.MAX_KERNEL_TRACE_ITEMS - 1
+    assert issues == bounded[-1]["issues"]
+
+
+def test_kernel_trace_persistence_keeps_existing_integrity_findings():
+    trace = [
+        {"step": "event", "index": 1},
+        {"step": "trace_integrity_input", "status": "degraded", "issues": ["earlier truncation"]},
+    ]
+    bounded = main.bound_kernel_trace_for_persistence(trace)
+    assert bounded[-1]["issues"] == ["earlier truncation"]
+
+
 def test_kernel_trace_integrity_reports_malformed_and_truncated_history():
     assert main.kernel_trace_integrity_issues(None) == []
     assert main.kernel_trace_integrity_issues([{"step": "accepted"}]) == []
