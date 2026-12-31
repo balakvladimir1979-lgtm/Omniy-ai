@@ -158,6 +158,9 @@ def test_telegram_uses_shared_provider_router_without_openai_key(monkeypatch):
     monkeypatch.setattr(main, "TELEGRAM_BOT_TOKEN", "test-bot-token")
     monkeypatch.setattr(main, "TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret-long-enough")
     monkeypatch.setattr(main, "TELEGRAM_ALLOWED_USER_IDS", {"123"})
+    monkeypatch.setattr(main, "claim_telegram_update", lambda update_id, owner: "claimed")
+    monkeypatch.setattr(main, "complete_telegram_update", lambda update_id, owner: True)
+    monkeypatch.setattr(main, "release_telegram_update", lambda update_id, owner: None)
     monkeypatch.setattr(main, "API_KEY", "")
     monkeypatch.setattr(main, "available_providers", lambda: [{"id": "groq"}])
 
@@ -188,7 +191,7 @@ def test_telegram_uses_shared_provider_router_without_openai_key(monkeypatch):
     response = client.post(
         "/v1/telegram/webhook",
         headers={"X-Telegram-Bot-Api-Secret-Token": "test-webhook-secret-long-enough"},
-        json={"message": {
+        json={"update_id": 9001, "message": {
             "text": "Найди актуальную информацию",
             "from": {"id": 123},
             "chat": {"id": 123, "type": "private"},
