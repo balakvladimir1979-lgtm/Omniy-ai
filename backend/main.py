@@ -5406,6 +5406,7 @@ def restore_idempotent_kernel_steps(trace: object) -> list[dict[str, object]]:
 
 MAX_KERNEL_TRACE_ITEMS = 500
 MAX_KERNEL_TRACE_BYTES = 1_000_000
+MAX_KERNEL_RECOVERY_BATCH = 100
 
 
 def normalize_kernel_trace(trace: object) -> list[dict[str, object]]:
@@ -6371,8 +6372,10 @@ def recover_expired_kernel_runs(conn) -> int:
             WHERE status='running'
               AND (lease_expires_at IS NULL OR lease_expires_at <= clock_timestamp())
             ORDER BY updated_at,id
+            LIMIT %s
             FOR UPDATE SKIP LOCKED
-        """
+        """,
+        (MAX_KERNEL_RECOVERY_BATCH,),
     ).fetchall()
     recovered = 0
     for row in expired_rows:
