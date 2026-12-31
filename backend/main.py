@@ -18,7 +18,7 @@ import hashlib
 import os
 import time
 from collections import defaultdict, deque
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from pathlib import Path
 from threading import Lock
 from typing import Annotated, Literal
@@ -2151,8 +2151,8 @@ app.include_router(
     build_learning_benchmark_router(
         learning_connection,
         require_creator_session,
-        lambda query, limit, manifest: retrieve_relevant_learning_lessons(
-            query, limit, strategy_manifest=manifest
+        lambda query, limit, manifest, connection=None: retrieve_relevant_learning_lessons(
+            query, limit, strategy_manifest=manifest, connection=connection
         ),
     )
 )
@@ -2256,6 +2256,7 @@ def retrieve_relevant_learning_lessons(
     limit: int = 6,
     *,
     strategy_manifest: dict[str, object] | None = None,
+    connection=None,
 ) -> list[dict[str, object]]:
     """Retrieve approved lessons using either the live defaults or a validated candidate manifest."""
     if (not isinstance(query, str) or not query.strip() or len(query) > 1200
@@ -2289,7 +2290,7 @@ def retrieve_relevant_learning_lessons(
     if not terms:
         return []
     tsquery = " | ".join(sorted(terms))
-    with learning_connection() as conn:
+    with (nullcontext(connection) if connection is not None else learning_connection()) as conn:
         if strategy_manifest is None and DATABASE_URL and hasattr(conn, "cursor"):
             try:
                 active_manifest = load_active_learning_strategy_manifest(conn)
