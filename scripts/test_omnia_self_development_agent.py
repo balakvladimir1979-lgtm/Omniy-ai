@@ -200,7 +200,56 @@ def test_agent_refuses_to_run_when_main_is_unprotected(monkeypatch):
         raise AssertionError("unprotected main was accepted")
 
 
-def test_agent_accepts_main_only_when_github_reports_protection(monkeypatch):
+def test_agent_requires_enforced_human_review_and_no_force_push_or_deletion(monkeypatch):
     monkeypatch.setattr(AGENT.os, "environ", {"GITHUB_REPOSITORY": "owner/repo"})
-    monkeypatch.setattr(AGENT, "github_json", lambda path, token: {"protected": True})
+    def response(path, token):
+        if path.endswith("/branches/main"):
+            return {"protected": True}
+        return {
+            "required_pull_request_reviews": {"required_approving_review_count": 1},
+            "enforce_admins": {"enabled": True},
+            "allow_force_pushes": {"enabled": False},
+            "allow_deletions": {"enabled": False},
+        }
+    monkeypatch.setattr(AGENT, "github_json", response)
     AGENT.require_protected_main_branch("github-token")
+
+
+def test_agent_rejects_protection_without_required_approval(monkeypatch):
+    monkeypatch.setattr(AGENT.os, "environ", {"GITHUB_REPOSITORY": "owner/repo"})
+    def response(path, token):
+        if path.endswith("/branches/main"):
+            return {"protected": True}
+        return {
+            "required_pull_request_reviews": {"required_approving_review_count": 0},
+            "enforce_admins": {"enabled": True},
+            "allow_force_pushes": {"enabled": False},
+            "allow_deletions": {"enabled": False},
+        }
+    monkeypatch.setattr(AGENT, "github_json", response)
+    try:
+        AGENT.require_protected_main_branch("github-token")
+    except RuntimeError as error:
+        assert "at least one pull-request approval" in str(error)
+    else:
+        raise AssertionError("protection without approval was accepted")
+
+
+def test_agent_rejects_protection_that_does_not_enforce_admins(monkeypatch):
+    monkeypatch.setattr(AGENT.os, "environ", {"GITHUB_REPOSITORY": "owner/repo"})
+    def response(path, token):
+        if path.endswith("/branches/main"):
+            return {"protected": True}
+        return {
+            "required_pull_request_reviews": {"required_approving_review_count": 1},
+            "enforce_admins": {"enabled": False},
+            "allow_force_pushes": {"enabled": False},
+            "allow_deletions": {"enabled": False},
+        }
+    monkeypatch.setattr(AGENT, "github_json", response)
+    try:
+        AGENT.require_protected_main_branch("github-token")
+    except RuntimeError as error:
+        assert "enforce the rule for administrators" in str(error)
+    else:
+        raise AssertionError("non-enforced protection was accepted")
