@@ -51,6 +51,7 @@ def test_auditor_accepts_only_generated_or_staged_self_development_branches():
     assert AUDITOR.is_auditable_branch("omnia/selfdev-issue-123")
     assert AUDITOR.is_auditable_branch("core/selfdev-audit-fail-closed-20270101")
     assert AUDITOR.is_auditable_branch("core/omnia-self-development-cycle-20270101")
+    assert AUDITOR.is_auditable_branch("core/omnia-offline-audit-20270101")
     assert not AUDITOR.is_auditable_branch("feature/unrelated")
 
 
@@ -62,7 +63,7 @@ def test_http_error_diagnostics_include_provider_code_and_redact_credentials():
         '"message":"Slow down; token ' + fake_token + ' must not leak"}}'
     ).encode("utf-8")
     error = urllib.error.HTTPError(
-        "https://api.openai.com/v1/responses", 429, "Too Many Requests", headers, io.BytesIO(body)
+        "https://api.github.com/repos/example/repo/pulls/1", 429, "Too Many Requests", headers, io.BytesIO(body)
     )
 
     message = AUDITOR.describe_http_error(error)
@@ -78,10 +79,10 @@ def test_http_error_diagnostics_include_provider_code_and_redact_credentials():
 
 def test_http_error_diagnostics_handle_non_json_body():
     error = urllib.error.HTTPError(
-        "https://api.openai.com/v1/responses", 503, "Unavailable", {}, io.BytesIO(b"not-json")
+        "https://api.github.com/repos/example/repo/pulls/1", 503, "Unavailable", {}, io.BytesIO(b"not-json")
     )
     message = AUDITOR.describe_http_error(error)
-    assert "OpenAI API HTTP 503" in message
+    assert "GitHub API HTTP 503" in message
     assert "reason=Unavailable" in message
     assert "body=not-json" in message
 
@@ -121,3 +122,38 @@ def test_offline_audit_flags_dangerous_added_patterns_with_filename():
     assert audit["verdict"] == "findings"
     assert audit["findings"][0]["severity"] == "high"
     assert audit["findings"][0]["file"] == "app.py"
+
+
+
+def test_fetch_pr_diff_paginates_all_changed_files(monkeypatch):
+    calls = []
+
+    def fake_api_request(path, token):
+        calls.append(path)
+        if path.endswith("/pulls/7"):
+            return {"state": "open"}
+        if "page=1" in path:
+            return [{"filename": f"file_{i}.py", "status": "modified", "patch": "@@ -1 +1 @@\n+pass"} for i in range(100)]
+        if "page=2" in path:
+            return [{"filename": "last.py", "status": "modified", "patch": "@@ -1 +1 @@\n+pass"}]
+        raise AssertionError(f"Unexpected pagination request: {path}")
+
+    monkeypatch.setattr(AUDITOR, "api_request", fake_api_request)
+    pr, diff = AUDITOR.fetch_pr_diff("owner/repo", 7, "token")
+
+    assert pr["state"] == "open"
+    assert "file_99.py" in diff
+    assert "last.py" in diff
+    assert len([path for path in calls if "/files?" in path]) == 2
+
+
+def test_fetch_pr_diff_marks_missing_patch_as_unavailable(monkeypatch):
+    def fake_api_request(path, token):
+        if path.endswith("/pulls/8"):
+            return {"state": "open"}
+        return [{"filename": "binary.dat", "status": "added"}]
+
+    monkeypatch.setattr(AUDITOR, "api_request", fake_api_request)
+    _, diff = AUDITOR.fetch_pr_diff("owner/repo", 8, "token")
+
+    assert "[patch unavailable]" in diff

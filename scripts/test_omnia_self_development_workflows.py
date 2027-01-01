@@ -48,3 +48,12 @@ def test_code_agent_checkout_does_not_persist_write_token():
     assert "contents: write" in agent
     assert "pull-requests: write" in agent
     assert "issues: write" in agent
+
+
+def test_independent_audit_is_offline_and_has_no_paid_api_prerequisites():
+    audit = read_workflow("self-development-audit.yml")
+    assert "OPENAI_API_KEY" not in audit
+    assert "OMNIA_SELFDEV_MODEL" not in audit
+    assert "core/omnia-offline-audit-" in audit
+    assert "core/omnia-audit-pagination-" in audit
+    assert "\\n" not in audit
