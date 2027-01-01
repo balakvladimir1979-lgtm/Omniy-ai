@@ -170,7 +170,11 @@ def upsert_comment(repo: str, number: int, token: str, body: str) -> None:
 
 
 def is_auditable_branch(ref: str) -> bool:
-    return ref.startswith(("omnia/selfdev-", "core/selfdev-"))
+    return ref.startswith((
+        "omnia/selfdev-",
+        "core/selfdev-",
+        "core/omnia-self-development-cycle-",
+    ))
 
 
 def main() -> int:
