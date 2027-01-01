@@ -41,3 +41,26 @@ def test_main_returns_failure_before_github_side_effects_when_unconfigured(monke
         lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("GitHub command must not run")),
     )
     assert REVIEWER.main() == 2
+
+
+def test_reviewer_blocks_secret_like_values_before_model_submission():
+    for value in (
+        "sk-" + "A" * 24,
+        "ghp_" + "b" * 30,
+        "github_pat_" + "c" * 30,
+        "AKIA1234567890ABCDEF",
+        "-----BEGIN RSA PRIVATE KEY-----",
+        'api_key="a-long-secret-value"',
+    ):
+        try:
+            REVIEWER.ensure_no_secret_like_values(value)
+        except ValueError as error:
+            assert "Secret-like" in str(error)
+        else:
+            raise AssertionError("secret-like value was accepted")
+
+
+def test_reviewer_allows_environment_variable_references_in_docs():
+    REVIEWER.ensure_no_secret_like_values(
+        'api_key = os.getenv("OPENAI_API_KEY")\\npassword = None'
+    )

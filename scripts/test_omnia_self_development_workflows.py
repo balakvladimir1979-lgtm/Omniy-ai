@@ -48,3 +48,26 @@ def test_code_agent_checkout_does_not_persist_write_token():
     assert "contents: write" in agent
     assert "pull-requests: write" in agent
     assert "issues: write" in agent
+
+
+def test_api_key_backed_audit_is_restricted_to_owner_or_agent_prs():
+    audit = read_workflow("self-development-audit.yml")
+    assert "github-actions[bot]" in audit
+    assert "github.repository_owner" in audit
+    assert "pull_request.head.repo.full_name == github.repository" in audit
+
+
+def test_code_writing_workflow_requires_repository_owner_activation():
+    agent = read_workflow("self-development-code-agent.yml")
+    assert "github.actor == github.repository_owner" in agent
+    assert "github.event.label.name == 'omnia-selfdev-approved'" in agent
+    assert "OMNIA_BRANCH_PROTECTION_TOKEN: ${{ secrets.OMNIA_BRANCH_PROTECTION_TOKEN }}" in agent
+    assert "administration: read" not in agent
+
+
+def test_independent_audit_reports_all_missing_prerequisites():
+    audit = read_workflow("self-development-audit.yml")
+    assert 'missing=()' in audit
+    assert 'missing+=("OPENAI_API_KEY")' in audit
+    assert 'missing+=("OMNIA_SELFDEV_MODEL")' in audit
+    assert 'Missing audit configuration:' in audit

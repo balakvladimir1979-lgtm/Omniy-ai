@@ -65,6 +65,10 @@ def test_rejects_self_modification_of_agent_and_guard_tests():
         "scripts/omnia_self_development_agent.py",
         "scripts/omnia_self_development_review.py",
         "scripts/test_omnia_self_development_agent.py",
+        "scripts/omnia_self_development_auditor.py",
+        "scripts/test_omnia_self_development_auditor.py",
+        "scripts/omnia_self_development_future_guard.py",
+        "scripts/test_omnia_self_development_future_guard.py",
     ):
         try:
             AGENT.validate_patch(patch_for(path))
@@ -127,10 +131,23 @@ def test_rejects_symlink_paths_and_nonexistent_targets(tmp_path, monkeypatch):
         raise AssertionError("new target path was accepted")
 
 
-def test_sandbox_runs_complete_backend_suite():
-    assert AGENT.sandbox_test_command() == [
-        AGENT.sys.executable, "-m", "pytest", "-q"
-    ]
+def test_sandbox_uses_offline_non_root_read_only_docker():
+    command = AGENT.sandbox_docker_run_command("omnia-selfdev-tests:test")
+    assert "--network=none" in command
+    assert "--read-only" in command
+    assert "--cap-drop=ALL" in command
+    assert "--security-opt=no-new-privileges" in command
+    assert "--user=10001:10001" in command
+    assert "--memory=4g" in command
+    assert "--cpus=2" in command
+    assert command[-1] == "omnia-selfdev-tests:test"
+
+
+def test_sandbox_image_runs_complete_backend_suite():
+    dockerfile = AGENT.sandbox_dockerfile()
+    assert 'CMD ["python", "-m", "pytest", "-q", "-p", "no:cacheprovider"]' in dockerfile
+    assert "COPY backend/requirements.txt" in dockerfile
+    assert "USER 10001:10001" in dockerfile
 
 
 def test_source_snapshot_skips_symlinked_files(tmp_path, monkeypatch):
@@ -155,28 +172,211 @@ def test_source_snapshot_skips_symlinked_files(tmp_path, monkeypatch):
 
 def test_missing_runtime_configuration_lists_each_missing_prerequisite():
     assert AGENT.missing_runtime_configuration("", "", "", 0) == [
-        "GH_TOKEN", "OPENAI_API_KEY", "OMNIA_SELFDEV_MODEL", "ISSUE_NUMBER"
+        "GH_TOKEN", "OPENAI_API_KEY", "OMNIA_SELFDEV_MODEL",
+        "OMNIA_BRANCH_PROTECTION_TOKEN", "ISSUE_NUMBER"
     ]
 
 
 def test_complete_runtime_configuration_has_no_missing_prerequisites():
     assert AGENT.missing_runtime_configuration(
-        "github-token", "openai-key", "configured-model", 123
+        "github-token", "openai-key", "configured-model", 123, "branch-protection-read-token"
     ) == []
 
 
 def test_runtime_configuration_rejects_boolean_and_nonpositive_issue_numbers():
     for issue_number in (True, False, 0, -1):
         assert "ISSUE_NUMBER" in AGENT.missing_runtime_configuration(
-            "github-token", "openai-key", "configured-model", issue_number
+            "github-token", "openai-key", "configured-model", issue_number,
+            "branch-protection-read-token"
         )
 
 
-def test_main_returns_failure_before_github_side_effects_when_unconfigured(monkeypatch):
-    monkeypatch.setattr(AGENT.os, "environ", {})
-    monkeypatch.setattr(
-        AGENT,
-        "approved_issue",
-        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("GitHub lookup must not run")),
+def test_agent_refuses_to_run_when_main_is_unprotected(monkeypatch):
+    monkeypatch.setattr(AGENT.os, "environ", {"GITHUB_REPOSITORY": "owner/repo"})
+    monkeypatch.setattr(AGENT, "github_json", lambda path, token: {"protected": False})
+    try:
+        AGENT.require_protected_main_branch("github-token")
+    except RuntimeError as error:
+        assert "main as unprotected" in str(error)
+    else:
+        raise AssertionError("unprotected main was accepted")
+
+
+def test_agent_requires_enforced_human_review_and_no_force_push_or_deletion(monkeypatch):
+    monkeypatch.setattr(AGENT.os, "environ", {"GITHUB_REPOSITORY": "owner/repo"})
+    def response(path, token):
+        if path.endswith("/branches/main"):
+            return {"protected": True}
+        return {
+            "required_pull_request_reviews": {"required_approving_review_count": 1},
+            "enforce_admins": {"enabled": True},
+            "allow_force_pushes": {"enabled": False},
+            "allow_deletions": {"enabled": False},
+            "required_status_checks": {"strict": True, "contexts": list(AGENT.REQUIRED_MAIN_CHECKS), "checks": []},
+        }
+    monkeypatch.setattr(AGENT, "github_json", response)
+    AGENT.require_protected_main_branch("github-token")
+
+
+def test_agent_rejects_protection_without_required_approval(monkeypatch):
+    monkeypatch.setattr(AGENT.os, "environ", {"GITHUB_REPOSITORY": "owner/repo"})
+    def response(path, token):
+        if path.endswith("/branches/main"):
+            return {"protected": True}
+        return {
+            "required_pull_request_reviews": {"required_approving_review_count": 0},
+            "enforce_admins": {"enabled": True},
+            "allow_force_pushes": {"enabled": False},
+            "allow_deletions": {"enabled": False},
+            "required_status_checks": {"strict": True, "contexts": list(AGENT.REQUIRED_MAIN_CHECKS), "checks": []},
+        }
+    monkeypatch.setattr(AGENT, "github_json", response)
+    try:
+        AGENT.require_protected_main_branch("github-token")
+    except RuntimeError as error:
+        assert "at least one pull-request approval" in str(error)
+    else:
+        raise AssertionError("protection without approval was accepted")
+
+
+def test_agent_rejects_protection_that_does_not_enforce_admins(monkeypatch):
+    monkeypatch.setattr(AGENT.os, "environ", {"GITHUB_REPOSITORY": "owner/repo"})
+    def response(path, token):
+        if path.endswith("/branches/main"):
+            return {"protected": True}
+        return {
+            "required_pull_request_reviews": {"required_approving_review_count": 1},
+            "enforce_admins": {"enabled": False},
+            "allow_force_pushes": {"enabled": False},
+            "allow_deletions": {"enabled": False},
+            "required_status_checks": {"strict": True, "contexts": list(AGENT.REQUIRED_MAIN_CHECKS), "checks": []},
+        }
+    monkeypatch.setattr(AGENT, "github_json", response)
+    try:
+        AGENT.require_protected_main_branch("github-token")
+    except RuntimeError as error:
+        assert "enforce the rule for administrators" in str(error)
+    else:
+        raise AssertionError("non-enforced protection was accepted")
+
+
+def test_agent_blocks_secret_like_values_before_model_submission():
+    for value in (
+        "sk-" + "A" * 24,
+        "ghp_" + "b" * 30,
+        "github_pat_" + "c" * 30,
+        "AKIA1234567890ABCDEF",
+        "-----BEGIN RSA PRIVATE KEY-----",
+        'api_key="a-long-secret-value"',
+    ):
+        try:
+            AGENT.ensure_no_secret_like_values(value)
+        except ValueError as error:
+            assert "Secret-like" in str(error)
+        else:
+            raise AssertionError("secret-like value was accepted")
+
+
+def test_agent_allows_environment_variable_references_in_model_context():
+    AGENT.ensure_no_secret_like_values(
+        'api_key = os.getenv("OPENAI_API_KEY")\\npassword = None'
     )
-    assert AGENT.main() == 2
+
+
+def test_agent_rejects_pull_request_approval_bypass_actors(monkeypatch):
+    monkeypatch.setattr(AGENT.os, "environ", {"GITHUB_REPOSITORY": "owner/repo"})
+    def response(path, token):
+        if path.endswith("/branches/main"):
+            return {"protected": True}
+        return {
+            "required_pull_request_reviews": {
+                "required_approving_review_count": 1,
+                "bypass_pull_request_allowances": {
+                    "apps": [{"id": 1, "slug": "github-actions"}],
+                    "teams": [],
+                    "users": [],
+                },
+            },
+            "enforce_admins": {"enabled": True},
+            "allow_force_pushes": {"enabled": False},
+            "allow_deletions": {"enabled": False},
+            "required_status_checks": {"strict": True, "contexts": list(AGENT.REQUIRED_MAIN_CHECKS), "checks": []},
+        }
+    monkeypatch.setattr(AGENT, "github_json", response)
+    try:
+        AGENT.require_protected_main_branch("branch-protection-read-token")
+    except RuntimeError as error:
+        assert "no pull-request approval bypass actors" in str(error)
+    else:
+        raise AssertionError("approval bypass actor was accepted")
+
+
+def test_agent_rejects_missing_or_non_strict_required_status_checks(monkeypatch):
+    monkeypatch.setattr(AGENT.os, "environ", {"GITHUB_REPOSITORY": "owner/repo"})
+    def response(path, token):
+        if path.endswith("/branches/main"):
+            return {"protected": True}
+        return {
+            "required_pull_request_reviews": {"required_approving_review_count": 1},
+            "enforce_admins": {"enabled": True},
+            "allow_force_pushes": {"enabled": False},
+            "allow_deletions": {"enabled": False},
+            "required_status_checks": {"strict": False, "contexts": list(AGENT.REQUIRED_MAIN_CHECKS), "checks": []},
+        }
+    monkeypatch.setattr(AGENT, "github_json", response)
+    try:
+        AGENT.require_protected_main_branch("branch-protection-read-token")
+    except RuntimeError as error:
+        assert "require strict status checks" in str(error)
+    else:
+        raise AssertionError("non-strict required status checks were accepted")
+
+
+def test_agent_rejects_branch_protection_missing_omnia_required_checks(monkeypatch):
+    monkeypatch.setattr(AGENT.os, "environ", {"GITHUB_REPOSITORY": "owner/repo"})
+    def response(path, token):
+        if path.endswith("/branches/main"):
+            return {"protected": True}
+        return {
+            "required_pull_request_reviews": {"required_approving_review_count": 1},
+            "enforce_admins": {"enabled": True},
+            "allow_force_pushes": {"enabled": False},
+            "allow_deletions": {"enabled": False},
+            "required_status_checks": {"strict": True, "contexts": ["Backend checks"], "checks": []},
+        }
+    monkeypatch.setattr(AGENT, "github_json", response)
+    try:
+        AGENT.require_protected_main_branch("branch-protection-read-token")
+    except RuntimeError as error:
+        assert "OMNIA backend tests" in str(error)
+    else:
+        raise AssertionError("incomplete required CI check set was accepted")
+
+
+def test_rejects_modification_of_any_existing_test_file():
+    for path in (
+        "backend/test_main.py",
+        "backend/omnia_logic_test.py",
+        "scripts/test_helper.py",
+        "scripts/helper_test.py",
+    ):
+        try:
+            AGENT.validate_patch(patch_for(path))
+        except ValueError:
+            continue
+        raise AssertionError(f"test file modification was accepted: {path}")
+
+
+def test_rejects_migration_deployment_and_infrastructure_paths():
+    for path in (
+        "backend/migrations/0001_initial.py",
+        "backend/alembic/versions/revision.py",
+        "backend/deploy/release.py",
+        "backend/production/settings.py",
+        "scripts/infra/update.py",
+    ):
+        try:
+            AGENT.validate_patch(patch_for(path))
+        except ValueError:
+            continue
+        raise AssertionError(f"restricted operational path was accepted: {path}")

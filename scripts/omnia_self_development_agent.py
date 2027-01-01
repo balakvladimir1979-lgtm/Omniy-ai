@@ -10,8 +10,32 @@ APPROVAL_LABEL = "omnia-selfdev-approved"
 MAX_INPUT_CHARS = 72_000
 MAX_PATCH_CHARS = 24_000
 ALLOWED_PATH = re.compile(r"^(backend|scripts|docs)/[A-Za-z0-9_./-]+\.(py|md)$")
-FORBIDDEN_PARTS = {".", "..", ".github", ".git"}
-FORBIDDEN_FILES = {"omnia_self_development_agent.py", "omnia_self_development_review.py", "test_omnia_self_development_agent.py"}
+FORBIDDEN_PARTS = {".", "..", ".github", ".git", "migrations", "alembic", "deploy", "deployment", "production", "infra"}
+FORBIDDEN_FILES = {"omnia_self_development_agent.py", "omnia_self_development_review.py", "omnia_self_development_auditor.py", "test_omnia_self_development_agent.py", "test_omnia_self_development_auditor.py"}
+
+REQUIRED_MAIN_CHECKS = {
+    "Backend checks",
+    "OMNIA backend tests",
+    "OMNIA source validation",
+    "OMNIA validation",
+    "OMNIA Self-Development Independent Audit",
+}
+
+SECRET_PATTERNS = (
+    re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b"),
+    re.compile(r"\bgh[pousr]_[A-Za-z0-9_]{20,}\b"),
+    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"),
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+    re.compile(r"\bAIza[0-9A-Za-z_-]{30,}\b"),
+    re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
+    re.compile(r"""(?i)\b(?:password|passwd|client_secret|api_key)\s*[:=]\s*['"][^'"]{8,}"""),
+)
+
+
+def ensure_no_secret_like_values(text: str) -> None:
+    """Block repository or issue context from being sent to the model if it resembles a secret."""
+    if any(pattern.search(text) for pattern in SECRET_PATTERNS):
+        raise ValueError("Secret-like value found in model context; source was not sent to OpenAI")
 
 def run(args: list[str], *, cwd: Path = ROOT, env: dict | None = None, timeout: int = 180) -> str:
     result = subprocess.run(args, cwd=cwd, env=env, text=True, capture_output=True, check=True, timeout=timeout)
@@ -29,6 +53,43 @@ def approved_issue(issue_number: int, token: str) -> dict:
     if issue.get("state") != "open" or APPROVAL_LABEL not in labels or "pull_request" in issue:
         raise ValueError(f"Issue #{issue_number} must be open and carry the {APPROVAL_LABEL} label")
     return issue
+
+def require_protected_main_branch(token: str) -> None:
+    """Require actual human-review protection, not merely a protected=true flag."""
+    repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
+    if not repo:
+        raise ValueError("GITHUB_REPOSITORY is required to verify main branch protection")
+    branch = github_json(f"/repos/{repo}/branches/main", token)
+    if branch.get("protected") is not True:
+        raise RuntimeError("Code-writing is disabled: GitHub reports main as unprotected.")
+    protection = github_json(f"/repos/{repo}/branches/main/protection", token)
+    reviews = protection.get("required_pull_request_reviews") or {}
+    approvals = reviews.get("required_approving_review_count", 0)
+    bypass = reviews.get("bypass_pull_request_allowances") or {}
+    bypass_actors = sum(len(bypass.get(key) or []) for key in ("apps", "teams", "users"))
+    status_checks = protection.get("required_status_checks") or {}
+    required_contexts = status_checks.get("contexts") or []
+    required_check_apps = status_checks.get("checks") or []
+    configured_checks = set(required_contexts)
+    configured_checks.update(
+        item.get("context", "") for item in required_check_apps if isinstance(item, dict)
+    )
+    missing_checks = REQUIRED_MAIN_CHECKS - configured_checks
+    strict_checks = status_checks.get("strict") is True
+    enforce_admins = (protection.get("enforce_admins") or {}).get("enabled") is True
+    force_pushes = (protection.get("allow_force_pushes") or {}).get("enabled") is True
+    deletions = (protection.get("allow_deletions") or {}).get("enabled") is True
+    if (
+        approvals < 1 or not enforce_admins or force_pushes or deletions
+        or bypass_actors or missing_checks or not strict_checks
+    ):
+        raise RuntimeError(
+            "Code-writing is disabled: main must require at least one pull-request approval, "
+            "enforce the rule for administrators, require strict status checks, disallow "
+            "force-pushes and branch deletion, have no pull-request approval bypass actors, "
+            "and require all OMNIA CI and independent-audit checks. Missing required checks: "
+            + ", ".join(sorted(missing_checks))
+        )
 
 def collect_source_snapshot() -> str:
     tracked = run(["git", "ls-files", "backend/*.py", "scripts/*.py", "docs/*.md"]).splitlines()
@@ -119,6 +180,9 @@ def validate_patch(patch: str) -> None:
             or any(part in FORBIDDEN_PARTS for part in path.parts)
             or path.is_absolute()
             or path.name in FORBIDDEN_FILES
+            or path.name.startswith("omnia_self_development_")
+            or path.name.startswith("test_")
+            or path.name.endswith("_test.py")
         ):
             raise ValueError(f"Patch attempts to modify a disallowed path: {name}")
         candidate = ROOT / path
@@ -136,47 +200,133 @@ def validate_patch(patch: str) -> None:
     ):
         raise ValueError("New, deleted, renamed, binary, or mode-changing files are not accepted in this first code-writing stage")
 
-def sandbox_test_command() -> list[str]:
-    """Run the complete backend test suite, not only the FastAPI entrypoint tests."""
-    return [sys.executable, "-m", "pytest", "-q"]
+def sandbox_dockerfile() -> str:
+    """Build test dependencies into an image; execute untrusted tests only offline."""
+    return """FROM python:3.12-slim
+ENV PIP_DISABLE_PIP_VERSION_CHECK=1 PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+WORKDIR /workspace
+COPY backend/requirements.txt /tmp/requirements.txt
+RUN python -m pip install --no-cache-dir -r /tmp/requirements.txt pytest \
+    && useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin omnia
+COPY --chown=10001:10001 . /workspace
+USER 10001:10001
+WORKDIR /workspace/backend
+CMD ["python", "-m", "pytest", "-q", "-p", "no:cacheprovider"]
+"""
+
+
+def sandbox_docker_run_command(image_tag: str) -> list[str]:
+    """Run tests in a non-root, offline, read-only, resource-limited container."""
+    return [
+        "docker", "run", "--rm",
+        "--network=none",
+        "--read-only",
+        "--cap-drop=ALL",
+        "--security-opt=no-new-privileges",
+        "--pids-limit=256",
+        "--memory=4g",
+        "--cpus=2",
+        "--user=10001:10001",
+        "--tmpfs=/tmp:rw,nosuid,nodev,noexec,size=1g",
+        "--env=HOME=/tmp",
+        "--env=PYTHONNOUSERSITE=1",
+        "--env=PYTHONDONTWRITEBYTECODE=1",
+        image_tag,
+    ]
 
 
 def run_tests_in_sandbox() -> None:
-    """Run tests on a disposable source copy without Git metadata or credentials."""
+    """Run the complete backend suite in a disposable Docker isolation boundary.
+
+    Image construction installs dependencies using the repository's declared
+    version constraints; these are bounded ranges, not a hash-locked supply chain.
+    test container itself receives no credentials, no network, no writable
+    source tree, no Linux capabilities, and bounded CPU, memory and processes.
+    """
     with tempfile.TemporaryDirectory(prefix="omnia-selfdev-tests-") as temporary:
-        test_root = Path(temporary) / "project"
+        temporary_root = Path(temporary)
+        test_root = temporary_root / "project"
         test_root.mkdir()
         tracked = run(["git", "ls-files", "-z"])
+        root_resolved = ROOT.resolve(strict=True)
         for relative in tracked.split("\0"):
             if not relative:
                 continue
-            source = ROOT / relative
-            destination = test_root / relative
-            if source.is_symlink():
+            relative_path = Path(relative)
+            source = ROOT / relative_path
+            cursor = ROOT
+            if any(part in {".", "..", ".git"} for part in relative_path.parts):
                 continue
-            if source.is_file():
+            if relative_path.name.lower().startswith(".env"):
+                continue
+            if relative_path.name.lower() in {
+                "id_rsa", "id_ed25519", "credentials.json", "secrets.json"
+            }:
+                continue
+            if relative_path.suffix.lower() in {
+                ".pem", ".key", ".p12", ".pfx", ".jks", ".keystore"
+            }:
+                continue
+            if any((cursor := cursor / part).is_symlink() for part in relative_path.parts):
+                continue
+            try:
+                resolved = source.resolve(strict=True)
+                if not resolved.is_relative_to(root_resolved) or not resolved.is_file():
+                    continue
+                destination = test_root / relative_path
                 destination.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(source, destination)
+                shutil.copyfile(resolved, destination)
+            except (OSError, RuntimeError):
+                continue
 
-        test_env = {
+        requirements = test_root / "backend" / "requirements.txt"
+        if not requirements.is_file():
+            raise RuntimeError("Backend requirements are missing; isolated tests cannot be built")
+
+        dockerfile = temporary_root / "Dockerfile"
+        dockerfile.write_text(sandbox_dockerfile(), encoding="utf-8")
+        image_tag = f"omnia-selfdev-tests:{temporary_root.name}"
+        docker_env = {
             key: os.environ[key]
-            for key in ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT", "WINDIR")
+            for key in ("PATH", "HOME", "DOCKER_HOST", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH")
             if key in os.environ
         }
-        sandbox_home = Path(temporary) / "home"
-        sandbox_home.mkdir()
-        test_env["HOME"] = str(sandbox_home)
-        test_env["PYTHONNOUSERSITE"] = "1"
-        run(
-            sandbox_test_command(),
-            cwd=test_root / "backend",
-            env=test_env,
-            timeout=600,
-        )
+        try:
+            run(
+                ["docker", "build", "--pull", "--tag", image_tag,
+                 "--file", str(dockerfile), str(test_root)],
+                cwd=temporary_root,
+                env=docker_env,
+                timeout=600,
+            )
+            try:
+                run(
+                    sandbox_docker_run_command(image_tag),
+                    cwd=temporary_root,
+                    env=docker_env,
+                    timeout=600,
+                )
+            except subprocess.CalledProcessError as error:
+                output = (error.stdout or "") + "\\n" + (error.stderr or "")
+                raise RuntimeError(
+                    "Isolated backend tests failed inside the offline Docker container:\\n"
+                    + output[-12000:]
+                ) from error
+        finally:
+            subprocess.run(
+                ["docker", "image", "rm", "--force", image_tag],
+                cwd=temporary_root,
+                env=docker_env,
+                text=True,
+                capture_output=True,
+                check=False,
+                timeout=120,
+            )
 
 
 def missing_runtime_configuration(
-    token: str, api_key: str, model: str, issue_number: int
+    token: str, api_key: str, model: str, issue_number: int,
+    branch_protection_token: str = "",
 ) -> list[str]:
     """List missing prerequisites so an unconfigured run cannot look successful."""
     missing = []
@@ -186,6 +336,8 @@ def missing_runtime_configuration(
         missing.append("OPENAI_API_KEY")
     if not model:
         missing.append("OMNIA_SELFDEV_MODEL")
+    if not branch_protection_token:
+        missing.append("OMNIA_BRANCH_PROTECTION_TOKEN")
     if not isinstance(issue_number, int) or isinstance(issue_number, bool) or issue_number <= 0:
         missing.append("ISSUE_NUMBER")
     return missing
@@ -195,8 +347,11 @@ def main() -> int:
     token = os.environ.get("GH_TOKEN", "").strip()
     api_key = os.environ.get("OPENAI_API_KEY", "").strip()
     model = os.environ.get("OMNIA_SELFDEV_MODEL", "").strip()
+    branch_protection_token = os.environ.get("OMNIA_BRANCH_PROTECTION_TOKEN", "").strip()
     issue_number = int(os.environ.get("ISSUE_NUMBER", "0"))
-    missing = missing_runtime_configuration(token, api_key, model, issue_number)
+    missing = missing_runtime_configuration(
+        token, api_key, model, issue_number, branch_protection_token
+    )
     if missing:
         print(
             "Self-development agent did not run; missing required configuration: "
@@ -204,13 +359,16 @@ def main() -> int:
             file=sys.stderr,
         )
         return 2
+    require_protected_main_branch(branch_protection_token)
     issue = approved_issue(issue_number, token)
     if re.search(r"camera|scanner|BQ-5520L", issue.get("title", "") + " " + (issue.get("body") or ""), re.IGNORECASE):
         raise ValueError("Camera/scanner and BQ-5520L tasks are outside the approved scope")
     branch = f"omnia/selfdev-issue-{issue_number}"
     if run(["git", "ls-remote", "--heads", "origin", branch]):
         raise RuntimeError(f"Branch {branch} already exists; refusing to overwrite it")
-    proposal = request_patch(model, api_key, issue, collect_source_snapshot())
+    source_snapshot = collect_source_snapshot()
+    ensure_no_secret_like_values(source_snapshot + "\\n" + str(issue.get("title", "")) + "\\n" + str(issue.get("body") or ""))
+    proposal = request_patch(model, api_key, issue, source_snapshot)
     if proposal.get("action") == "no_action":
         print("OMNIA declined: task not sufficiently grounded or safe.")
         return 0

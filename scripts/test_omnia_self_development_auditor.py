@@ -112,3 +112,44 @@ def test_auditor_accepts_only_generated_or_staged_self_development_branches():
     assert AUDITOR.is_auditable_branch("core/selfdev-audit-fail-closed-20270101")
     assert not AUDITOR.is_auditable_branch("core/omnia-self-development-cycle-20270101")
     assert not AUDITOR.is_auditable_branch("feature/unrelated")
+
+
+def test_only_clean_no_findings_verdict_passes_audit_gate():
+    assert AUDITOR.is_clean_audit({
+        "verdict": "no_blocking_findings",
+        "summary": "No blocking issue was established.",
+        "findings": [],
+    })
+    assert not AUDITOR.is_clean_audit({
+        "verdict": "findings",
+        "summary": "One issue found.",
+        "findings": [{"severity": "high"}],
+    })
+    assert not AUDITOR.is_clean_audit({
+        "verdict": "insufficient_context",
+        "summary": "Diff cannot be assessed.",
+        "findings": [],
+    })
+    assert not AUDITOR.is_clean_audit({
+        "verdict": "no_blocking_findings",
+        "summary": "Inconsistent result.",
+        "findings": [{"severity": "low"}],
+    })
+
+
+def test_clean_audit_requires_summary_and_explicit_empty_findings():
+    assert not AUDITOR.is_clean_audit({"verdict": "no_blocking_findings"})
+    assert not AUDITOR.is_clean_audit({
+        "verdict": "no_blocking_findings",
+        "summary": "No issues.",
+    })
+    assert not AUDITOR.is_clean_audit({
+        "verdict": "no_blocking_findings",
+        "summary": "No issues.",
+        "findings": None,
+    })
+    assert not AUDITOR.is_clean_audit({
+        "verdict": "no_blocking_findings",
+        "summary": "   ",
+        "findings": [],
+    })
