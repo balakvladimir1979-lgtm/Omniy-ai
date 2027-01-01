@@ -21,6 +21,13 @@ def isolate_rate_limits_between_tests():
     main.RATE_LIMIT_BUCKETS.clear()
 
 
+@pytest.fixture(autouse=True)
+def stub_telegram_delivery_state_transition(monkeypatch):
+    # Webhook unit tests exercise HTTP flow; PostgreSQL integration tests cover
+    # the durable delivery_unknown transition and its owner fencing.
+    monkeypatch.setattr(main, "mark_telegram_delivery_unknown", lambda update_id, owner: True)
+
+
 
 def test_responses_image_input_preserves_conversation_history(monkeypatch):
     import asyncio
