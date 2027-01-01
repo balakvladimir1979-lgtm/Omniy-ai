@@ -113,19 +113,21 @@ def _validate_cases(cases: object) -> tuple[list[dict[str, Any]], str]:
 
 
 def _matches(case: Mapping[str, Any], prediction: Any) -> bool:
-    encoded_prediction = _canonical(prediction)
-    if len(encoded_prediction) > MAX_CASE_VALUE_CHARS:
-        raise ValueError("prediction exceeds the maximum serialized value size")
     evaluator = case["evaluator"]
     expected = case["expected"]
-    if evaluator == "exact_match":
-        return _canonical(prediction) == _canonical(expected)
-    if evaluator == "normalized_text":
-        return _normalized_text(prediction) == _normalized_text(expected)
     if evaluator == "numeric_tolerance":
         actual = _finite_number(prediction, f"{case['case_id']}.prediction")
         target = _finite_number(expected, f"{case['case_id']}.expected")
         return abs(actual - target) <= case["tolerance"]
+    if evaluator == "normalized_text":
+        if not isinstance(prediction, str) or len(prediction) > MAX_CASE_VALUE_CHARS:
+            raise ValueError("normalized_text prediction must be a bounded string")
+        return _normalized_text(prediction) == _normalized_text(expected)
+    encoded_prediction = _canonical(prediction)
+    if len(encoded_prediction) > MAX_CASE_VALUE_CHARS:
+        raise ValueError("prediction exceeds the maximum serialized value size")
+    if evaluator == "exact_match":
+        return encoded_prediction == _canonical(expected)
     raise ValueError("unsupported evaluator")
 
 
