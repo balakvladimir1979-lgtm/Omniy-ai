@@ -152,8 +152,14 @@ def request_audit(model: str, api_key: str, pr: dict, diff: str) -> dict:
 
 
 def is_clean_audit(audit: dict) -> bool:
-    """Only an explicit clean verdict with zero findings may pass the audit check."""
-    return audit.get("verdict") == "no_blocking_findings" and not audit.get("findings")
+    """Only an explicit, complete clean verdict with an empty findings array may pass."""
+    summary = audit.get("summary")
+    return (
+        audit.get("verdict") == "no_blocking_findings"
+        and audit.get("findings") == []
+        and isinstance(summary, str)
+        and bool(summary.strip())
+    )
 
 
 def render_comment(audit: dict) -> str:
