@@ -79,7 +79,7 @@ def test_http_error_diagnostics_include_provider_code_and_redact_credentials():
 
 def test_http_error_diagnostics_handle_non_json_body():
     error = urllib.error.HTTPError(
-        "https://api.openai.com/v1/responses", 503, "Unavailable", {}, io.BytesIO(b"not-json")
+        "https://api.github.com/repos/example/repo/pulls/1", 503, "Unavailable", {}, io.BytesIO(b"not-json")
     )
     message = AUDITOR.describe_http_error(error)
     assert "GitHub API HTTP 503" in message
