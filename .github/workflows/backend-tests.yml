@@ -22,6 +22,10 @@ jobs:
           python -m pip install -r backend/requirements.txt pytest
       - name: Compile self-development reviewer
         run: python -m py_compile scripts/omnia_self_development_review.py
+      - name: Compile and test independent self-development auditor
+        run: |
+          python -m py_compile scripts/omnia_self_development_auditor.py
+          python -m pytest -q scripts/test_omnia_self_development_auditor.py
       - name: Compile and test self-development code agent
         run: |
           python -m py_compile scripts/omnia_self_development_agent.py
