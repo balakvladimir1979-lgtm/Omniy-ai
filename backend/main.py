@@ -665,7 +665,7 @@ class _PinnedAsyncHTTPTransport(httpx.AsyncHTTPTransport):
         )
 
 
-async def fetch_search_page(item: dict[str,str], query: str, max_bytes: int = 650_000, require_https: bool = False) -> dict[str,object]:
+async def _fetch_search_page_impl(item: dict[str,str], query: str, max_bytes: int = 650_000, require_https: bool = False) -> dict[str,object]:
     current_url = item.get("url","")
     headers = {"User-Agent":"OMNIA-AI-Research/1.0","Accept":"text/html,text/plain;q=0.9"}
     try:
@@ -736,6 +736,38 @@ async def fetch_search_page(item: dict[str,str], query: str, max_bytes: int = 65
         }
     except Exception as exc:
         return {**item, "page_status": "fetch_failed", "fetch_error": type(exc).__name__, "page_text": ""}
+
+
+WEB_PAGE_FETCH_TIMEOUT_SECONDS = 20.0
+
+
+async def fetch_search_page(
+    item: dict[str, str],
+    query: str,
+    max_bytes: int = 650_000,
+    require_https: bool = False,
+) -> dict[str, object]:
+    """Fetch one page with a hard caller deadline, even if cancellation is suppressed."""
+    task = asyncio.create_task(
+        _fetch_search_page_impl(item, query, max_bytes=max_bytes, require_https=require_https)
+    )
+    done, _pending = await asyncio.wait(
+        {task}, timeout=WEB_PAGE_FETCH_TIMEOUT_SECONDS
+    )
+    if task in done:
+        try:
+            return task.result()
+        except Exception as exc:
+            return {**item, "page_status": "fetch_failed", "fetch_error": type(exc).__name__, "page_text": ""}
+    task.cancel()
+    task.add_done_callback(_consume_app_background_task_result)
+    return {
+        **item,
+        "page_status": "fetch_timeout",
+        "fetch_error": "TimeoutError",
+        "page_text": "",
+        "fetch_timeout_seconds": WEB_PAGE_FETCH_TIMEOUT_SECONDS,
+    }
 
 
 async def fetch_search_sources(results: list[dict[str,str]], query: str, max_pages: int = 6) -> list[dict[str,object]]:
