@@ -11392,3 +11392,28 @@ def test_kernel_worker_activity_is_not_marked_when_lease_commit_fails(monkeypatc
         main.refresh_kernel_lease("commit-failure-run", "commit-failure-worker")
 
     assert main.app.state.kernel_worker_last_activity_at == 123.0
+
+def test_openai_provider_is_not_advertised_without_explicit_model(monkeypatch):
+    original = {key: value.copy() for key, value in main.PROVIDER_CONFIG.items()}
+    monkeypatch.setattr(main, "PROVIDER_CONFIG", original)
+    monkeypatch.setattr(main, "API_KEY", "test-openai-key")
+    monkeypatch.setattr(main, "MODEL", "")
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+
+    providers = main.available_providers()
+
+    assert not any(item["id"] == "openai" for item in providers)
+
+
+def test_openai_provider_uses_only_explicitly_configured_model(monkeypatch):
+    original = {key: value.copy() for key, value in main.PROVIDER_CONFIG.items()}
+    monkeypatch.setattr(main, "PROVIDER_CONFIG", original)
+    monkeypatch.setattr(main, "API_KEY", "test-openai-key")
+    monkeypatch.setattr(main, "MODEL", "configured-test-model")
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+
+    providers = main.available_providers()
+
+    openai = next(item for item in providers if item["id"] == "openai")
+    assert openai["model"] == "configured-test-model"
+
