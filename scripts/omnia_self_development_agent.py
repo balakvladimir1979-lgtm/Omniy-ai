@@ -96,7 +96,7 @@ def request_patch(model: str, api_key: str, issue: dict, snapshot: str) -> dict:
 def validate_patch(patch: str) -> None:
     if not patch or len(patch) > MAX_PATCH_CHARS:
         raise ValueError("Patch is empty or exceeds configured size limit")
-    paths = re.findall(r"^(?:--- a/|\\+\\+\\+ b/)(.+)$", patch, flags=re.MULTILINE)
+    paths = re.findall(r"^(?:--- a/|\+\+\+ b/)(.+)$", patch, flags=re.MULTILINE)
     if not paths:
         raise ValueError("Patch contains no file changes")
     for name in paths:
@@ -109,7 +109,7 @@ def validate_patch(patch: str) -> None:
         ):
             raise ValueError(f"Patch attempts to modify a disallowed path: {name}")
     if (
-        re.search(r"^(?:---|\\+\\+) /dev/null$", patch, flags=re.MULTILINE)
+        re.search(r"^(?:---|\+\+) /dev/null$", patch, flags=re.MULTILINE)
         or "GIT binary patch" in patch
         or re.search(r"^(?:new file mode|deleted file mode|old mode|new mode|rename from|rename to|copy from|copy to) ", patch, flags=re.MULTILINE)
     ):
