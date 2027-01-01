@@ -8437,8 +8437,21 @@ def extract_attachment_text(filename: str, raw: bytes) -> str:
         if suffix == ".pdf":
             from pypdf import PdfReader
             reader = PdfReader(BytesIO(raw))
-            parts = [(page.extract_text() or "") for page in reader.pages[:100]]
-            return "\n".join(parts).strip()[:MAX_ATTACHMENT_TEXT]
+            parts = []
+            collected_chars = 0
+            for page in reader.pages[:100]:
+                if collected_chars >= MAX_ATTACHMENT_TEXT:
+                    break
+                page_text = page.extract_text() or ""
+                separator = "\\n" if parts else ""
+                remaining = MAX_ATTACHMENT_TEXT - collected_chars - len(separator)
+                if remaining <= 0:
+                    break
+                page_text = page_text[:remaining]
+                if page_text:
+                    parts.append(separator + page_text)
+                    collected_chars += len(separator) + len(page_text)
+            return "".join(parts).strip()[:MAX_ATTACHMENT_TEXT]
         if suffix == ".docx":
             with ZipFile(BytesIO(raw)) as archive:
                 validate_office_archive_limits(archive)
