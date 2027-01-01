@@ -61,3 +61,5 @@ def test_code_writing_workflow_requires_repository_owner_activation():
     agent = read_workflow("self-development-code-agent.yml")
     assert "github.actor == github.repository_owner" in agent
     assert "github.event.label.name == 'omnia-selfdev-approved'" in agent
+    assert "OMNIA_BRANCH_PROTECTION_TOKEN: ${{ secrets.OMNIA_BRANCH_PROTECTION_TOKEN }}" in agent
+    assert "administration: read" not in agent
