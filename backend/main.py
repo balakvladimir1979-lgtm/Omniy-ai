@@ -6489,6 +6489,41 @@ class KernelLeaseLost(RuntimeError):
     """Raised when a worker no longer owns the persisted kernel run."""
 
 
+KERNEL_BACKGROUND_CANCEL_TIMEOUT_SECONDS = 1.0
+
+
+def _consume_kernel_background_result(task: asyncio.Task) -> None:
+    """Retrieve a detached task's eventual exception after bounded cancellation."""
+    try:
+        task.exception()
+    except (asyncio.CancelledError, Exception):
+        pass
+
+
+async def _cancel_kernel_background_task(task: asyncio.Task) -> bool:
+    """Cancel a kernel task without letting cancellation-resistant work stall its worker."""
+    if task.done():
+        _consume_kernel_background_result(task)
+        return True
+    task.cancel()
+    # A nested client may suppress cancellation or wrap a blocking thread. Do
+    # not let cleanup wait forever; lease-fenced persistence still rejects any
+    # late writes from this worker. Retrieve a detached task's result when it
+    # eventually finishes so it cannot emit an unhandled-task warning.
+    task.add_done_callback(_consume_kernel_background_result)
+    done, _ = await asyncio.wait(
+        {task}, timeout=KERNEL_BACKGROUND_CANCEL_TIMEOUT_SECONDS
+    )
+    if task not in done:
+        import logging
+        logging.getLogger("omnia.kernel.worker").error(
+            "Kernel background task did not stop within %.1f seconds after cancellation",
+            KERNEL_BACKGROUND_CANCEL_TIMEOUT_SECONDS,
+        )
+        return False
+    return True
+
+
 def refresh_kernel_lease(run_id: str, worker_id: str) -> bool:
     """Extend a lease only when the caller presents its exact worker identity."""
     if not worker_id or not worker_id.strip():
@@ -6603,25 +6638,14 @@ async def run_kernel_task_with_lease(
                     error = KernelLeaseLost(
                         f"Kernel heartbeat stopped unexpectedly for run {run_id}"
                     )
-            execution.cancel()
-            try:
-                await execution
-            except (asyncio.CancelledError, Exception):
-                # The lease failure is authoritative; a simultaneous model
-                # exception must not hide why this worker was stopped.
-                pass
+            # The lease failure is authoritative. The bounded cleanup in
+            # finally issues the single cancellation request and avoids allowing
+            # cancellation-resistant nested work to pin this worker.
             raise error
         await execution
     finally:
         for background in (heartbeat, execution):
-            if not background.done():
-                background.cancel()
-        for background in (heartbeat, execution):
-            try:
-                await background
-            except (asyncio.CancelledError, Exception):
-                # Cleanup must not replace the primary execution/lease outcome.
-                pass
+            await _cancel_kernel_background_task(background)
 
 
 def next_kernel_poll_delay(current: float) -> float:
