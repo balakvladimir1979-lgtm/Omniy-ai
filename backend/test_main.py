@@ -865,6 +865,27 @@ def test_session_validation_requires_and_confirms_creator_token(monkeypatch):
     assert response.json() == {"authenticated": True}
 
 
+def test_pre_hardening_creator_sessions_are_revoked_but_password_still_works(monkeypatch):
+    monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct-password")
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    old_serializer = main.URLSafeTimedSerializer(
+        main.SESSION_SECRET, salt="omnia-mobile-session"
+    )
+    old_token = old_serializer.dumps({"scope": "mobile-chat"})
+    rejected = client.get(
+        "/v1/session", headers={"Authorization": f"Bearer {old_token}"}
+    )
+    assert rejected.status_code == 401
+
+    login = client.post("/v1/session", json={"password": "correct-password"})
+    assert login.status_code == 200
+    current = client.get(
+        "/v1/session",
+        headers={"Authorization": f"Bearer {login.json()['access_token']}"},
+    )
+    assert current.status_code == 200
+
+
 
 def test_memory_verifier_login_uses_separate_secret_and_role(monkeypatch):
     monkeypatch.setattr(main, "LOGIN_PASSWORD", "creator-password-123")
