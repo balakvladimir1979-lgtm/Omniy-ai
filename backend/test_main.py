@@ -156,6 +156,38 @@ def test_pdf_extraction_stops_at_global_text_budget(monkeypatch):
     assert len(result) <= main.MAX_ATTACHMENT_TEXT
 
 
+def test_docx_extraction_discloses_text_limit(monkeypatch):
+    monkeypatch.setattr(main, "MAX_ATTACHMENT_TEXT", 256)
+    xml = (
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        '<w:body><w:p><w:r><w:t>' + ("x" * 600) + '</w:t></w:r></w:p>'
+        '<w:p><w:r><w:t>must-not-be-read</w:t></w:r></w:p></w:body></w:document>'
+    )
+    payload = __import__("io").BytesIO()
+    with main.ZipFile(payload, "w") as archive:
+        archive.writestr("word/document.xml", xml)
+
+    extracted = main.extract_attachment_text("long.docx", payload.getvalue())
+    assert len(extracted) <= main.MAX_ATTACHMENT_TEXT
+    assert main.DOCX_LIMIT_NOTICE in extracted
+    assert main.attachment_extraction_was_truncated(extracted)
+
+
+def test_pptx_extraction_discloses_text_limit(monkeypatch):
+    monkeypatch.setattr(main, "MAX_ATTACHMENT_TEXT", 256)
+    payload = __import__("io").BytesIO()
+    with main.ZipFile(payload, "w") as archive:
+        archive.writestr(
+            "ppt/slides/slide1.xml",
+            '<p:sld xmlns:p="urn:p" xmlns:a="urn:a"><a:t>' + ("x" * 600) + '</a:t></p:sld>',
+        )
+
+    extracted = main.extract_attachment_text("long.pptx", payload.getvalue())
+    assert len(extracted) <= main.MAX_ATTACHMENT_TEXT
+    assert main.PPTX_TEXT_LIMIT_NOTICE in extracted
+    assert main.attachment_extraction_was_truncated(extracted)
+
+
 def test_pptx_extraction_discloses_slide_limit(monkeypatch):
     from io import BytesIO
     from zipfile import ZipFile
