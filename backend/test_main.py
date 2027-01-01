@@ -47,6 +47,23 @@ def test_session_max_age_is_bounded(monkeypatch, raw, expected):
     assert main.bounded_int_env("OMNIA_SESSION_MAX_AGE", 604800, 300, 2592000) == expected
 
 
+@pytest.mark.parametrize(("name", "default", "minimum", "maximum", "raw", "expected"), [
+    ("OMNIA_LOGIN_RATE_LIMIT", 5, 1, 20, "0", 1),
+    ("OMNIA_LOGIN_RATE_LIMIT", 5, 1, 20, "999", 20),
+    ("OMNIA_CHAT_RATE_LIMIT", 30, 1, 300, "-10", 1),
+    ("OMNIA_CHAT_RATE_LIMIT", 30, 1, 300, "9999", 300),
+    ("OMNIA_AGENT_RATE_LIMIT", 10, 1, 100, "not-a-number", 10),
+    ("OMNIA_TEAM_RATE_LIMIT", 3, 1, 30, "500", 30),
+    ("OMNIA_IMAGE_RATE_LIMIT", 5, 1, 50, "0", 1),
+    ("OMNIA_DIAGNOSTIC_RATE_LIMIT", 3, 1, 30, "999", 30),
+])
+def test_rate_limit_environment_values_are_bounded(
+    monkeypatch, name, default, minimum, maximum, raw, expected
+):
+    monkeypatch.setenv(name, raw)
+    assert main.bounded_int_env(name, default, minimum, maximum) == expected
+
+
 def test_uploaded_file_is_closed_when_read_fails(monkeypatch):
     from types import SimpleNamespace
 
