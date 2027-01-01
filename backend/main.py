@@ -8628,13 +8628,13 @@ def extract_attachment_text(filename: str, raw: bytes) -> str:
     raise HTTPException(status_code=415, detail="Поддерживаются PDF, DOCX, XLSX, PPTX, TXT, MD, CSV, JSON и RTF.")
 
 
-@app.post("/v1/files/extract")
-async def attachment_extraction_was_truncated(extracted: str) -> bool:
+def attachment_extraction_was_truncated(extracted: str) -> bool:
     """Report both character-budget truncation and explicit parser-limit notices."""
     return len(extracted) >= MAX_ATTACHMENT_TEXT or PDF_PAGE_LIMIT_NOTICE in extracted
 
 
-def extract_uploaded_file(
+@app.post("/v1/files/extract")
+async def extract_uploaded_file(
     http_request: Request,
     file: UploadFile = File(...),
     _: None = Depends(require_session),
