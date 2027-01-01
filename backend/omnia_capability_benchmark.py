@@ -113,6 +113,9 @@ def _validate_cases(cases: object) -> tuple[list[dict[str, Any]], str]:
 
 
 def _matches(case: Mapping[str, Any], prediction: Any) -> bool:
+    encoded_prediction = _canonical(prediction)
+    if len(encoded_prediction) > MAX_CASE_VALUE_CHARS:
+        raise ValueError("prediction exceeds the maximum serialized value size")
     evaluator = case["evaluator"]
     expected = case["expected"]
     if evaluator == "exact_match":
