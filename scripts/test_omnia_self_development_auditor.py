@@ -122,3 +122,38 @@ def test_offline_audit_flags_dangerous_added_patterns_with_filename():
     assert audit["verdict"] == "findings"
     assert audit["findings"][0]["severity"] == "high"
     assert audit["findings"][0]["file"] == "app.py"
+
+
+
+def test_fetch_pr_diff_paginates_all_changed_files(monkeypatch):
+    calls = []
+
+    def fake_api_request(path, token):
+        calls.append(path)
+        if path.endswith("/pulls/7"):
+            return {"state": "open"}
+        if "page=1" in path:
+            return [{"filename": f"file_{i}.py", "status": "modified", "patch": "@@ -1 +1 @@\n+pass"} for i in range(100)]
+        if "page=2" in path:
+            return [{"filename": "last.py", "status": "modified", "patch": "@@ -1 +1 @@\n+pass"}]
+        raise AssertionError(f"Unexpected pagination request: {path}")
+
+    monkeypatch.setattr(AUDITOR, "api_request", fake_api_request)
+    pr, diff = AUDITOR.fetch_pr_diff("owner/repo", 7, "token")
+
+    assert pr["state"] == "open"
+    assert "file_99.py" in diff
+    assert "last.py" in diff
+    assert len([path for path in calls if "/files?" in path]) == 2
+
+
+def test_fetch_pr_diff_marks_missing_patch_as_unavailable(monkeypatch):
+    def fake_api_request(path, token):
+        if path.endswith("/pulls/8"):
+            return {"state": "open"}
+        return [{"filename": "binary.dat", "status": "added"}]
+
+    monkeypatch.setattr(AUDITOR, "api_request", fake_api_request)
+    _, diff = AUDITOR.fetch_pr_diff("owner/repo", 8, "token")
+
+    assert "[patch unavailable]" in diff
