@@ -2456,7 +2456,7 @@ def test_closed_kernel_persists_all_stages_and_final_result(monkeypatch):
     persisted = []
     monkeypatch.setattr(main, "retrieve_relevant_memories", lambda task, limit=6: [])
     monkeypatch.setattr(main, "retrieve_relevant_learning_lessons", lambda task, limit=6: [])
-    async def fake_team(request, http_request, dependency, progress_callback=None, plan_progress_callback=None):
+    async def fake_team(request, http_request, dependency, progress_callback=None, plan_progress_callback=None, **kwargs):
         return {"stages": [{"agent": "coordinator", "model": "test-model", "reply": "План"}]}
     async def fake_route(messages, instructions, max_tokens, **kwargs):
         prompt = messages[0]["content"]
@@ -2486,7 +2486,7 @@ def test_closed_kernel_runs_correction_when_audit_is_not_explicitly_clear(monkey
     persisted = []
     monkeypatch.setattr(main, "retrieve_relevant_memories", lambda task, limit=6: [])
     monkeypatch.setattr(main, "retrieve_relevant_learning_lessons", lambda task, limit=6: [])
-    async def fake_team(request, http_request, dependency, progress_callback=None, plan_progress_callback=None):
+    async def fake_team(request, http_request, dependency, progress_callback=None, plan_progress_callback=None, **kwargs):
         return {"stages": [{"agent": "researcher", "model": "test-model", "reply": "Черновой результат"}]}
     async def fake_route(messages, instructions, max_tokens, **kwargs):
         prompt = messages[0]["content"]
@@ -2522,7 +2522,7 @@ def test_kernel_does_not_clear_failed_structured_check_without_revalidation(monk
     monkeypatch.setattr(main, "retrieve_relevant_memories", lambda task, limit=6: [])
     monkeypatch.setattr(main, "retrieve_relevant_learning_lessons", lambda task, limit=6: [])
 
-    async def fake_team(request, http_request, dependency, progress_callback=None, plan_progress_callback=None):
+    async def fake_team(request, http_request, dependency, progress_callback=None, plan_progress_callback=None, **kwargs):
         return {
             "stages": [{"agent": "researcher", "status": "completed",
                         "model": "test-model", "reply": "Черновой результат"}],
@@ -2584,7 +2584,7 @@ def test_kernel_agent_checkpoints_do_not_corrupt_planning_stage(monkeypatch):
     monkeypatch.setattr(main, "retrieve_relevant_memories", lambda task, limit=6: [])
     monkeypatch.setattr(main, "retrieve_relevant_learning_lessons", lambda task, limit=6: [])
 
-    async def fake_team(request, http_request, dependency, progress_callback=None, plan_progress_callback=None):
+    async def fake_team(request, http_request, dependency, progress_callback=None, plan_progress_callback=None, **kwargs):
         await progress_callback({"agent": "coordinator", "status": "completed",
                                  "model": "test-model", "reply": "План",
                                  "checkpoint_fingerprint": "coordinator-fingerprint"})
@@ -3442,7 +3442,7 @@ def test_direct_team_endpoint_injects_shared_persistent_memory_and_lessons(monke
         assert query == "Проверь архитектуру ядра OMNIA"
         return [{"category": "agents", "lesson": "Сначала проверять план координатора."}]
 
-    async def fake_team(request, http_request, session):
+    async def fake_team(request, http_request, session, **kwargs):
         captured["memory"] = list(request.memory)
         return {"reply": "Проверка завершена."}
 
@@ -4867,7 +4867,7 @@ def test_closed_kernel_hands_saved_checkpoints_to_team_after_recovery(monkeypatc
     monkeypatch.setattr(main, "retrieve_relevant_memories", lambda task, limit=6: [])
     monkeypatch.setattr(main, "retrieve_relevant_learning_lessons", lambda task, limit=6: [])
 
-    async def fake_team(request, http_request, dependency, progress_callback=None, resume_checkpoints=None, plan_progress_callback=None, resume_plan_execution=None):
+    async def fake_team(request, http_request, dependency, progress_callback=None, resume_checkpoints=None, plan_progress_callback=None, resume_plan_execution=None, **kwargs):
         captured["checkpoints"] = resume_checkpoints
         captured["plan_execution"] = resume_plan_execution
         return {
@@ -5489,7 +5489,7 @@ def test_closed_kernel_preserves_partial_result_when_audit_and_final_providers_f
     monkeypatch.setattr(main, "retrieve_relevant_memories", lambda task, limit=6: [])
     monkeypatch.setattr(main, "retrieve_relevant_learning_lessons", lambda task, limit=6: [])
 
-    async def fake_team(request, http_request, dependency, progress_callback=None, plan_progress_callback=None):
+    async def fake_team(request, http_request, dependency, progress_callback=None, plan_progress_callback=None, **kwargs):
         return {
             "stages": [{"agent": "researcher", "status": "completed", "model": "test", "reply": "Проверенные данные специалиста."}],
             "completed_agents": ["researcher"], "failed_agents": [], "partial": False,
@@ -9339,7 +9339,7 @@ def test_closed_kernel_preserves_learning_lesson_metadata_as_untrusted_data(monk
         }],
     )
 
-    async def fake_team(request, creator_session, http_request, progress_callback=None, plan_progress_callback=None):
+    async def fake_team(request, creator_session, http_request, progress_callback=None, plan_progress_callback=None, **kwargs):
         captured["memory"] = list(request.memory)
         return {
             "stages": [{
@@ -9759,7 +9759,7 @@ def test_closed_kernel_wraps_agent_audit_and_correction_outputs_as_untrusted(mon
     monkeypatch.setattr(main, "retrieve_relevant_memories", lambda task, limit=6: [])
     monkeypatch.setattr(main, "retrieve_relevant_learning_lessons", lambda task, limit=6: [])
 
-    async def fake_team(request, http_request, dependency, progress_callback=None, plan_progress_callback=None):
+    async def fake_team(request, http_request, dependency, progress_callback=None, plan_progress_callback=None, **kwargs):
         return {
             "stages": [{"agent": "researcher", "status": "completed",
                         "model": "test-model", "reply": hostile}],
@@ -10139,7 +10139,10 @@ def test_direct_team_marks_memory_context_degraded_when_lesson_window_is_truncat
             "candidate_window_truncated": True,
         }]
 
-    async def fake_team(request, http_request, dependency):
+    captured = {}
+
+    async def fake_team(request, http_request, dependency, **kwargs):
+        captured.update(kwargs)
         return {"reply": "Командный результат"}
 
     monkeypatch.setattr(main, "retrieve_relevant_memories_async", memory_results)
@@ -10154,6 +10157,10 @@ def test_direct_team_marks_memory_context_degraded_when_lesson_window_is_truncat
         )
     )
     assert result["memory_context_status"] == "degraded"
+    assert result["memory_context_diagnostics"] == [
+        "поиск одобренных уроков превысил установленный предел кандидатов; часть уроков могла быть пропущена"
+    ]
+    assert captured["memory_diagnostics"] == result["memory_context_diagnostics"]
 
 
 @pytest.mark.parametrize("failed_store", ["memory", "learning", "both"])
@@ -10257,7 +10264,7 @@ def test_direct_team_marks_memory_context_degraded_when_input_budget_is_exceeded
     async def no_memories(*args, **kwargs):
         return []
 
-    async def fake_team(request, http_request, dependency):
+    async def fake_team(request, http_request, dependency, **kwargs):
         return {"reply": "Командный результат"}
 
     monkeypatch.setattr(main, "retrieve_relevant_memories_async", no_memories)
@@ -10394,7 +10401,7 @@ def test_closed_kernel_passes_validated_plan_to_audit_and_final_synthesis(monkey
     monkeypatch.setattr(main, "retrieve_relevant_memories", lambda task, limit=6: [])
     monkeypatch.setattr(main, "retrieve_relevant_learning_lessons", lambda task, limit=6: [])
 
-    async def fake_team(request, http_request, dependency, progress_callback=None, plan_progress_callback=None):
+    async def fake_team(request, http_request, dependency, progress_callback=None, plan_progress_callback=None, **kwargs):
         return {
             "stages": [
                 {"agent": "coordinator", "status": "completed", "model": "test-model", "reply": "План команды"},

@@ -734,7 +734,7 @@ def test_postgres_kernel_closed_loop_persists_team_audit_and_final_synthesis(mon
             (run_id, "Integration test: plan a safe memory review", "integration-worker"),
         )
 
-    async def fake_team(request, creator_session, http_request, progress_callback=None, plan_progress_callback=None):
+    async def fake_team(request, creator_session, http_request, progress_callback=None, plan_progress_callback=None, **kwargs):
         stages = [
             {
                 "agent": "planner",
