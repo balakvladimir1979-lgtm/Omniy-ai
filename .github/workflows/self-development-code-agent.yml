@@ -1,8 +1,7 @@
 name: OMNIA Self-Development Code Agent
 
 on:
-  issues:
-    types: [labeled]
+  # Label-triggered activation is deferred until the Docker-isolated runner is merged.
   workflow_dispatch:
     inputs:
       issue_number:
