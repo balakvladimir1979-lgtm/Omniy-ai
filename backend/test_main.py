@@ -1354,6 +1354,8 @@ def test_memory_verifier_can_read_and_inspect_evidence_but_cannot_reject_it(monk
         json={"password": "verifier-password-123"},
     )
     token = verifier_login.json()["access_token"]
+    claims = main.serializer().loads(token, max_age=main.SESSION_MAX_AGE)
+    assert claims == {"scope": "memory-verifier", "verifier_id": "independent-reviewer-1"}
     headers = {"Authorization": f"Bearer {token}"}
 
     class FakeResult:
@@ -1380,7 +1382,7 @@ def test_memory_verifier_can_read_and_inspect_evidence_but_cannot_reject_it(monk
 
     monkeypatch.setattr(main, "memory_connection", lambda: FakeConnection())
     listed = client.get("/v1/memory/7/evidence", headers=headers)
-    assert listed.status_code == 200
+    assert listed.status_code == 200, listed.text
     assert listed.json()["items"][0]["evidence_status"] == "submitted"
 
     async def fake_fetch(*args, **kwargs):
