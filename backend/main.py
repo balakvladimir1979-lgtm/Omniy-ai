@@ -2279,9 +2279,11 @@ def record_creator_correction(text: str) -> bool:
 class RetrievalResults(list):
     """List-compatible retrieval output carrying diagnostics even when no item survives ranking."""
 
-    def __init__(self, items=(), *, candidate_window_truncated: bool = False):
+    def __init__(self, items=(), *, candidate_window_truncated: bool = False,
+                 query_terms_truncated: bool = False):
         super().__init__(items)
         self.candidate_window_truncated = bool(candidate_window_truncated)
+        self.query_terms_truncated = bool(query_terms_truncated)
 
 
 def _finite_nonnegative_score(value: object) -> float:
@@ -2707,6 +2709,11 @@ def memory_retrieval_limit_reasons(
         or any(item.get("candidate_window_truncated") is True for item in memories if isinstance(item, dict))
     ):
         reasons.append("найдено более 200 совпадений; проверка конфликтов ограничена первыми 200 кандидатами")
+    if (
+        getattr(memories, "query_terms_truncated", False)
+        or any(item.get("query_terms_truncated") is True for item in memories if isinstance(item, dict))
+    ):
+        reasons.append("поисковый запрос памяти ограничен первыми 32 уникальными терминами; часть запроса не участвовала в поиске")
     if any(item.get("conflict_analysis_truncated") is True for item in memories if isinstance(item, dict)):
         reasons.append("анализ отдельных длинных записей памяти ограничен выборкой фрагментов")
     if any(item.get("relations_status") == "degraded" for item in memories if isinstance(item, dict)):
@@ -2933,6 +2940,7 @@ def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, obj
         if token not in stop_words
     ]
     distinct_query_tokens = list(dict.fromkeys(query_tokens))
+    query_terms_truncated = len(distinct_query_tokens) > 32
     query_terms = set(distinct_query_tokens[:32])
     if not query_terms:
         return []
@@ -3172,7 +3180,11 @@ def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, obj
             for item in selected:
                 item["relations_status"] = "degraded"
     selected = annotate_memory_temporal_status(selected)
-    return RetrievalResults(selected, candidate_window_truncated=candidate_window_truncated)
+    return RetrievalResults(
+        selected,
+        candidate_window_truncated=candidate_window_truncated,
+        query_terms_truncated=query_terms_truncated,
+    )
 
 
 @app.get("/v1/memory/search")

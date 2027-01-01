@@ -1993,12 +1993,16 @@ def test_memory_retrieval_caps_distinct_full_text_terms_at_32(monkeypatch):
 
     monkeypatch.setattr(main, "memory_connection", lambda: FakeConnection())
     terms = [f"term{index:02d}" for index in range(33)]
-    assert main.retrieve_relevant_memories(" ".join(terms)) == []
+    found = main.retrieve_relevant_memories(" ".join(terms))
+    assert found == []
 
     query_terms = captured["params"][0].split(" | ")
     assert len(query_terms) == 32
     assert set(query_terms) == set(terms[:32])
     assert terms[32] not in query_terms
+    assert found.query_terms_truncated is True
+    reasons = main.memory_retrieval_limit_reasons(found)
+    assert any("32 уникальными терминами" in reason for reason in reasons)
 
 
 def test_memory_retrieval_deduplicates_before_applying_distinct_term_limit(monkeypatch):
