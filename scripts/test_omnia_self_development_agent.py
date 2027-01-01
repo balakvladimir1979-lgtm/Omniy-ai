@@ -365,3 +365,18 @@ def test_rejects_modification_of_any_existing_test_file():
         except ValueError:
             continue
         raise AssertionError(f"test file modification was accepted: {path}")
+
+
+def test_rejects_migration_deployment_and_infrastructure_paths():
+    for path in (
+        "backend/migrations/0001_initial.py",
+        "backend/alembic/versions/revision.py",
+        "backend/deploy/release.py",
+        "backend/production/settings.py",
+        "scripts/infra/update.py",
+    ):
+        try:
+            AGENT.validate_patch(patch_for(path))
+        except ValueError:
+            continue
+        raise AssertionError(f"restricted operational path was accepted: {path}")
