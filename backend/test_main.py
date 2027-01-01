@@ -4277,6 +4277,7 @@ def test_kernel_memory_retrieval_failure_is_visible_but_nonfatal(monkeypatch):
     def fail_memory(*args, **kwargs):
         raise RuntimeError("database temporarily unavailable")
     async def fake_team(*args, **kwargs):
+        team_kwargs.update(kwargs)
         return {
             "stages": [{"agent": "coordinator", "status": "completed", "model": "test", "reply": "План"}],
             "completed_agents": ["coordinator"], "failed_agents": [], "partial": False,
@@ -10288,6 +10289,7 @@ def test_direct_team_marks_memory_context_degraded_when_input_budget_is_exceeded
 def test_kernel_run_reports_combined_retrieved_memory_budget_truncation(monkeypatch):
     persisted = []
     prompts = []
+    team_kwargs = {}
 
     async def retrieved_context(*args, **kwargs):
         return ([{"text": f"retrieved-{index}-" + ("x" * 1500)} for index in range(10)], [], [])
@@ -10316,6 +10318,9 @@ def test_kernel_run_reports_combined_retrieved_memory_budget_truncation(monkeypa
     )
 
     assert any("Итоговый объединённый контекст был ограничен" in prompt for prompt in prompts)
+    assert team_kwargs["memory_diagnostics"] == [
+        "Контекст долговременной памяти: извлечение завершено успешно. Итоговый объединённый контекст был ограничен: общий бюджет контекста памяти превышен."
+    ]
     assert any(
         step["step"] == "memory_retrieval"
         and step["status"] == "degraded"
