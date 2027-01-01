@@ -65,6 +65,10 @@ def test_rejects_self_modification_of_agent_and_guard_tests():
         "scripts/omnia_self_development_agent.py",
         "scripts/omnia_self_development_review.py",
         "scripts/test_omnia_self_development_agent.py",
+        "scripts/omnia_self_development_auditor.py",
+        "scripts/test_omnia_self_development_auditor.py",
+        "scripts/omnia_self_development_future_guard.py",
+        "scripts/test_omnia_self_development_future_guard.py",
     ):
         try:
             AGENT.validate_patch(patch_for(path))
@@ -127,10 +131,23 @@ def test_rejects_symlink_paths_and_nonexistent_targets(tmp_path, monkeypatch):
         raise AssertionError("new target path was accepted")
 
 
-def test_sandbox_runs_complete_backend_suite():
-    assert AGENT.sandbox_test_command() == [
-        AGENT.sys.executable, "-m", "pytest", "-q"
-    ]
+def test_sandbox_uses_offline_non_root_read_only_docker():
+    command = AGENT.sandbox_docker_run_command("omnia-selfdev-tests:test")
+    assert "--network=none" in command
+    assert "--read-only" in command
+    assert "--cap-drop=ALL" in command
+    assert "--security-opt=no-new-privileges" in command
+    assert "--user=10001:10001" in command
+    assert "--memory=4g" in command
+    assert "--cpus=2" in command
+    assert command[-1] == "omnia-selfdev-tests:test"
+
+
+def test_sandbox_image_runs_complete_backend_suite():
+    dockerfile = AGENT.sandbox_dockerfile()
+    assert 'CMD ["python", "-m", "pytest", "-q", "-p", "no:cacheprovider"]' in dockerfile
+    assert "COPY backend/requirements.txt" in dockerfile
+    assert "USER 10001:10001" in dockerfile
 
 
 def test_source_snapshot_skips_symlinked_files(tmp_path, monkeypatch):
@@ -172,11 +189,18 @@ def test_runtime_configuration_rejects_boolean_and_nonpositive_issue_numbers():
         )
 
 
-def test_main_returns_failure_before_github_side_effects_when_unconfigured(monkeypatch):
-    monkeypatch.setattr(AGENT.os, "environ", {})
-    monkeypatch.setattr(
-        AGENT,
-        "approved_issue",
-        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("GitHub lookup must not run")),
-    )
-    assert AGENT.main() == 2
+def test_agent_refuses_to_run_when_main_is_unprotected(monkeypatch):
+    monkeypatch.setattr(AGENT.os, "environ", {"GITHUB_REPOSITORY": "owner/repo"})
+    monkeypatch.setattr(AGENT, "github_json", lambda path, token: {"protected": False})
+    try:
+        AGENT.require_protected_main_branch("github-token")
+    except RuntimeError as error:
+        assert "main as unprotected" in str(error)
+    else:
+        raise AssertionError("unprotected main was accepted")
+
+
+def test_agent_accepts_main_only_when_github_reports_protection(monkeypatch):
+    monkeypatch.setattr(AGENT.os, "environ", {"GITHUB_REPOSITORY": "owner/repo"})
+    monkeypatch.setattr(AGENT, "github_json", lambda path, token: {"protected": True})
+    AGENT.require_protected_main_branch("github-token")
