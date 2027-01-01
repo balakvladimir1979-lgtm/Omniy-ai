@@ -131,3 +131,23 @@ def test_sandbox_runs_complete_backend_suite():
     assert AGENT.sandbox_test_command() == [
         AGENT.sys.executable, "-m", "pytest", "-q"
     ]
+
+
+def test_source_snapshot_skips_symlinked_files(tmp_path, monkeypatch):
+    root = tmp_path / "repo"
+    scripts = root / "scripts"
+    scripts.mkdir(parents=True)
+    outside = tmp_path / "outside.md"
+    outside.write_text("PRIVATE_OUTSIDE_CONTENT", encoding="utf-8")
+    (scripts / "linked.md").symlink_to(outside)
+    (scripts / "safe.md").write_text("SAFE_REPOSITORY_CONTENT", encoding="utf-8")
+    monkeypatch.setattr(AGENT, "ROOT", root)
+    monkeypatch.setattr(
+        AGENT, "run",
+        lambda args, **kwargs: "scripts/linked.md\\nscripts/safe.md"
+    )
+
+    snapshot = AGENT.collect_source_snapshot()
+
+    assert "SAFE_REPOSITORY_CONTENT" in snapshot
+    assert "PRIVATE_OUTSIDE_CONTENT" not in snapshot
