@@ -8124,6 +8124,16 @@ def test_memory_graph_policy_does_not_treat_relations_as_verified_facts():
     assert "не выводи причинность" in policy
 
 
+def test_memory_context_policy_requires_conflict_aware_reasoning_and_discloses_truncation():
+    policy = main.MEMORY_CONTEXT_POLICY
+    assert "ОБРАБОТКА ПРОТИВОРЕЧИЙ" in policy
+    assert "не выбирай одну из конфликтующих записей как установленную истину" in policy
+    assert "не отменяет конфликт автоматически" in policy
+    assert "conflict_analysis_truncated" in policy
+    assert "candidate_window_truncated" in policy
+    assert "воздержись от категоричного вывода" in policy
+
+
 def test_memory_relation_rationale_rejects_whitespace_only_content():
     with pytest.raises(Exception):
         main.MemoryRelationWrite(
