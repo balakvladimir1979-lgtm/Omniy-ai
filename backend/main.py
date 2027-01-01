@@ -7496,7 +7496,10 @@ def load_reminder_delivery_receipts(
     return {
         row["endpoint"]: row["outcome"]
         for row in rows
-        if current_fingerprints.get(row["endpoint"]) == row["subscription_fingerprint"]
+        if (
+            current_fingerprints.get(row["endpoint"]) == row["subscription_fingerprint"]
+            or row["outcome"] in {"delivered", "delivery_unknown"}
+        )
     }
 
 
@@ -7506,11 +7509,21 @@ def record_reminder_delivery_receipt(
     outcome: str,
     p256dh: str,
     auth: str,
-) -> None:
+) -> bool:
+    """Persist a receipt only while the endpoint still has the exact key pair used by this attempt."""
     if outcome not in {"delivered", "gone", "delivery_unknown"}:
         raise ValueError("Unsupported reminder delivery receipt outcome")
     fingerprint = push_subscription_fingerprint(p256dh, auth)
     with reminder_connection() as conn:
+        current = conn.execute(
+            "SELECT p256dh, auth FROM omnia_push_subscriptions WHERE endpoint = %s FOR UPDATE",
+            (endpoint,),
+        ).fetchone()
+        if (
+            current is None
+            or push_subscription_fingerprint(current["p256dh"], current["auth"]) != fingerprint
+        ):
+            return False
         conn.execute(
             """INSERT INTO omnia_reminder_delivery_receipts
                    (reminder_id, endpoint, outcome, subscription_fingerprint)
@@ -7521,6 +7534,7 @@ def record_reminder_delivery_receipt(
                    recorded_at=clock_timestamp()""",
             (reminder_id, endpoint, outcome, fingerprint),
         )
+    return True
 
 
 def _release_worker_reminder_claims(worker_id: str, reminder_ids: list[int]) -> int:
@@ -7664,11 +7678,15 @@ async def reminder_worker():
                                         continue
                                     # Persist the ambiguity fence before the external request.
                                     # A crash after this write must not trigger a blind resend.
-                                    await asyncio.to_thread(
+                                    marker_recorded = await asyncio.to_thread(
                                         record_reminder_delivery_receipt,
                                         reminder["id"], row["endpoint"], "delivery_unknown",
                                         row["p256dh"], row["auth"],
                                     )
+                                    if not marker_recorded:
+                                        # Subscription keys changed since the worker snapshot; do not send
+                                        # to the stale browser subscription.
+                                        continue
                                     receipts[row["endpoint"]] = "delivery_unknown"
                                     # The durable marker may have taken long enough for the claim to expire.
                                     # Recheck ownership before issuing the external request.
