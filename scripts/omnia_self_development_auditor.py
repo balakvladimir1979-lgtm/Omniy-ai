@@ -10,7 +10,6 @@ import urllib.error
 import urllib.request
 
 API = "https://api.github.com"
-RESPONSES_API = "https://api.openai.com/v1/responses"
 MAX_DIFF_CHARS = 55_000
 MARKER = "<!-- omnia-selfdev-audit -->"
 SECRET_PATTERNS = (
@@ -118,7 +117,7 @@ def describe_http_error(error: urllib.error.HTTPError) -> str:
         text = re.sub(r"\bgithub_pat_[A-Za-z0-9_]{12,}\b", "[REDACTED]", text)
         return text[:limit]
 
-    parts = [f"OpenAI API HTTP {error.code}"]
+    parts = [f"GitHub API HTTP {error.code}"]
     if error.reason:
         parts.append(f"reason={safe(error.reason, 120)}")
     for key in ("type", "code", "param", "message"):
@@ -179,14 +178,13 @@ def is_auditable_branch(ref: str) -> bool:
         "omnia/selfdev-",
         "core/selfdev-",
         "core/omnia-self-development-cycle-",
+        "core/omnia-offline-audit-",
     ))
 
 
 def main() -> int:
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     token = os.environ.get("GH_TOKEN", "")
-    api_key = os.environ.get("OPENAI_API_KEY", "")
-    model = os.environ.get("OMNIA_SELFDEV_MODEL", "")
     number = int(os.environ.get("PR_NUMBER", "0"))
     if not repo or not token or number <= 0:
         raise ValueError("Missing repository, GitHub token, or pull request number")
@@ -207,10 +205,7 @@ def main() -> int:
             "The diff exceeds the local audit size limit. Human review is required."
         ))
         raise ValueError("PR diff exceeds configured audit size limit")
-    if not api_key or not model:
-        print("Audit skipped safely: configure OPENAI_API_KEY and OMNIA_SELFDEV_MODEL.")
-        return 0
-    audit = request_audit(model, api_key, pr, diff)
+    audit = request_audit(pr, diff)
     upsert_comment(repo, number, token, render_comment(audit))
     print(f"Posted advisory audit for PR #{number}: {audit['verdict']}")
     return 0
