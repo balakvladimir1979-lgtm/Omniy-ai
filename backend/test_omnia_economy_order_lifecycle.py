@@ -78,6 +78,7 @@ class OrderLifecycleTests(unittest.TestCase):
         cases = [
             (OrderState("o1", "owner", "approved", 1), "cancelled"),
             (OrderState("o1", "owner", "in_progress", 1), "cancelled"),
+            (OrderState("o1", "owner", "revision_required", 1), "cancelled"),
             (OrderState("o1", "owner", "awaiting_payment", 1), "payment_disputed"),
             (OrderState("o1", "owner", "payment_disputed", 1), "awaiting_payment"),
         ]
