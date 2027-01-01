@@ -8588,7 +8588,7 @@ def extract_attachment_text(filename: str, raw: bytes) -> str:
                 if suffix == ".pptx":
             with ZipFile(BytesIO(raw)) as archive:
                 validate_office_archive_limits(archive)
-                names = sorted((n for n in archive.namelist() if re.fullmatch(r"ppt/slides/slide[0-9]+\\.xml", n)),
+                names = sorted((n for n in archive.namelist() if re.fullmatch(r"ppt/slides/slide[0-9]+\.xml", n)),
                                key=lambda n: int(re.search(r"slide([0-9]+)", n).group(1)))
                 slide_limit_exceeded = len(names) > 100
                 notice = PPTX_SLIDE_LIMIT_NOTICE if slide_limit_exceeded else PPTX_TEXT_LIMIT_NOTICE
