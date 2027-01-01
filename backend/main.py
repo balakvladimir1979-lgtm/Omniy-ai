@@ -1342,14 +1342,14 @@ def bounded_int_env(name: str, default: int, minimum: int, maximum: int) -> int:
 
 SESSION_MAX_AGE = bounded_int_env("OMNIA_SESSION_MAX_AGE", 604800, 300, 2592000)
 MAX_OUTPUT_TOKENS = bounded_int_env("OMNIA_MAX_OUTPUT_TOKENS", 1200, 64, 4096)
-LOGIN_RATE_LIMIT = int(os.getenv("OMNIA_LOGIN_RATE_LIMIT", "5"))
-CHAT_RATE_LIMIT = int(os.getenv("OMNIA_CHAT_RATE_LIMIT", "30"))
-AGENT_RATE_LIMIT = int(os.getenv("OMNIA_AGENT_RATE_LIMIT", "10"))
+LOGIN_RATE_LIMIT = bounded_int_env("OMNIA_LOGIN_RATE_LIMIT", 5, 1, 20)
+CHAT_RATE_LIMIT = bounded_int_env("OMNIA_CHAT_RATE_LIMIT", 30, 1, 300)
+AGENT_RATE_LIMIT = bounded_int_env("OMNIA_AGENT_RATE_LIMIT", 10, 1, 100)
 # Bump whenever agent execution semantics change in a way that makes prior outputs stale.
 TEAM_CHECKPOINT_VERSION = 7
-TEAM_RATE_LIMIT = int(os.getenv("OMNIA_TEAM_RATE_LIMIT", "3"))
-IMAGE_RATE_LIMIT = int(os.getenv("OMNIA_IMAGE_RATE_LIMIT", "5"))
-DIAGNOSTIC_RATE_LIMIT = int(os.getenv("OMNIA_DIAGNOSTIC_RATE_LIMIT", "3"))
+TEAM_RATE_LIMIT = bounded_int_env("OMNIA_TEAM_RATE_LIMIT", 3, 1, 30)
+IMAGE_RATE_LIMIT = bounded_int_env("OMNIA_IMAGE_RATE_LIMIT", 5, 1, 50)
+DIAGNOSTIC_RATE_LIMIT = bounded_int_env("OMNIA_DIAGNOSTIC_RATE_LIMIT", 3, 1, 30)
 RATE_LIMIT_BUCKETS: dict[str, deque[float]] = defaultdict(deque)
 RATE_LIMIT_MAX_BUCKETS = 10000
 RATE_LIMIT_BUCKET_RETENTION_SECONDS = 86400
