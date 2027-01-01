@@ -1462,6 +1462,33 @@ async def require_session(authorization: str | None = Header(default=None)) -> N
     if not isinstance(claims, dict) or claims.get("scope") != "mobile-chat":
         raise HTTPException(status_code=403, detail="Mobile creator session required")
 
+@app.middleware("http")
+async def creator_only_api_access(request: Request, call_next):
+    """Require the creator session for every API route unless explicitly public.
+
+    The login endpoint must remain reachable to establish a session. Telegram's
+    webhook has its own constant-time secret check and sender allowlist. All
+    other /v1 routes are closed by default, including routes added in future.
+    """
+    path = request.url.path
+    if (
+        not path.startswith("/v1/")
+        or request.method == "OPTIONS"
+        or path in {"/v1/session", "/v1/telegram/webhook"}
+    ):
+        return await call_next(request)
+
+    try:
+        await require_session(request.headers.get("authorization"))
+    except HTTPException as exc:
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"detail": exc.detail},
+            headers=exc.headers,
+        )
+    return await call_next(request)
+
+
 async def require_creator_session(authorization: str | None = Header(default=None)) -> None:
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="Sign in required")
