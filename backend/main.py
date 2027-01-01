@@ -1257,6 +1257,8 @@ VAPID_SUBJECT = os.getenv("VAPID_SUBJECT", "")
 LOGIN_PASSWORD = os.getenv("OMNIA_LOGIN_PASSWORD", "")
 MEMORY_VERIFIER_PASSWORD = os.getenv("OMNIA_MEMORY_VERIFIER_PASSWORD", "")
 MEMORY_VERIFIER_ID = os.getenv("OMNIA_MEMORY_VERIFIER_ID", "").strip()
+DELIVERY_OPERATOR_PASSWORD = os.getenv("OMNIA_DELIVERY_OPERATOR_PASSWORD", "")
+DELIVERY_OPERATOR_ID = os.getenv("OMNIA_DELIVERY_OPERATOR_ID", "").strip()
 SESSION_SECRET = os.getenv("OMNIA_SESSION_SECRET", "")
 SESSION_MAX_AGE = int(os.getenv("OMNIA_SESSION_MAX_AGE", "604800"))
 MAX_OUTPUT_TOKENS = int(os.getenv("OMNIA_MAX_OUTPUT_TOKENS", "1200"))
@@ -1469,6 +1471,21 @@ async def require_creator_session(authorization: str | None = Header(default=Non
         raise HTTPException(status_code=401,detail="Invalid or expired creator session") from exc
     if not isinstance(claims,dict) or claims.get("scope")!="mobile-chat":
         raise HTTPException(status_code=403,detail="Creator approval required")
+
+
+async def require_delivery_operator_session(authorization: str | None = Header(default=None)) -> str:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Delivery operator sign-in required")
+    try:
+        claims = serializer().loads(authorization[7:], max_age=SESSION_MAX_AGE)
+    except (BadSignature, SignatureExpired, HTTPException) as exc:
+        raise HTTPException(status_code=401, detail="Invalid or expired delivery operator session") from exc
+    if (not isinstance(claims, dict)
+            or claims.get("scope") != "delivery-operator"
+            or claims.get("operator_id") != DELIVERY_OPERATOR_ID
+            or not DELIVERY_OPERATOR_ID):
+        raise HTTPException(status_code=403, detail="Dedicated delivery operator role required")
+    return DELIVERY_OPERATOR_ID
 
 
 async def require_memory_verifier_session(authorization: str | None = Header(default=None)) -> str:
@@ -3731,6 +3748,27 @@ async def create_session(request: LoginRequest, http_request: Request) -> dict[s
         raise HTTPException(status_code=401, detail="Incorrect password")
     return {"access_token": serializer().dumps({"scope": "mobile-chat"}), "token_type": "bearer",
             "expires_in": SESSION_MAX_AGE}
+
+
+@app.post("/v1/delivery/operator/session")
+async def create_delivery_operator_session(request: LoginRequest, http_request: Request) -> dict[str, object]:
+    enforce_rate_limit(client_key(http_request, "delivery-operator-login"), LOGIN_RATE_LIMIT, 600)
+    if (len(DELIVERY_OPERATOR_PASSWORD) < 12 or not DELIVERY_OPERATOR_ID
+            or len(SESSION_SECRET.encode("utf-8")) < 32):
+        raise HTTPException(status_code=503, detail=(
+            "Configure OMNIA_DELIVERY_OPERATOR_PASSWORD (at least 12 characters), "
+            "OMNIA_DELIVERY_OPERATOR_ID, and a signing secret of at least 32 bytes"
+        ))
+    if not hmac.compare_digest(request.password.encode(), DELIVERY_OPERATOR_PASSWORD.encode()):
+        raise HTTPException(status_code=401, detail="Incorrect delivery operator password")
+    return {
+        "access_token": serializer().dumps({
+            "scope": "delivery-operator", "operator_id": DELIVERY_OPERATOR_ID
+        }),
+        "token_type": "bearer",
+        "expires_in": SESSION_MAX_AGE,
+        "role": "delivery-operator",
+    }
 
 
 @app.post("/v1/memory/verifier/session")
@@ -7285,6 +7323,16 @@ async def telegram_webhook(request: Request, secret_token: str | None = Header(d
         await asyncio.gather(heartbeat_task, return_exceptions=True)
 
 
+class DeliveryReviewDecision(BaseModel):
+    decision: Literal[
+        "provider_confirmed_delivered",
+        "provider_confirmed_not_delivered",
+        "unable_to_determine",
+    ]
+    note: str = Field(min_length=5, max_length=1000)
+    idempotency_key: str = Field(min_length=16, max_length=128)
+
+
 class ReminderCreate(BaseModel):
     title: str = Field(min_length=1, max_length=160)
     due_at: datetime
@@ -7339,6 +7387,24 @@ def reminder_connection():
                         )
                     """)
                     conn.execute("ALTER TABLE omnia_reminder_delivery_receipts ADD COLUMN IF NOT EXISTS subscription_fingerprint TEXT NOT NULL DEFAULT ''")
+                    conn.execute("""
+                        CREATE TABLE IF NOT EXISTS omnia_delivery_review_events (
+                            id BIGSERIAL PRIMARY KEY,
+                            channel TEXT NOT NULL CHECK (channel IN ('telegram', 'push')),
+                            delivery_id BIGINT NOT NULL CHECK (delivery_id > 0),
+                            decision TEXT NOT NULL CHECK (decision IN (
+                                'provider_confirmed_delivered',
+                                'provider_confirmed_not_delivered',
+                                'unable_to_determine'
+                            )),
+                            note TEXT NOT NULL CHECK (char_length(note) BETWEEN 5 AND 1000),
+                            operator_id TEXT NOT NULL,
+                            idempotency_key TEXT NOT NULL,
+                            created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+                            UNIQUE (operator_id, idempotency_key)
+                        )
+                    """)
+                    conn.execute("CREATE INDEX IF NOT EXISTS idx_omnia_delivery_review_events_target ON omnia_delivery_review_events (channel, delivery_id, created_at)")
                     conn.execute("CREATE INDEX IF NOT EXISTS idx_omnia_reminder_delivery_receipts_recorded ON omnia_reminder_delivery_receipts (recorded_at)")
                     conn.execute("CREATE INDEX IF NOT EXISTS idx_omnia_reminders_claimable ON omnia_reminders (due_at, delivery_lease_expires_at) WHERE sent_at IS NULL")
                     conn.execute("CREATE INDEX IF NOT EXISTS idx_omnia_reminders_pending_due ON omnia_reminders (due_at) WHERE sent_at IS NULL")
@@ -7352,6 +7418,59 @@ def reminder_connection():
             except Exception:
                 pass
         raise HTTPException(status_code=503, detail="Reminder storage is unavailable") from exc
+
+
+@app.post("/v1/delivery/reviews/{channel}/{delivery_id}")
+def record_delivery_review(
+    channel: Literal["telegram", "push"],
+    delivery_id: Annotated[int, PathParam(gt=0, le=MAX_POSTGRES_BIGINT)],
+    request: DeliveryReviewDecision,
+    operator_id: str = Depends(require_delivery_operator_session),
+) -> dict[str, object]:
+    note = request.note.strip()
+    if len(note) < 5:
+        raise HTTPException(status_code=422, detail="Review note must contain at least 5 non-space characters")
+    with reminder_connection() as conn:
+        inserted = conn.execute(
+            """
+                INSERT INTO omnia_delivery_review_events
+                    (channel, delivery_id, decision, note, operator_id, idempotency_key)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                ON CONFLICT (operator_id, idempotency_key) DO NOTHING
+                RETURNING id, channel, delivery_id, decision, note, operator_id, idempotency_key, created_at
+            """,
+            (channel, delivery_id, request.decision, note, operator_id, request.idempotency_key),
+        ).fetchone()
+        created = inserted is not None
+        row = inserted
+        if row is None:
+            row = conn.execute(
+                """
+                    SELECT id, channel, delivery_id, decision, note, operator_id, idempotency_key, created_at
+                    FROM omnia_delivery_review_events
+                    WHERE operator_id=%s AND idempotency_key=%s
+                """,
+                (operator_id, request.idempotency_key),
+            ).fetchone()
+            if row is None:
+                raise HTTPException(status_code=503, detail="Review event could not be confirmed")
+            if (row["channel"] != channel or row["delivery_id"] != delivery_id
+                    or row["decision"] != request.decision or row["note"] != note):
+                raise HTTPException(status_code=409, detail="Idempotency key was already used for a different review")
+    return {
+        "created": created,
+        "review_event": {
+            "id": row["id"],
+            "channel": row["channel"],
+            "delivery_id": row["delivery_id"],
+            "decision": row["decision"],
+            "note": row["note"],
+            "operator_id": row["operator_id"],
+            "created_at": row["created_at"].isoformat() if row["created_at"] else None,
+        },
+        "delivery_state_changed": False,
+        "delivery_retried": False,
+    }
 
 
 @app.get("/v1/reminders")
