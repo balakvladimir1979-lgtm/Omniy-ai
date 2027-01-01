@@ -1486,6 +1486,27 @@ async def require_memory_verifier_session(authorization: str | None = Header(def
     return MEMORY_VERIFIER_ID
 
 
+async def require_memory_evidence_reader(authorization: str | None = Header(default=None)) -> None:
+    """Allow creators and the dedicated verifier to read evidence, but not mutate creator data."""
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Sign in required")
+    try:
+        claims = serializer().loads(authorization[7:], max_age=SESSION_MAX_AGE)
+    except SignatureExpired as exc:
+        raise HTTPException(status_code=401, detail="Session expired; sign in again") from exc
+    except (BadSignature, HTTPException) as exc:
+        raise HTTPException(status_code=401, detail="Invalid session") from exc
+    if not isinstance(claims, dict):
+        raise HTTPException(status_code=403, detail="Evidence reader role required")
+    if claims.get("scope") == "mobile-chat":
+        return
+    if (claims.get("scope") == "memory-verifier"
+            and MEMORY_VERIFIER_ID
+            and claims.get("verifier_id") == MEMORY_VERIFIER_ID):
+        return
+    raise HTTPException(status_code=403, detail="Creator or dedicated memory verifier role required")
+
+
 class CausalGraphRequest(BaseModel):
     nodes: list[str] = Field(min_length=1, max_length=64)
     edges: list[tuple[str, str]] = Field(default_factory=list, max_length=256)
@@ -3318,7 +3339,7 @@ def list_memory_evidence_review_events(
 @app.get("/v1/memory/{memory_id}/evidence")
 def list_memory_evidence(
     memory_id: Annotated[int, PathParam(gt=0, le=MAX_POSTGRES_BIGINT)],
-    _: None = Depends(require_creator_session),
+    _: None = Depends(require_memory_evidence_reader),
 ) -> dict[str, object]:
     with memory_connection() as conn:
         exists = conn.execute("SELECT id FROM omnia_memory WHERE id=%s", (memory_id,)).fetchone()
@@ -3345,7 +3366,7 @@ def _load_memory_evidence_for_inspection(memory_id: int, evidence_id: int):
 async def inspect_memory_evidence_source(
     memory_id: Annotated[int, PathParam(gt=0, le=MAX_POSTGRES_BIGINT)],
     evidence_id: Annotated[int, PathParam(gt=0, le=MAX_POSTGRES_BIGINT)],
-    _: None = Depends(require_creator_session),
+    _: None = Depends(require_memory_evidence_reader),
 ) -> dict[str, object]:
     """Read a submitted HTTPS source safely; page content remains untrusted and is not verification."""
     evidence = await asyncio.to_thread(_load_memory_evidence_for_inspection, memory_id, evidence_id)
