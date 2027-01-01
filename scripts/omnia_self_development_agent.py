@@ -57,14 +57,16 @@ def require_protected_main_branch(token: str) -> None:
     protection = github_json(f"/repos/{repo}/branches/main/protection", token)
     reviews = protection.get("required_pull_request_reviews") or {}
     approvals = reviews.get("required_approving_review_count", 0)
+    bypass = reviews.get("bypass_pull_request_allowances") or {}
+    bypass_actors = sum(len(bypass.get(key) or []) for key in ("apps", "teams", "users"))
     enforce_admins = (protection.get("enforce_admins") or {}).get("enabled") is True
     force_pushes = (protection.get("allow_force_pushes") or {}).get("enabled") is True
     deletions = (protection.get("allow_deletions") or {}).get("enabled") is True
-    if approvals < 1 or not enforce_admins or force_pushes or deletions:
+    if approvals < 1 or not enforce_admins or force_pushes or deletions or bypass_actors:
         raise RuntimeError(
             "Code-writing is disabled: main must require at least one pull-request approval, "
-            "enforce the rule for administrators, and disallow force-pushes and branch deletion. "
-            "Verify the Actions token is not an allowed bypass actor."
+            "enforce the rule for administrators, disallow force-pushes and branch deletion, "
+            "and have no pull-request approval bypass actors."
         )
 
 def collect_source_snapshot() -> str:
