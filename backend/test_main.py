@@ -156,6 +156,26 @@ def test_pdf_extraction_stops_at_global_text_budget(monkeypatch):
     assert len(result) <= main.MAX_ATTACHMENT_TEXT
 
 
+def test_pptx_extraction_discloses_slide_limit(monkeypatch):
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    monkeypatch.setattr(main, "MAX_ATTACHMENT_TEXT", 256)
+    payload = BytesIO()
+    with ZipFile(payload, "w") as archive:
+        for index in range(1, 102):
+            archive.writestr(
+                f"ppt/slides/slide{index}.xml",
+                '<p:sld xmlns:p="urn:p" xmlns:a="urn:a"><a:t>slide</a:t></p:sld>',
+            )
+
+    result = main.extract_attachment_text("long.pptx", payload.getvalue())
+    assert "slide" in result
+    assert main.PPTX_SLIDE_LIMIT_NOTICE in result
+    assert main.attachment_extraction_was_truncated(result) is True
+    assert len(result) <= main.MAX_ATTACHMENT_TEXT
+
+
 def test_attachment_extraction_truncation_flag_includes_pdf_page_notice(monkeypatch):
     monkeypatch.setattr(main, "MAX_ATTACHMENT_TEXT", 8000)
     partial_pdf_text = "first page\\n" + main.PDF_PAGE_LIMIT_NOTICE
