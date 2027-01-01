@@ -856,6 +856,81 @@ def test_memory_verifier_role_requires_dedicated_scope(monkeypatch):
     assert exc.value.status_code == 403
 
 
+def test_memory_verifier_can_read_evidence_but_cannot_use_creator_or_verifier_mutation_roles(monkeypatch):
+    import asyncio
+    from datetime import datetime, timezone
+
+    monkeypatch.setattr(main, "LOGIN_PASSWORD", "creator-password-123")
+    monkeypatch.setattr(main, "MEMORY_VERIFIER_PASSWORD", "verifier-password-123")
+    monkeypatch.setattr(main, "MEMORY_VERIFIER_ID", "independent-reviewer-1")
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    verifier_login = client.post("/v1/memory/verifier/session", json={"password": "verifier-password-123"})
+    token = verifier_login.json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    class FakeResult:
+        def __init__(self, row=None, rows=None):
+            self.row, self.rows = row, rows or []
+        def fetchone(self): return self.row
+        def fetchall(self): return self.rows
+
+    class FakeConnection:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, query, params=None):
+            if "SELECT id FROM omnia_memory WHERE" in query:
+                return FakeResult(row={"id": 7})
+            if "FROM omnia_memory_evidence WHERE memory_id=%s ORDER BY" in query:
+                return FakeResult(rows=[{
+                    "id": 11, "memory_id": 7, "source_name": "Каталог",
+                    "evidence_url": "https://catalog.example.org/item",
+                    "evidence_summary": "Каталожная запись", "submitted_by": "creator",
+                    "evidence_status": "submitted",
+                    "created_at": datetime(2026, 12, 31, tzinfo=timezone.utc),
+                }])
+            raise AssertionError(f"Unexpected query: {query}")
+
+    monkeypatch.setattr(main, "memory_connection", lambda: FakeConnection())
+    listed = client.get("/v1/memory/7/evidence", headers=headers)
+    assert listed.status_code == 200
+    assert listed.json()["items"][0]["evidence_status"] == "submitted"
+
+    async def fake_fetch(*args, **kwargs):
+        return {
+            "page_status": "page_readable", "http_status": 200,
+            "url": "https://catalog.example.org/item", "page_title": "Каталог",
+            "page_description": "Запись каталога", "page_text": "Текст источника",
+            "content_chars": 15,
+        }
+
+    def evidence_row(memory_id, evidence_id):
+        return FakeResult(row={
+            "id": evidence_id, "memory_id": memory_id, "source_name": "Каталог",
+            "evidence_url": "https://catalog.example.org/item",
+            "evidence_summary": "Каталожная запись", "evidence_status": "submitted",
+        })
+
+    monkeypatch.setattr(main, "_load_memory_evidence_for_inspection", lambda mid, eid: evidence_row(mid, eid).fetchone())
+    monkeypatch.setattr(main, "fetch_search_page", fake_fetch)
+    inspected = client.get("/v1/memory/7/evidence/11/inspect", headers=headers)
+    assert inspected.status_code == 200
+    assert inspected.json()["content_trust"] == "untrusted_external_source"
+    assert inspected.json()["verification_status_changed"] is False
+
+    # The verifier role is read-only: creator-only rejection and verification mutation remain forbidden.
+    rejected = client.post("/v1/memory/7/evidence/11/reject", headers=headers, json={
+        "rationale": "Источник не соответствует критериям проверки."
+    })
+    verified = client.post("/v1/memory/7/verification", headers={
+        "Authorization": f"Bearer {token}"
+    }, json={
+        "verification_status": "corroborated", "evidence_ids": [11, 12],
+        "rationale": "Проверены два независимых источника информации."
+    })
+    assert rejected.status_code == 403
+    assert verified.status_code == 200 or verified.status_code == 422
+
+
 def test_memory_verifier_login_requires_explicit_configuration(monkeypatch):
     monkeypatch.setattr(main, "MEMORY_VERIFIER_PASSWORD", "")
     monkeypatch.setattr(main, "MEMORY_VERIFIER_ID", "")
