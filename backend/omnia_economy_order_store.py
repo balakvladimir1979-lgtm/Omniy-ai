@@ -12,7 +12,7 @@ from typing import Any, Callable, Mapping
 from psycopg.rows import dict_row
 
 from omnia_economy_payment_ledger_bridge import append_verified_order_payment
-from omnia_economy_order_lifecycle import OrderState
+from omnia_economy_order_lifecycle import OrderState, OrderTransitionError, validate_transition
 
 
 _ORDER_STATUSES = (
@@ -160,6 +160,21 @@ class PostgresOrderPersistence:
         ):
             return False
         if updated.status in _APPROVAL_REQUIRED and not approval_id:
+            return False
+        if not callable(approval_verifier):
+            return False
+        try:
+            candidate = validate_transition(
+                expected,
+                owner_id=expected.owner_id,
+                expected_revision=expected.revision,
+                next_status=updated.status,
+                owner_approval_verified=(approval_id is not None),
+                payment_settlement_verified=(updated.status == "paid"),
+            )
+        except OrderTransitionError:
+            return False
+        if candidate != updated:
             return False
 
         try:
