@@ -289,7 +289,7 @@ def test_postgres_telegram_delivery_unknown_is_not_reclaimed_or_released():
             "UPDATE omnia_telegram_updates SET lease_expires_at=clock_timestamp()-INTERVAL '1 second' WHERE update_id=%s",
             (update_id,),
         )
-    assert main.claim_telegram_update(update_id, "worker-b") == "busy"
+    assert main.claim_telegram_update(update_id, "worker-b") == "delivery_unknown"
     main.release_telegram_update(update_id, "worker-a")
     with psycopg.connect(DATABASE_URL) as conn:
         row = conn.execute(
