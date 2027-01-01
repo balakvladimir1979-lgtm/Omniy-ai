@@ -8370,6 +8370,75 @@ def system_diagnostics(_: None = Depends(require_session)) -> dict[str, object]:
     }
 
 
+@app.get("/v1/diagnostics/delivery-outcomes")
+def delivery_outcome_review_queue(
+    limit: int = 50,
+    _: None = Depends(require_session),
+) -> dict[str, object]:
+    """Return a bounded, read-only queue of ambiguous external deliveries."""
+    if limit < 1 or limit > 100:
+        raise HTTPException(status_code=422, detail="Limit must be between 1 and 100")
+    result: dict[str, object] = {
+        "telegram": {"ready": False, "items": [], "truncated": False},
+        "push": {"ready": False, "items": [], "truncated": False},
+    }
+    if not DATABASE_URL:
+        return result
+    try:
+        with telegram_update_connection() as conn:
+            rows = conn.execute(
+                """
+                    SELECT update_id, attempts, created_at, updated_at
+                    FROM omnia_telegram_updates
+                    WHERE status='delivery_unknown'
+                    ORDER BY updated_at ASC, update_id ASC
+                    LIMIT %s
+                """,
+                (limit + 1,),
+            ).fetchall()
+        result["telegram"] = {
+            "ready": True,
+            "items": [
+                {
+                    "update_id": row["update_id"],
+                    "attempts": row["attempts"],
+                    "created_at": row["created_at"].isoformat() if row["created_at"] else None,
+                    "updated_at": row["updated_at"].isoformat() if row["updated_at"] else None,
+                }
+                for row in rows[:limit]
+            ],
+            "truncated": len(rows) > limit,
+        }
+    except Exception as exc:
+        logger.error("Telegram delivery review queue unavailable (%s)", type(exc).__name__)
+    try:
+        with reminder_connection() as conn:
+            rows = conn.execute(
+                """
+                    SELECT reminder_id, recorded_at
+                    FROM omnia_reminder_delivery_receipts
+                    WHERE outcome='delivery_unknown'
+                    ORDER BY recorded_at ASC, reminder_id ASC
+                    LIMIT %s
+                """,
+                (limit + 1,),
+            ).fetchall()
+        result["push"] = {
+            "ready": True,
+            "items": [
+                {
+                    "reminder_id": row["reminder_id"],
+                    "recorded_at": row["recorded_at"].isoformat() if row["recorded_at"] else None,
+                }
+                for row in rows[:limit]
+            ],
+            "truncated": len(rows) > limit,
+        }
+    except Exception as exc:
+        logger.error("Push delivery review queue unavailable (%s)", type(exc).__name__)
+    return result
+
+
 @app.get("/{asset_path:path}", include_in_schema=False)
 async def mobile_assets(asset_path: str):
     allowed = {"app.js", "styles.css", "manifest.webmanifest", "sw.js"}
