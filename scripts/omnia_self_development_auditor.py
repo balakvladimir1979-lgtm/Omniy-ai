@@ -42,25 +42,51 @@ def api_request(path: str, token: str, *, method: str = "GET", payload: dict | N
 
 def fetch_pr_diff(repo: str, number: int, token: str) -> tuple[dict, str]:
     pr = api_request(f"/repos/{repo}/pulls/{number}", token)
+    expected_files = pr.get("changed_files")
+    if (
+        not isinstance(expected_files, int)
+        or isinstance(expected_files, bool)
+        or expected_files < 0
+        or expected_files > 3_000
+    ):
+        raise RuntimeError("GitHub returned invalid or unsupported changed_files metadata")
+
     files = []
-    for page in range(1, 4):
+    # GitHub's pull-request-files endpoint exposes at most 3,000 files.
+    # Stop only when the API metadata's exact count has been collected or a
+    # short terminal page is received. Never silently certify a truncated list.
+    for page in range(1, 31):
         page_files = api_request(
             f"/repos/{repo}/pulls/{number}/files?per_page=100&page={page}", token
         )
-        if not isinstance(page_files, list):
+        if not isinstance(page_files, list) or any(not isinstance(item, dict) for item in page_files):
             raise RuntimeError("GitHub returned an invalid pull request files page")
+        if len(page_files) > 100:
+            raise RuntimeError("GitHub returned an oversized pull request files page")
         files.extend(page_files)
-        if len(page_files) < 100:
+        if len(files) > expected_files:
+            raise RuntimeError("GitHub returned more changed files than pull request metadata")
+        if len(files) == expected_files or len(page_files) < 100:
             break
+    else:
+        raise RuntimeError("Pull request file pagination exceeded the GitHub API limit")
+
+    filenames = [item.get("filename") for item in files]
+    if (
+        len(files) != expected_files
+        or any(not isinstance(name, str) or not name for name in filenames)
+        or len(set(filenames)) != len(filenames)
+    ):
+        raise RuntimeError("Pull request file list is incomplete or inconsistent with changed_files metadata")
+
     chunks = []
     for item in files:
-        filename = str(item.get("filename", ""))
+        filename = str(item["filename"])
         status = str(item.get("status", "unknown"))
         patch = item.get("patch")
         chunks.append(f"\n===== {filename} ({status}) =====\n{patch if patch is not None else '[patch unavailable]'}")
     diff = "\n".join(chunks)
     return pr, diff
-
 
 def contains_secret_like_value(text: str) -> bool:
     return any(pattern.search(text) for pattern in SECRET_PATTERNS)
