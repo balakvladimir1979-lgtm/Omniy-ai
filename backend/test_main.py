@@ -14,6 +14,12 @@ import main
 client = TestClient(main.app)
 
 
+def memory_verifier_authorization(verifier_id="reviewer-1"):
+    return "Bearer " + main.serializer().dumps({
+        "scope": "memory-verifier", "verifier_id": verifier_id
+    })
+
+
 @pytest.fixture(autouse=True)
 def isolate_rate_limits_between_tests():
     main.RATE_LIMIT_BUCKETS.clear()
@@ -6802,6 +6808,7 @@ def test_memory_verification_requires_two_unique_evidence_ids(monkeypatch):
     assert response.status_code == 422
 
 def test_memory_verification_records_auditable_decision_atomically(monkeypatch):
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
     from datetime import datetime, timezone
     captured = []
 
@@ -6870,6 +6877,7 @@ def test_memory_source_diversity_marks_missing_origin_as_insufficient():
 
 
 def test_memory_verification_rejects_distinct_urls_from_same_hostname(monkeypatch):
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
     class FakeResult:
         def __init__(self, row=None, rows=None):
             self.row, self.rows = row, rows or []
@@ -6902,13 +6910,14 @@ def test_memory_verification_rejects_distinct_urls_from_same_hostname(monkeypatc
                 evidence_ids=[11, 12],
                 rationale="Два URL размещены на одном домене и не являются независимыми.",
             ),
-            "reviewer-1",
+            memory_verifier_authorization("reviewer-1"),
         )
     assert exc.value.status_code == 422
     assert "same hostname" in exc.value.detail
 
 
 def test_memory_verification_rejects_evidence_from_another_memory(monkeypatch):
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
     class FakeResult:
         def fetchone(self): return {"id": 7}
         def fetchall(self): return [{"id": 11, "evidence_url": "https://example.org/a", "evidence_status": "submitted"}]
@@ -6928,12 +6937,13 @@ def test_memory_verification_rejects_evidence_from_another_memory(monkeypatch):
                 evidence_ids=[11, 12],
                 rationale="Сопоставлены два разных документальных источника."
             ),
-            "reviewer-1",
+            memory_verifier_authorization("reviewer-1"),
         )
     assert exc.value.status_code == 422
 
 
 def test_memory_verification_cannot_downgrade_status(monkeypatch):
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
     class FakeResult:
         def fetchone(self): return {"id": 7}
         def fetchall(self): return [
@@ -6959,7 +6969,7 @@ def test_memory_verification_cannot_downgrade_status(monkeypatch):
                 evidence_ids=[11, 12],
                 rationale="Повторная оценка подтверждает только часть исходных сведений."
             ),
-            "reviewer-1",
+            memory_verifier_authorization("reviewer-1"),
         )
     assert exc.value.status_code == 409
 
@@ -8134,6 +8144,7 @@ def test_canonical_evidence_url_normalizes_idn_and_trailing_dot_hosts():
 
 
 def test_memory_verification_rejects_duplicate_canonical_evidence_urls(monkeypatch):
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
     class FakeResult:
         def __init__(self, row=None, rows=None):
             self.row, self.rows = row, rows or []
@@ -8164,7 +8175,7 @@ def test_memory_verification_rejects_duplicate_canonical_evidence_urls(monkeypat
                 evidence_ids=[11, 12],
                 rationale="Проверены две записи, но URL указывают на один и тот же ресурс."
             ),
-            "reviewer-1",
+            memory_verifier_authorization("reviewer-1"),
         )
     assert exc.value.status_code == 422
     assert "Duplicate evidence URLs" in exc.value.detail
