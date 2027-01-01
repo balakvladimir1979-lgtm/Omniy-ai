@@ -3513,6 +3513,27 @@ def canonical_evidence_origin(value: str) -> str:
     return hostname.casefold()
 
 
+def assess_evidence_source_diversity(urls: list[str]) -> dict[str, object]:
+    """Describe host diversity without claiming distinct hosts are independent publishers."""
+    origins = [canonical_evidence_origin(url) for url in urls]
+    valid_origins = [origin for origin in origins if origin]
+    return {
+        "evidence_count": len(urls),
+        "unique_hostnames": len(set(valid_origins)),
+        "all_origins_identified": len(valid_origins) == len(urls),
+        "publisher_independence": "not_established",
+        "assessment": (
+            "multiple_hostnames_only"
+            if len(set(valid_origins)) > 1 and len(valid_origins) == len(urls)
+            else "insufficient_origin_data"
+        ),
+        "warning": (
+            "Different hostnames do not prove different publishers, independent ownership, "
+            "or independent evidence lineage."
+        ),
+    }
+
+
 @app.post("/v1/memory/{memory_id}/verification")
 def record_memory_verification(
     memory_id: Annotated[int, PathParam(gt=0, le=MAX_POSTGRES_BIGINT)],
@@ -3584,6 +3605,9 @@ def record_memory_verification(
         "event_id": event["id"],
         "created_at": event["created_at"].isoformat(),
         "evidence_ids": request.evidence_ids,
+        "source_diversity": assess_evidence_source_diversity(
+            [row["evidence_url"] for row in evidence_rows]
+        ),
         "message": "Решение проверяющего записано в журнал. Разные URL или домены сами по себе не доказывают независимость источников.",
     }
 

@@ -6682,6 +6682,27 @@ def test_memory_verification_records_auditable_decision_atomically(monkeypatch):
     assert any("UPDATE omnia_memory_evidence SET evidence_status" in q for q, _ in captured)
 
 
+def test_memory_source_diversity_never_claims_independence_from_distinct_hosts():
+    result = main.assess_evidence_source_diversity([
+        "https://publisher-one.example/article",
+        "https://publisher-two.example/report",
+    ])
+    assert result["unique_hostnames"] == 2
+    assert result["assessment"] == "multiple_hostnames_only"
+    assert result["publisher_independence"] == "not_established"
+    assert "do not prove" in result["warning"]
+
+
+def test_memory_source_diversity_marks_missing_origin_as_insufficient():
+    result = main.assess_evidence_source_diversity([
+        "https://publisher.example/article",
+        "not-a-valid-url",
+    ])
+    assert result["all_origins_identified"] is False
+    assert result["assessment"] == "insufficient_origin_data"
+    assert result["publisher_independence"] == "not_established"
+
+
 def test_memory_verification_rejects_distinct_urls_from_same_hostname(monkeypatch):
     class FakeResult:
         def __init__(self, row=None, rows=None):
