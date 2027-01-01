@@ -203,7 +203,7 @@ def test_fetch_pr_diff_marks_missing_patch_as_unavailable(monkeypatch):
     _, diff, missing_patch = AUDITOR.fetch_pr_diff("owner/repo", 11, "token")
 
     assert missing_patch is True
-    assert "[patch unavailable]" in diff
+    assert "<PATCH_CONTENT_NOT_RETURNED>" in diff
 
 
 
@@ -214,11 +214,11 @@ def test_patch_text_may_contain_the_missing_patch_placeholder_without_being_inco
         return [{
             "filename": "test_fixture.py",
             "status": "modified",
-            "patch": '+example = "[patch unavailable]"',
+            "patch": '+example = "<PATCH_CONTENT_NOT_RETURNED>"',
         }]
 
     monkeypatch.setattr(AUDITOR, "api_request", fake_api_request)
     _, diff, missing_patch = AUDITOR.fetch_pr_diff("owner/repo", 12, "token")
 
     assert missing_patch is False
-    assert '[patch unavailable]' in diff
+    assert '<PATCH_CONTENT_NOT_RETURNED>' in diff
