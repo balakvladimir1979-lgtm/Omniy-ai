@@ -63,6 +63,7 @@ def test_unverified_payment_never_reaches_ledger():
         ({"order_id": ""}, "economy_payment_order_invalid"),
         ({"payment_evidence_id": ""}, "economy_payment_evidence_required"),
         ({"verify_payment_evidence": None}, "economy_payment_verifier_required"),
+        ({"metadata": []}, "economy_payment_metadata_invalid"),
     ],
 )
 def test_invalid_payment_context_fails_closed(updates, reason):
