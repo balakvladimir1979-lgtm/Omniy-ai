@@ -45,6 +45,7 @@ def test_currencies_are_never_converted_or_combined():
     ([event(1, "payment_received", "1", owner="other")], "economy_report_owner_mismatch"),
     ([event(1, "payment_received", "1"), event(1, "expense_recorded", "1")], "economy_report_duplicate_event"),
     ([event(1, "mystery", "1")], "economy_report_event_type_invalid"),
+    ([{**event(1, "payment_received", "1"), "event_type": []}], "economy_report_event_type_invalid"),
     ([event(1, "payment_received", "1", "eur")], "economy_report_currency_invalid"),
     ([event(1, "payment_received", "-1")], "economy_report_amount_invalid"),
     ([event(1, "payment_received", 1.25)], "economy_report_amount_invalid"),
