@@ -25,7 +25,7 @@ from typing import Annotated, Literal
 from zipfile import ZipFile, BadZipFile
 from xml.etree import ElementTree as ET
 
-from fastapi import BackgroundTasks, Depends, FastAPI, File, Header, HTTPException, Path as PathParam, Request, UploadFile
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Header, HTTPException, Path as PathParam, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -7470,6 +7470,57 @@ def record_delivery_review(
         },
         "delivery_state_changed": False,
         "delivery_retried": False,
+    }
+
+
+@app.get("/v1/delivery/reviews")
+def list_delivery_reviews(
+    limit: int = Query(default=50, ge=1, le=100),
+    before_id: int | None = Query(default=None, gt=0, le=MAX_POSTGRES_BIGINT),
+    channel: Literal["telegram", "push"] | None = Query(default=None),
+    delivery_id: int | None = Query(default=None, gt=0, le=MAX_POSTGRES_BIGINT),
+    operator_id: str = Depends(require_delivery_operator_session),
+) -> dict[str, object]:
+    conditions = ["operator_id = %s"]
+    params: list[object] = [operator_id]
+    if before_id is not None:
+        conditions.append("id < %s")
+        params.append(before_id)
+    if channel is not None:
+        conditions.append("channel = %s")
+        params.append(channel)
+    if delivery_id is not None:
+        conditions.append("delivery_id = %s")
+        params.append(delivery_id)
+    params.append(limit + 1)
+
+    with reminder_connection() as conn:
+        rows = conn.execute(
+            "SELECT id, channel, delivery_id, decision, note, operator_id, created_at "
+            "FROM omnia_delivery_review_events WHERE "
+            + " AND ".join(conditions)
+            + " ORDER BY id DESC LIMIT %s",
+            tuple(params),
+        ).fetchall()
+
+    has_more = len(rows) > limit
+    page = rows[:limit]
+    return {
+        "items": [
+            {
+                "id": row["id"],
+                "channel": row["channel"],
+                "delivery_id": row["delivery_id"],
+                "decision": row["decision"],
+                "note": row["note"],
+                "operator_id": row["operator_id"],
+                "created_at": row["created_at"].isoformat() if row["created_at"] else None,
+            }
+            for row in page
+        ],
+        "limit": limit,
+        "has_more": has_more,
+        "next_before_id": page[-1]["id"] if has_more and page else None,
     }
 
 
