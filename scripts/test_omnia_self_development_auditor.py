@@ -43,3 +43,10 @@ def test_audit_comment_is_advisory_and_contains_findings():
     assert "HIGH" in body
     assert "backend/main.py" in body
     assert "does not approve the PR" in body
+
+
+def test_auditor_accepts_only_generated_or_staged_self_development_branches():
+    assert AUDITOR.is_auditable_branch("omnia/selfdev-issue-123")
+    assert AUDITOR.is_auditable_branch("core/selfdev-audit-fail-closed-20270101")
+    assert not AUDITOR.is_auditable_branch("core/omnia-self-development-cycle-20270101")
+    assert not AUDITOR.is_auditable_branch("feature/unrelated")
