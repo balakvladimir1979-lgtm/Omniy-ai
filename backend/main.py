@@ -8478,6 +8478,8 @@ async def diagnose_vision(http_request: Request, _: None = Depends(require_sessi
 
 MAX_ATTACHMENT_BYTES = 12 * 1024 * 1024
 MAX_ATTACHMENT_TEXT = 8000
+MAX_PDF_PAGES = 100
+PDF_PAGE_LIMIT_NOTICE = "[Часть PDF не обработана: превышен лимит 100 страниц.]"
 MAX_OFFICE_ARCHIVE_MEMBERS = 1000
 MAX_OFFICE_ARCHIVE_MEMBER_BYTES = 32 * 1024 * 1024
 MAX_OFFICE_ARCHIVE_UNCOMPRESSED_BYTES = 64 * 1024 * 1024
@@ -8511,21 +8513,29 @@ def extract_attachment_text(filename: str, raw: bytes) -> str:
         if suffix == ".pdf":
             from pypdf import PdfReader
             reader = PdfReader(BytesIO(raw))
+            pages = reader.pages
+            page_limit_exceeded = len(pages) > MAX_PDF_PAGES
+            output_budget = MAX_ATTACHMENT_TEXT
+            if page_limit_exceeded:
+                output_budget = max(0, output_budget - len(PDF_PAGE_LIMIT_NOTICE) - 1)
             parts = []
             collected_chars = 0
-            for page in reader.pages[:100]:
-                if collected_chars >= MAX_ATTACHMENT_TEXT:
+            for page in pages[:MAX_PDF_PAGES]:
+                if collected_chars >= output_budget:
                     break
                 page_text = page.extract_text() or ""
                 separator = "\n" if parts else ""
-                remaining = MAX_ATTACHMENT_TEXT - collected_chars - len(separator)
+                remaining = output_budget - collected_chars - len(separator)
                 if remaining <= 0:
                     break
                 page_text = page_text[:remaining]
                 if page_text:
                     parts.append(separator + page_text)
                     collected_chars += len(separator) + len(page_text)
-            return "".join(parts).strip()[:MAX_ATTACHMENT_TEXT]
+            result = "\n".join(parts).strip()[:output_budget]
+            if page_limit_exceeded and len(result) < MAX_ATTACHMENT_TEXT:
+                result = (result + "\n" + PDF_PAGE_LIMIT_NOTICE).strip()
+            return result[:MAX_ATTACHMENT_TEXT]
         if suffix == ".docx":
             with ZipFile(BytesIO(raw)) as archive:
                 validate_office_archive_limits(archive)
