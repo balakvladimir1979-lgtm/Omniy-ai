@@ -1,0 +1,61 @@
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+
+MODULE_PATH = Path(__file__).with_name("omnia_self_development_agent.py")
+SPEC = importlib.util.spec_from_file_location("omnia_self_development_agent", MODULE_PATH)
+assert SPEC and SPEC.loader
+AGENT = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(AGENT)
+
+
+def patch_for(path: str) -> str:
+    return (
+        f"diff --git a/{path} b/{path}\n"
+        f"--- a/{path}\n+++ b/{path}\n"
+        "@@ -1 +1 @@\n-old\n+new\n"
+    )
+
+
+def test_accepts_patch_inside_backend_python_scope():
+    AGENT.validate_patch(patch_for("backend/omnia_logic.py"))
+
+
+def test_rejects_workflow_or_configuration_changes():
+    for path in (".github/workflows/release.yml", "backend/.env", "README.md", "pyproject.toml"):
+        try:
+            AGENT.validate_patch(patch_for(path))
+        except ValueError:
+            continue
+        raise AssertionError(f"disallowed path accepted: {path}")
+
+
+def test_rejects_parent_path_traversal():
+    try:
+        AGENT.validate_patch(patch_for("backend/../../.github/workflows/x.yml"))
+    except ValueError:
+        return
+    raise AssertionError("path traversal patch was accepted")
+
+
+def test_rejects_new_files_in_initial_stage():
+    patch = (
+        "diff --git a/backend/new_module.py b/backend/new_module.py\n"
+        "--- /dev/null\n+++ b/backend/new_module.py\n"
+        "@@ -0,0 +1 @@\n+print('new')\n"
+    )
+    try:
+        AGENT.validate_patch(patch)
+    except ValueError:
+        return
+    raise AssertionError("new-file patch was accepted")
+
+
+def test_rejects_empty_and_oversized_patches():
+    for patch in ("", "x" * (AGENT.MAX_PATCH_CHARS + 1)):
+        try:
+            AGENT.validate_patch(patch)
+        except ValueError:
+            continue
+        raise AssertionError("invalid patch was accepted")
