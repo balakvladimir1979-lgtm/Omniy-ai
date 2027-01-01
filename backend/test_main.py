@@ -91,6 +91,18 @@ def test_openrouter_dynamic_fallback_reserves_one_bounded_slot():
     assert configured[-1] == "openrouter/free"
 
 
+def test_bounded_provider_order_keeps_supported_unique_ids_in_order():
+    assert main.bounded_provider_order(
+        " GROQ,openai,groq,unknown,gemini,,OPENROUTER "
+    ) == ["groq", "openai", "gemini", "openrouter"]
+
+
+def test_bounded_provider_order_rejects_unbounded_unknown_entries():
+    raw = ",".join(["unknown"] * 1000 + ["openai", "deepseek"])
+    assert main.bounded_provider_order(raw) == ["openai", "deepseek"]
+    assert len(main.bounded_provider_order(raw)) <= main.MAX_PROVIDER_ORDER_ITEMS
+
+
 def test_uploaded_file_is_closed_when_read_fails(monkeypatch):
     from types import SimpleNamespace
 

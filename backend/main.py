@@ -68,7 +68,29 @@ MODEL = os.getenv("OPENAI_MODEL", "").strip()
 API_KEY = os.getenv("OPENAI_API_KEY", "")
 
 # Multi-provider model router. Credentials are read only from server environment.
-PROVIDER_ORDER = [x.strip().lower() for x in os.getenv("OMNIA_PROVIDER_ORDER", "openai,groq,gemini,openrouter,anthropic,mistral,deepseek").split(",") if x.strip()]
+SUPPORTED_PROVIDER_IDS = ("openai", "groq", "gemini", "openrouter", "anthropic", "mistral", "deepseek")
+MAX_PROVIDER_ORDER_ITEMS = len(SUPPORTED_PROVIDER_IDS)
+
+
+def bounded_provider_order(raw: str) -> list[str]:
+    """Keep only unique, supported provider IDs in the configured order."""
+    selected: list[str] = []
+    seen: set[str] = set()
+    for item in raw.split(","):
+        provider_id = item.strip().lower()
+        if provider_id not in SUPPORTED_PROVIDER_IDS or provider_id in seen:
+            continue
+        selected.append(provider_id)
+        seen.add(provider_id)
+        if len(selected) >= MAX_PROVIDER_ORDER_ITEMS:
+            break
+    return selected
+
+
+PROVIDER_ORDER = bounded_provider_order(os.getenv(
+    "OMNIA_PROVIDER_ORDER",
+    "openai,groq,gemini,openrouter,anthropic,mistral,deepseek",
+))
 PROVIDER_CONFIG = {
     "openai": {"key": API_KEY, "model": MODEL, "kind": "responses"},
     "openrouter": {"key": os.getenv("OPENROUTER_API_KEY", ""), "model": os.getenv("OPENROUTER_MODEL", "").strip(), "base_url": "https://openrouter.ai/api/v1"},
