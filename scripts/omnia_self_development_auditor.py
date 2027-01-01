@@ -11,14 +11,16 @@ import urllib.request
 
 API = "https://api.github.com"
 MAX_DIFF_CHARS = 55_000
+MAX_PR_FILES = 3_000
+FILES_PER_PAGE = 100
 MARKER = "<!-- omnia-selfdev-audit -->"
 SECRET_PATTERNS = (
-    re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b"),
-    re.compile(r"\bgh[pousr]_[A-Za-z0-9_]{20,}\b"),
-    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"),
-    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+    re.compile(r"\\bsk-[A-Za-z0-9_-]{20,}\\b"),
+    re.compile(r"\\bgh[pousr]_[A-Za-z0-9_]{20,}\\b"),
+    re.compile(r"\\bgithub_pat_[A-Za-z0-9_]{20,}\\b"),
+    re.compile(r"\\bAKIA[0-9A-Z]{16}\\b"),
     re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
-    re.compile(r"(?i)\b(?:password|passwd|client_secret|api_key)\s*[:=]\s*['\"][^'\"]{8,}"),
+    re.compile(r"(?i)\\b(?:password|passwd|client_secret|api_key)\\s*[:=]\\s*['\\"][^'\\"]{8,}"),
 )
 
 
@@ -42,23 +44,40 @@ def api_request(path: str, token: str, *, method: str = "GET", payload: dict | N
 
 def fetch_pr_diff(repo: str, number: int, token: str) -> tuple[dict, str]:
     pr = api_request(f"/repos/{repo}/pulls/{number}", token)
+    expected_files = pr.get("changed_files")
+    if not isinstance(expected_files, int) or isinstance(expected_files, bool) or expected_files < 0:
+        raise RuntimeError("GitHub did not provide a valid changed-file count")
+    if expected_files > MAX_PR_FILES:
+        raise RuntimeError(
+            f"PR has {expected_files} changed files; local audit limit is {MAX_PR_FILES}"
+        )
+
     files = []
-    for page in range(1, 4):
+    page_count = (expected_files + FILES_PER_PAGE - 1) // FILES_PER_PAGE
+    for page in range(1, page_count + 1):
         page_files = api_request(
-            f"/repos/{repo}/pulls/{number}/files?per_page=100&page={page}", token
+            f"/repos/{repo}/pulls/{number}/files?per_page={FILES_PER_PAGE}&page={page}", token
         )
         if not isinstance(page_files, list):
             raise RuntimeError("GitHub returned an invalid pull request files page")
+        if len(page_files) > FILES_PER_PAGE:
+            raise RuntimeError("GitHub returned more files than the requested page size")
         files.extend(page_files)
-        if len(page_files) < 100:
-            break
+        if len(page_files) < FILES_PER_PAGE and page < page_count:
+            raise RuntimeError("GitHub returned an incomplete pull request files page")
+
+    if len(files) != expected_files:
+        raise RuntimeError(
+            f"Incomplete pull request file listing: expected {expected_files}, received {len(files)}"
+        )
+
     chunks = []
     for item in files:
         filename = str(item.get("filename", ""))
         status = str(item.get("status", "unknown"))
         patch = item.get("patch")
-        chunks.append(f"\n===== {filename} ({status}) =====\n{patch if patch is not None else '[patch unavailable]'}")
-    diff = "\n".join(chunks)
+        chunks.append(f"\\n===== {filename} ({status}) =====\\n{patch if patch is not None else '[patch unavailable]'}")
+    diff = "\\n".join(chunks)
     return pr, diff
 
 
@@ -70,13 +89,13 @@ def request_audit(pr: dict, diff: str) -> dict:
     """Run bounded local heuristics; deliberately never calls a paid model API."""
     findings = []
     rules = (
-        ("critical", re.compile(r"(?i)\beval\s*\("), "Dynamic eval() detected in the proposed diff.", "Remove dynamic evaluation or justify it with a narrowly scoped, reviewed alternative."),
-        ("high", re.compile(r"(?i)\bexec\s*\("), "Dynamic exec() detected in the proposed diff.", "Avoid executing dynamically constructed code."),
-        ("high", re.compile(r"(?i)\bshell\s*=\s*True"), "A subprocess call enables shell=True.", "Pass an argument list with shell=False and validate inputs."),
-        ("high", re.compile(r"(?i)\bpickle\.(?:loads|load)\s*\("), "Pickle deserialization detected.", "Do not deserialize untrusted data; use a safe, schema-validated format."),
-        ("high", re.compile(r"(?i)\byaml\.load\s*\("), "Potentially unsafe YAML loader detected.", "Use yaml.safe_load and validate the resulting schema."),
-        ("medium", re.compile(r"(?i)\bchmod\s*\(?\s*0?777\b"), "World-writable permission pattern detected.", "Apply least-privilege file permissions."),
-        ("medium", re.compile(r"(?i)\bverify\s*=\s*False"), "TLS certificate verification appears disabled.", "Keep certificate verification enabled or provide a documented trusted CA."),
+        ("critical", re.compile(r"(?i)\\beval\\s*\\("), "Dynamic eval() detected in the proposed diff.", "Remove dynamic evaluation or justify it with a narrowly scoped, reviewed alternative."),
+        ("high", re.compile(r"(?i)\\bexec\\s*\\("), "Dynamic exec() detected in the proposed diff.", "Avoid executing dynamically constructed code."),
+        ("high", re.compile(r"(?i)\\bshell\\s*=\\s*True"), "A subprocess call enables shell=True.", "Pass an argument list with shell=False and validate inputs."),
+        ("high", re.compile(r"(?i)\\bpickle\\.(?:loads|load)\\s*\\("), "Pickle deserialization detected.", "Do not deserialize untrusted data; use a safe, schema-validated format."),
+        ("high", re.compile(r"(?i)\\byaml\\.load\\s*\\("), "Potentially unsafe YAML loader detected.", "Use yaml.safe_load and validate the resulting schema."),
+        ("medium", re.compile(r"(?i)\\bchmod\\s*\\(?\\s*0?777\\b"), "World-writable permission pattern detected.", "Apply least-privilege file permissions."),
+        ("medium", re.compile(r"(?i)\\bverify\\s*=\\s*False"), "TLS certificate verification appears disabled.", "Keep certificate verification enabled or provide a documented trusted CA."),
     )
     current_file = "changed files (see diff)"
     for line in diff.splitlines():
@@ -119,11 +138,11 @@ def describe_http_error(error: urllib.error.HTTPError) -> str:
         details = {}
 
     def safe(value: object, limit: int = 500) -> str:
-        text = str(value or "").replace("\n", " ").replace("\r", " ")
-        text = re.sub(r"(?i)bearer\s+\S+", "Bearer [REDACTED]", text)
-        text = re.sub(r"\bsk-[A-Za-z0-9_-]{8,}\b", "[REDACTED]", text)
-        text = re.sub(r"\bgh[pousr]_[A-Za-z0-9_]{12,}\b", "[REDACTED]", text)
-        text = re.sub(r"\bgithub_pat_[A-Za-z0-9_]{12,}\b", "[REDACTED]", text)
+        text = str(value or "").replace("\\n", " ").replace("\\r", " ")
+        text = re.sub(r"(?i)bearer\\s+\\S+", "Bearer [REDACTED]", text)
+        text = re.sub(r"\\bsk-[A-Za-z0-9_-]{8,}\\b", "[REDACTED]", text)
+        text = re.sub(r"\\bgh[pousr]_[A-Za-z0-9_]{12,}\\b", "[REDACTED]", text)
+        text = re.sub(r"\\bgithub_pat_[A-Za-z0-9_]{12,}\\b", "[REDACTED]", text)
         return text[:limit]
 
     parts = [f"GitHub API HTTP {error.code}"]
@@ -164,7 +183,7 @@ def render_comment(audit: dict) -> str:
         "",
         "_Automated review is advisory only. It does not approve the PR, replace CI, or authorize merging/deployment._",
     ])
-    return "\n".join(lines)[:12_000]
+    return "\\n".join(lines)[:12_000]
 
 
 def upsert_comment(repo: str, number: int, token: str, body: str) -> None:
@@ -203,21 +222,21 @@ def main() -> int:
         return 0
     if contains_secret_like_value(diff):
         upsert_comment(repo, number, token, (
-            f"{MARKER}\n## OMNIA independent code audit\n\n"
-            "**Potential secret-like value detected**\n\n"
+            f"{MARKER}\\n## OMNIA independent code audit\\n\\n"
+            "**Potential secret-like value detected**\\n\\n"
             "The diff was **not** processed further. Remove the suspected credential and rotate it if it is real."
         ))
         raise ValueError("Potential secret detected in PR diff; audit blocked")
     if "[patch unavailable]" in diff:
         upsert_comment(repo, number, token, (
-            f"{MARKER}\n## OMNIA independent code audit\n\n"
-            "**Incomplete diff: manual review required**\n\n"
+            f"{MARKER}\\n## OMNIA independent code audit\\n\\n"
+            "**Incomplete diff: manual review required**\\n\\n"
             "GitHub did not provide patch content for one or more changed files. The local auditor cannot inspect those changes or certify the diff."
         ))
         raise ValueError("PR diff is incomplete; audit blocked")
     if len(diff) > MAX_DIFF_CHARS:
         upsert_comment(repo, number, token, (
-            f"{MARKER}\n## OMNIA independent code audit\n\n"
+            f"{MARKER}\\n## OMNIA independent code audit\\n\\n"
             "The diff exceeds the local audit size limit. Human review is required."
         ))
         raise ValueError("PR diff exceeds configured audit size limit")
