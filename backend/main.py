@@ -4730,6 +4730,8 @@ async def run_team(request: TeamRequest, http_request: Request, _: None = Depend
         memory_status = "degraded"
         memory_diagnostics.extend(memory_limits)
     memory_diagnostics = list(dict.fromkeys(memory_diagnostics))[:8]
+    if memory_diagnostics:
+        memory_status = "degraded"
     result = await _run_team_impl(
         request, http_request, _, memory_diagnostics=memory_diagnostics
     )
