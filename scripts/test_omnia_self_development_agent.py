@@ -351,3 +351,17 @@ def test_agent_rejects_branch_protection_missing_omnia_required_checks(monkeypat
         assert "OMNIA backend tests" in str(error)
     else:
         raise AssertionError("incomplete required CI check set was accepted")
+
+
+def test_rejects_modification_of_any_existing_test_file():
+    for path in (
+        "backend/test_main.py",
+        "backend/omnia_logic_test.py",
+        "scripts/test_helper.py",
+        "scripts/helper_test.py",
+    ):
+        try:
+            AGENT.validate_patch(patch_for(path))
+        except ValueError:
+            continue
+        raise AssertionError(f"test file modification was accepted: {path}")
