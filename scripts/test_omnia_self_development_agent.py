@@ -144,7 +144,7 @@ def test_source_snapshot_skips_symlinked_files(tmp_path, monkeypatch):
     monkeypatch.setattr(AGENT, "ROOT", root)
     monkeypatch.setattr(
         AGENT, "run",
-        lambda args, **kwargs: "scripts/linked.md\\nscripts/safe.md"
+        lambda args, **kwargs: "scripts/linked.md\nscripts/safe.md"
     )
 
     snapshot = AGENT.collect_source_snapshot()
