@@ -1900,7 +1900,10 @@ MAX_IMAGE_DECODED_PIXELS = 16_000_000
 
 def open_bounded_image(raw: bytes) -> Image.Image:
     """Open an image only after checking its decoded pixel budget."""
-    image = Image.open(BytesIO(raw))
+    try:
+        image = Image.open(BytesIO(raw))
+    except (Image.DecompressionBombError, Image.DecompressionBombWarning) as exc:
+        raise HTTPException(status_code=413, detail="Изображение превышает безопасный лимит декодирования.") from exc
     width, height = image.size
     if width <= 0 or height <= 0 or width * height > MAX_IMAGE_DECODED_PIXELS:
         image.close()
