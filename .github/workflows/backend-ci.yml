@@ -13,6 +13,12 @@ on:
       - "sw.js"
       - "icons/**"
       - ".github/workflows/backend-ci.yml"
+      - ".github/workflows/self-development-review.yml"
+      - ".github/workflows/self-development-code-agent.yml"
+      - ".github/workflows/self-development-audit.yml"
+      - "docs/SELF_DEVELOPMENT.md"
+      - "scripts/omnia_self_development_*.py"
+      - "scripts/test_omnia_self_development_*.py"
   pull_request:
     paths:
       - "backend/**"
@@ -24,6 +30,12 @@ on:
       - "sw.js"
       - "icons/**"
       - ".github/workflows/backend-ci.yml"
+      - ".github/workflows/self-development-review.yml"
+      - ".github/workflows/self-development-code-agent.yml"
+      - ".github/workflows/self-development-audit.yml"
+      - "docs/SELF_DEVELOPMENT.md"
+      - "scripts/omnia_self_development_*.py"
+      - "scripts/test_omnia_self_development_*.py"
 
 jobs:
   test:
@@ -39,6 +51,9 @@ jobs:
           python-version: "3.12"
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
+      - name: Test OMNIA self-development reviewer boundaries
+        working-directory: .
+        run: python -m pytest -q scripts/test_omnia_self_development_review.py
       - name: Compile Python source
         run: python -m compileall -q .
       - name: Run tests
