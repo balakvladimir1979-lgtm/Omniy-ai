@@ -181,7 +181,8 @@ def validate_patch(patch: str) -> None:
             or path.is_absolute()
             or path.name in FORBIDDEN_FILES
             or path.name.startswith("omnia_self_development_")
-            or path.name.startswith("test_omnia_self_development_")
+            or path.name.startswith("test_")
+            or path.name.endswith("_test.py")
         ):
             raise ValueError(f"Patch attempts to modify a disallowed path: {name}")
         candidate = ROOT / path
