@@ -41,7 +41,7 @@ The second workflow, `.github/workflows/self-development-code-agent.yml`, implem
 The agent receives the selected issue, a bounded snapshot of tracked Python/Markdown source, the OpenAI API key, the GitHub Actions token, and a separate read-only branch-protection token. Before sending the issue or source snapshot to OpenAI, it scans for common secret formats and refuses to submit the context if a likely credential is found. It may propose a patch only under `backend/*.py`, `scripts/*.py`, and `docs/*.md`. It rejects workflow/configuration paths, path traversal, new/deleted/binary files, oversized patches, and camera/scanner or BQ-5520L tasks. It does not receive production credentials.
 
 Before opening a Draft PR it must pass:
-- Patch allowlist and size validation; the agent and all `omnia_self_development_*` / `test_omnia_self_development_*` safety modules are protected from self-modification.
+- Patch allowlist and size validation; the agent, all `omnia_self_development_*` safety modules, and every existing test file (`test_*.py` / `*_test.py`) are protected from modification. Human maintainers must add or revise tests separately.
 - `git apply --check`.
 - Python compilation for changed Python files.
 - The complete backend test suite, executed in a disposable Docker container.
