@@ -8644,9 +8644,9 @@ def extract_attachment_text(filename: str, raw: bytes) -> str:
                         break
             finally:
                 workbook.close()
-            result = "\\n".join(parts).strip()[:output_budget]
+            result = "\n".join(parts).strip()[:output_budget]
             if truncated:
-                result = (result + "\\n" + XLSX_LIMIT_NOTICE).strip()
+                result = (result + "\n" + XLSX_LIMIT_NOTICE).strip()
             return result[:MAX_ATTACHMENT_TEXT]
     except (BadZipFile, KeyError, ValueError, OSError) as exc:
         raise HTTPException(status_code=400, detail="Не удалось прочитать файл. Проверьте, что документ не повреждён.") from exc
