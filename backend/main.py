@@ -1274,6 +1274,27 @@ RATE_LIMIT_BUCKETS: dict[str, deque[float]] = defaultdict(deque)
 ALLOWED_ORIGINS = [x.strip() for x in os.getenv("OMNIA_ALLOWED_ORIGINS", "").split(",") if x.strip()]
 STATIC_DIR = Path(os.getenv("OMNIA_STATIC_DIR", str(Path(__file__).resolve().parent.parent))).resolve()
 APP_BACKGROUND_CANCEL_TIMEOUT_SECONDS = 1.0
+LEASE_HEARTBEAT_CANCEL_TIMEOUT_SECONDS = 1.0
+
+
+async def _cancel_lease_heartbeat_bounded(task: asyncio.Task, label: str) -> None:
+    """Cancel a lease heartbeat without allowing resistant cleanup to pin its caller."""
+    import logging
+
+    if task.done():
+        _consume_app_background_task_result(task)
+        return
+    task.cancel()
+    task.add_done_callback(_consume_app_background_task_result)
+    _done, still_running = await asyncio.wait(
+        {task}, timeout=LEASE_HEARTBEAT_CANCEL_TIMEOUT_SECONDS
+    )
+    if still_running:
+        logging.getLogger("omnia.lease").error(
+            "%s lease heartbeat did not stop within %.1f seconds after cancellation",
+            label,
+            LEASE_HEARTBEAT_CANCEL_TIMEOUT_SECONDS,
+        )
 
 
 def _consume_app_background_task_result(task: asyncio.Task) -> None:
@@ -7614,8 +7635,7 @@ async def telegram_webhook(request: Request, secret_token: str | None = Header(d
             )
         raise HTTPException(status_code=502, detail="Telegram reply could not be delivered") from exc
     finally:
-        heartbeat_task.cancel()
-        await asyncio.gather(heartbeat_task, return_exceptions=True)
+        await _cancel_lease_heartbeat_bounded(heartbeat_task, "Telegram update")
 
 
 class ReminderCreate(BaseModel):
@@ -7998,9 +8018,8 @@ async def reminder_worker():
                                             vapid_private_key=VAPID_PRIVATE_KEY, vapid_claims={"sub": VAPID_SUBJECT}
                                         )
                                     finally:
-                                        push_heartbeat_task.cancel()
-                                        await asyncio.gather(
-                                            push_heartbeat_task, return_exceptions=True
+                                        await _cancel_lease_heartbeat_bounded(
+                                            push_heartbeat_task, "push reminder"
                                         )
                                     await asyncio.to_thread(
                                         record_reminder_delivery_receipt,
