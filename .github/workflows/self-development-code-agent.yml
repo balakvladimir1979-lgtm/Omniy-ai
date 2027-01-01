@@ -23,8 +23,9 @@ concurrency:
 jobs:
   implement-approved-task:
     if: >-
-      (github.event_name == 'workflow_dispatch') ||
-      (github.event.label.name == 'omnia-selfdev-approved')
+      github.actor == github.repository_owner &&
+      ((github.event_name == 'workflow_dispatch') ||
+       (github.event.label.name == 'omnia-selfdev-approved'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
