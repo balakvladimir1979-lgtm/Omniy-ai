@@ -254,12 +254,29 @@ def provider_cooldown_until(provider_id: str) -> float:
     )
 
 
-OPENROUTER_MODELS = [
-    item.strip() for item in os.getenv(
-        "OPENROUTER_MODELS",
-        os.getenv("OPENROUTER_MODEL", "google/gemma-4-31b-it:free,nvidia/nemotron-3.5-super-vl:free,particle-ai/particle-1:free,google/gemma-4-26b-a4b-it:free,z-ai/glm-5.3:free,nvidia/nemotron-3-ultra-550b-a55b:free,nvidia/nemotron-3.5-lightning:free,recursive/flint-v1.1:free,openrouter/free")
-    ).split(",") if item.strip()
-]
+MAX_OPENROUTER_MODELS = 32
+MAX_PROVIDER_MODEL_ID_LENGTH = 160
+
+
+def bounded_model_list(raw: str) -> list[str]:
+    """Parse a bounded, de-duplicated list of provider model identifiers."""
+    models: list[str] = []
+    seen: set[str] = set()
+    for item in raw.split(","):
+        model = item.strip()
+        if not model or len(model) > MAX_PROVIDER_MODEL_ID_LENGTH or model in seen:
+            continue
+        seen.add(model)
+        models.append(model)
+        if len(models) >= MAX_OPENROUTER_MODELS:
+            break
+    return models
+
+
+OPENROUTER_MODELS = bounded_model_list(os.getenv(
+    "OPENROUTER_MODELS",
+    os.getenv("OPENROUTER_MODEL", "google/gemma-4-31b-it:free,nvidia/nemotron-3.5-super-vl:free,particle-ai/particle-1:free,google/gemma-4-26b-a4b-it:free,z-ai/glm-5.3:free,nvidia/nemotron-3-ultra-550b-a55b:free,nvidia/nemotron-3.5-lightning:free,recursive/flint-v1.1:free,openrouter/free")
+))
 
 
 def available_providers() -> list[dict[str, str]]:
@@ -279,13 +296,14 @@ def available_providers() -> list[dict[str, str]]:
     for name in provider_order:
         if name == "openrouter":
             shared_key = os.getenv("OPENROUTER_API_KEY", "")
-            configured_models = [
-                item.strip() for item in os.getenv("OPENROUTER_MODELS", "").split(",") if item.strip()
-            ] or list(OPENROUTER_MODELS)
+            configured_models = bounded_model_list(
+                os.getenv("OPENROUTER_MODELS", "")
+            ) or list(OPENROUTER_MODELS)
             # Dynamic free router selects an actually available free model and
             # filters for image understanding when the request includes an image.
             # Keep it as a final fallback after the explicitly preferred models.
             if "openrouter/free" not in configured_models:
+                configured_models = configured_models[:MAX_OPENROUTER_MODELS - 1]
                 configured_models.append("openrouter/free")
             previous_openrouter_configs = {
                 key: dict(value)
