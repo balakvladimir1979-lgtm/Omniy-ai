@@ -14,6 +14,45 @@ import main
 client = TestClient(main.app)
 
 
+def test_office_archive_expansion_limits_reject_oversized_member(monkeypatch):
+    from io import BytesIO
+
+    monkeypatch.setattr(main, "MAX_OFFICE_ARCHIVE_MEMBER_BYTES", 8)
+    archive_buffer = BytesIO()
+    with main.ZipFile(archive_buffer, "w") as archive:
+        archive.writestr("word/document.xml", "x" * 9)
+    with main.ZipFile(BytesIO(archive_buffer.getvalue())) as archive:
+        with pytest.raises(ValueError, match="office_archive_member_too_large"):
+            main.validate_office_archive_limits(archive)
+
+
+def test_office_archive_expansion_limits_reject_total_expansion(monkeypatch):
+    from io import BytesIO
+
+    monkeypatch.setattr(main, "MAX_OFFICE_ARCHIVE_MEMBER_BYTES", 10)
+    monkeypatch.setattr(main, "MAX_OFFICE_ARCHIVE_UNCOMPRESSED_BYTES", 15)
+    archive_buffer = BytesIO()
+    with main.ZipFile(archive_buffer, "w") as archive:
+        archive.writestr("a.xml", "x" * 10)
+        archive.writestr("b.xml", "y" * 10)
+    with main.ZipFile(BytesIO(archive_buffer.getvalue())) as archive:
+        with pytest.raises(ValueError, match="office_archive_expansion_too_large"):
+            main.validate_office_archive_limits(archive)
+
+
+def test_office_archive_expansion_limits_reject_too_many_members(monkeypatch):
+    from io import BytesIO
+
+    monkeypatch.setattr(main, "MAX_OFFICE_ARCHIVE_MEMBERS", 1)
+    archive_buffer = BytesIO()
+    with main.ZipFile(archive_buffer, "w") as archive:
+        archive.writestr("one.xml", "1")
+        archive.writestr("two.xml", "2")
+    with main.ZipFile(BytesIO(archive_buffer.getvalue())) as archive:
+        with pytest.raises(ValueError, match="office_archive_too_many_members"):
+            main.validate_office_archive_limits(archive)
+
+
 def memory_verifier_authorization(verifier_id="reviewer-1"):
     return "Bearer " + main.serializer().dumps({
         "scope": "memory-verifier", "verifier_id": verifier_id
