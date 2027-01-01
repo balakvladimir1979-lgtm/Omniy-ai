@@ -1340,6 +1340,7 @@ IMAGE_RATE_LIMIT = int(os.getenv("OMNIA_IMAGE_RATE_LIMIT", "5"))
 DIAGNOSTIC_RATE_LIMIT = int(os.getenv("OMNIA_DIAGNOSTIC_RATE_LIMIT", "3"))
 RATE_LIMIT_BUCKETS: dict[str, deque[float]] = defaultdict(deque)
 RATE_LIMIT_MAX_BUCKETS = 10000
+RATE_LIMIT_BUCKET_RETENTION_SECONDS = 86400
 RATE_LIMIT_BUCKETS_LOCK = Lock()
 ALLOWED_ORIGINS = [x.strip() for x in os.getenv("OMNIA_ALLOWED_ORIGINS", "").split(",") if x.strip()]
 STATIC_DIR = Path(os.getenv("OMNIA_STATIC_DIR", str(Path(__file__).resolve().parent.parent))).resolve()
@@ -1467,7 +1468,7 @@ def enforce_rate_limit(key: str, limit: int, window_seconds: int) -> None:
             if bucket is None:
                 stale_keys = [
                     bucket_key for bucket_key, timestamps in RATE_LIMIT_BUCKETS.items()
-                    if not timestamps or now - timestamps[-1] >= window_seconds
+                    if not timestamps or now - timestamps[-1] >= RATE_LIMIT_BUCKET_RETENTION_SECONDS
                 ]
                 for stale_key in stale_keys:
                     RATE_LIMIT_BUCKETS.pop(stale_key, None)
