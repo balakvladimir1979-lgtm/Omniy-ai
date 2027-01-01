@@ -106,7 +106,7 @@ def test_http_error_diagnostics_report_gateway_message_without_leaking_secrets()
 def test_offline_audit_needs_no_paid_model_and_never_claims_clean_bill_of_health():
     audit = AUDITOR.request_audit(
         {"number": 1, "title": "test", "base": {"ref": "main"}, "head": {"ref": "core/selfdev-test"}},
-        "===== app.py (modified) =====\\n+value = 1\\n",
+        "===== app.py (modified) =====\n+value = 1\n",
     )
     assert audit["verdict"] == "insufficient_context"
     assert "cannot establish correctness" in audit["summary"]
@@ -116,7 +116,7 @@ def test_offline_audit_needs_no_paid_model_and_never_claims_clean_bill_of_health
 def test_offline_audit_flags_dangerous_added_patterns_with_filename():
     audit = AUDITOR.request_audit(
         {"number": 2, "title": "test", "base": {"ref": "main"}, "head": {"ref": "core/selfdev-test"}},
-        "===== app.py (modified) =====\\n+subprocess.run(command, shell=True)\\n",
+        "===== app.py (modified) =====\n+subprocess.run(command, shell=True)\n",
     )
     assert audit["verdict"] == "findings"
     assert audit["findings"][0]["severity"] == "high"
