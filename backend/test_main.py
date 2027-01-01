@@ -78,7 +78,11 @@ def test_xlsx_extraction_stops_all_sheets_at_text_limit(monkeypatch):
     workbook = FakeWorkbook()
     monkeypatch.setattr(openpyxl, "load_workbook", lambda *args, **kwargs: workbook)
 
-    extracted = main.extract_attachment_text("sample.xlsx", b"placeholder")
+    archive_buffer = __import__("io").BytesIO()
+    with main.ZipFile(archive_buffer, "w") as archive:
+        archive.writestr("xl/workbook.xml", "<workbook/>")
+
+    extracted = main.extract_attachment_text("sample.xlsx", archive_buffer.getvalue())
 
     assert len(extracted) <= main.MAX_ATTACHMENT_TEXT
     assert first.iterated
