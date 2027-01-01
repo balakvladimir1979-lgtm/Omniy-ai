@@ -35,6 +35,18 @@ def test_max_output_tokens_is_bounded(monkeypatch):
     assert main.bounded_int_env("OMNIA_MAX_OUTPUT_TOKENS", 1200, 64, 4096) == 4096
 
 
+@pytest.mark.parametrize(("raw", "expected"), [
+    ("1", 300),
+    ("604800", 604800),
+    ("99999999", 2592000),
+    ("-60", 300),
+    ("invalid", 604800),
+])
+def test_session_max_age_is_bounded(monkeypatch, raw, expected):
+    monkeypatch.setenv("OMNIA_SESSION_MAX_AGE", raw)
+    assert main.bounded_int_env("OMNIA_SESSION_MAX_AGE", 604800, 300, 2592000) == expected
+
+
 def test_uploaded_file_is_closed_when_read_fails(monkeypatch):
     from types import SimpleNamespace
 
