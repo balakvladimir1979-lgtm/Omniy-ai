@@ -21,13 +21,13 @@ MAX_CONTEXT_CHARS = 45_000
 LABEL = "omnia-self-development"
 
 SECRET_PATTERNS = (
-    re.compile(r"\\bsk-[A-Za-z0-9_-]{20,}\\b"),
-    re.compile(r"\\bgh[pousr]_[A-Za-z0-9_]{20,}\\b"),
-    re.compile(r"\\bgithub_pat_[A-Za-z0-9_]{20,}\\b"),
-    re.compile(r"\\bAKIA[0-9A-Z]{16}\\b"),
-    re.compile(r"\\bAIza[0-9A-Za-z_-]{30,}\\b"),
+    re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b"),
+    re.compile(r"\bgh[pousr]_[A-Za-z0-9_]{20,}\b"),
+    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"),
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+    re.compile(r"\bAIza[0-9A-Za-z_-]{30,}\b"),
     re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
-    re.compile(r"""(?i)\\b(?:password|passwd|client_secret|api_key)\\s*[:=]\\s*['"][^'"]{8,}"""),
+    re.compile(r"""(?i)\b(?:password|passwd|client_secret|api_key)\s*[:=]\s*['"][^'"]{8,}"""),
 )
 
 
