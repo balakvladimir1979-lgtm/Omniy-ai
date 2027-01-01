@@ -51,6 +51,7 @@ def test_auditor_accepts_only_generated_or_staged_self_development_branches():
     assert AUDITOR.is_auditable_branch("omnia/selfdev-issue-123")
     assert AUDITOR.is_auditable_branch("core/selfdev-audit-fail-closed-20270101")
     assert AUDITOR.is_auditable_branch("core/omnia-self-development-cycle-20270101")
+    assert AUDITOR.is_auditable_branch("core/omnia-offline-audit-20270101")
     assert not AUDITOR.is_auditable_branch("feature/unrelated")
 
 
@@ -62,7 +63,7 @@ def test_http_error_diagnostics_include_provider_code_and_redact_credentials():
         '"message":"Slow down; token ' + fake_token + ' must not leak"}}'
     ).encode("utf-8")
     error = urllib.error.HTTPError(
-        "https://api.openai.com/v1/responses", 429, "Too Many Requests", headers, io.BytesIO(body)
+        "https://api.github.com/repos/example/repo/pulls/1", 429, "Too Many Requests", headers, io.BytesIO(body)
     )
 
     message = AUDITOR.describe_http_error(error)
@@ -81,7 +82,7 @@ def test_http_error_diagnostics_handle_non_json_body():
         "https://api.openai.com/v1/responses", 503, "Unavailable", {}, io.BytesIO(b"not-json")
     )
     message = AUDITOR.describe_http_error(error)
-    assert "OpenAI API HTTP 503" in message
+    assert "GitHub API HTTP 503" in message
     assert "reason=Unavailable" in message
     assert "body=not-json" in message
 
