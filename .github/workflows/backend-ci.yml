@@ -58,7 +58,7 @@ jobs:
         run: pip install -r requirements-dev.txt
       - name: Test OMNIA self-development reviewer boundaries
         working-directory: .
-        run: python -m pytest -q scripts/test_omnia_self_development_review.py
+        run: python -m pytest -q scripts/test_omnia_self_development_review.py scripts/test_omnia_self_development_workflows.py
       - name: Compile Python source
         run: python -m compileall -q .
       - name: Run tests
