@@ -6847,7 +6847,7 @@ def test_memory_verification_records_auditable_decision_atomically(monkeypatch):
             evidence_ids=[11, 12],
             rationale="Сопоставлены первичные документы и независимая запись каталога."
         ),
-        "reviewer-1",
+        memory_verifier_authorization("reviewer-1"),
     )
     assert result["verification_status"] == "verified"
     assert result["event_id"] == 31
