@@ -59,3 +59,28 @@ def test_rejects_empty_and_oversized_patches():
         except ValueError:
             continue
         raise AssertionError("invalid patch was accepted")
+
+def test_rejects_self_modification_of_agent_and_guard_tests():
+    for path in (
+        "scripts/omnia_self_development_agent.py",
+        "scripts/omnia_self_development_review.py",
+        "scripts/test_omnia_self_development_agent.py",
+    ):
+        try:
+            AGENT.validate_patch(patch_for(path))
+        except ValueError:
+            continue
+        raise AssertionError(f"protected self-development file accepted: {path}")
+
+
+def test_rejects_file_deletions():
+    patch = (
+        "diff --git a/backend/omnia_logic.py b/backend/omnia_logic.py\\n"
+        "--- a/backend/omnia_logic.py\\n+++ /dev/null\\n"
+        "@@ -1 +0,0 @@\\n-old\\n"
+    )
+    try:
+        AGENT.validate_patch(patch)
+    except ValueError:
+        return
+    raise AssertionError("file deletion patch was accepted")
