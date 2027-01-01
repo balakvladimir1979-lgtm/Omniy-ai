@@ -58,6 +58,21 @@ class OrderLifecycleTests(unittest.TestCase):
                 owner_approval_verified=True,
             )
 
+
+    def test_payment_requires_independent_settlement_evidence(self):
+        current = OrderState("o1", "owner", "awaiting_payment", 7)
+        with self.assertRaisesRegex(OrderTransitionError, "verified_payment_evidence_required"):
+            validate_transition(
+                current, owner_id="owner", expected_revision=7,
+                next_status="paid", owner_approval_verified=True,
+            )
+        paid = validate_transition(
+            current, owner_id="owner", expected_revision=7,
+            next_status="paid", owner_approval_verified=True,
+            payment_settlement_verified=True,
+        )
+        self.assertEqual((paid.status, paid.revision), ("paid", 8))
+
     def test_terminal_states_cannot_be_reopened(self):
         with self.assertRaisesRegex(OrderTransitionError, "transition_not_allowed"):
             validate_transition(
