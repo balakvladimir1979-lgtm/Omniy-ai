@@ -87,12 +87,12 @@ def test_rejects_file_deletions():
 
 def test_rejects_mode_changes_and_renames():
     for header in (
-        "new mode 120000\\n",
-        "rename from backend/omnia_logic.py\\nrename to docs/renamed.md\\n",
-        "old mode 100644\\nnew mode 100755\\n",
+        "new mode 120000\n",
+        "rename from backend/omnia_logic.py\nrename to docs/renamed.md\n",
+        "old mode 100644\nnew mode 100755\n",
     ):
         patch = patch_for("backend/omnia_logic.py").replace(
-            "@@ -1 +1 @@\\n", header + "@@ -1 +1 @@\\n"
+            "@@ -1 +1 @@\n", header + "@@ -1 +1 @@\n"
         )
         try:
             AGENT.validate_patch(patch)
