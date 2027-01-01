@@ -2819,7 +2819,8 @@ def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, obj
         token for token in re.findall(r"[a-zа-яё0-9]{3,}", query.casefold())
         if token not in stop_words
     ]
-    query_terms = set(dict.fromkeys(query_tokens[:32]))
+    distinct_query_tokens = list(dict.fromkeys(query_tokens))
+    query_terms = set(distinct_query_tokens[:32])
     if not query_terms:
         return []
     # Build a safe OR query from already-tokenized alphanumeric terms. This
