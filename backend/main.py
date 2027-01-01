@@ -7039,6 +7039,8 @@ def claim_telegram_update(update_id: int, lease_owner: str) -> str:
         ).fetchone()
         if existing and existing.get("status") == "completed":
             return "completed"
+        if existing and existing.get("status") == "delivery_unknown":
+            return "delivery_unknown"
         return "busy"
 
 
@@ -7223,7 +7225,12 @@ async def telegram_webhook(request: Request, secret_token: str | None = Header(d
         return {"ok": True}
     lease_owner = uuid.uuid4().hex
     claim_state = claim_telegram_update(update_id, lease_owner)
-    if claim_state == "completed":
+    if claim_state in {"completed", "delivery_unknown"}:
+        if claim_state == "delivery_unknown":
+            logger.warning(
+                "Telegram update %s has an ambiguous delivery outcome; automatic replay suppressed",
+                update_id,
+            )
         return {"ok": True}
     if claim_state != "claimed":
         # Ask Telegram to retry after the active worker finishes or its lease expires.
