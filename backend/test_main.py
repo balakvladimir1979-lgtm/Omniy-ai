@@ -211,6 +211,30 @@ def test_telegram_webhook_skips_completed_update_without_invoking_assistant(monk
     assert response.json() == {"ok": True}
 
 
+def test_telegram_webhook_acknowledges_delivery_unknown_without_replaying(monkeypatch):
+    monkeypatch.setattr(main, "TELEGRAM_BOT_TOKEN", "test-bot-token")
+    monkeypatch.setattr(main, "TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret-long-enough")
+    monkeypatch.setattr(main, "TELEGRAM_ALLOWED_USER_IDS", {"123"})
+    monkeypatch.setattr(main, "available_providers", lambda: [{"id": "test-provider"}])
+    monkeypatch.setattr(main, "claim_telegram_update", lambda update_id, owner: "delivery_unknown")
+
+    def unexpected_provider_call(*args, **kwargs):
+        raise AssertionError("An ambiguous Telegram delivery must not invoke the assistant again")
+
+    monkeypatch.setattr(main, "route_with_web_research", unexpected_provider_call)
+    response = client.post(
+        "/v1/telegram/webhook",
+        headers={"X-Telegram-Bot-Api-Secret-Token": "test-webhook-secret-long-enough"},
+        json={"update_id": 9006, "message": {
+            "text": "Неопределённая доставка",
+            "from": {"id": 123},
+            "chat": {"id": 123, "type": "private"},
+        }},
+    )
+    assert response.status_code == 200
+    assert response.json() == {"ok": True}
+
+
 def test_telegram_webhook_requests_retry_while_same_update_is_processing(monkeypatch):
     monkeypatch.setattr(main, "TELEGRAM_BOT_TOKEN", "test-bot-token")
     monkeypatch.setattr(main, "TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret-long-enough")
