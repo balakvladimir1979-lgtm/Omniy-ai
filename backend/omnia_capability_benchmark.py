@@ -18,6 +18,8 @@ from typing import Any
 MAX_CASES = 2000
 MAX_CAPABILITIES = 50
 MAX_ID_LENGTH = 120
+MAX_CASE_VALUE_CHARS = 10_000
+MAX_DATASET_CHARS = 2_000_000
 SUPPORTED_EVALUATORS = {"exact_match", "normalized_text", "numeric_tolerance"}
 
 
@@ -40,7 +42,10 @@ def _normalized_text(value: Any) -> str:
 def _finite_number(value: Any, field: str) -> float:
     if not isinstance(value, (int, float)) or isinstance(value, bool):
         raise ValueError(f"{field} must be a finite number")
-    number = float(value)
+    try:
+        number = float(value)
+    except (OverflowError, TypeError, ValueError) as exc:
+        raise ValueError(f"{field} must be a finite number") from exc
     if not math.isfinite(number):
         raise ValueError(f"{field} must be a finite number")
     return number
@@ -74,7 +79,7 @@ def _validate_cases(cases: object) -> tuple[list[dict[str, Any]], str]:
             raise ValueError(f"case {case_id} has an invalid capability")
         capability = capability.strip()
         capabilities.add(capability)
-        if evaluator not in SUPPORTED_EVALUATORS:
+        if not isinstance(evaluator, str) or evaluator not in SUPPORTED_EVALUATORS:
             raise ValueError(f"case {case_id} uses an unsupported evaluator")
         expected = raw["expected"]
         item: dict[str, Any] = {
@@ -83,7 +88,9 @@ def _validate_cases(cases: object) -> tuple[list[dict[str, Any]], str]:
             "evaluator": evaluator,
             "expected": expected,
         }
-        _canonical(expected)
+        encoded_expected = _canonical(expected)
+        if len(encoded_expected) > MAX_CASE_VALUE_CHARS:
+            raise ValueError(f"case {case_id}.expected exceeds the maximum serialized value size")
         if evaluator == "normalized_text":
             _normalized_text(expected)
         if evaluator == "numeric_tolerance":
@@ -98,7 +105,10 @@ def _validate_cases(cases: object) -> tuple[list[dict[str, Any]], str]:
     if len(capabilities) > MAX_CAPABILITIES:
         raise ValueError(f"benchmark cannot exceed {MAX_CAPABILITIES} capabilities")
     normalized.sort(key=lambda item: item["case_id"])
-    fingerprint = hashlib.sha256(_canonical(normalized).encode("utf-8")).hexdigest()
+    encoded_dataset = _canonical(normalized)
+    if len(encoded_dataset.encode("utf-8")) > MAX_DATASET_CHARS:
+        raise ValueError("benchmark dataset exceeds the maximum serialized size")
+    fingerprint = hashlib.sha256(encoded_dataset.encode("utf-8")).hexdigest()
     return normalized, fingerprint
 
 
