@@ -90,6 +90,41 @@ def test_xlsx_extraction_stops_all_sheets_at_text_limit(monkeypatch):
     assert workbook.closed
 
 
+def test_open_bounded_image_rejects_excessive_decoded_pixels(monkeypatch):
+    class FakeImage:
+        size = (5000, 5000)
+        closed = False
+        loaded = False
+
+        def close(self):
+            self.closed = True
+
+        def load(self):
+            self.loaded = True
+
+    fake = FakeImage()
+    monkeypatch.setattr(main.Image, "open", lambda *args, **kwargs: fake)
+
+    with pytest.raises(main.HTTPException) as error:
+        main.open_bounded_image(b"image-header")
+
+    assert error.value.status_code == 413
+    assert fake.closed
+    assert not fake.loaded
+
+
+def test_open_bounded_image_maps_pillow_decompression_bomb(monkeypatch):
+    def reject_image(*args, **kwargs):
+        raise main.Image.DecompressionBombError("pixel limit")
+
+    monkeypatch.setattr(main.Image, "open", reject_image)
+
+    with pytest.raises(main.HTTPException) as error:
+        main.open_bounded_image(b"image-header")
+
+    assert error.value.status_code == 413
+
+
 def memory_verifier_authorization(verifier_id="reviewer-1"):
     return "Bearer " + main.serializer().dumps({
         "scope": "memory-verifier", "verifier_id": verifier_id
