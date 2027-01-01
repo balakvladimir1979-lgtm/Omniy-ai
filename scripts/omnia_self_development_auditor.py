@@ -42,13 +42,22 @@ def api_request(path: str, token: str, *, method: str = "GET", payload: dict | N
 
 def fetch_pr_diff(repo: str, number: int, token: str) -> tuple[dict, str]:
     pr = api_request(f"/repos/{repo}/pulls/{number}", token)
-    files = api_request(f"/repos/{repo}/pulls/{number}/files?per_page=100", token)
+    files = []
+    for page in range(1, 4):
+        page_files = api_request(
+            f"/repos/{repo}/pulls/{number}/files?per_page=100&page={page}", token
+        )
+        if not isinstance(page_files, list):
+            raise RuntimeError("GitHub returned an invalid pull request files page")
+        files.extend(page_files)
+        if len(page_files) < 100:
+            break
     chunks = []
     for item in files:
         filename = str(item.get("filename", ""))
         status = str(item.get("status", "unknown"))
         patch = item.get("patch")
-        chunks.append(f"\n===== {filename} ({status}) =====\n{patch or '[patch unavailable]'}")
+        chunks.append(f"\n===== {filename} ({status}) =====\n{patch if patch is not None else '[patch unavailable]'}")
     diff = "\n".join(chunks)
     return pr, diff
 
@@ -199,6 +208,13 @@ def main() -> int:
             "The diff was **not** processed further. Remove the suspected credential and rotate it if it is real."
         ))
         raise ValueError("Potential secret detected in PR diff; audit blocked")
+    if "[patch unavailable]" in diff:
+        upsert_comment(repo, number, token, (
+            f"{MARKER}\n## OMNIA independent code audit\n\n"
+            "**Incomplete diff: manual review required**\n\n"
+            "GitHub did not provide patch content for one or more changed files. The local auditor cannot inspect those changes or certify the diff."
+        ))
+        raise ValueError("PR diff is incomplete; audit blocked")
     if len(diff) > MAX_DIFF_CHARS:
         upsert_comment(repo, number, token, (
             f"{MARKER}\n## OMNIA independent code audit\n\n"
