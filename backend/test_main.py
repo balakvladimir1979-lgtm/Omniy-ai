@@ -1732,7 +1732,7 @@ def test_memory_search_reports_exact_lexical_and_russian_fts_method(monkeypatch)
     assert result["method"] == "postgres_simple_and_russian_full_text_plus_keyword_ranking"
     assert result["items"] == []
     assert result["diagnostics"] == []
-    assert result["completeness"] == "complete"
+    assert result["completeness"] == "complete_within_configured_limits"
 
 
 def test_memory_search_exposes_truncated_query_diagnostic(monkeypatch):
