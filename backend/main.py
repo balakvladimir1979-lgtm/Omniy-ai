@@ -7332,12 +7332,14 @@ def reminder_connection():
                         CREATE TABLE IF NOT EXISTS omnia_reminder_delivery_receipts (
                             reminder_id BIGINT NOT NULL REFERENCES omnia_reminders(id) ON DELETE CASCADE,
                             endpoint TEXT NOT NULL,
-                            outcome TEXT NOT NULL CHECK (outcome IN ('delivered', 'gone')),
+                            outcome TEXT NOT NULL CHECK (outcome IN ('delivered', 'gone', 'delivery_unknown')),
                             subscription_fingerprint TEXT NOT NULL DEFAULT '',
                             recorded_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
                             PRIMARY KEY (reminder_id, endpoint)
                         )
                     """)
+                    conn.execute("ALTER TABLE omnia_reminder_delivery_receipts DROP CONSTRAINT IF EXISTS omnia_reminder_delivery_receipts_outcome_check")
+                    conn.execute("ALTER TABLE omnia_reminder_delivery_receipts ADD CONSTRAINT omnia_reminder_delivery_receipts_outcome_check CHECK (outcome IN ('delivered', 'gone', 'delivery_unknown'))")
                     conn.execute("ALTER TABLE omnia_reminder_delivery_receipts ADD COLUMN IF NOT EXISTS subscription_fingerprint TEXT NOT NULL DEFAULT ''")
                     conn.execute("CREATE INDEX IF NOT EXISTS idx_omnia_reminder_delivery_receipts_recorded ON omnia_reminder_delivery_receipts (recorded_at)")
                     conn.execute("CREATE INDEX IF NOT EXISTS idx_omnia_reminders_claimable ON omnia_reminders (due_at, delivery_lease_expires_at) WHERE sent_at IS NULL")
@@ -7505,7 +7507,7 @@ def record_reminder_delivery_receipt(
     p256dh: str,
     auth: str,
 ) -> None:
-    if outcome not in {"delivered", "gone"}:
+    if outcome not in {"delivered", "gone", "delivery_unknown"}:
         raise ValueError("Unsupported reminder delivery receipt outcome")
     fingerprint = push_subscription_fingerprint(p256dh, auth)
     with reminder_connection() as conn:
@@ -7592,6 +7594,11 @@ def count_delivered_reminder_subscriptions(
     return sum(1 for row in subscriptions if receipts.get(row["endpoint"]) == "delivered")
 
 
+def reminder_receipt_is_resolved(outcome: str | None) -> bool:
+    """An ambiguous external outcome is persisted but never treated as resolved."""
+    return outcome in {"delivered", "gone"}
+
+
 def reminder_delivery_is_complete(subscription_count: int, resolved_count: int, delivered_count: int) -> bool:
     """Only complete a reminder after every subscription has a resolved outcome."""
     return (
@@ -7631,7 +7638,9 @@ async def reminder_worker():
                             for row in subscriptions:
                                 prior_outcome = receipts.get(row["endpoint"])
                                 if prior_outcome is not None:
-                                    resolved += 1
+                                    if reminder_receipt_is_resolved(prior_outcome):
+                                        resolved += 1
+                                    # delivery_unknown blocks replay but does not resolve delivery.
                                     continue
                                 # Do not send after lease expiry or after another worker reclaimed this reminder.
                                 owns_live_claim = await asyncio.to_thread(
@@ -7653,6 +7662,14 @@ async def reminder_worker():
                                         stale.append(row)
                                         resolved += 1
                                         continue
+                                    # Persist the ambiguity fence before the external request.
+                                    # A crash after this write must not trigger a blind resend.
+                                    await asyncio.to_thread(
+                                        record_reminder_delivery_receipt,
+                                        reminder["id"], row["endpoint"], "delivery_unknown",
+                                        row["p256dh"], row["auth"],
+                                    )
+                                    receipts[row["endpoint"]] = "delivery_unknown"
                                     push_lease_lost = asyncio.Event()
                                     push_heartbeat_task = asyncio.create_task(
                                         reminder_claim_lease_heartbeat(
