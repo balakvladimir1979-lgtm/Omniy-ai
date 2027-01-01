@@ -497,30 +497,44 @@ def search_web_sync(query: str, max_results: int = 6, timeout_seconds: int = 12,
 
 
 async def independent_web_search(query: str, max_results: int = 6, timeout_seconds: int = 20) -> list[dict[str, str]]:
-    """Search several genuinely different public indexes with bounded fallback.
-
-    DDGS accepts a comma-separated backend chain and moves to another engine
-    when one is blocked. Avoid launching three overlapping DDGS requests
-    (auto often already fans out to the same engines).
-    """
+    """Search distinct public indexes within one total deadline across fallback chains."""
     import logging
     logger = logging.getLogger("omnia.search")
-    safe_timeout = max(5, min(14, int(timeout_seconds) - 2))
+    total_timeout = max(1, min(30, int(timeout_seconds)))
+    safe_timeout = max(1, min(14, total_timeout - 2))
+    safe_max_results = max(0, min(12, int(max_results)))
+    if safe_max_results == 0:
+        return []
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + total_timeout
     backend_chains = (
         "google,duckduckgo,mojeek,yandex,yahoo,bing,brave",
         "startpage,wikipedia",
     )
     combined, seen = [], set()
     failed_chains = 0
+    attempted_chains = 0
     for backend_chain in backend_chains:
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            break
+        attempted_chains += 1
+        backend_timeout = max(1, min(safe_timeout, int(remaining)))
         try:
             batch = await asyncio.wait_for(
                 asyncio.to_thread(
-                    search_web_sync, query[:700], max_results,
-                    safe_timeout, backend_chain,
+                    search_web_sync, query[:700], safe_max_results,
+                    backend_timeout, backend_chain,
                 ),
-                timeout=safe_timeout + 3,
+                timeout=remaining,
             )
+        except asyncio.TimeoutError:
+            failed_chains += 1
+            logger.warning(
+                "Web search backend chain %s exceeded total search deadline",
+                backend_chain,
+            )
+            break
         except Exception as exc:
             failed_chains += 1
             logger.warning(
@@ -533,15 +547,15 @@ async def independent_web_search(query: str, max_results: int = 6, timeout_secon
             if url and url not in seen:
                 seen.add(url)
                 combined.append({**item, "search_backend": backend_chain})
-        if len(combined) >= max_results:
+        if len(combined) >= safe_max_results:
             break
-    if failed_chains == len(backend_chains):
+    if attempted_chains and failed_chains == attempted_chains:
         raise RuntimeError("all_independent_search_backends_failed")
     logger.info(
         "Independent search query returned %s unique links across fallback chains",
         len(combined),
     )
-    return combined[:max_results]
+    return combined[:safe_max_results]
 
 
 class _SearchPageParser(HTMLParser):
