@@ -1339,6 +1339,9 @@ TEAM_RATE_LIMIT = int(os.getenv("OMNIA_TEAM_RATE_LIMIT", "3"))
 IMAGE_RATE_LIMIT = int(os.getenv("OMNIA_IMAGE_RATE_LIMIT", "5"))
 DIAGNOSTIC_RATE_LIMIT = int(os.getenv("OMNIA_DIAGNOSTIC_RATE_LIMIT", "3"))
 RATE_LIMIT_BUCKETS: dict[str, deque[float]] = defaultdict(deque)
+RATE_LIMIT_MAX_BUCKETS = 10000
+RATE_LIMIT_BUCKET_RETENTION_SECONDS = 86400
+RATE_LIMIT_BUCKETS_LOCK = Lock()
 ALLOWED_ORIGINS = [x.strip() for x in os.getenv("OMNIA_ALLOWED_ORIGINS", "").split(",") if x.strip()]
 STATIC_DIR = Path(os.getenv("OMNIA_STATIC_DIR", str(Path(__file__).resolve().parent.parent))).resolve()
 APP_BACKGROUND_CANCEL_TIMEOUT_SECONDS = 1.0
@@ -1460,12 +1463,26 @@ def enforce_rate_limit(key: str, limit: int, window_seconds: int) -> None:
 
     if not DATABASE_URL:
         now = time.monotonic()
-        bucket = RATE_LIMIT_BUCKETS[key]
-        while bucket and now - bucket[0] >= window_seconds:
-            bucket.popleft()
-        if len(bucket) >= limit:
-            raise HTTPException(status_code=429, detail="Too many requests; try again later")
-        bucket.append(now)
+        with RATE_LIMIT_BUCKETS_LOCK:
+            bucket = RATE_LIMIT_BUCKETS.get(key)
+            if bucket is None:
+                stale_keys = [
+                    bucket_key for bucket_key, timestamps in RATE_LIMIT_BUCKETS.items()
+                    if not timestamps or now - timestamps[-1] >= RATE_LIMIT_BUCKET_RETENTION_SECONDS
+                ]
+                for stale_key in stale_keys:
+                    RATE_LIMIT_BUCKETS.pop(stale_key, None)
+                if len(RATE_LIMIT_BUCKETS) >= RATE_LIMIT_MAX_BUCKETS:
+                    raise HTTPException(
+                        status_code=503,
+                        detail="Local rate limiter capacity is temporarily exhausted",
+                    )
+                bucket = RATE_LIMIT_BUCKETS[key]
+            while bucket and now - bucket[0] >= window_seconds:
+                bucket.popleft()
+            if len(bucket) >= limit:
+                raise HTTPException(status_code=429, detail="Too many requests; try again later")
+            bucket.append(now)
         return
 
     bucket_key = hashlib.sha256(key.encode("utf-8", errors="replace")).hexdigest()
