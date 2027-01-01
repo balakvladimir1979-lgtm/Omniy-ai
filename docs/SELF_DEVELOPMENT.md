@@ -34,9 +34,21 @@ The agent may not:
 
 All issue proposals are unapproved suggestions. Implementation remains in a separate branch and Draft PR, with CI and independent review. Human approval is required before merging or deployment.
 
-## Next stage: controlled code-writing agent
+## Stage 2: issue-approved code-writing agent
 
-A true code-writing cycle requires a separate execution environment with narrowly scoped repository write access, model/API credentials, task/time/token budgets, branch-only commits, automated tests, secret redaction, audit logs, and a hard stop on failed checks. It must never receive production credentials or merge/deploy permissions. This first stage intentionally does not grant those capabilities.
+The second workflow, `.github/workflows/self-development-code-agent.yml`, implements a constrained code-writing cycle. It starts only when an open issue receives the `omnia-selfdev-approved` label, or when a maintainer manually dispatches it with an issue number. The agent re-checks the label and issue state through the GitHub API.
+
+The agent receives only the selected issue, a bounded snapshot of tracked Python/Markdown source, the OpenAI API key, and a GitHub Actions token scoped by the workflow. It may propose a patch only under `backend/*.py`, `scripts/*.py`, and `docs/*.md`. It rejects workflow/configuration paths, path traversal, new/deleted/binary files, oversized patches, and camera/scanner or BQ-5520L tasks. It does not receive production credentials.
+
+Before opening a Draft PR it must pass:
+- Patch allowlist and size validation.
+- `git apply --check`.
+- Python compilation for changed Python files.
+- `pytest -q backend/test_main.py`.
+
+It creates a new issue-specific branch and Draft PR, then comments on the issue. Existing branches are never overwritten. Failed checks stop the run before commit/PR creation. The generated code remains untrusted and requires full independent review and CI. The agent has no merge, deployment, database, or production permissions.
+
+The approval label is a human gate for each individual task. This is intentional: OMNIA may independently research and draft changes, but each code-writing task must be explicitly approved. Once the workflow is on the default branch and API settings are configured, adding the approval label starts the cycle automatically.
 
 ## Honesty about current operation
 
