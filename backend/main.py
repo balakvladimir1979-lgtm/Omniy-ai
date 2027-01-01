@@ -1462,6 +1462,38 @@ async def require_session(authorization: str | None = Header(default=None)) -> N
     if not isinstance(claims, dict) or claims.get("scope") != "mobile-chat":
         raise HTTPException(status_code=403, detail="Mobile creator session required")
 
+@app.middleware("http")
+async def creator_only_api_access(request: Request, call_next):
+    """Require the creator session for every API route unless explicitly public.
+
+    The login endpoint must remain reachable to establish a session. Telegram's
+    webhook has its own constant-time secret check and sender allowlist. All
+    other /v1 routes are closed by default, including routes added in future.
+    """
+    path = request.url.path
+    if (
+        not path.startswith("/v1/")
+        or request.method == "OPTIONS"
+        or (path == "/v1/session" and request.method == "POST")
+        or path == "/v1/telegram/webhook"
+    ):
+        return await call_next(request)
+
+    # Respect explicit FastAPI dependency overrides used by isolated tests.
+    if require_creator_session in request.app.dependency_overrides:
+        return await call_next(request)
+
+    try:
+        await require_creator_session(request.headers.get("authorization"))
+    except HTTPException as exc:
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"detail": exc.detail},
+            headers=exc.headers,
+        )
+    return await call_next(request)
+
+
 async def require_creator_session(authorization: str | None = Header(default=None)) -> None:
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="Sign in required")
@@ -1473,7 +1505,7 @@ async def require_creator_session(authorization: str | None = Header(default=Non
         raise HTTPException(status_code=403,detail="Creator approval required")
 
 
-async def require_memory_verifier_session(authorization: str | None = Header(default=None)) -> str:
+def require_memory_verifier_session(authorization: str | None = Header(default=None)) -> str:
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="Memory verifier sign-in required")
     try:
@@ -3594,9 +3626,12 @@ def assess_evidence_source_diversity(urls: list[str]) -> dict[str, object]:
 def record_memory_verification(
     memory_id: Annotated[int, PathParam(gt=0, le=MAX_POSTGRES_BIGINT)],
     request: MemoryVerificationDecision,
-    verifier_id: str = Depends(require_memory_verifier_session),
+    verifier_authorization: str | None = Header(
+        default=None, alias="X-OMNIA-Memory-Verifier-Authorization"
+    ),
 ) -> dict[str, object]:
-    """Record a verifier decision and audit it atomically; source diversity is not proof by itself."""
+    """Record a verifier decision only when both creator and verifier credentials are supplied."""
+    verifier_id = require_memory_verifier_session(verifier_authorization)
     with memory_connection() as conn:
         memory = conn.execute(
             "SELECT id FROM omnia_memory WHERE id=%s FOR UPDATE", (memory_id,)
@@ -3898,6 +3933,12 @@ async def readiness():
     }
     return JSONResponse(status_code=200 if is_ready else 503, content=payload)
 
+
+
+@app.get("/v1/session")
+async def validate_creator_session(_: None = Depends(require_session)) -> dict[str, bool]:
+    """Confirm that a stored creator session is still valid on the server."""
+    return {"authenticated": True}
 
 
 @app.post("/v1/session")

@@ -14,6 +14,12 @@ import main
 client = TestClient(main.app)
 
 
+def memory_verifier_authorization(verifier_id="reviewer-1"):
+    return "Bearer " + main.serializer().dumps({
+        "scope": "memory-verifier", "verifier_id": verifier_id
+    })
+
+
 @pytest.fixture(autouse=True)
 def isolate_rate_limits_between_tests():
     main.RATE_LIMIT_BUCKETS.clear()
@@ -801,6 +807,32 @@ def test_learning_proposals_require_creator_session():
     }).status_code == 401
 
 
+def test_creator_only_gateway_closes_memory_and_learning_routes_by_default():
+    for method, path in (
+        ("get", "/v1/memory/1/relations"),
+        ("get", "/v1/memory/1/evidence"),
+        ("post", "/v1/memory/1/evidence"),
+        ("get", "/v1/learning/lessons"),
+        ("get", "/v1/learning/maturity"),
+    ):
+        response = getattr(client, method)(path)
+        assert response.status_code == 401, f"{method.upper()} {path} was not creator-gated"
+
+
+def test_creator_only_gateway_keeps_only_explicit_public_api_entry_points(monkeypatch):
+    monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct-password")
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    assert client.post("/v1/session", json={"password": "correct-password"}).status_code == 200
+    # The Telegram webhook remains separately authenticated by its own secret.
+    monkeypatch.setattr(main, "TELEGRAM_BOT_TOKEN", "configured")
+    monkeypatch.setattr(main, "TELEGRAM_WEBHOOK_SECRET", "telegram-secret-at-least-16")
+    monkeypatch.setattr(main, "TELEGRAM_ALLOWED_USER_IDS", {"123"})
+    response = client.post("/v1/telegram/webhook", headers={
+        "X-Telegram-Bot-Api-Secret-Token": "wrong-secret"
+    }, json={})
+    assert response.status_code == 403
+
+
 def test_chat_rejects_missing_session():
     response = client.post("/v1/chat", json={"messages": [{"role": "user", "content": "Привет"}]})
     assert response.status_code == 401
@@ -822,12 +854,29 @@ def test_session_issues_token(monkeypatch):
     assert response.json()["access_token"]
 
 
+def test_session_validation_requires_and_confirms_creator_token(monkeypatch):
+    monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct-password")
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    assert client.get("/v1/session").status_code == 401
+    login = client.post("/v1/session", json={"password": "correct-password"})
+    token = login.json()["access_token"]
+    response = client.get("/v1/session", headers={"Authorization": f"Bearer {token}"})
+    assert response.status_code == 200
+    assert response.json() == {"authenticated": True}
+
+
 
 def test_memory_verifier_login_uses_separate_secret_and_role(monkeypatch):
+    monkeypatch.setattr(main, "LOGIN_PASSWORD", "creator-password-123")
     monkeypatch.setattr(main, "MEMORY_VERIFIER_PASSWORD", "verifier-password-123")
     monkeypatch.setattr(main, "MEMORY_VERIFIER_ID", "independent-reviewer-1")
     monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
-    response = client.post("/v1/memory/verifier/session", json={"password": "verifier-password-123"})
+    creator_login = client.post("/v1/session", json={"password": "creator-password-123"})
+    response = client.post(
+        "/v1/memory/verifier/session",
+        headers={"Authorization": f"Bearer {creator_login.json()['access_token']}"},
+        json={"password": "verifier-password-123"},
+    )
     assert response.status_code == 200
     body = response.json()
     claims = main.serializer().loads(body["access_token"])
@@ -840,7 +889,12 @@ def test_memory_verifier_login_rejects_creator_password(monkeypatch):
     monkeypatch.setattr(main, "MEMORY_VERIFIER_PASSWORD", "different-verifier-password")
     monkeypatch.setattr(main, "MEMORY_VERIFIER_ID", "independent-reviewer-1")
     monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
-    response = client.post("/v1/memory/verifier/session", json={"password": "creator-password-123"})
+    creator_login = client.post("/v1/session", json={"password": "creator-password-123"})
+    response = client.post(
+        "/v1/memory/verifier/session",
+        headers={"Authorization": f"Bearer {creator_login.json()['access_token']}"},
+        json={"password": "creator-password-123"},
+    )
     assert response.status_code == 401
 
 
@@ -852,15 +906,21 @@ def test_memory_verifier_role_requires_dedicated_scope(monkeypatch):
     token = creator_login.json()["access_token"]
     import asyncio
     with pytest.raises(main.HTTPException) as exc:
-        asyncio.run(main.require_memory_verifier_session(f"Bearer {token}"))
+        main.require_memory_verifier_session(f"Bearer {token}")
     assert exc.value.status_code == 403
 
 
 def test_memory_verifier_login_requires_explicit_configuration(monkeypatch):
+    monkeypatch.setattr(main, "LOGIN_PASSWORD", "creator-password-123")
     monkeypatch.setattr(main, "MEMORY_VERIFIER_PASSWORD", "")
     monkeypatch.setattr(main, "MEMORY_VERIFIER_ID", "")
     monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
-    response = client.post("/v1/memory/verifier/session", json={"password": "verifier-password-123"})
+    creator_login = client.post("/v1/session", json={"password": "creator-password-123"})
+    response = client.post(
+        "/v1/memory/verifier/session",
+        headers={"Authorization": f"Bearer {creator_login.json()['access_token']}"},
+        json={"password": "verifier-password-123"},
+    )
     assert response.status_code == 503
 
 
@@ -6652,15 +6712,18 @@ def test_memory_retention_cleanup_preserves_items_with_verification_events():
 
 
 def test_memory_verifier_token_cannot_access_standard_creator_api(monkeypatch):
+    monkeypatch.setattr(main, "LOGIN_PASSWORD", "creator-password-123")
     monkeypatch.setattr(main, "MEMORY_VERIFIER_PASSWORD", "verifier-password-123")
     monkeypatch.setattr(main, "MEMORY_VERIFIER_ID", "independent-reviewer-1")
     monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
-    login = client.post("/v1/memory/verifier/session", json={"password": "verifier-password-123"})
+    creator = client.post("/v1/session", json={"password": "creator-password-123"})
+    verifier = client.post("/v1/memory/verifier/session", headers={
+        "Authorization": f"Bearer {creator.json()['access_token']}"
+    }, json={"password": "verifier-password-123"})
     response = client.get("/v1/tools", headers={
-        "Authorization": f"Bearer {login.json()['access_token']}"
+        "Authorization": f"Bearer {verifier.json()['access_token']}"
     })
     assert response.status_code == 403
-
 
 def test_memory_verification_audit_history_requires_creator_session():
     response = client.get("/v1/memory/1/verification-events")
@@ -6725,12 +6788,18 @@ def test_memory_verification_requires_dedicated_verifier_session():
 
 
 def test_memory_verification_requires_two_unique_evidence_ids(monkeypatch):
+    monkeypatch.setattr(main, "LOGIN_PASSWORD", "creator-password-123")
     monkeypatch.setattr(main, "MEMORY_VERIFIER_PASSWORD", "verifier-password-123")
     monkeypatch.setattr(main, "MEMORY_VERIFIER_ID", "independent-reviewer-1")
     monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
-    login = client.post("/v1/memory/verifier/session", json={"password": "verifier-password-123"})
+    creator = client.post("/v1/session", json={"password": "creator-password-123"})
+    creator_token = creator.json()["access_token"]
+    verifier = client.post("/v1/memory/verifier/session", headers={
+        "Authorization": f"Bearer {creator_token}"
+    }, json={"password": "verifier-password-123"})
     response = client.post("/v1/memory/1/verification", headers={
-        "Authorization": f"Bearer {login.json()['access_token']}"
+        "Authorization": f"Bearer {creator_token}",
+        "X-OMNIA-Memory-Verifier-Authorization": f"Bearer {verifier.json()['access_token']}",
     }, json={
         "verification_status": "verified",
         "evidence_ids": [1, 1],
@@ -6738,8 +6807,9 @@ def test_memory_verification_requires_two_unique_evidence_ids(monkeypatch):
     })
     assert response.status_code == 422
 
-
 def test_memory_verification_records_auditable_decision_atomically(monkeypatch):
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    monkeypatch.setattr(main, "MEMORY_VERIFIER_ID", "reviewer-1")
     from datetime import datetime, timezone
     captured = []
 
@@ -6777,7 +6847,7 @@ def test_memory_verification_records_auditable_decision_atomically(monkeypatch):
             evidence_ids=[11, 12],
             rationale="Сопоставлены первичные документы и независимая запись каталога."
         ),
-        "reviewer-1",
+        memory_verifier_authorization("reviewer-1"),
     )
     assert result["verification_status"] == "verified"
     assert result["event_id"] == 31
@@ -6808,6 +6878,8 @@ def test_memory_source_diversity_marks_missing_origin_as_insufficient():
 
 
 def test_memory_verification_rejects_distinct_urls_from_same_hostname(monkeypatch):
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    monkeypatch.setattr(main, "MEMORY_VERIFIER_ID", "reviewer-1")
     class FakeResult:
         def __init__(self, row=None, rows=None):
             self.row, self.rows = row, rows or []
@@ -6840,13 +6912,15 @@ def test_memory_verification_rejects_distinct_urls_from_same_hostname(monkeypatc
                 evidence_ids=[11, 12],
                 rationale="Два URL размещены на одном домене и не являются независимыми.",
             ),
-            "reviewer-1",
+            memory_verifier_authorization("reviewer-1"),
         )
     assert exc.value.status_code == 422
     assert "same hostname" in exc.value.detail
 
 
 def test_memory_verification_rejects_evidence_from_another_memory(monkeypatch):
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    monkeypatch.setattr(main, "MEMORY_VERIFIER_ID", "reviewer-1")
     class FakeResult:
         def fetchone(self): return {"id": 7}
         def fetchall(self): return [{"id": 11, "evidence_url": "https://example.org/a", "evidence_status": "submitted"}]
@@ -6866,12 +6940,14 @@ def test_memory_verification_rejects_evidence_from_another_memory(monkeypatch):
                 evidence_ids=[11, 12],
                 rationale="Сопоставлены два разных документальных источника."
             ),
-            "reviewer-1",
+            memory_verifier_authorization("reviewer-1"),
         )
     assert exc.value.status_code == 422
 
 
 def test_memory_verification_cannot_downgrade_status(monkeypatch):
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    monkeypatch.setattr(main, "MEMORY_VERIFIER_ID", "reviewer-1")
     class FakeResult:
         def fetchone(self): return {"id": 7}
         def fetchall(self): return [
@@ -6897,7 +6973,7 @@ def test_memory_verification_cannot_downgrade_status(monkeypatch):
                 evidence_ids=[11, 12],
                 rationale="Повторная оценка подтверждает только часть исходных сведений."
             ),
-            "reviewer-1",
+            memory_verifier_authorization("reviewer-1"),
         )
     assert exc.value.status_code == 409
 
@@ -8072,6 +8148,8 @@ def test_canonical_evidence_url_normalizes_idn_and_trailing_dot_hosts():
 
 
 def test_memory_verification_rejects_duplicate_canonical_evidence_urls(monkeypatch):
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    monkeypatch.setattr(main, "MEMORY_VERIFIER_ID", "reviewer-1")
     class FakeResult:
         def __init__(self, row=None, rows=None):
             self.row, self.rows = row, rows or []
@@ -8102,7 +8180,7 @@ def test_memory_verification_rejects_duplicate_canonical_evidence_urls(monkeypat
                 evidence_ids=[11, 12],
                 rationale="Проверены две записи, но URL указывают на один и тот же ресурс."
             ),
-            "reviewer-1",
+            memory_verifier_authorization("reviewer-1"),
         )
     assert exc.value.status_code == 422
     assert "Duplicate evidence URLs" in exc.value.detail
