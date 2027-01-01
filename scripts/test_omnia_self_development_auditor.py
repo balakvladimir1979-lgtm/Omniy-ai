@@ -107,7 +107,7 @@ def test_http_error_diagnostics_report_gateway_message_without_leaking_secrets()
 def test_offline_audit_needs_no_paid_model_and_never_claims_clean_bill_of_health():
     audit = AUDITOR.request_audit(
         {"number": 1, "title": "test", "base": {"ref": "main"}, "head": {"ref": "core/selfdev-test"}},
-        "===== app.py (modified) =====\n+value = 1\n",
+        "===== app.py (modified) =====\\n+value = 1\\n",
     )
     assert audit["verdict"] == "insufficient_context"
     assert "cannot establish correctness" in audit["summary"]
@@ -117,43 +117,88 @@ def test_offline_audit_needs_no_paid_model_and_never_claims_clean_bill_of_health
 def test_offline_audit_flags_dangerous_added_patterns_with_filename():
     audit = AUDITOR.request_audit(
         {"number": 2, "title": "test", "base": {"ref": "main"}, "head": {"ref": "core/selfdev-test"}},
-        "===== app.py (modified) =====\n+subprocess.run(command, shell=True)\n",
+        "===== app.py (modified) =====\\n+subprocess.run(command, shell=True)\\n",
     )
     assert audit["verdict"] == "findings"
     assert audit["findings"][0]["severity"] == "high"
     assert audit["findings"][0]["file"] == "app.py"
 
 
-
-def test_fetch_pr_diff_paginates_all_changed_files(monkeypatch):
+def test_fetch_pr_diff_paginates_beyond_three_full_pages(monkeypatch):
     calls = []
 
     def fake_api_request(path, token):
         calls.append(path)
         if path.endswith("/pulls/7"):
-            return {"state": "open"}
-        if "page=1" in path:
-            return [{"filename": f"file_{i}.py", "status": "modified", "patch": "@@ -1 +1 @@\n+pass"} for i in range(100)]
-        if "page=2" in path:
-            return [{"filename": "last.py", "status": "modified", "patch": "@@ -1 +1 @@\n+pass"}]
+            return {"state": "open", "changed_files": 201}
+        if "page=1" in path or "page=2" in path:
+            return [
+                {"filename": f"file_{page}_{i}.py", "status": "modified", "patch": "+pass"}
+                for page in [1 if "page=1" in path else 2] for i in range(100)
+            ]
+        if "page=3" in path:
+            return [{"filename": "last.py", "status": "modified", "patch": "+pass"}]
         raise AssertionError(f"Unexpected pagination request: {path}")
 
     monkeypatch.setattr(AUDITOR, "api_request", fake_api_request)
     pr, diff = AUDITOR.fetch_pr_diff("owner/repo", 7, "token")
 
-    assert pr["state"] == "open"
-    assert "file_99.py" in diff
+    assert pr["changed_files"] == 201
+    assert "file_2_99.py" in diff
     assert "last.py" in diff
-    assert len([path for path in calls if "/files?" in path]) == 2
+    assert len([path for path in calls if "/files?" in path]) == 3
+
+
+def test_fetch_pr_diff_rejects_a_truncated_listing_at_the_api_limit(monkeypatch):
+    def fake_api_request(path, token):
+        if path.endswith("/pulls/8"):
+            return {"state": "open", "changed_files": 3001}
+        return []
+
+    monkeypatch.setattr(AUDITOR, "api_request", fake_api_request)
+    try:
+        AUDITOR.fetch_pr_diff("owner/repo", 8, "token")
+    except RuntimeError as error:
+        assert "local audit limit is 3000" in str(error)
+    else:
+        raise AssertionError("PR beyond the supported file limit was accepted")
+
+
+def test_fetch_pr_diff_rejects_mismatched_file_count(monkeypatch):
+    def fake_api_request(path, token):
+        if path.endswith("/pulls/9"):
+            return {"state": "open", "changed_files": 2}
+        return [{"filename": "only_one.py", "status": "modified", "patch": "+pass"}]
+
+    monkeypatch.setattr(AUDITOR, "api_request", fake_api_request)
+    try:
+        AUDITOR.fetch_pr_diff("owner/repo", 9, "token")
+    except RuntimeError as error:
+        assert "Incomplete pull request file listing" in str(error)
+    else:
+        raise AssertionError("Incomplete PR file listing was accepted")
+
+
+def test_fetch_pr_diff_rejects_missing_changed_file_count(monkeypatch):
+    def fake_api_request(path, token):
+        return {"state": "open"} if path.endswith("/pulls/10") else []
+
+    monkeypatch.setattr(AUDITOR, "api_request", fake_api_request)
+    try:
+        AUDITOR.fetch_pr_diff("owner/repo", 10, "token")
+    except RuntimeError as error:
+        assert "valid changed-file count" in str(error)
+    else:
+        raise AssertionError("Missing changed-file count was accepted")
 
 
 def test_fetch_pr_diff_marks_missing_patch_as_unavailable(monkeypatch):
     def fake_api_request(path, token):
-        if path.endswith("/pulls/8"):
-            return {"state": "open"}
+        if path.endswith("/pulls/11"):
+            return {"state": "open", "changed_files": 1}
         return [{"filename": "binary.dat", "status": "added"}]
 
     monkeypatch.setattr(AUDITOR, "api_request", fake_api_request)
-    _, diff = AUDITOR.fetch_pr_diff("owner/repo", 8, "token")
+    _, diff = AUDITOR.fetch_pr_diff("owner/repo", 11, "token")
 
     assert "[patch unavailable]" in diff
