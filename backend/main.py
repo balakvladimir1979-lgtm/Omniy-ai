@@ -1895,10 +1895,30 @@ def history_connection():
         raise HTTPException(status_code=503, detail="Persistent history database is unavailable") from exc
 
 
+MAX_IMAGE_DECODED_PIXELS = 16_000_000
+
+
+def open_bounded_image(raw: bytes) -> Image.Image:
+    """Open an image only after checking its decoded pixel budget."""
+    image = Image.open(BytesIO(raw))
+    width, height = image.size
+    if width <= 0 or height <= 0 or width * height > MAX_IMAGE_DECODED_PIXELS:
+        image.close()
+        raise HTTPException(
+            status_code=413,
+            detail="Изображение слишком большое для безопасной обработки. Уменьшите разрешение и повторите загрузку.",
+        )
+    try:
+        image.load()
+    except Image.DecompressionBombError as exc:
+        image.close()
+        raise HTTPException(status_code=413, detail="Изображение превышает безопасный лимит декодирования.") from exc
+    return image
+
+
 def compact_active_object_image(raw: bytes) -> bytes:
     """Keep a compact visual reference for follow-up questions without storing full uploads."""
-    image = Image.open(BytesIO(raw))
-    image.load()
+    image = open_bounded_image(raw)
     image = ImageOps.exif_transpose(image).convert("RGB")
     image.thumbnail((1280, 1280), Image.Resampling.LANCZOS)
     output = BytesIO()
@@ -4396,8 +4416,7 @@ def prepare_image_variants(raw: bytes, mime_type: str) -> list[str]:
     if mime_type not in SUPPORTED_IMAGE_MIME_TYPES:
         raise HTTPException(status_code=415, detail=f"Формат изображения {mime_type or 'не определён'} не поддерживается.")
     try:
-        image = Image.open(BytesIO(raw))
-        image.load()
+        image = open_bounded_image(raw)
         image = ImageOps.exif_transpose(image).convert("RGB")
         if max(image.size) > 3200:
             image.thumbnail((3200, 3200), Image.Resampling.LANCZOS)
@@ -4423,8 +4442,7 @@ def prepare_object_scan_variants(raw: bytes, mime_type: str) -> list[str]:
     if mime_type not in SUPPORTED_IMAGE_MIME_TYPES:
         raise HTTPException(status_code=415, detail=f"Формат изображения {mime_type or 'не определён'} не поддерживается.")
     try:
-        source = Image.open(BytesIO(raw))
-        source.load()
+        source = open_bounded_image(raw)
         source = ImageOps.exif_transpose(source).convert("RGB")
         if max(source.size) > 2600:
             source.thumbnail((2600, 2600), Image.Resampling.LANCZOS)
