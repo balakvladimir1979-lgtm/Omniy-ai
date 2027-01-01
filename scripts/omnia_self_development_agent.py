@@ -144,7 +144,7 @@ def main() -> int:
     py_files = [name for name in changed if name.endswith(".py")]
     if py_files:
         run([sys.executable, "-m", "py_compile", *py_files], timeout=120)
-    run([sys.executable, "-m", "pytest", "-q", "backend/test_main.py"], timeout=600)
+    run([sys.executable, "-m", "pytest", "-q", "test_main.py"], cwd=ROOT / "backend", timeout=600)
     run(["git", "checkout", "-b", branch])
     run(["git", "config", "user.name", "OMNIA Self-Development"])
     run(["git", "config", "user.email", "omnia-self-development[bot]@users.noreply.github.com"])
