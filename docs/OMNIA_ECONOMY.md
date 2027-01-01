@@ -59,3 +59,22 @@ Unit tests cover exact decimal calculations, cost inclusion, invalid amounts,
 currency validation, profitability thresholds, approval classification and
 hard-denied money-movement/legal actions. Passing these tests does not prove
 commercial viability or guarantee income.
+
+## Append-only accounting ledger foundation
+
+The follow-up ledger adapter stores owner-scoped economic events in PostgreSQL.
+The database rejects UPDATE, DELETE and TRUNCATE at the trigger boundary.
+Each event has an idempotency key and a canonical SHA-256 payload fingerprint:
+an identical retry returns the original event, while reuse of the key for a
+different owner or payload is rejected.
+
+Event types distinguish estimates, completed work, issued invoices, received
+payments, recorded expenses, refunds and recorded payouts. A recorded event is
+an audit assertion, not proof that a bank or payment provider actually settled
+the transaction. In particular, a caller must independently verify receipts
+before recording payment events.
+
+The adapter does not open its own connection, commit transactions, expose an
+HTTP route, or move funds. The caller must provide an authenticated owner
+context, a transaction, and verified evidence. API integration and real
+PostgreSQL trigger tests remain separate required stages.
