@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.error
@@ -18,6 +19,22 @@ ROOT = Path(__file__).resolve().parents[1]
 API_URL = "https://api.openai.com/v1/responses"
 MAX_CONTEXT_CHARS = 45_000
 LABEL = "omnia-self-development"
+
+SECRET_PATTERNS = (
+    re.compile(r"\\bsk-[A-Za-z0-9_-]{20,}\\b"),
+    re.compile(r"\\bgh[pousr]_[A-Za-z0-9_]{20,}\\b"),
+    re.compile(r"\\bgithub_pat_[A-Za-z0-9_]{20,}\\b"),
+    re.compile(r"\\bAKIA[0-9A-Z]{16}\\b"),
+    re.compile(r"\\bAIza[0-9A-Za-z_-]{30,}\\b"),
+    re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
+    re.compile(r"""(?i)\\b(?:password|passwd|client_secret|api_key)\\s*[:=]\\s*['"][^'"]{8,}"""),
+)
+
+
+def ensure_no_secret_like_values(text: str) -> None:
+    """Prevent tracked documentation or inventory from leaking credentials to the model."""
+    if any(pattern.search(text) for pattern in SECRET_PATTERNS):
+        raise ValueError("Secret-like value found in review context; source was not sent to OpenAI")
 
 
 def run(command: list[str]) -> str:
@@ -154,7 +171,9 @@ def main() -> int:
         "--force",
     ])
 
-    review = request_review(model, api_key, collect_context())
+    context = collect_context()
+    ensure_no_secret_like_values(context)
+    review = request_review(model, api_key, context)
     if review.get("action") == "no_action":
         print("No sufficiently grounded engineering task found; no issue created.")
         return 0
