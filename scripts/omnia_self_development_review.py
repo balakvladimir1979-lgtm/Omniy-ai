@@ -122,10 +122,24 @@ def main() -> int:
     api_key = os.environ.get("OPENAI_API_KEY", "").strip()
     model = os.environ.get("OMNIA_SELFDEV_MODEL", "").strip()
     github_token = os.environ.get("GH_TOKEN", "").strip()
-    if not api_key or not model or not github_token:
+    if not github_token:
+        print("Self-development cycle skipped: GH_TOKEN is unavailable.")
+        return 0
+
+    run([
+        "gh", "label", "create", LABEL, "--color", "1D76DB",
+        "--description", "Task proposed by OMNIA's bounded self-development reviewer",
+        "--force",
+    ])
+    run([
+        "gh", "label", "create", "omnia-selfdev-approved", "--color", "B60205",
+        "--description", "Human approval required before OMNIA may write code for this issue",
+        "--force",
+    ])
+    if not api_key or not model:
         print(
-            "Self-development cycle skipped: configure OPENAI_API_KEY, "
-            "OMNIA_SELFDEV_MODEL (repository variable), and GH_TOKEN."
+            "Labels are ready. AI review skipped: configure OPENAI_API_KEY and "
+            "OMNIA_SELFDEV_MODEL (repository variable)."
         )
         return 0
 
@@ -142,11 +156,6 @@ def main() -> int:
     if priority not in {"low", "medium", "high"}:
         raise ValueError("Review output contains an invalid priority")
 
-    run([
-        "gh", "label", "create", LABEL, "--color", "1D76DB",
-        "--description", "Task proposed by OMNIA's bounded self-development reviewer",
-        "--force",
-    ])
     existing = json.loads(run([
         "gh", "issue", "list", "--state", "open", "--label", LABEL,
         "--limit", "100", "--json", "title",
