@@ -8657,7 +8657,8 @@ def extract_attachment_text(filename: str, raw: bytes) -> str:
 
 def attachment_extraction_was_truncated(extracted: str) -> bool:
     """Report both character-budget truncation and explicit parser-limit notices."""
-    return (len(extracted) >= MAX_ATTACHMENT_TEXT or PDF_PAGE_LIMIT_NOTICE in extracted\n            or XLSX_LIMIT_NOTICE in extracted)
+    return (len(extracted) >= MAX_ATTACHMENT_TEXT or PDF_PAGE_LIMIT_NOTICE in extracted
+            or XLSX_LIMIT_NOTICE in extracted)
 
 
 @app.post("/v1/files/extract")
