@@ -125,3 +125,9 @@ def test_rejects_symlink_paths_and_nonexistent_targets(tmp_path, monkeypatch):
         pass
     else:
         raise AssertionError("new target path was accepted")
+
+
+def test_sandbox_runs_complete_backend_suite():
+    assert AGENT.sandbox_test_command() == [
+        AGENT.sys.executable, "-m", "pytest", "-q"
+    ]
