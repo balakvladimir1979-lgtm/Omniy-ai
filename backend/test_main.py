@@ -156,6 +156,19 @@ def test_pdf_extraction_stops_at_global_text_budget(monkeypatch):
     assert len(result) <= main.MAX_ATTACHMENT_TEXT
 
 
+def test_attachment_extraction_truncation_flag_includes_pdf_page_notice(monkeypatch):
+    monkeypatch.setattr(main, "MAX_ATTACHMENT_TEXT", 8000)
+    partial_pdf_text = "first page\\n" + main.PDF_PAGE_LIMIT_NOTICE
+    assert len(partial_pdf_text) < main.MAX_ATTACHMENT_TEXT
+    assert main.attachment_extraction_was_truncated(partial_pdf_text) is True
+
+
+def test_attachment_extraction_truncation_flag_detects_character_budget(monkeypatch):
+    monkeypatch.setattr(main, "MAX_ATTACHMENT_TEXT", 8)
+    assert main.attachment_extraction_was_truncated("12345678") is True
+    assert main.attachment_extraction_was_truncated("1234567") is False
+
+
 def test_pdf_extraction_discloses_page_limit(monkeypatch):
     import sys
     from types import SimpleNamespace
