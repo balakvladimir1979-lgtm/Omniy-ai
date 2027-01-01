@@ -900,7 +900,7 @@ def test_memory_verifier_role_requires_dedicated_scope(monkeypatch):
     token = creator_login.json()["access_token"]
     import asyncio
     with pytest.raises(main.HTTPException) as exc:
-        asyncio.run(main.require_memory_verifier_session(f"Bearer {token}"))
+        main.require_memory_verifier_session(f"Bearer {token}")
     assert exc.value.status_code == 403
 
 
