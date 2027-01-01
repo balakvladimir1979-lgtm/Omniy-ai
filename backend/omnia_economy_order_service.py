@@ -52,7 +52,7 @@ class OrderServiceError(RuntimeError):
 _APPROVAL_REQUIRED = {
     "approved", "in_progress", "work_submitted", "verified",
     "invoice_preparation_pending", "invoice_prepared",
-    "awaiting_payment", "paid",
+    "awaiting_payment", "paid", "cancelled", "payment_disputed",
 }
 
 
