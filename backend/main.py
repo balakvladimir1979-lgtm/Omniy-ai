@@ -7670,6 +7670,15 @@ async def reminder_worker():
                                         row["p256dh"], row["auth"],
                                     )
                                     receipts[row["endpoint"]] = "delivery_unknown"
+                                    # The durable marker may have taken long enough for the claim to expire.
+                                    # Recheck ownership before issuing the external request.
+                                    owns_live_claim = await asyncio.to_thread(
+                                        _renew_worker_reminder_claim,
+                                        reminder["id"],
+                                        REMINDER_WORKER_ID,
+                                    )
+                                    if not owns_live_claim:
+                                        break
                                     push_lease_lost = asyncio.Event()
                                     push_heartbeat_task = asyncio.create_task(
                                         reminder_claim_lease_heartbeat(
