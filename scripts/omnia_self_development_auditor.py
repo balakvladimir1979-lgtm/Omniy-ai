@@ -62,17 +62,14 @@ def request_audit(pr: dict, diff: str) -> dict:
     """Run bounded local heuristics; deliberately never calls a paid model API."""
     findings = []
     rules = (
-        ("critical", re.compile(r"(?i)\\beval\\s*\\("), "Dynamic eval() detected in the proposed diff.", "Remove dynamic evaluation or justify it with a narrowly scoped, reviewed alternative."),
-        ("high", re.compile(r"(?i)\\bexec\\s*\\("), "Dynamic exec() detected in the proposed diff.", "Avoid executing dynamically constructed code."),
-        ("high", re.compile(r"(?i)\\bshell\\s*=\\s*True"), "A subprocess call enables shell=True.", "Pass an argument list with shell=False and validate inputs."),
-        ("high", re.compile(r"(?i)\\bpickle\\.(?:loads|load)\\s*\\("), "Pickle deserialization detected.", "Do not deserialize untrusted data; use a safe, schema-validated format."),
-        ("high", re.compile(r"(?i)\\byaml\\.load\\s*\\("), "Potentially unsafe YAML loader detected.", "Use yaml.safe_load and validate the resulting schema."),
-        ("medium", re.compile(r"(?i)\\bchmod\\s*\\(?\\s*0?777\\b"), "World-writable permission pattern detected.", "Apply least-privilege file permissions."),
-        ("medium", re.compile(r"(?i)\\bverify\\s*=\\s*False"), "TLS certificate verification appears disabled.", "Keep certificate verification enabled or provide a documented trusted CA."),
+        ("critical", re.compile(r"(?i)\beval\s*\("), "Dynamic eval() detected in the proposed diff.", "Remove dynamic evaluation or justify it with a narrowly scoped, reviewed alternative."),
+        ("high", re.compile(r"(?i)\bexec\s*\("), "Dynamic exec() detected in the proposed diff.", "Avoid executing dynamically constructed code."),
+        ("high", re.compile(r"(?i)\bshell\s*=\s*True"), "A subprocess call enables shell=True.", "Pass an argument list with shell=False and validate inputs."),
+        ("high", re.compile(r"(?i)\bpickle\.(?:loads|load)\s*\("), "Pickle deserialization detected.", "Do not deserialize untrusted data; use a safe, schema-validated format."),
+        ("high", re.compile(r"(?i)\byaml\.load\s*\("), "Potentially unsafe YAML loader detected.", "Use yaml.safe_load and validate the resulting schema."),
+        ("medium", re.compile(r"(?i)\bchmod\s*\(?\s*0?777\b"), "World-writable permission pattern detected.", "Apply least-privilege file permissions."),
+        ("medium", re.compile(r"(?i)\bverify\s*=\s*False"), "TLS certificate verification appears disabled.", "Keep certificate verification enabled or provide a documented trusted CA."),
     )
-    for section in re.split(r"(?m)^===== (.+?) \\([^\\n]+\\) =====$", diff)[1:]:
-        # Split alternating filename and patch sections emitted by fetch_pr_diff.
-        pass
     current_file = "changed files (see diff)"
     for line in diff.splitlines():
         if line.startswith("===== ") and " =====" in line:
