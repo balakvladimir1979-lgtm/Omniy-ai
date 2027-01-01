@@ -39,9 +39,22 @@ def collect_source_snapshot() -> str:
             continue
         if path.name in {"omnia_self_development_agent.py", "omnia_self_development_review.py"}:
             continue
+        candidate = ROOT / path
+        cursor = ROOT
+        linked = False
+        for part in path.parts:
+            cursor = cursor / part
+            if cursor.is_symlink():
+                linked = True
+                break
+        if linked:
+            continue
         try:
-            content = (ROOT / path).read_text(encoding="utf-8")
-        except (OSError, UnicodeError):
+            resolved = candidate.resolve(strict=True)
+            if not resolved.is_relative_to(ROOT.resolve()):
+                continue
+            content = resolved.read_text(encoding="utf-8")
+        except (OSError, RuntimeError, UnicodeError):
             continue
         remaining = MAX_INPUT_CHARS - total
         if remaining <= 0:
