@@ -95,3 +95,29 @@ def test_capability_benchmark_fingerprint_is_order_independent():
     right = compare_capability_predictions(second, predictions, predictions)
 
     assert left["dataset_fingerprint"] == right["dataset_fingerprint"]
+
+
+
+def test_capability_benchmark_rejects_malformed_evaluator_and_oversized_expected_value():
+    malformed = [
+        {"case_id": "x", "capability": "logic", "evaluator": [], "expected": 1},
+        {"case_id": "x", "capability": "logic", "evaluator": "exact_match", "expected": "x" * 10001},
+    ]
+    for case in malformed:
+        try:
+            compare_capability_predictions([case], {"x": 1}, {"x": 1})
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("malformed or oversized benchmark case was accepted")
+
+
+def test_capability_benchmark_rejects_huge_integer_numeric_overflow():
+    cases = [{"case_id": "n", "capability": "math", "evaluator": "numeric_tolerance", "expected": 1, "tolerance": 0}]
+    huge = 10 ** 10000
+    try:
+        compare_capability_predictions(cases, {"n": huge}, {"n": 1})
+    except ValueError as exc:
+        assert "finite number" in str(exc)
+    else:
+        raise AssertionError("overflowing numeric prediction was accepted")
