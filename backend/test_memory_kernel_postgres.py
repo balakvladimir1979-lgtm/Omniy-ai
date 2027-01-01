@@ -411,7 +411,7 @@ def test_postgres_memory_evidence_verification_and_immutable_audit_round_trip():
             evidence_ids=evidence_ids,
             rationale="Two source records were checked and matched against the same item.",
         ),
-        "postgres-integration-verifier",
+        memory_verifier_authorization("postgres-integration-verifier"),
     )
     assert decision["verification_status"] == "verified"
     assert decision["evidence_ids"] == evidence_ids
