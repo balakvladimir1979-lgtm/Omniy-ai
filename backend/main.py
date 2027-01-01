@@ -2702,6 +2702,13 @@ def format_memory_for_prompt(item: dict[str, object]) -> str:
     verification_status = str(provenance.get("verification_status") or "unverified")
     if verification_status not in {"unverified", "corroborated", "verified"}:
         verification_status = "unverified"
+    confidence_basis = (
+        "user_self_reported_not_independently_calibrated"
+        if source == "user_input"
+        else "source_reported_not_independently_calibrated"
+        if confidence_value is not None
+        else "not_provided"
+    )
     conflict_status = str(item.get("conflict_status") or "none")
     if conflict_status not in {"none", "possible_conflict", "declared_conflict"}:
         conflict_status = "none"
@@ -2769,6 +2776,7 @@ def format_memory_for_prompt(item: dict[str, object]) -> str:
         "memory_kind": kind,
         "source": source,
         "confidence": confidence_value,
+        "confidence_basis": confidence_basis,
         "verification_status": verification_status,
         "task_id": task_id or None,
         "conflict_status": conflict_status,
