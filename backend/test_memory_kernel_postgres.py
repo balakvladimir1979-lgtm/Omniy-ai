@@ -13,9 +13,12 @@ import psycopg
 import pytest
 
 import main
+from fastapi.testclient import TestClient
 
 
 DATABASE_URL = os.getenv("DATABASE_URL", "")
+client = TestClient(main.app)
+
 pytestmark = pytest.mark.skipif(
     not DATABASE_URL,
     reason="requires an isolated disposable PostgreSQL DATABASE_URL",
@@ -40,7 +43,7 @@ def isolated_omnia_data_stores():
     with main.learning_connection() as conn:
         conn.execute("TRUNCATE omnia_learning_proposals, omnia_learning_lessons RESTART IDENTITY")
     with main.reminder_connection() as conn:
-        conn.execute("TRUNCATE omnia_reminder_delivery_receipts, omnia_reminders RESTART IDENTITY")
+        conn.execute("TRUNCATE omnia_delivery_review_events, omnia_reminder_delivery_receipts, omnia_reminders RESTART IDENTITY")
 
     yield
 
@@ -54,7 +57,7 @@ def isolated_omnia_data_stores():
     with main.learning_connection() as conn:
         conn.execute("TRUNCATE omnia_learning_proposals, omnia_learning_lessons RESTART IDENTITY")
     with main.reminder_connection() as conn:
-        conn.execute("TRUNCATE omnia_reminder_delivery_receipts, omnia_reminders RESTART IDENTITY")
+        conn.execute("TRUNCATE omnia_delivery_review_events, omnia_reminder_delivery_receipts, omnia_reminders RESTART IDENTITY")
 
 
 @pytest.mark.parametrize("connection_factory", [main.history_connection, main.memory_connection, main.learning_connection, main.reminder_connection, main.push_connection])
@@ -171,6 +174,43 @@ def test_postgres_reminder_delivery_receipts_are_durable_idempotent_and_cascade(
         conn.execute("DELETE FROM omnia_reminders WHERE id=%s", (reminder_id,))
 
     assert main.load_reminder_delivery_receipts(reminder_id, [rotated_subscription]) == {}
+
+
+def test_postgres_delivery_review_history_paginates_and_filters_real_audit_rows(monkeypatch):
+    monkeypatch.setattr(main, "DELIVERY_OPERATOR_PASSWORD", "integration-delivery-password")
+    monkeypatch.setattr(main, "DELIVERY_OPERATOR_ID", "integration-operator")
+    monkeypatch.setattr(main, "SESSION_SECRET", "integration-session-secret-that-is-32-bytes-long")
+
+    with main.reminder_connection() as conn:
+        for channel, delivery_id, note in (
+            ("telegram", 801, "Telegram provider confirmed receipt."),
+            ("telegram", 801, "Telegram provider result remains unclear."),
+            ("push", 802, "Push provider confirmed no receipt."),
+        ):
+            conn.execute(
+                """INSERT INTO omnia_delivery_review_events
+                       (channel, delivery_id, decision, note, operator_id, idempotency_key)
+                   VALUES (%s, %s, %s, %s, %s, %s)""",
+                (channel, delivery_id, "unable_to_determine", note,
+                 "integration-operator", str(uuid.uuid4())),
+            )
+
+    token = client.post(
+        "/v1/delivery/operator/session",
+        json={"password": "integration-delivery-password"},
+    ).json()["access_token"]
+    response = client.get(
+        "/v1/delivery/reviews?limit=1&channel=telegram&delivery_id=801",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert len(payload["items"]) == 1
+    assert payload["items"][0]["channel"] == "telegram"
+    assert payload["items"][0]["delivery_id"] == 801
+    assert payload["has_more"] is True
+    assert payload["next_before_id"] == payload["items"][0]["id"]
+    assert "idempotency_key" not in payload["items"][0]
 
 
 def test_postgres_memory_write_list_search_and_delete_round_trip():
