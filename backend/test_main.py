@@ -2431,7 +2431,7 @@ def test_kernel_does_not_clear_failed_structured_check_without_revalidation(monk
     async def fake_route(messages, instructions, max_tokens, **kwargs):
         prompt = messages[0]["content"]
         prompts.append(prompt)
-        if "Проведи независимый аудит результата" in prompt:
+        if "Проведи независимый аудит результата OMNIA." in prompt:
             return (
                 "СТАТУС: ЕСТЬ ПРОБЕЛЫ\n"
                 "НЕЗАКРЫТЫЕ ЗАМЕЧАНИЯ: 1\n"
