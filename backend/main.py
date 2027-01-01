@@ -6976,7 +6976,7 @@ def telegram_update_connection():
                     conn.execute("""
                         CREATE TABLE IF NOT EXISTS omnia_telegram_updates (
                             update_id BIGINT PRIMARY KEY,
-                            status TEXT NOT NULL CHECK (status IN ('processing','completed','failed')),
+                            status TEXT NOT NULL CHECK (status IN ('processing','completed','failed','delivery_unknown')),
                             lease_owner TEXT,
                             lease_expires_at TIMESTAMPTZ,
                             attempts INTEGER NOT NULL DEFAULT 1,
@@ -6985,6 +6985,8 @@ def telegram_update_connection():
                             completed_at TIMESTAMPTZ
                         )
                     """)
+                    conn.execute("ALTER TABLE omnia_telegram_updates DROP CONSTRAINT IF EXISTS omnia_telegram_updates_status_check")
+                    conn.execute("ALTER TABLE omnia_telegram_updates ADD CONSTRAINT omnia_telegram_updates_status_check CHECK (status IN ('processing','completed','failed','delivery_unknown'))")
                     conn.execute(
                         "CREATE INDEX IF NOT EXISTS idx_omnia_telegram_updates_retention "
                         "ON omnia_telegram_updates (completed_at) WHERE status='completed'"
@@ -7048,7 +7050,7 @@ def renew_telegram_update(update_id: int, lease_owner: str) -> bool:
                 UPDATE omnia_telegram_updates
                 SET lease_expires_at = clock_timestamp() + make_interval(secs => %s),
                     updated_at = clock_timestamp()
-                WHERE update_id=%s AND status='processing' AND lease_owner=%s
+                WHERE update_id=%s AND status IN ('processing','delivery_unknown') AND lease_owner=%s
                   AND lease_expires_at > clock_timestamp()
             """,
             (TELEGRAM_UPDATE_LEASE_SECONDS, update_id, lease_owner),
@@ -7075,6 +7077,21 @@ async def telegram_update_lease_heartbeat(
         if not renewed:
             lease_lost.set()
             return
+
+
+def mark_telegram_delivery_unknown(update_id: int, lease_owner: str) -> bool:
+    """Fence retries before calling Telegram; a crash in this state is outcome-ambiguous."""
+    with telegram_update_connection() as conn:
+        updated = conn.execute(
+            """
+                UPDATE omnia_telegram_updates
+                SET status='delivery_unknown',updated_at=clock_timestamp()
+                WHERE update_id=%s AND status IN ('processing','delivery_unknown') AND lease_owner=%s
+                  AND lease_expires_at > clock_timestamp()
+            """,
+            (update_id, lease_owner),
+        )
+        return getattr(updated, "rowcount", 0) == 1
 
 
 def complete_telegram_update(update_id: int, lease_owner: str) -> bool:
@@ -7213,7 +7230,8 @@ async def telegram_webhook(request: Request, secret_token: str | None = Header(d
         raise HTTPException(status_code=503, detail="Telegram update is already being processed")
     if not available_providers():
         try:
-            release_telegram_update(update_id, lease_owner)
+            if not telegram_lease_lost.is_set():
+                release_telegram_update(update_id, lease_owner)
         except Exception as release_exc:
             # Preserve Telegram's retryable response without leaking DB details.
             logger.error(
@@ -7241,6 +7259,8 @@ async def telegram_webhook(request: Request, secret_token: str | None = Header(d
         answer = (answer or "Не удалось сформировать ответ.")[:4000]
         if telegram_lease_lost.is_set():
             raise RuntimeError("Telegram update lease was lost during assistant processing")
+        if not await asyncio.to_thread(mark_telegram_delivery_unknown, update_id, lease_owner):
+            raise RuntimeError("Telegram update lease was lost before message delivery")
         async with httpx.AsyncClient(timeout=15.0) as http:
             response = await http.post(
                 "https://api.telegram.org/bot" + TELEGRAM_BOT_TOKEN + "/sendMessage",
