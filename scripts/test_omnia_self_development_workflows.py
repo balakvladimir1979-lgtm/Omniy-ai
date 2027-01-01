@@ -30,14 +30,14 @@ def test_ci_workflows_use_read_only_tokens_and_do_not_persist_checkout_credentia
         assert_read_only_checkout(name)
 
 
-def test_self_development_reviewer_and_auditor_use_read_only_repo_permissions():
+def test_self_development_reviewer_is_limited_and_auditor_can_publish_findings():
     review = read_workflow("self-development-review.yml")
     assert "permissions:\n  contents: read\n  issues: write" in review
     assert "persist-credentials: false" in review
 
     audit = read_workflow("self-development-audit.yml")
     assert "contents: read" in audit
-    assert "pull-requests: read" in audit
+    assert "pull-requests: write" in audit
     assert "issues: write" in audit
     assert "persist-credentials: false" in audit
 
@@ -48,3 +48,12 @@ def test_code_agent_checkout_does_not_persist_write_token():
     assert "contents: write" in agent
     assert "pull-requests: write" in agent
     assert "issues: write" in agent
+
+
+def test_independent_audit_is_offline_and_has_no_paid_api_prerequisites():
+    audit = read_workflow("self-development-audit.yml")
+    assert "OPENAI_API_KEY" not in audit
+    assert "OMNIA_SELFDEV_MODEL" not in audit
+    assert "core/omnia-offline-audit-" in audit
+    assert "core/omnia-audit-pagination-" in audit
+    assert "\\n" not in audit

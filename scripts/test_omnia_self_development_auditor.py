@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import importlib.util
+import io
+import urllib.error
 from pathlib import Path
 
 MODULE_PATH = Path(__file__).with_name("omnia_self_development_auditor.py")
@@ -24,7 +26,7 @@ def test_detects_common_secret_formats():
 
 def test_does_not_flag_ordinary_code_or_short_placeholders():
     assert not AUDITOR.contains_secret_like_value(
-        'api_key = os.getenv("OPENAI_API_KEY")\npassword = None'
+        'api_key = os.getenv("OPENAI_API_KEY")\\npassword = None'
     )
 
 
@@ -48,5 +50,110 @@ def test_audit_comment_is_advisory_and_contains_findings():
 def test_auditor_accepts_only_generated_or_staged_self_development_branches():
     assert AUDITOR.is_auditable_branch("omnia/selfdev-issue-123")
     assert AUDITOR.is_auditable_branch("core/selfdev-audit-fail-closed-20270101")
-    assert not AUDITOR.is_auditable_branch("core/omnia-self-development-cycle-20270101")
+    assert AUDITOR.is_auditable_branch("core/omnia-self-development-cycle-20270101")
+    assert AUDITOR.is_auditable_branch("core/omnia-offline-audit-20270101")
     assert not AUDITOR.is_auditable_branch("feature/unrelated")
+
+
+def test_http_error_diagnostics_include_provider_code_and_redact_credentials():
+    headers = {"x-request-id": "req_test_123", "retry-after": "2"}
+    fake_token = "sk-" + "abcdefghijklmnopqrstuv"
+    body = (
+        '{"error":{"type":"rate_limit_error","code":"rate_limit_exceeded",'
+        '"message":"Slow down; token ' + fake_token + ' must not leak"}}'
+    ).encode("utf-8")
+    error = urllib.error.HTTPError(
+        "https://api.github.com/repos/example/repo/pulls/1", 429, "Too Many Requests", headers, io.BytesIO(body)
+    )
+
+    message = AUDITOR.describe_http_error(error)
+
+    assert "HTTP 429" in message
+    assert "rate_limit_error" in message
+    assert "rate_limit_exceeded" in message
+    assert "req_test_123" in message
+    assert "retry-after=2" in message
+    assert fake_token not in message
+    assert "[REDACTED]" in message
+
+
+def test_http_error_diagnostics_handle_non_json_body():
+    error = urllib.error.HTTPError(
+        "https://api.github.com/repos/example/repo/pulls/1", 503, "Unavailable", {}, io.BytesIO(b"not-json")
+    )
+    message = AUDITOR.describe_http_error(error)
+    assert "GitHub API HTTP 503" in message
+    assert "reason=Unavailable" in message
+    assert "body=not-json" in message
+
+
+def test_http_error_diagnostics_report_gateway_message_without_leaking_secrets():
+    body = b'{"message":"Resource not accessible by integration","status":"403"}'
+    error = urllib.error.HTTPError(
+        "https://api.github.com/repos/example/repo/issues/1/comments",
+        403,
+        "Forbidden",
+        {"content-type": "application/json", "server": "github.com"},
+        io.BytesIO(body),
+    )
+
+    message = AUDITOR.describe_http_error(error)
+
+    assert "HTTP 403" in message
+    assert "Resource not accessible by integration" in message
+    assert "server=github.com" in message
+
+
+def test_offline_audit_needs_no_paid_model_and_never_claims_clean_bill_of_health():
+    audit = AUDITOR.request_audit(
+        {"number": 1, "title": "test", "base": {"ref": "main"}, "head": {"ref": "core/selfdev-test"}},
+        "===== app.py (modified) =====\n+value = 1\n",
+    )
+    assert audit["verdict"] == "insufficient_context"
+    assert "cannot establish correctness" in audit["summary"]
+    assert audit["findings"] == []
+
+
+def test_offline_audit_flags_dangerous_added_patterns_with_filename():
+    audit = AUDITOR.request_audit(
+        {"number": 2, "title": "test", "base": {"ref": "main"}, "head": {"ref": "core/selfdev-test"}},
+        "===== app.py (modified) =====\n+subprocess.run(command, shell=True)\n",
+    )
+    assert audit["verdict"] == "findings"
+    assert audit["findings"][0]["severity"] == "high"
+    assert audit["findings"][0]["file"] == "app.py"
+
+
+
+def test_fetch_pr_diff_paginates_all_changed_files(monkeypatch):
+    calls = []
+
+    def fake_api_request(path, token):
+        calls.append(path)
+        if path.endswith("/pulls/7"):
+            return {"state": "open"}
+        if "page=1" in path:
+            return [{"filename": f"file_{i}.py", "status": "modified", "patch": "@@ -1 +1 @@\n+pass"} for i in range(100)]
+        if "page=2" in path:
+            return [{"filename": "last.py", "status": "modified", "patch": "@@ -1 +1 @@\n+pass"}]
+        raise AssertionError(f"Unexpected pagination request: {path}")
+
+    monkeypatch.setattr(AUDITOR, "api_request", fake_api_request)
+    pr, diff = AUDITOR.fetch_pr_diff("owner/repo", 7, "token")
+
+    assert pr["state"] == "open"
+    assert "file_99.py" in diff
+    assert "last.py" in diff
+    assert len([path for path in calls if "/files?" in path]) == 2
+
+
+def test_fetch_pr_diff_marks_missing_patch_as_unavailable(monkeypatch):
+    def fake_api_request(path, token):
+        if path.endswith("/pulls/8"):
+            return {"state": "open"}
+        return [{"filename": "binary.dat", "status": "added"}]
+
+    monkeypatch.setattr(AUDITOR, "api_request", fake_api_request)
+    _, diff = AUDITOR.fetch_pr_diff("owner/repo", 8, "token")
+
+    assert "[patch unavailable]" in diff
