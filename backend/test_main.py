@@ -6022,6 +6022,20 @@ def test_memory_retrieval_marks_old_rows_as_unattributed():
 
 
 
+def test_user_supplied_memory_confidence_is_labelled_as_self_reported():
+    rendered = main.format_memory_for_prompt({
+        "text": "Пользователь считает оценку полностью достоверной",
+        "provenance": {
+            "memory_kind": "fact",
+            "source": "user_input",
+            "confidence": 1.0,
+        },
+    })
+    assert '"confidence":1.0' in rendered
+    assert '"confidence_basis":"user_self_reported_not_independently_calibrated"' in rendered
+    assert '"verification_status":"unverified"' in rendered
+
+
 def test_memory_prompt_defaults_to_unverified_even_when_kind_is_fact():
     rendered = main.format_memory_for_prompt({
         "text": "Пользователь сообщил, что предмет серебряный",
