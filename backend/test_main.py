@@ -3935,6 +3935,38 @@ def test_agent_team_and_kernel_requests_accept_nonblank_tasks():
     assert main.KernelTaskRequest(task=" Проверь ядро ").task == " Проверь ядро "
 
 
+def test_specialist_task_cleanup_is_bounded_when_sibling_suppresses_cancellation():
+    started = asyncio.Event()
+    cancellation_seen = asyncio.Event()
+    release = asyncio.Event()
+    finished = asyncio.Event()
+
+    async def cancellation_resistant_specialist():
+        started.set()
+        try:
+            await release.wait()
+        except asyncio.CancelledError:
+            cancellation_seen.set()
+            await release.wait()
+        finally:
+            finished.set()
+
+    async def scenario():
+        task = asyncio.create_task(cancellation_resistant_specialist())
+        await started.wait()
+        await asyncio.wait_for(
+            main._cancel_specialist_tasks_bounded([task]),
+            timeout=main.SPECIALIST_TASK_CANCEL_TIMEOUT_SECONDS + 1,
+        )
+        assert cancellation_seen.is_set()
+        assert not task.done()
+        release.set()
+        await asyncio.wait_for(finished.wait(), timeout=1)
+        await asyncio.wait_for(task, timeout=1)
+
+    asyncio.run(scenario())
+
+
 def test_kernel_supervisor_cancels_model_work_when_lease_is_lost(monkeypatch):
     import asyncio
     started = asyncio.Event()
