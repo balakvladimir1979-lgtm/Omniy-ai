@@ -52,7 +52,7 @@ The approval label is a human gate for each individual task. The reviewer workfl
 
 ## Independent audit of generated PRs
 
-The `.github/workflows/self-development-audit.yml` workflow runs when a same-repository PR from an `omnia/selfdev-*` branch is opened or updated. It reads the PR diff through the GitHub API and does not check out or execute the generated code. Before sending the diff to the model it checks for common credential formats and enforces a strict size limit. Suspected secrets or oversized diffs are not sent to the model; the workflow posts a warning instead.
+The `.github/workflows/self-development-audit.yml` workflow runs for same-repository PRs from generated `omnia/selfdev-*` branches and staged framework `core/selfdev-*` branches. It checks out the PR's trusted base branch, not the proposed head code, then reads the PR diff through the GitHub API without executing the proposed code. The initial framework PR #479 itself is outside this branch filter and still requires a separate human review. Before sending the diff to the model it checks for common credential formats and enforces a strict size limit. Suspected secrets or oversized diffs are not sent to the model; the workflow posts a warning instead.
 
 The auditor posts or updates one advisory PR comment with a verdict and findings. It cannot approve, request changes, merge, or deploy. The comment is not a substitute for full CI, human review, or secret scanning.
 
