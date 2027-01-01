@@ -6150,6 +6150,29 @@ def test_memory_retrieval_marks_old_rows_as_unattributed():
 
 
 
+def test_memory_prompt_preserves_valid_timezone_aware_creation_timestamp():
+    rendered = main.format_memory_for_prompt({
+        "text": "Историческая запись",
+        "created_at": "2026-12-30T10:15:00+02:00",
+        "provenance": {"memory_kind": "fact", "source": "user_input"},
+    })
+    assert '"created_at":"2026-12-30T08:15:00+00:00"' in rendered
+
+
+@pytest.mark.parametrize("created_at", [
+    None,
+    "not-a-timestamp",
+    "2026-12-30T10:15:00",
+    12345,
+])
+def test_memory_prompt_does_not_invent_unknown_or_timezone_naive_timestamp(created_at):
+    rendered = main.format_memory_for_prompt({
+        "text": "Запись с неизвестной датой",
+        "created_at": created_at,
+    })
+    assert '"created_at":null' in rendered
+
+
 def test_memory_prompt_defaults_to_unverified_even_when_kind_is_fact():
     rendered = main.format_memory_for_prompt({
         "text": "Пользователь сообщил, что предмет серебряный",

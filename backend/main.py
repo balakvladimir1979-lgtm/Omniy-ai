@@ -2707,6 +2707,24 @@ def format_memory_for_prompt(item: dict[str, object]) -> str:
     conflict_status = str(item.get("conflict_status") or "none")
     if conflict_status not in {"none", "possible_conflict", "declared_conflict"}:
         conflict_status = "none"
+    # Preserve only a valid timezone-aware timestamp. Missing or malformed legacy
+    # timestamps stay explicitly unknown; the prompt must not invent freshness.
+    created_at_value = item.get("created_at")
+    created_at = None
+    if isinstance(created_at_value, datetime):
+        parsed_created_at = created_at_value
+    elif isinstance(created_at_value, str):
+        try:
+            parsed_created_at = datetime.fromisoformat(created_at_value.replace("Z", "+00:00"))
+        except ValueError:
+            parsed_created_at = None
+    else:
+        parsed_created_at = None
+    if parsed_created_at is not None and parsed_created_at.tzinfo is not None:
+        try:
+            created_at = parsed_created_at.astimezone(timezone.utc).isoformat()
+        except (OverflowError, ValueError):
+            created_at = None
     conflict_ids = []
     raw_conflict_ids = item.get("conflicts_with", [])
     if isinstance(raw_conflict_ids, list):
@@ -2772,6 +2790,7 @@ def format_memory_for_prompt(item: dict[str, object]) -> str:
         "source": source,
         "confidence": confidence_value,
         "verification_status": verification_status,
+        "created_at": created_at,
         "task_id": task_id or None,
         "conflict_status": conflict_status,
         "conflicts_with": conflict_ids,
