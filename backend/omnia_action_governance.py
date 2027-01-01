@@ -27,6 +27,15 @@ ACTION_POLICIES: dict[str, str] = {
     "file.read": "read_only",
     "project.inspect": "read_only",
     "image.analyze": "read_only",
+    # OMNIA ECONOMY: discovery and arithmetic are read-only; work/invoicing
+    # require action-bound owner approval; money movement/legal acceptance deny.
+    "opportunity.search": "read_only",
+    "opportunity.evaluate": "read_only",
+    "work.prepare": "owner_approval",
+    "work.execute": "owner_approval",
+    "invoice.prepare": "owner_approval",
+    "invoice.issue": "owner_approval",
+    "payment.request": "owner_approval",
     "file.prepare": "owner_approval",
     "project.propose_change": "owner_approval",
     "message.send": "owner_approval",
@@ -36,6 +45,10 @@ ACTION_POLICIES: dict[str, str] = {
     "production.configure": "deny",
     "data.delete": "deny",
     "credentials.read": "deny",
+    "contract.accept": "deny",
+    "funds.spend": "deny",
+    "payout.execute": "deny",
+    "financial.trade": "deny",
 }
 
 
