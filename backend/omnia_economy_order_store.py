@@ -224,17 +224,23 @@ class PostgresOrderPersistence:
                         )
                         if not isinstance(details, Mapping):
                             raise _AbortTransition()
-                        append_verified_order_payment(
-                            self._conn,
-                            owner_id=expected.owner_id,
-                            order_id=expected.order_id,
-                            payment_evidence_id=payment_evidence_id,
-                            amount=details.get("amount"),
-                            currency=details.get("currency"),
-                            idempotency_key=details.get("idempotency_key"),
-                            verify_payment_evidence=payment_evidence_verifier,
-                            metadata=details.get("metadata"),
-                        )
+                        try:
+                            append_verified_order_payment(
+                                self._conn,
+                                owner_id=expected.owner_id,
+                                order_id=expected.order_id,
+                                payment_evidence_id=payment_evidence_id,
+                                amount=details.get("amount"),
+                                currency=details.get("currency"),
+                                idempotency_key=details.get("idempotency_key"),
+                                verify_payment_evidence=payment_evidence_verifier,
+                                metadata=details.get("metadata"),
+                            )
+                        except ValueError:
+                            # Invalid or rejected settlement evidence/details must
+                            # abort the whole transaction, not escape after partially
+                            # changing the order or be mistaken for a paid order.
+                            raise _AbortTransition() from None
 
                     cur.execute(
                         """
