@@ -2824,6 +2824,37 @@ def format_memory_for_prompt(item: dict[str, object]) -> str:
             "submitted_by": str(record.get("submitted_by") or "unknown")[:80],
             "trust_boundary": "submitted_source_metadata_not_independent_proof",
         })
+    # Only explicit creator-authored graph edges count as declared contradictions.
+    # This is a transparent index of assertions, not an automatic truth judgment.
+    contradiction_relations = [
+        relation for relation in relations
+        if relation["relation_type"] == "contradicts"
+    ]
+    contradiction_ids = [
+        relation["related_memory_id"]
+        for relation in contradiction_relations
+        if relation["related_memory_id"] is not None
+    ]
+    contradiction_summary = {
+        "status": (
+            "declared_contradiction"
+            if contradiction_relations
+            else "no_explicit_contradiction_recorded"
+        ),
+        "relation_count": len(contradiction_relations),
+        "related_memory_ids": contradiction_ids[:8],
+        "truncated": (
+            len(contradiction_ids) > 8
+            or (isinstance(item.get("relations"), list) and len(item["relations"]) > 8)
+            or item.get("relations_status") == "degraded"
+        ),
+        "meaning": (
+            "An explicit contradiction relation was recorded by a user; it is not proof "
+            "that either memory is true or false."
+            if contradiction_relations
+            else "No explicit contradiction relation was present in the retrieved relation window."
+        ),
+    }
     return _encode_untrusted_memory_payload({
         "record_type": "retrieved_memory",
         "memory_kind": kind,
@@ -2852,6 +2883,7 @@ def format_memory_for_prompt(item: dict[str, object]) -> str:
         "conflict_status": conflict_status,
         "conflicts_with": conflict_ids,
         "conflict_analysis_truncated": item.get("conflict_analysis_truncated") is True,
+        "contradiction_summary": contradiction_summary,
         "candidate_window_truncated": item.get("candidate_window_truncated") is True,
         "relations": relations,
         "relations_status": "degraded" if item.get("relations_status") == "degraded" else "available",
