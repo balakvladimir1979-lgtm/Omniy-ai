@@ -8406,6 +8406,23 @@ async def diagnose_vision(http_request: Request, _: None = Depends(require_sessi
 
 MAX_ATTACHMENT_BYTES = 12 * 1024 * 1024
 MAX_ATTACHMENT_TEXT = 8000
+MAX_OFFICE_ARCHIVE_MEMBERS = 1000
+MAX_OFFICE_ARCHIVE_MEMBER_BYTES = 32 * 1024 * 1024
+MAX_OFFICE_ARCHIVE_UNCOMPRESSED_BYTES = 64 * 1024 * 1024
+
+
+def validate_office_archive_limits(archive: ZipFile) -> None:
+    """Reject oversized ZIP expansion before parsing Office document members."""
+    members = archive.infolist()
+    if len(members) > MAX_OFFICE_ARCHIVE_MEMBERS:
+        raise ValueError("office_archive_too_many_members")
+    total_uncompressed = 0
+    for member in members:
+        if member.file_size < 0 or member.file_size > MAX_OFFICE_ARCHIVE_MEMBER_BYTES:
+            raise ValueError("office_archive_member_too_large")
+        total_uncompressed += member.file_size
+        if total_uncompressed > MAX_OFFICE_ARCHIVE_UNCOMPRESSED_BYTES:
+            raise ValueError("office_archive_expansion_too_large")
 
 
 def extract_attachment_text(filename: str, raw: bytes) -> str:
@@ -8424,11 +8441,13 @@ def extract_attachment_text(filename: str, raw: bytes) -> str:
             return "\n".join(parts).strip()[:MAX_ATTACHMENT_TEXT]
         if suffix == ".docx":
             with ZipFile(BytesIO(raw)) as archive:
+                validate_office_archive_limits(archive)
                 root = ET.fromstring(archive.read("word/document.xml"))
             ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
             return "\n".join("".join(node.itertext()) for node in root.findall(".//w:p", ns)).strip()[:MAX_ATTACHMENT_TEXT]
         if suffix == ".pptx":
             with ZipFile(BytesIO(raw)) as archive:
+                validate_office_archive_limits(archive)
                 names = sorted((n for n in archive.namelist() if re.fullmatch(r"ppt/slides/slide[0-9]+\.xml", n)),
                                key=lambda n: int(re.search(r"slide([0-9]+)", n).group(1)))
                 parts = []
@@ -8438,6 +8457,8 @@ def extract_attachment_text(filename: str, raw: bytes) -> str:
             return "\n".join(parts).strip()[:MAX_ATTACHMENT_TEXT]
         if suffix == ".xlsx":
             from openpyxl import load_workbook
+            with ZipFile(BytesIO(raw)) as archive:
+                validate_office_archive_limits(archive)
             workbook = load_workbook(BytesIO(raw), read_only=True, data_only=True)
             parts = []
             collected_chars = 0
