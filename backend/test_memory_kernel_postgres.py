@@ -134,30 +134,37 @@ def test_postgres_reminder_delivery_receipts_are_durable_idempotent_and_cascade(
     rotated_subscription = {
         "endpoint": endpoint, "p256dh": "rotated-public-key", "auth": "rotated-auth-key"
     }
+    main._upsert_push_subscription(
+        endpoint, original_subscription["p256dh"], original_subscription["auth"]
+    )
 
-    main.record_reminder_delivery_receipt(
+    assert main.record_reminder_delivery_receipt(
         reminder_id, endpoint, "delivered",
         original_subscription["p256dh"], original_subscription["auth"],
-    )
-    main.record_reminder_delivery_receipt(
+    ) is True
+    assert main.record_reminder_delivery_receipt(
         reminder_id, endpoint, "delivered",
         original_subscription["p256dh"], original_subscription["auth"],
-    )
+    ) is True
     assert main.load_reminder_delivery_receipts(reminder_id, [original_subscription]) == {
         endpoint: "delivered"
     }
-    # A late receipt from an in-flight worker using the old keys must not
-    # suppress delivery to a newly registered subscription at the same endpoint.
-    assert main.load_reminder_delivery_receipts(reminder_id, [rotated_subscription]) == {}
-    main.record_reminder_delivery_receipt(
+
+    # A delivered/ambiguous receipt remains an endpoint-level no-replay fence
+    # when browser keys rotate for the same push endpoint.
+    main._upsert_push_subscription(
+        endpoint, rotated_subscription["p256dh"], rotated_subscription["auth"]
+    )
+    assert main.load_reminder_delivery_receipts(reminder_id, [rotated_subscription]) == {
+        endpoint: "delivered"
+    }
+
+    # A late in-flight worker using the old keys must not overwrite the
+    # receipt after the subscription has rotated.
+    assert main.record_reminder_delivery_receipt(
         reminder_id, endpoint, "delivered",
         original_subscription["p256dh"], original_subscription["auth"],
-    )
-    assert main.load_reminder_delivery_receipts(reminder_id, [rotated_subscription]) == {}
-    main.record_reminder_delivery_receipt(
-        reminder_id, endpoint, "delivered",
-        rotated_subscription["p256dh"], rotated_subscription["auth"],
-    )
+    ) is False
     assert main.load_reminder_delivery_receipts(reminder_id, [rotated_subscription]) == {
         endpoint: "delivered"
     }
@@ -171,7 +178,8 @@ def test_postgres_reminder_delivery_receipts_are_durable_idempotent_and_cascade(
         conn.execute("DELETE FROM omnia_reminders WHERE id=%s", (reminder_id,))
 
     assert main.load_reminder_delivery_receipts(reminder_id, [rotated_subscription]) == {}
-
+    with main.push_connection() as conn:
+        conn.execute("DELETE FROM omnia_push_subscriptions WHERE endpoint=%s", (endpoint,))
 
 def test_postgres_memory_write_list_search_and_delete_round_trip():
     saved = main.save_memory(
