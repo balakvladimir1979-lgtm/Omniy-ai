@@ -2602,72 +2602,92 @@ def test_kernel_schema_migrations_run_once_per_process(monkeypatch):
     second.close()
 
 
-def test_reminder_receipt_loader_returns_persisted_endpoint_outcomes(monkeypatch):
+def test_reminder_receipt_loader_keeps_delivered_and_unknown_across_key_rotation(monkeypatch):
     statements = []
 
     class FakeConnection:
-        def __enter__(self):
-            return self
-        def __exit__(self, *args):
-            return False
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
         def execute(self, query, params=None):
             statements.append((query, params))
             return self
         def fetchall(self):
             return [
                 {"endpoint": "https://push.example/a", "outcome": "delivered",
-                 "subscription_fingerprint": main.push_subscription_fingerprint("key-a", "auth-a")},
+                 "subscription_fingerprint": main.push_subscription_fingerprint("old-a", "old-auth-a")},
                 {"endpoint": "https://push.example/b", "outcome": "gone",
-                 "subscription_fingerprint": main.push_subscription_fingerprint("key-b", "auth-b")},
+                 "subscription_fingerprint": main.push_subscription_fingerprint("old-b", "old-auth-b")},
                 {"endpoint": "https://push.example/c", "outcome": "delivery_unknown",
-                 "subscription_fingerprint": main.push_subscription_fingerprint("key-c", "auth-c")},
+                 "subscription_fingerprint": main.push_subscription_fingerprint("old-c", "old-auth-c")},
             ]
 
     monkeypatch.setattr(main, "reminder_connection", FakeConnection)
     subscriptions = [
-        {"endpoint": "https://push.example/a", "p256dh": "key-a", "auth": "auth-a"},
-        {"endpoint": "https://push.example/b", "p256dh": "key-b", "auth": "auth-b"},
-        {"endpoint": "https://push.example/c", "p256dh": "key-c", "auth": "auth-c"},
+        {"endpoint": "https://push.example/a", "p256dh": "new-a", "auth": "new-auth-a"},
+        {"endpoint": "https://push.example/b", "p256dh": "new-b", "auth": "new-auth-b"},
+        {"endpoint": "https://push.example/c", "p256dh": "new-c", "auth": "new-auth-c"},
     ]
     receipts = main.load_reminder_delivery_receipts(42, subscriptions)
     assert receipts == {
         "https://push.example/a": "delivered",
-        "https://push.example/b": "gone",
         "https://push.example/c": "delivery_unknown",
     }
     assert statements[0][1] == (42,)
     assert "WHERE reminder_id=%s" in statements[0][0]
 
 
-def test_reminder_receipt_writer_is_idempotent_and_validates_outcome(monkeypatch):
+def test_reminder_receipt_writer_locks_and_checks_current_subscription_keys(monkeypatch):
     statements = []
 
     class FakeConnection:
-        def __enter__(self):
-            return self
-        def __exit__(self, *args):
-            return False
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
         def execute(self, query, params=None):
             statements.append((query, params))
+            if query.startswith("SELECT p256dh"):
+                return Cursor({"p256dh": "key-a", "auth": "auth-a"})
+            return Cursor(None)
+
+    class Cursor:
+        def __init__(self, row): self.row = row
+        def fetchone(self): return self.row
 
     monkeypatch.setattr(main, "reminder_connection", FakeConnection)
-    main.record_reminder_delivery_receipt(
+    assert main.record_reminder_delivery_receipt(
         42, "https://push.example/a", "delivery_unknown", "key-a", "auth-a"
-    )
-    main.record_reminder_delivery_receipt(
-        42, "https://push.example/a", "delivered", "key-a", "auth-a"
-    )
+    ) is True
+    assert "FOR UPDATE" in statements[0][0]
     query, params = statements[1]
     assert params == (
-        42, "https://push.example/a", "delivered",
+        42, "https://push.example/a", "delivery_unknown",
         main.push_subscription_fingerprint("key-a", "auth-a"),
     )
-    assert statements[0][1][2] == "delivery_unknown"
     assert "ON CONFLICT (reminder_id, endpoint) DO UPDATE" in query
     assert "subscription_fingerprint=EXCLUDED.subscription_fingerprint" in query
+
+
+def test_reminder_receipt_writer_rejects_stale_subscription_snapshot(monkeypatch):
+    statements = []
+
+    class FakeConnection:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, query, params=None):
+            statements.append((query, params))
+            return Cursor({"p256dh": "rotated-key", "auth": "rotated-auth"})
+
+    class Cursor:
+        def __init__(self, row): self.row = row
+        def fetchone(self): return self.row
+
+    monkeypatch.setattr(main, "reminder_connection", FakeConnection)
+    assert main.record_reminder_delivery_receipt(
+        42, "https://push.example/a", "delivery_unknown", "old-key", "old-auth"
+    ) is False
+    assert len(statements) == 1
     with pytest.raises(ValueError, match="outcome"):
         main.record_reminder_delivery_receipt(
-            42, "https://push.example/a", "invalid", "key-a", "auth-a"
+            42, "https://push.example/a", "invalid", "old-key", "old-auth"
         )
 
 
@@ -2693,9 +2713,9 @@ def test_reminder_worker_persists_unknown_receipt_before_provider_send():
     assert marker < provider_call
     assert 'if reminder_receipt_is_resolved(prior_outcome)' in source
     assert 'delivery_unknown blocks replay but does not resolve delivery' in source
-    assert source.index('receipts[row["endpoint"]] = "delivery_unknown"') < source.index(
-        '_renew_worker_reminder_claim', source.index('receipts[row["endpoint"]] = "delivery_unknown"')
-    ) < provider_call
+    assert "marker_recorded = await asyncio.to_thread(" in source
+    assert source.index("if not marker_recorded:") < provider_call
+    assert "do not send" in source
 
 
 def test_reminder_worker_logs_delivery_and_iteration_failures_without_sensitive_exception_text():
