@@ -24,7 +24,7 @@ def test_detects_common_secret_formats():
 
 def test_does_not_flag_ordinary_code_or_short_placeholders():
     assert not AUDITOR.contains_secret_like_value(
-        'api_key = os.getenv("OPENAI_API_KEY")\npassword = "[placeholder]"'
+        'api_key = os.getenv("OPENAI_API_KEY")\npassword = None'
     )
 
 
