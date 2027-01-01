@@ -16,6 +16,7 @@ import urllib.request
 API = "https://api.github.com"
 MAX_DIFF_CHARS = 55_000
 MAX_SOURCE_FILE_BYTES = 512_000
+MAX_TOTAL_SOURCE_BYTES = 2_000_000
 MAX_PR_FILES = 3_000
 FILES_PER_PAGE = 100
 MARKER = "<!-- omnia-selfdev-audit -->"
@@ -60,6 +61,7 @@ def fetch_pr_diff_legacy(repo: str, number: int, token: str) -> tuple[dict, str]
         if len(page_files) < 100:
             break
     chunks = []
+    total_source_bytes = 0
     for item in files:
         filename = str(item.get("filename", ""))
         status = str(item.get("status", "unknown"))
@@ -198,7 +200,7 @@ def is_auditable_branch(ref: str) -> bool:
     ))
 
 
-def fetch_text_file(repo: str, path: str, ref: str, token: str) -> tuple[str, str] | None:
+def fetch_text_file(repo: str, path: str, ref: str, token: str) -> tuple[str, str, int] | None:
     """Fetch one bounded UTF-8 Git blob and verify its Git object SHA."""
     encoded_path = urllib.parse.quote(path, safe="/")
     encoded_ref = urllib.parse.quote(ref, safe="")
@@ -226,10 +228,10 @@ def fetch_text_file(repo: str, path: str, ref: str, token: str) -> tuple[str, st
     declared_sha = item.get("sha")
     if not isinstance(declared_sha, str) or actual_sha != declared_sha:
         raise RuntimeError(f"Git blob SHA verification failed: {path}")
-    return source, actual_sha
+    return source, actual_sha, len(raw)
 
 
-def fetch_missing_patch(repo: str, item: dict, base_sha: str, head_sha: str, token: str) -> str:
+def fetch_missing_patch(repo: str, item: dict, base_sha: str, head_sha: str, token: str) -> tuple[str, int]:
     """Reconstruct an omitted text patch from immutable base/head commit contents."""
     filename = item.get("filename")
     status = item.get("status")
@@ -252,13 +254,15 @@ def fetch_missing_patch(repo: str, item: dict, base_sha: str, head_sha: str, tok
         raise RuntimeError(f"PR file SHA does not match the fetched head blob: {filename}")
     old_text = old_entry[0] if old_entry is not None else ""
     new_text = new_entry[0] if new_entry is not None else ""
+    if status in {"modified", "renamed"} and old_text == new_text:
+        raise RuntimeError(f"No textual difference could be established for metadata-only change: {filename}")
     patch_lines = difflib.unified_diff(
         old_text.splitlines(keepends=True),
         new_text.splitlines(keepends=True),
         fromfile=f"a/{previous}" if old_entry is not None else "/dev/null",
         tofile=f"b/{filename}" if new_entry is not None else "/dev/null",
     )
-    return "".join(patch_lines)
+    return "".join(patch_lines), (old_entry[2] if old_entry else 0) + (new_entry[2] if new_entry else 0)
 
 
 def fetch_pr_diff(repo: str, number: int, token: str) -> tuple[dict, str]:
@@ -295,8 +299,11 @@ def fetch_pr_diff(repo: str, number: int, token: str) -> tuple[dict, str]:
         filename = item["filename"]
         status = str(item.get("status", "unknown"))
         patch = item.get("patch")
-        if not isinstance(patch, str):
-            patch = fetch_missing_patch(repo, item, base_sha, head_sha, token)
+        if not isinstance(patch, str) or not patch:
+            patch, inspected_bytes = fetch_missing_patch(repo, item, base_sha, head_sha, token)
+            total_source_bytes += inspected_bytes
+            if total_source_bytes > MAX_TOTAL_SOURCE_BYTES:
+                raise RuntimeError("Fallback source inspection exceeds the total local byte budget")
         chunks.append(f"\n===== {filename} ({status}) =====\n{patch}")
     diff = "\n".join(chunks)
     if len(diff) > MAX_DIFF_CHARS:
