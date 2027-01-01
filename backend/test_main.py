@@ -1862,6 +1862,32 @@ def test_prepare_image_variants_preserves_full_image_and_adds_detail_crops():
     assert all(item.startswith("data:image/jpeg;base64,") for item in variants)
 
 
+def test_image_pixel_limit_rejects_extreme_dimensions_before_decode(monkeypatch):
+    class OversizedImage:
+        size = (100_000, 100_000)
+
+        def load(self):
+            raise AssertionError("pixel data must not be decoded")
+
+    monkeypatch.setattr(main.Image, "open", lambda _source: OversizedImage())
+    with pytest.raises(main.HTTPException) as exc:
+        main.prepare_image_variants(b"bounded-input", "image/jpeg")
+    assert exc.value.status_code == 415
+    assert "декодировать изображение" in exc.value.detail
+
+
+def test_compact_object_image_rejects_extreme_dimensions_before_decode(monkeypatch):
+    class OversizedImage:
+        size = (100_000, 100_000)
+
+        def load(self):
+            raise AssertionError("pixel data must not be decoded")
+
+    monkeypatch.setattr(main.Image, "open", lambda _source: OversizedImage())
+    with pytest.raises(ValueError, match="image_pixel_limit_exceeded"):
+        main.compact_active_object_image(b"bounded-input")
+
+
 def test_image_analysis_rejects_invalid_base64(monkeypatch):
     monkeypatch.setattr(main, "API_KEY", "test-provider-key")
     monkeypatch.setattr(main, "MODEL", "configured-test-model")
