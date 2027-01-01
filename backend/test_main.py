@@ -1346,7 +1346,13 @@ def test_memory_verifier_can_read_and_inspect_evidence_but_cannot_reject_it(monk
     monkeypatch.setattr(main, "MEMORY_VERIFIER_PASSWORD", "verifier-password-123")
     monkeypatch.setattr(main, "MEMORY_VERIFIER_ID", "independent-reviewer-1")
     monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
-    verifier_login = client.post("/v1/memory/verifier/session", json={"password": "verifier-password-123"})
+    creator_login = client.post("/v1/session", json={"password": "creator-password-123"})
+    creator_token = creator_login.json()["access_token"]
+    verifier_login = client.post(
+        "/v1/memory/verifier/session",
+        headers={"Authorization": f"Bearer {creator_token}"},
+        json={"password": "verifier-password-123"},
+    )
     token = verifier_login.json()["access_token"]
     headers = {"Authorization": f"Bearer {token}"}
 
