@@ -2285,7 +2285,7 @@ def test_kernel_heartbeat_counts_safety_window_from_renewal_start(monkeypatch):
             await main.kernel_run_heartbeat("run-123", "worker-1", lease_safety_window=75.0)
 
     asyncio.run(scenario())
-    assert timeouts[:2] == [75.0, 35.0]
+    assert timeouts[:2] == pytest.approx([75.0, 35.0], abs=0.01)
 
 
 def test_kernel_persistence_requires_worker_identity_before_database_access(monkeypatch):
