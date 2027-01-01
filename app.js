@@ -2655,8 +2655,42 @@ if ("serviceWorker" in navigator) window.addEventListener("load", () =>
     .then(registration => { readyServiceWorker = registration; })
     .catch(() => {})
 );
-if (token()) { setStatus("Сессия сохранена"); showApplication(true); syncPersistentMemory(); syncChatHistory(); syncServerReminders(); refreshTelegramStatus(); refreshModulesStatus(); refreshPushStatus(); cachePushPublicKey(); }
-else showApplication(false);
+async function restoreSavedCreatorSession() {
+  const savedToken = token();
+  const serverUrl = String(config().url || "").replace(/\\/$/, "");
+  if (!savedToken || !serverUrl) {
+    showApplication(false);
+    return;
+  }
+  showApplication(false);
+  setStatus("Проверяю сессию на сервере…");
+  try {
+    const response = await fetch(serverUrl + "/v1/session", {
+      headers: { "Authorization": "Bearer " + savedToken }
+    });
+    if (response.status === 401 || response.status === 403) {
+      localStorage.removeItem("omnia.session");
+      setStatus("Сессия истекла. Войдите снова.");
+      return;
+    }
+    if (!response.ok) throw new Error("Session validation failed");
+    const data = await response.json().catch(() => ({}));
+    if (data.authenticated !== true) throw new Error("Server did not confirm the session");
+    setStatus("Сессия подтверждена сервером");
+    showApplication(true);
+    syncPersistentMemory();
+    syncChatHistory();
+    syncServerReminders();
+    refreshTelegramStatus();
+    refreshModulesStatus();
+    refreshPushStatus();
+    cachePushPublicKey();
+  } catch {
+    showApplication(false);
+    setStatus("Не удалось проверить сессию. Проверьте соединение и повторите вход.");
+  }
+}
+restoreSavedCreatorSession();
 renderMessages(); renderMemory();
 
 
