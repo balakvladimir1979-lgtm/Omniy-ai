@@ -40,7 +40,7 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 11
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: backend
@@ -56,6 +56,9 @@ jobs:
         run: |
           python -m py_compile scripts/omnia_self_development_review.py scripts/omnia_self_development_agent.py scripts/omnia_self_development_auditor.py
           python -m pytest -q scripts/test_omnia_self_development_review.py scripts/test_omnia_self_development_agent.py scripts/test_omnia_self_development_auditor.py
+      - name: Verify isolated Docker test runner
+        working-directory: .
+        run: python -c "from scripts.omnia_self_development_agent import run_tests_in_sandbox; run_tests_in_sandbox()"
       - name: Compile Python source
         run: python -m compileall -q .
       - name: Run tests
