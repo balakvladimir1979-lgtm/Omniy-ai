@@ -56,7 +56,7 @@ def summarize_realized_ledger_events(
                 raise ValueError("economy_report_duplicate_event")
             seen_ids.add(marker)
         event_type = event.get("event_type")
-        if event_type not in _EVENT_TYPES:
+        if not isinstance(event_type, str) or event_type not in _EVENT_TYPES:
             raise ValueError("economy_report_event_type_invalid")
         currency = event.get("currency")
         if not isinstance(currency, str) or not _CURRENCY.fullmatch(currency):
