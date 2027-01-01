@@ -6267,14 +6267,35 @@ def test_memory_prompt_bounds_contradiction_ids_and_discloses_truncation():
     assert '"truncated":true' in rendered
 
 
+def test_memory_prompt_does_not_claim_no_contradiction_when_relation_window_is_truncated():
+    rendered = main.format_memory_for_prompt({
+        "text": "Запись с большим числом связей",
+        "relations": [
+            {
+                "relation_type": "supports",
+                "direction": "outgoing",
+                "related_memory_id": index,
+                "related_text": "Поддерживающая запись",
+                "rationale": "Связь указана создателем.",
+            }
+            for index in range(1, 9)
+        ],
+        "relations_status": "degraded",
+    })
+    assert '"status":"incomplete_relation_window"' in rendered
+    assert '"truncated":true' in rendered
+    assert "absence of a visible contradiction" in rendered
+
+
 def test_memory_prompt_discloses_degraded_relation_window_for_contradictions():
     rendered = main.format_memory_for_prompt({
         "text": "Запись с неполным графом",
         "relations": [],
         "relations_status": "degraded",
     })
-    assert '"status":"no_explicit_contradiction_recorded"' in rendered
+    assert '"status":"incomplete_relation_window"' in rendered
     assert '"truncated":true' in rendered
+    assert "absence of a visible contradiction" in rendered
 
 
 def test_memory_prompt_defaults_to_unverified_even_when_kind_is_fact():
