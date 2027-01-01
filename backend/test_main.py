@@ -6682,6 +6682,45 @@ def test_memory_verification_records_auditable_decision_atomically(monkeypatch):
     assert any("UPDATE omnia_memory_evidence SET evidence_status" in q for q, _ in captured)
 
 
+def test_memory_verification_rejects_distinct_urls_from_same_hostname(monkeypatch):
+    class FakeResult:
+        def __init__(self, row=None, rows=None):
+            self.row, self.rows = row, rows or []
+        def fetchone(self):
+            return self.row
+        def fetchall(self):
+            return self.rows
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            if "SELECT id FROM omnia_memory WHERE" in query:
+                return FakeResult(row={"id": 7})
+            if "SELECT id,evidence_url,evidence_status FROM omnia_memory_evidence" in query:
+                return FakeResult(rows=[
+                    {"id": 11, "evidence_url": "https://Example.org/first-report", "evidence_status": "submitted"},
+                    {"id": 12, "evidence_url": "https://example.org/second-report", "evidence_status": "submitted"},
+                ])
+            raise AssertionError("Same-host evidence must be rejected before any write")
+
+    monkeypatch.setattr(main, "memory_connection", lambda: FakeConnection())
+    with pytest.raises(main.HTTPException) as exc:
+        main.record_memory_verification(
+            7,
+            main.MemoryVerificationDecision(
+                verification_status="corroborated",
+                evidence_ids=[11, 12],
+                rationale="Два URL размещены на одном домене и не являются независимыми.",
+            ),
+            "reviewer-1",
+        )
+    assert exc.value.status_code == 422
+    assert "same hostname" in exc.value.detail
+
+
 def test_memory_verification_rejects_evidence_from_another_memory(monkeypatch):
     class FakeResult:
         def fetchone(self): return {"id": 7}
