@@ -51,6 +51,7 @@ _OWNER_APPROVAL_REQUIRED: FrozenSet[tuple[str, str]] = frozenset({
     ("revision_required", "in_progress"),
     ("approved", "cancelled"),
     ("in_progress", "cancelled"),
+    ("revision_required", "cancelled"),
     ("awaiting_payment", "payment_disputed"),
     ("payment_disputed", "awaiting_payment"),
     ("payment_disputed", "cancelled"),
