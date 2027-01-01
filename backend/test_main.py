@@ -1999,6 +1999,9 @@ def test_memory_retrieval_caps_distinct_full_text_terms_at_32(monkeypatch):
     assert len(query_terms) == 32
     assert set(query_terms) == set(terms[:32])
     assert terms[32] not in query_terms
+    assert found.query_terms_truncated is True
+    reasons = main.memory_retrieval_limit_reasons(found)
+    assert any("32 уникальными терминами" in reason for reason in reasons)
 
 
 def test_memory_retrieval_deduplicates_before_applying_distinct_term_limit(monkeypatch):
