@@ -6809,6 +6809,7 @@ def test_memory_verification_requires_two_unique_evidence_ids(monkeypatch):
 
 def test_memory_verification_records_auditable_decision_atomically(monkeypatch):
     monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    monkeypatch.setattr(main, "MEMORY_VERIFIER_ID", "reviewer-1")
     from datetime import datetime, timezone
     captured = []
 
@@ -6878,6 +6879,7 @@ def test_memory_source_diversity_marks_missing_origin_as_insufficient():
 
 def test_memory_verification_rejects_distinct_urls_from_same_hostname(monkeypatch):
     monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    monkeypatch.setattr(main, "MEMORY_VERIFIER_ID", "reviewer-1")
     class FakeResult:
         def __init__(self, row=None, rows=None):
             self.row, self.rows = row, rows or []
@@ -6918,6 +6920,7 @@ def test_memory_verification_rejects_distinct_urls_from_same_hostname(monkeypatc
 
 def test_memory_verification_rejects_evidence_from_another_memory(monkeypatch):
     monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    monkeypatch.setattr(main, "MEMORY_VERIFIER_ID", "reviewer-1")
     class FakeResult:
         def fetchone(self): return {"id": 7}
         def fetchall(self): return [{"id": 11, "evidence_url": "https://example.org/a", "evidence_status": "submitted"}]
@@ -6944,6 +6947,7 @@ def test_memory_verification_rejects_evidence_from_another_memory(monkeypatch):
 
 def test_memory_verification_cannot_downgrade_status(monkeypatch):
     monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    monkeypatch.setattr(main, "MEMORY_VERIFIER_ID", "reviewer-1")
     class FakeResult:
         def fetchone(self): return {"id": 7}
         def fetchall(self): return [
@@ -8145,6 +8149,7 @@ def test_canonical_evidence_url_normalizes_idn_and_trailing_dot_hosts():
 
 def test_memory_verification_rejects_duplicate_canonical_evidence_urls(monkeypatch):
     monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    monkeypatch.setattr(main, "MEMORY_VERIFIER_ID", "reviewer-1")
     class FakeResult:
         def __init__(self, row=None, rows=None):
             self.row, self.rows = row, rows or []
