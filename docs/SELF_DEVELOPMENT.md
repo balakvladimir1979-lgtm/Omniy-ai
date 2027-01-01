@@ -29,7 +29,7 @@ The agent may:
 The agent may not:
 - Access any repository secret other than the explicitly provided `OPENAI_API_KEY` and narrowly scoped `GH_TOKEN` required for GitHub issue operations.
 - Write source files, create commits or branches, or open pull requests.
-- Merge pull requests, change production, deploy, restart services, or alter databases.
+- Invoke merge, deployment, service-restart, or database-mutation operations. The workflow token still has repository write scopes needed to push a feature branch and open a Draft PR; therefore `main` must require human approval and must not allow the Actions token to bypass branch protection.
 - Work on the paused camera/scanner scope or BQ-5520L device target.
 
 All issue proposals are unapproved suggestions. Implementation remains in a separate branch and Draft PR, with CI and independent review. Human approval is required before merging or deployment.
