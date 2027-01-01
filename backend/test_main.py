@@ -2235,11 +2235,13 @@ def test_kernel_heartbeat_retries_transient_database_errors_quickly(monkeypatch)
 def test_kernel_heartbeat_bounds_a_stalled_lease_renewal(monkeypatch):
     import asyncio
 
+    real_sleep = asyncio.sleep
+
     async def stalled_refresh(run_id, worker_id):
         await asyncio.Event().wait()
 
     async def immediate_sleep(seconds):
-        await asyncio.sleep(0)
+        await real_sleep(0)
 
     monkeypatch.setattr(main, "refresh_kernel_lease_async", stalled_refresh)
     monkeypatch.setattr(main.asyncio, "sleep", immediate_sleep)
