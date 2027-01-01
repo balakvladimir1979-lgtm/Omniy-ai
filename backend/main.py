@@ -2835,24 +2835,29 @@ def format_memory_for_prompt(item: dict[str, object]) -> str:
         for relation in contradiction_relations
         if relation["related_memory_id"] is not None
     ]
+    relation_window_truncated = (
+        (isinstance(item.get("relations"), list) and len(item["relations"]) > 8)
+        or item.get("relations_status") == "degraded"
+    )
     contradiction_summary = {
         "status": (
             "declared_contradiction"
             if contradiction_relations
+            else "incomplete_relation_window"
+            if relation_window_truncated
             else "no_explicit_contradiction_recorded"
         ),
         "relation_count": len(contradiction_relations),
         "related_memory_ids": contradiction_ids[:8],
-        "truncated": (
-            len(contradiction_ids) > 8
-            or (isinstance(item.get("relations"), list) and len(item["relations"]) > 8)
-            or item.get("relations_status") == "degraded"
-        ),
+        "truncated": len(contradiction_ids) > 8 or relation_window_truncated,
         "meaning": (
             "An explicit contradiction relation was recorded by a user; it is not proof "
             "that either memory is true or false."
             if contradiction_relations
-            else "No explicit contradiction relation was present in the retrieved relation window."
+            else "The retrieved relation window is incomplete; absence of a visible contradiction "
+            "must not be interpreted as absence of a recorded contradiction."
+            if relation_window_truncated
+            else "No explicit contradiction relation was present in the complete retrieved relation window."
         ),
     }
     return _encode_untrusted_memory_payload({
