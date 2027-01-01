@@ -64,6 +64,7 @@ def validate_transition(
     expected_revision: int,
     next_status: str,
     owner_approval_verified: bool = False,
+    payment_settlement_verified: bool = False,
 ) -> OrderState:
     """Return the next immutable state; does not persist or execute anything."""
     if not isinstance(current, OrderState):
@@ -76,6 +77,8 @@ def validate_transition(
         raise OrderTransitionError("transition_not_allowed")
     if (current.status, next_status) in _OWNER_APPROVAL_REQUIRED and not owner_approval_verified:
         raise OrderTransitionError("owner_approval_required")
+    if current.status == "awaiting_payment" and next_status == "paid" and not payment_settlement_verified:
+        raise OrderTransitionError("verified_payment_evidence_required")
     return OrderState(
         order_id=current.order_id,
         owner_id=current.owner_id,
