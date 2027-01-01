@@ -57,7 +57,7 @@ def isolated_omnia_data_stores():
     with main.learning_connection() as conn:
         conn.execute("TRUNCATE omnia_learning_proposals, omnia_learning_lessons RESTART IDENTITY")
     with main.reminder_connection() as conn:
-        conn.execute("TRUNCATE omnia_reminder_delivery_receipts, omnia_reminders RESTART IDENTITY")
+        conn.execute("TRUNCATE omnia_delivery_review_events, omnia_reminder_delivery_receipts, omnia_reminders RESTART IDENTITY")
 
 
 @pytest.mark.parametrize("connection_factory", [main.history_connection, main.memory_connection, main.learning_connection, main.reminder_connection, main.push_connection])
