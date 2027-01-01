@@ -10139,7 +10139,10 @@ def test_direct_team_marks_memory_context_degraded_when_lesson_window_is_truncat
             "candidate_window_truncated": True,
         }]
 
-    async def fake_team(request, http_request, dependency):
+    captured = {}
+
+    async def fake_team(request, http_request, dependency, **kwargs):
+        captured.update(kwargs)
         return {"reply": "Командный результат"}
 
     monkeypatch.setattr(main, "retrieve_relevant_memories_async", memory_results)
@@ -10154,6 +10157,10 @@ def test_direct_team_marks_memory_context_degraded_when_lesson_window_is_truncat
         )
     )
     assert result["memory_context_status"] == "degraded"
+    assert result["memory_context_diagnostics"] == [
+        "поиск одобренных уроков превысил установленный предел кандидатов; часть уроков могла быть пропущена"
+    ]
+    assert captured["memory_diagnostics"] == result["memory_context_diagnostics"]
 
 
 @pytest.mark.parametrize("failed_store", ["memory", "learning", "both"])
