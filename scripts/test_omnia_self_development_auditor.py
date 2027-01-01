@@ -26,7 +26,7 @@ def test_detects_common_secret_formats():
 
 def test_does_not_flag_ordinary_code_or_short_placeholders():
     assert not AUDITOR.contains_secret_like_value(
-        'api_key = os.getenv("OPENAI_API_KEY")\npassword = None'
+        'api_key = os.getenv("OPENAI_API_KEY")\\npassword = None'
     )
 
 
@@ -71,7 +71,7 @@ def test_http_error_diagnostics_include_provider_code_and_redact_credentials():
     assert "rate_limit_error" in message
     assert "rate_limit_exceeded" in message
     assert "req_test_123" in message
-    assert "retry_after=2" in message
+    assert "retry-after=2" in message
     assert fake_token not in message
     assert "[REDACTED]" in message
 
@@ -80,7 +80,10 @@ def test_http_error_diagnostics_handle_non_json_body():
     error = urllib.error.HTTPError(
         "https://api.openai.com/v1/responses", 503, "Unavailable", {}, io.BytesIO(b"not-json")
     )
-    assert AUDITOR.describe_http_error(error) == "OpenAI API HTTP 503"
+    message = AUDITOR.describe_http_error(error)
+    assert "OpenAI API HTTP 503" in message
+    assert "reason=Unavailable" in message
+    assert "body=not-json" in message
 
 
 def test_http_error_diagnostics_report_gateway_message_without_leaking_secrets():
