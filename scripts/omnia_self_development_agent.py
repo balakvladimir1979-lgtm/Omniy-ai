@@ -114,6 +114,8 @@ def main() -> int:
         print("Skipped safely: configure GH_TOKEN, OPENAI_API_KEY, OMNIA_SELFDEV_MODEL and ISSUE_NUMBER.")
         return 0
     issue = approved_issue(issue_number, token)
+    if re.search(r"camera|scanner|BQ-5520L", issue.get("title", "") + " " + (issue.get("body") or ""), re.IGNORECASE):
+        raise ValueError("Camera/scanner and BQ-5520L tasks are outside the approved scope")
     branch = f"omnia/selfdev-issue-{issue_number}"
     if run(["git", "ls-remote", "--heads", "origin", branch]):
         raise RuntimeError(f"Branch {branch} already exists; refusing to overwrite it")
@@ -144,10 +146,10 @@ def main() -> int:
     run(["git", "config", "user.email", "omnia-self-development[bot]@users.noreply.github.com"])
     run(["git", "add", "--", *changed])
     run(["git", "commit", "-m", f"OMNIA self-development: issue #{issue_number}"])
-    run(["git", "push", "origin", branch], timeout=120)
     gh_env = os.environ.copy()
     gh_env["GH_TOKEN"] = token
     run(["gh", "auth", "setup-git"], env=gh_env)
+    run(["git", "push", "origin", branch], env=gh_env, timeout=120)
     tests = "\n".join(f"- {item}" for item in proposal.get("tests", []))
     pr_body = (
         f"## OMNIA-generated proposal for issue #{issue_number}\n\n{summary}\n\n"
