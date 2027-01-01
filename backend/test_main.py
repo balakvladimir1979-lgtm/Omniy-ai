@@ -968,6 +968,79 @@ def test_delivery_review_idempotency_key_cannot_be_reused_for_different_review(m
     assert len(stored) == 1
 
 
+def test_delivery_review_history_is_operator_scoped_filtered_and_paginated(monkeypatch):
+    from datetime import datetime, timezone
+
+    monkeypatch.setattr(main, "DELIVERY_OPERATOR_PASSWORD", "delivery-operator-password")
+    monkeypatch.setattr(main, "DELIVERY_OPERATOR_ID", "delivery-operator-1")
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    captured = {}
+    rows = [
+        {"id": 11, "channel": "telegram", "delivery_id": 123,
+         "decision": "unable_to_determine", "note": "Provider result still ambiguous.",
+         "operator_id": "delivery-operator-1", "created_at": datetime(2027, 1, 1, tzinfo=timezone.utc)},
+        {"id": 10, "channel": "telegram", "delivery_id": 123,
+         "decision": "provider_confirmed_delivered", "note": "Provider dashboard confirms receipt.",
+         "operator_id": "delivery-operator-1", "created_at": datetime(2026, 12, 31, tzinfo=timezone.utc)},
+        {"id": 9, "channel": "telegram", "delivery_id": 123,
+         "decision": "provider_confirmed_not_delivered", "note": "Provider confirms no delivery.",
+         "operator_id": "delivery-operator-1", "created_at": datetime(2026, 12, 30, tzinfo=timezone.utc)},
+    ]
+
+    class Cursor:
+        def fetchall(self):
+            return rows
+
+    class Connection:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, query, params=None):
+            captured["query"] = query
+            captured["params"] = params
+            return Cursor()
+
+    monkeypatch.setattr(main, "reminder_connection", Connection)
+    token = client.post(
+        "/v1/delivery/operator/session",
+        json={"password": "delivery-operator-password"},
+    ).json()["access_token"]
+    response = client.get(
+        "/v1/delivery/reviews?limit=2&before_id=100&channel=telegram&delivery_id=123",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert [item["id"] for item in payload["items"]] == [11, 10]
+    assert payload["has_more"] is True
+    assert payload["next_before_id"] == 10
+    assert payload["limit"] == 2
+    assert all("idempotency_key" not in item for item in payload["items"])
+    assert all("endpoint" not in item and "subscription" not in item for item in payload["items"])
+    assert "operator_id = %s" in captured["query"]
+    assert "id < %s" in captured["query"]
+    assert "channel = %s" in captured["query"]
+    assert "delivery_id = %s" in captured["query"]
+    assert captured["params"] == ("delivery-operator-1", 100, "telegram", 123, 3)
+
+
+def test_delivery_review_history_requires_operator_and_bounds_filters(monkeypatch):
+    monkeypatch.setattr(main, "DELIVERY_OPERATOR_PASSWORD", "delivery-operator-password")
+    monkeypatch.setattr(main, "DELIVERY_OPERATOR_ID", "delivery-operator-1")
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    unauthorized = client.get("/v1/delivery/reviews")
+    assert unauthorized.status_code == 401
+
+    token = client.post(
+        "/v1/delivery/operator/session",
+        json={"password": "delivery-operator-password"},
+    ).json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    assert client.get("/v1/delivery/reviews?limit=101", headers=headers).status_code == 422
+    assert client.get("/v1/delivery/reviews?channel=email", headers=headers).status_code == 422
+    assert client.get("/v1/delivery/reviews?delivery_id=0", headers=headers).status_code == 422
+
+
 def test_memory_verifier_login_uses_separate_secret_and_role(monkeypatch):
     monkeypatch.setattr(main, "MEMORY_VERIFIER_PASSWORD", "verifier-password-123")
     monkeypatch.setattr(main, "MEMORY_VERIFIER_ID", "independent-reviewer-1")
