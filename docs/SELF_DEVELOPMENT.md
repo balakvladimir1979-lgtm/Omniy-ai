@@ -58,7 +58,7 @@ The approval label is a repository-owner-only gate for each individual task: the
 
 The `.github/workflows/self-development-audit.yml` workflow runs for same-repository PRs from generated `omnia/selfdev-*` branches and staged framework `core/selfdev-*` branches. It checks out the PR's trusted base branch, not the proposed head code, then reads the PR diff through the GitHub API without executing the proposed code. Before sending the diff to the model it checks for common credential formats, verifies that GitHub supplied patch text for every changed file, rejects the 100-file pagination boundary, and enforces a strict size limit. Suspected secrets, incomplete diffs, or oversized diffs are not sent to the model; the workflow fails closed and requires human review. The initial framework PR #479 itself is outside this branch filter and requires separate human review.
 
-The auditor posts or updates one advisory PR comment with a verdict and findings. It cannot approve, request changes, merge, or deploy. The comment is not a substitute for full CI, human review, or secret scanning.
+The auditor posts or updates one PR comment with a verdict and findings. The audit check passes only for `no_blocking_findings` with an empty findings list; findings, insufficient context, malformed results, missing credentials, or incomplete diffs fail closed. It cannot approve, request changes, merge, or deploy. A clean model result is not a substitute for full CI, human review, or independent secret scanning.
 
 ## Honesty about current operation
 
