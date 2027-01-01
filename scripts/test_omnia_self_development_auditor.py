@@ -126,6 +126,18 @@ def test_offline_audit_flags_dangerous_added_patterns_with_filename():
 
 
 
+def test_audit_reports_incomplete_context_when_a_changed_file_has_no_patch():
+    audit = AUDITOR.request_audit(
+        {"number": 12, "title": "binary change", "base": {"ref": "main"}, "head": {"ref": "core/selfdev-test"}},
+        "===== backend/module.py (modified) =====\n+value = 1\n"
+        "===== assets/model.bin (modified) =====\n[patch unavailable]",
+    )
+
+    assert audit["verdict"] == "insufficient_context"
+    assert "audit is incomplete" in audit["summary"]
+    assert "cannot rule out risky changes" in audit["summary"]
+
+
 def test_fetch_pr_diff_paginates_all_changed_files(monkeypatch):
     calls = []
 
