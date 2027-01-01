@@ -56,9 +56,11 @@ jobs:
           python-version: "3.12"
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
-      - name: Test OMNIA self-development reviewer boundaries
+      - name: Test OMNIA self-development reviewer, agent, auditor, and workflow boundaries
         working-directory: .
-        run: python -m pytest -q scripts/test_omnia_self_development_review.py scripts/test_omnia_self_development_workflows.py
+        run: |
+          python -m py_compile scripts/omnia_self_development_review.py scripts/omnia_self_development_agent.py scripts/omnia_self_development_auditor.py
+          python -m pytest -q scripts/test_omnia_self_development_review.py scripts/test_omnia_self_development_workflows.py scripts/test_omnia_self_development_agent.py scripts/test_omnia_self_development_auditor.py
       - name: Compile Python source
         run: python -m compileall -q .
       - name: Run tests
