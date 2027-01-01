@@ -3191,7 +3191,14 @@ def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, obj
 def search_memory(q: str = "", limit: int = 8, _: None = Depends(require_session)) -> dict[str, object]:
     if len(q) > 1200:
         raise HTTPException(status_code=400, detail="Search query is too long")
-    return {"items": retrieve_relevant_memories(q, limit=limit), "method": "postgres_simple_and_russian_full_text_plus_keyword_ranking"}
+    items = retrieve_relevant_memories(q, limit=limit)
+    diagnostics = memory_retrieval_limit_reasons(items)
+    return {
+        "items": items,
+        "method": "postgres_simple_and_russian_full_text_plus_keyword_ranking",
+        "diagnostics": diagnostics,
+        "completeness": "partial" if diagnostics else "complete",
+    }
 
 
 @app.get("/v1/memory")
