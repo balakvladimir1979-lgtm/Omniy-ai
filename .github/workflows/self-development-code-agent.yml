@@ -1,7 +1,8 @@
 name: OMNIA Self-Development Code Agent
 
 on:
-  # Label-triggered activation is deferred until the Docker-isolated runner is merged.
+  issues:
+    types: [labeled]
   workflow_dispatch:
     inputs:
       issue_number:
@@ -20,8 +21,9 @@ concurrency:
 
 jobs:
   implement-approved-task:
-    # Safety gate: do not run the code writer until Docker isolation is merged.
-    if: false
+    if: >-
+      (github.event_name == 'workflow_dispatch') ||
+      (github.event.label.name == 'omnia-selfdev-approved')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
