@@ -62,6 +62,9 @@ payment provider. The settlement verifier and payment-details resolver are
 trusted application adapters supplied by the caller; tests use controlled
 fixtures and do not prove a real provider integration.
 
+The generic ledger writer refuses direct payment-receipt entries; only the
+verified-payment bridge may append them after its trusted evidence callback.
+
 The authorization module validates approval records but does not itself issue
 or persist approvals or atomically consume them for arbitrary JARVIS tool
 dispatch. A production dispatcher must connect it to trusted owner identity,
