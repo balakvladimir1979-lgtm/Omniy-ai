@@ -2679,7 +2679,20 @@ def test_reminder_schema_creates_cascading_per_endpoint_receipts():
     assert "REFERENCES omnia_reminders(id) ON DELETE CASCADE" in source
     assert "PRIMARY KEY (reminder_id, endpoint)" in source
     assert "outcome IN ('delivered', 'gone', 'delivery_unknown')" in source
+    assert "DROP CONSTRAINT IF EXISTS omnia_reminder_delivery_receipts_outcome_check" in source
+    assert "ADD CONSTRAINT omnia_reminder_delivery_receipts_outcome_check" in source
     assert "ADD COLUMN IF NOT EXISTS subscription_fingerprint" in source
+
+
+def test_reminder_worker_persists_unknown_receipt_before_provider_send():
+    import inspect
+
+    source = inspect.getsource(main.reminder_worker)
+    marker = source.index('"delivery_unknown"')
+    provider_call = source.index('webpush, subscription_info=subscription')
+    assert marker < provider_call
+    assert 'if reminder_receipt_is_resolved(prior_outcome)' in source
+    assert 'delivery_unknown blocks replay but does not resolve delivery' in source
 
 
 def test_reminder_worker_logs_delivery_and_iteration_failures_without_sensitive_exception_text():
