@@ -14,6 +14,33 @@ import main
 client = TestClient(main.app)
 
 
+def test_pdf_extraction_stops_at_global_text_budget(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(main, "MAX_ATTACHMENT_TEXT", 8)
+
+    class FakePage:
+        def __init__(self, text):
+            self.text = text
+            self.extracted = False
+
+        def extract_text(self):
+            self.extracted = True
+            return self.text
+
+    first = FakePage("abcdefghijk")
+    later = FakePage("must-not-be-extracted")
+    fake_reader = SimpleNamespace(pages=[first, later])
+    monkeypatch.setitem(sys.modules, "pypdf", SimpleNamespace(PdfReader=lambda _: fake_reader))
+
+    result = main.extract_attachment_text("sample.pdf", b"fake-pdf")
+    assert result == "abcdefgh"
+    assert first.extracted is True
+    assert later.extracted is False
+    assert len(result) <= main.MAX_ATTACHMENT_TEXT
+
+
 def test_docx_extraction_stops_at_global_text_budget(monkeypatch):
     from io import BytesIO
 
