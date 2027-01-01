@@ -5948,6 +5948,7 @@ def test_memory_prompt_discloses_possible_conflict():
 def test_memory_prompt_format_preserves_provenance_without_claiming_verification():
     rendered = main.format_memory_for_prompt({
         "text": "Старая запись о предмете",
+        "created_at": "2026-12-31T12:34:56+00:00",
         "provenance": {
             "memory_kind": "hypothesis",
             "source": "kernel_audit",
@@ -5959,6 +5960,7 @@ def test_memory_prompt_format_preserves_provenance_without_claiming_verification
     assert '"source":"kernel_audit"' in rendered
     assert '"confidence":0.65' in rendered
     assert '"task_id":"run-123"' in rendered
+    assert '"created_at":"2026-12-31T12:34:56+00:00"' in rendered
     assert "Старая запись о предмете" in rendered
 
     legacy = main.format_memory_for_prompt({
