@@ -184,7 +184,7 @@ def main() -> int:
     if contains_secret_like_value(diff):
         upsert_comment(repo, number, token, (
             f"{MARKER}\n## OMNIA independent code audit\n\n"
-            "<badge>Secret-like value detected</badge>\n\n"
+            "**Potential secret-like value detected**\n\n"
             "The diff was **not** sent to the model. Remove the suspected credential and rotate it if it is real."
         ))
         raise ValueError("Potential secret detected in PR diff; model review blocked")
