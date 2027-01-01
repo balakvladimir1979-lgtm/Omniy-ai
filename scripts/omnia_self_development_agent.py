@@ -13,6 +13,14 @@ ALLOWED_PATH = re.compile(r"^(backend|scripts|docs)/[A-Za-z0-9_./-]+\.(py|md)$")
 FORBIDDEN_PARTS = {".", "..", ".github", ".git"}
 FORBIDDEN_FILES = {"omnia_self_development_agent.py", "omnia_self_development_review.py", "omnia_self_development_auditor.py", "test_omnia_self_development_agent.py", "test_omnia_self_development_auditor.py"}
 
+REQUIRED_MAIN_CHECKS = {
+    "Backend checks",
+    "OMNIA backend tests",
+    "OMNIA source validation",
+    "OMNIA validation",
+    "OMNIA Self-Development Independent Audit",
+}
+
 SECRET_PATTERNS = (
     re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b"),
     re.compile(r"\bgh[pousr]_[A-Za-z0-9_]{20,}\b"),
@@ -62,19 +70,23 @@ def require_protected_main_branch(token: str) -> None:
     status_checks = protection.get("required_status_checks") or {}
     required_contexts = status_checks.get("contexts") or []
     required_check_apps = status_checks.get("checks") or []
-    has_required_checks = bool(required_contexts or required_check_apps)
+    configured_checks = set(required_contexts)
+    configured_checks.update(
+        item.get("context", "") for item in required_check_apps if isinstance(item, dict)
+    )
+    missing_checks = REQUIRED_MAIN_CHECKS - configured_checks
     strict_checks = status_checks.get("strict") is True
     enforce_admins = (protection.get("enforce_admins") or {}).get("enabled") is True
     force_pushes = (protection.get("allow_force_pushes") or {}).get("enabled") is True
     deletions = (protection.get("allow_deletions") or {}).get("enabled") is True
     if (
         approvals < 1 or not enforce_admins or force_pushes or deletions
-        or bypass_actors or not has_required_checks or not strict_checks
+        or bypass_actors or missing_checks or not strict_checks
     ):
         raise RuntimeError(
             "Code-writing is disabled: main must require at least one pull-request approval, "
             "enforce the rule for administrators, require strict status checks, disallow "
-            "force-pushes and branch deletion, and have no pull-request approval bypass actors."
+            "force-pushes and branch deletion, have no pull-request approval bypass actors, and require all OMNIA CI and independent-audit checks."
         )
 
 def collect_source_snapshot() -> str:
