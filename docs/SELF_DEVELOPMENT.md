@@ -50,6 +50,12 @@ It creates a new issue-specific branch and Draft PR, then comments on the issue.
 
 The approval label is a human gate for each individual task. The reviewer workflow creates both the proposal and approval labels on its first run, even if the model API settings are not yet configured. The workflow can be started manually or will run on its weekly schedule. Once these workflows are on the default branch, adding the approval label to an open task starts code generation automatically. This is intentional: OMNIA may independently research and draft changes, but each code-writing task must be explicitly approved.
 
+## Independent audit of generated PRs
+
+The `.github/workflows/self-development-audit.yml` workflow runs when a same-repository PR from an `omnia/selfdev-*` branch is opened or updated. It reads the PR diff through the GitHub API and does not check out or execute the generated code. Before sending the diff to the model it checks for common credential formats and enforces a strict size limit. Suspected secrets or oversized diffs are not sent to the model; the workflow posts a warning instead.
+
+The auditor posts or updates one advisory PR comment with a verdict and findings. It cannot approve, request changes, merge, or deploy. The comment is not a substitute for full CI, human review, or secret scanning.
+
 ## Honesty about current operation
 
 The workflow file can be committed and scheduled by GitHub, but it will not make model calls until the repository secret and model variable are configured. This chat cannot inspect or create GitHub Actions secrets on the user's behalf. A successful scheduled run and issue creation must be verified in Actions before calling the cycle operational.
