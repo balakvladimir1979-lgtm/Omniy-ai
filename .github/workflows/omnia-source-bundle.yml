@@ -4,6 +4,9 @@ on:
   push:
     branches:
       - bundle/omnia-source-export-20270101
+  pull_request:
+    branches:
+      - main
 
 permissions:
   contents: read
