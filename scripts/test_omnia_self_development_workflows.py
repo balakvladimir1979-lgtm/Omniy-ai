@@ -63,3 +63,11 @@ def test_code_writing_workflow_requires_repository_owner_activation():
     assert "github.event.label.name == 'omnia-selfdev-approved'" in agent
     assert "OMNIA_BRANCH_PROTECTION_TOKEN: ${{ secrets.OMNIA_BRANCH_PROTECTION_TOKEN }}" in agent
     assert "administration: read" not in agent
+
+
+def test_independent_audit_reports_all_missing_prerequisites():
+    audit = read_workflow("self-development-audit.yml")
+    assert 'missing=()' in audit
+    assert 'missing+=("OPENAI_API_KEY")' in audit
+    assert 'missing+=("OMNIA_SELFDEV_MODEL")' in audit
+    assert 'Missing audit configuration:' in audit
