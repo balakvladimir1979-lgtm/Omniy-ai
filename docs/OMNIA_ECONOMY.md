@@ -1,61 +1,82 @@
-# OMNIA ECONOMY — architecture foundation
+# OMNIA ECONOMY — integrated core
 
-## Mission
+## Mission and governance
 
-OMNIA ECONOMY is a separately governed subsystem intended to help cover OMNIA's
+OMNIA ECONOMY is a separately governed subsystem intended to help cover
 legitimate operating and development costs. Revenue is an objective, never a
 guarantee. OMNIA is not itself a legal person: contracts, tax obligations and
-receipts must belong to the owner or a properly registered business, as local
-law requires.
+receipts belong to the owner or a properly registered business, as local law
+requires.
 
-## Operating principles
+The subsystem follows these rules:
 
 1. Prefer open-source, local and free components. No critical capability may
    require a paid API, subscription or mandatory balance top-up.
-2. Evaluate each opportunity before accepting it: expected revenue, direct
-   costs, compute costs, overhead, payment fees, uncertainty buffer and an
-   explicit tax reserve must be considered in a consistent currency.
-3. Reject or reprice work that does not meet the configured minimum profit and
-   margin. Estimates are not guarantees and must be labelled as estimates.
-4. Keep transparent, auditable records of actual income, costs, refunds and
-   liabilities. Never present forecasts as realized cash.
-5. The owner must approve work execution that creates external commitments,
-   legally binding contracts, invoice issuance, spending, payouts and use of
-   personal funds.
-6. No fraud, spam, deceptive deliverables, unlawful activity, financial
-   trading, or attempts to bypass platform rules.
-7. Do not store payment credentials in prompts, source code, logs or model
-   context.
+2. Evaluate opportunities using gross revenue, direct costs, compute costs,
+   overhead, payment fees, uncertainty reserves and an explicit tax reserve,
+   all in one stated currency.
+3. Reject or reprice work that misses configured minimum profit or margin.
+   Forecasts are estimates, not guaranteed income.
+4. Keep an auditable distinction between estimates, completed work, invoices,
+   verified receipts, refunds, operating expenses and payout transfers.
+5. Require fresh, action-bound owner approval before external commitments.
+   Contract acceptance, spending, payouts and financial trading remain denied
+   by the current policy.
+6. Never use fraud, spam, deceptive deliverables, unlawful activity or
+   platform-rule circumvention. Never put payment credentials in prompts,
+   source code, logs or model context.
 
-## Initial implementation boundary
+## Implemented core
 
-`backend/omnia_economy.py` provides deterministic, offline-first primitives:
-- exact-decimal opportunity arithmetic;
-- explicit caller-supplied cost and tax-reserve inputs;
-- minimum-profit and minimum-margin screening;
-- fail-closed classification of economic actions.
+- `backend/omnia_economy.py`: offline-first exact-decimal opportunity
+  calculations and fail-closed economic action classification.
+- `backend/omnia_action_governance.py`: central JARVIS action allowlist,
+  canonical action/argument fingerprints and validation of owner-bound,
+  expiring approvals. Economy discovery/evaluation are read-only; external
+  work and invoice/payment-request actions require approval; legal acceptance
+  and money-movement actions are denied.
+- `backend/omnia_economy_order_lifecycle.py`: explicit order-state transition
+  contract with owner/revision checks and settlement evidence requirement.
+- `backend/omnia_economy_order_service.py` and
+  `backend/omnia_economy_order_store.py`: transactional persistence boundary,
+  row locking, compare-and-swap revisions, approval-verifier callback and
+  atomic order/history/ledger writes.
+- `backend/omnia_economy_ledger.py`: append-only PostgreSQL cash/event ledger,
+  exact amounts, idempotency, owner-scoped reads and database mutation guards.
+- `backend/omnia_economy_payment_ledger_bridge.py`: records a payment receipt
+  only after a trusted verifier accepts owner/order-bound settlement evidence.
+- `backend/omnia_economy_reporting.py`: reports verified receipts, refunds,
+  expenses and payouts separately by currency; estimates and unpaid invoices
+  are not counted as realized revenue.
+- PostgreSQL integration tests exercise atomic payment/order commits, rollback
+  on rejected evidence, ledger immutability and duplicate-receipt rejection.
 
-This is a calculation and policy foundation only. It does not discover jobs,
-contact customers, execute work, issue invoices, accept contracts, create a
-persistent ledger, process payments or move funds. Those capabilities require
-separate adapters, durable audit records, security review, and owner approval.
-The current implementation never authorizes execution.
+## Explicit limits — not production-ready payment automation
 
-## Next engineering stages
+This is an integrated backend foundation, not an activated commercial service.
+It does not discover or accept jobs from marketplaces, contact customers,
+execute paid work, issue invoices, initiate transfers, or connect to a real
+payment provider. The settlement verifier and payment-details resolver are
+trusted application adapters supplied by the caller; tests use controlled
+fixtures and do not prove a real provider integration.
 
-1. Integrate economic action classification with the central JARVIS action
-   registry and the owner-bound, single-use approval lifecycle.
-2. Add a durable append-only accounting ledger with reconciliation and
-   explicit separation of estimated, invoiced, received, refunded and spent
-   amounts.
-3. Add offline opportunity templates and a transparent cost estimator.
-4. Add optional service adapters only where free/open alternatives exist;
-   isolate credentials and require owner approval for all external commitments.
-5. Test the full lifecycle in a disposable environment before any activation.
+The authorization module validates approval records but does not itself issue
+or persist approvals or atomically consume them for arbitrary JARVIS tool
+dispatch. A production dispatcher must connect it to trusted owner identity,
+durable single-use approval storage and an atomic consume-before-dispatch
+transaction. The order-store adapter exposes a verifier callback contract;
+that callback must be implemented by the trusted application layer.
+
+Database schema functions are explicit migration/startup operations and must
+be run in a controlled migration transaction. CI integration tests use an
+isolated disposable PostgreSQL schema. No production database, credentials,
+deployment or live payment settings are changed by these modules.
 
 ## Validation
 
-Unit tests cover exact decimal calculations, cost inclusion, invalid amounts,
-currency validation, profitability thresholds, approval classification and
-hard-denied money-movement/legal actions. Passing these tests does not prove
-commercial viability or guarantee income.
+Unit tests cover decimal arithmetic, invalid inputs, policy classification,
+approval binding, order transitions, stale revisions, evidence rejection,
+ledger idempotency and cash reporting. PostgreSQL CI tests validate database
+constraints and transaction rollback using a disposable database. Passing
+these tests does not establish legal compliance, commercial viability,
+provider integration or guaranteed revenue.
