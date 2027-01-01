@@ -69,7 +69,8 @@ The authorization module validates approval records but does not itself issue
 or persist approvals or atomically consume them for arbitrary JARVIS tool
 dispatch. A production dispatcher must connect it to trusted owner identity,
 durable single-use approval storage and an atomic consume-before-dispatch
-transaction. The order-store adapter exposes a verifier callback contract;
+transaction. At this revision, the policy module is a tested contract and is not
+wired into the live API tool-dispatch path. The order-store adapter exposes a verifier callback contract;
 that callback must be implemented by the trusted application layer.
 
 Database schema functions are explicit migration/startup operations and must
