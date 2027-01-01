@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import importlib.util
+import io
+import urllib.error
 from pathlib import Path
 
 MODULE_PATH = Path(__file__).with_name("omnia_self_development_auditor.py")
@@ -50,3 +52,31 @@ def test_auditor_accepts_only_generated_or_staged_self_development_branches():
     assert AUDITOR.is_auditable_branch("core/selfdev-audit-fail-closed-20270101")
     assert AUDITOR.is_auditable_branch("core/omnia-self-development-cycle-20270101")
     assert not AUDITOR.is_auditable_branch("feature/unrelated")
+
+
+def test_http_error_diagnostics_include_provider_code_and_redact_credentials():
+    headers = {"x-request-id": "req_test_123", "retry-after": "2"}
+    body = (
+        b'{"error":{"type":"rate_limit_error","code":"rate_limit_exceeded",'
+        b'"message":"Slow down; token sk-abcdefghijklmnopqrstuv must not leak"}}'
+    )
+    error = urllib.error.HTTPError(
+        "https://api.openai.com/v1/responses", 429, "Too Many Requests", headers, io.BytesIO(body)
+    )
+
+    message = AUDITOR.describe_http_error(error)
+
+    assert "HTTP 429" in message
+    assert "rate_limit_error" in message
+    assert "rate_limit_exceeded" in message
+    assert "req_test_123" in message
+    assert "retry_after=2" in message
+    assert "sk-abcdefghijklmnopqrstuv" not in message
+    assert "[REDACTED]" in message
+
+
+def test_http_error_diagnostics_handle_non_json_body():
+    error = urllib.error.HTTPError(
+        "https://api.openai.com/v1/responses", 503, "Unavailable", {}, io.BytesIO(b"not-json")
+    )
+    assert AUDITOR.describe_http_error(error) == "OpenAI API HTTP 503"
