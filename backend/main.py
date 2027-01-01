@@ -8581,7 +8581,7 @@ def extract_attachment_text(filename: str, raw: bytes) -> str:
                 parts = []
                 collected_chars = 0
                 for name in names[:100]:
-                    if collected_chars >= MAX_ATTACHMENT_TEXT:
+                    if collected_chars >= output_budget:
                         break
                     root = ET.fromstring(archive.read(name))
                     for node in root.iter():
@@ -8595,7 +8595,7 @@ def extract_attachment_text(filename: str, raw: bytes) -> str:
                         if value:
                             parts.append(separator + value)
                             collected_chars += len(separator) + len(value)
-                    if collected_chars >= MAX_ATTACHMENT_TEXT:
+                    if collected_chars >= output_budget:
                         break
             result = "".join(parts).strip()[:output_budget]
             if slide_limit_exceeded and len(result) < MAX_ATTACHMENT_TEXT:
