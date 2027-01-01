@@ -145,9 +145,9 @@ def test_fetch_pr_diff_paginates_all_changed_files(monkeypatch):
         calls.append(path)
         if path.endswith("/pulls/7"):
             return {"state": "open", "changed_files": 101}
-        if "page=1" in path:
+        if "&page=1" in path:
             return [{"filename": f"file_{i}.py", "status": "modified", "patch": "@@ -1 +1 @@\n+pass"} for i in range(100)]
-        if "page=2" in path:
+        if "&page=2" in path:
             return [{"filename": "last.py", "status": "modified", "patch": "@@ -1 +1 @@\n+pass"}]
         raise AssertionError(f"Unexpected pagination request: {path}")
 
