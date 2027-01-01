@@ -7776,6 +7776,20 @@ def test_memory_conflict_detection_ignores_non_oppositional_negation_phrases():
     assert all(item["conflict_status"] == "none" for item in result)
 
 
+def test_memory_conflict_detection_supports_common_english_contractions():
+    items = [
+        {"id": 7, "text": "The service is available"},
+        {"id": 8, "text": "The service isn't available"},
+        {"id": 9, "text": "The device can access storage"},
+        {"id": 10, "text": "The device can't access storage"},
+    ]
+    result = main.annotate_memory_conflicts(items)
+    assert result[0]["conflicts_with"] == [8]
+    assert result[1]["conflicts_with"] == [7]
+    assert result[2]["conflicts_with"] == [10]
+    assert result[3]["conflicts_with"] == [9]
+
+
 def test_memory_conflict_detection_still_flags_explicit_predicate_negation():
     items = [
         {"id": 1, "text": "Объект найден камерой"},
