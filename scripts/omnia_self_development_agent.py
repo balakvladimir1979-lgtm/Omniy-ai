@@ -10,7 +10,7 @@ APPROVAL_LABEL = "omnia-selfdev-approved"
 MAX_INPUT_CHARS = 72_000
 MAX_PATCH_CHARS = 24_000
 ALLOWED_PATH = re.compile(r"^(backend|scripts|docs)/[A-Za-z0-9_./-]+\.(py|md)$")
-FORBIDDEN_PARTS = {".", "..", ".github", ".git"}
+FORBIDDEN_PARTS = {".", "..", ".github", ".git", "migrations", "alembic", "deploy", "deployment", "production", "infra"}
 FORBIDDEN_FILES = {"omnia_self_development_agent.py", "omnia_self_development_review.py", "omnia_self_development_auditor.py", "test_omnia_self_development_agent.py", "test_omnia_self_development_auditor.py"}
 
 REQUIRED_MAIN_CHECKS = {
