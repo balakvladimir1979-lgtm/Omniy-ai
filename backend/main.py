@@ -770,9 +770,10 @@ async def fetch_search_page(
     require_https: bool = False,
 ) -> dict[str, object]:
     """Fetch one page with a caller deadline and a cap on cancellation-resistant leftovers."""
-    _web_page_fetch_tasks.difference_update(
-        task for task in _web_page_fetch_tasks if task.done()
-    )
+    for completed_task in tuple(_web_page_fetch_tasks):
+        if completed_task.done():
+            _web_page_fetch_tasks.discard(completed_task)
+            _consume_app_background_task_result(completed_task)
     if len(_web_page_fetch_tasks) >= WEB_PAGE_FETCH_MAX_IN_FLIGHT:
         return {
             **item,
