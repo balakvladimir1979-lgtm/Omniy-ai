@@ -22,6 +22,10 @@ jobs:
           python -m pip install -r backend/requirements.txt pytest
       - name: Compile self-development reviewer
         run: python -m py_compile scripts/omnia_self_development_review.py
+      - name: Compile and test self-development code agent
+        run: |
+          python -m py_compile scripts/omnia_self_development_agent.py
+          python -m unittest discover -s scripts -p 'test_omnia_self_development_agent.py' -v
       - name: Compile backend
         working-directory: backend
         run: python -m py_compile main.py omnia_causal.py omnia_logic.py learning_benchmark.py learning_benchmark_dataset.py learning_benchmark_api.py learning_strategy_manifest.py learning_strategy_api.py omnia_planning.py test_omnia_planning.py test_omnia_causal.py test_omnia_logic.py test_learning_strategy_manifest.py test_main.py test_memory_kernel_postgres.py test_kernel_recovery_postgres.py test_learning_benchmark_dataset.py test_learning_benchmark.py test_learning_benchmark_api.py test_learning_benchmark_store_postgres.py
