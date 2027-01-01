@@ -14,6 +14,41 @@ import main
 client = TestClient(main.app)
 
 
+def test_docx_extraction_stops_at_global_text_budget(monkeypatch):
+    from io import BytesIO
+
+    monkeypatch.setattr(main, "MAX_ATTACHMENT_TEXT", 8)
+    document = (
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        '<w:body><w:p><w:r><w:t>abcdefghijk</w:t></w:r></w:p>'
+        '<w:p><w:r><w:t>must-not-appear</w:t></w:r></w:p></w:body></w:document>'
+    )
+    buffer = BytesIO()
+    with main.ZipFile(buffer, "w") as archive:
+        archive.writestr("word/document.xml", document)
+    result = main.extract_attachment_text("sample.docx", buffer.getvalue())
+    assert result == "abcdefgh"
+    assert len(result) <= main.MAX_ATTACHMENT_TEXT
+
+
+def test_pptx_extraction_stops_at_global_text_budget(monkeypatch):
+    from io import BytesIO
+
+    monkeypatch.setattr(main, "MAX_ATTACHMENT_TEXT", 8)
+    slide = (
+        '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+        'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+        '<p:sp><p:txBody><a:p><a:r><a:t>abcdefghijk</a:t></a:r></a:p></p:txBody></p:sp></p:sld>'
+    )
+    buffer = BytesIO()
+    with main.ZipFile(buffer, "w") as archive:
+        archive.writestr("ppt/slides/slide1.xml", slide)
+        archive.writestr("ppt/slides/slide2.xml", slide.replace("abcdefghijk", "must-not-appear"))
+    result = main.extract_attachment_text("sample.pptx", buffer.getvalue())
+    assert result == "abcdefgh"
+    assert len(result) <= main.MAX_ATTACHMENT_TEXT
+
+
 def test_office_archive_expansion_limits_reject_oversized_member(monkeypatch):
     from io import BytesIO
 
