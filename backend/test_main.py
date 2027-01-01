@@ -1136,6 +1136,8 @@ def test_authenticated_get_api_routes_are_not_shadowed_by_static_assets():
 
 
 def test_local_rate_limit_bucket_registry_is_bounded(monkeypatch):
+    from collections import defaultdict, deque
+
     monkeypatch.setattr(main, "DATABASE_URL", "")
     monkeypatch.setattr(main, "RATE_LIMIT_MAX_BUCKETS", 1)
     monkeypatch.setattr(main, "RATE_LIMIT_BUCKETS", defaultdict(deque))
