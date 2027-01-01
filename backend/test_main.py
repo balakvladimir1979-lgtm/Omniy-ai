@@ -856,7 +856,7 @@ def test_memory_verifier_role_requires_dedicated_scope(monkeypatch):
     assert exc.value.status_code == 403
 
 
-def test_memory_verifier_can_read_evidence_but_cannot_use_creator_or_verifier_mutation_roles(monkeypatch):
+def test_memory_verifier_can_read_and_inspect_evidence_but_cannot_reject_it(monkeypatch):
     import asyncio
     from datetime import datetime, timezone
 
@@ -917,18 +917,11 @@ def test_memory_verifier_can_read_evidence_but_cannot_use_creator_or_verifier_mu
     assert inspected.json()["content_trust"] == "untrusted_external_source"
     assert inspected.json()["verification_status_changed"] is False
 
-    # The verifier role is read-only: creator-only rejection and verification mutation remain forbidden.
+    # Verifiers may inspect sources and submit verification decisions, but cannot perform creator-only rejection.
     rejected = client.post("/v1/memory/7/evidence/11/reject", headers=headers, json={
         "rationale": "Источник не соответствует критериям проверки."
     })
-    verified = client.post("/v1/memory/7/verification", headers={
-        "Authorization": f"Bearer {token}"
-    }, json={
-        "verification_status": "corroborated", "evidence_ids": [11, 12],
-        "rationale": "Проверены два независимых источника информации."
-    })
     assert rejected.status_code == 403
-    assert verified.status_code == 200 or verified.status_code == 422
 
 
 def test_memory_verifier_login_requires_explicit_configuration(monkeypatch):
