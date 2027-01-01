@@ -62,7 +62,7 @@ jobs:
           python -m pip install -r backend/requirements.txt -r backup/requirements.txt pytest
       - name: Run PostgreSQL rate-limit, memory, and kernel integration tests
         working-directory: backend
-        run: pytest -q test_rate_limit_postgres.py test_memory_kernel_postgres.py test_kernel_recovery_postgres.py test_learning_benchmark_store_postgres.py test_telegram_updates_postgres.py
+        run: pytest -q test_rate_limit_postgres.py test_memory_kernel_postgres.py test_kernel_recovery_postgres.py test_learning_benchmark_store_postgres.py test_telegram_updates_postgres.py test_omnia_economy_postgres.py
       - name: Verify PostgreSQL logical backup and restore
         run: |
           sudo apt-get update
