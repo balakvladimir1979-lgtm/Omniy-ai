@@ -99,3 +99,29 @@ def test_rejects_mode_changes_and_renames():
         except ValueError:
             continue
         raise AssertionError(f"mode/rename header accepted: {header!r}")
+
+
+def test_rejects_symlink_paths_and_nonexistent_targets(tmp_path, monkeypatch):
+    root = tmp_path / "repo"
+    backend = root / "backend"
+    backend.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "target.py").write_text("value = 1\n", encoding="utf-8")
+    (backend / "linked").symlink_to(outside, target_is_directory=True)
+    (backend / "safe.py").write_text("value = 1\n", encoding="utf-8")
+    monkeypatch.setattr(AGENT, "ROOT", root)
+
+    try:
+        AGENT.validate_patch(patch_for("backend/linked/target.py"))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("symlink traversal was accepted")
+
+    try:
+        AGENT.validate_patch(patch_for("backend/not_created.py"))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("new target path was accepted")
