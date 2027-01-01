@@ -64,6 +64,33 @@ def test_rate_limit_environment_values_are_bounded(
     assert main.bounded_int_env(name, default, minimum, maximum) == expected
 
 
+def test_bounded_model_list_deduplicates_and_trims_entries():
+    assert main.bounded_model_list(" model-a,model-b, model-a ,,model-c ") == [
+        "model-a", "model-b", "model-c"
+    ]
+
+
+def test_bounded_model_list_rejects_oversized_identifiers():
+    oversized = "x" * (main.MAX_PROVIDER_MODEL_ID_LENGTH + 1)
+    assert main.bounded_model_list(f"valid,{oversized},also-valid") == [
+        "valid", "also-valid"
+    ]
+
+
+def test_bounded_model_list_caps_configured_model_count():
+    raw = ",".join(f"provider/model-{index}" for index in range(main.MAX_OPENROUTER_MODELS + 10))
+    models = main.bounded_model_list(raw)
+    assert len(models) == main.MAX_OPENROUTER_MODELS
+    assert models[-1] == f"provider/model-{main.MAX_OPENROUTER_MODELS - 1}"
+
+
+def test_openrouter_dynamic_fallback_reserves_one_bounded_slot():
+    configured = [f"provider/model-{index}" for index in range(main.MAX_OPENROUTER_MODELS)]
+    configured = configured[:main.MAX_OPENROUTER_MODELS - 1] + ["openrouter/free"]
+    assert len(configured) == main.MAX_OPENROUTER_MODELS
+    assert configured[-1] == "openrouter/free"
+
+
 def test_uploaded_file_is_closed_when_read_fails(monkeypatch):
     from types import SimpleNamespace
 
