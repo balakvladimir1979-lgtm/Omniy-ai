@@ -41,15 +41,34 @@ def api_request(path: str, token: str, *, method: str = "GET", payload: dict | N
     return json.loads(raw.decode("utf-8")) if raw else {}
 
 
+def validate_complete_file_patches(files: list[dict]) -> None:
+    """Reject incomplete GitHub file listings instead of auditing a partial diff."""
+    if not isinstance(files, list) or not files:
+        raise RuntimeError("GitHub returned no changed-file details; audit cannot establish diff completeness")
+    if len(files) >= 100:
+        raise RuntimeError("PR has at least 100 changed files; pagination must be reviewed before automated audit")
+    missing = [
+        str(item.get("filename", "<unknown>"))
+        for item in files
+        if not isinstance(item.get("patch"), str) or not item.get("patch")
+    ]
+    if missing:
+        raise RuntimeError(
+            "GitHub omitted patch text for changed files; automated audit is incomplete: "
+            + ", ".join(missing[:12])
+        )
+
+
 def fetch_pr_diff(repo: str, number: int, token: str) -> tuple[dict, str]:
     pr = api_request(f"/repos/{repo}/pulls/{number}", token)
     files = api_request(f"/repos/{repo}/pulls/{number}/files?per_page=100", token)
+    validate_complete_file_patches(files)
     chunks = []
     for item in files:
         filename = str(item.get("filename", ""))
         status = str(item.get("status", "unknown"))
-        patch = item.get("patch")
-        chunks.append(f"\n===== {filename} ({status}) =====\n{patch or '[patch unavailable]'}")
+        patch = item["patch"]
+        chunks.append(f"\n===== {filename} ({status}) =====\n{patch}")
     diff = "\n".join(chunks)
     return pr, diff
 
@@ -169,18 +188,42 @@ def upsert_comment(repo: str, number: int, token: str, body: str) -> None:
         )
 
 
+def missing_audit_configuration(
+    repo: str, token: str, api_key: str, model: str, number: int
+) -> list[str]:
+    """List prerequisites required for a real audit; never silently skip it."""
+    missing = []
+    if not repo:
+        missing.append("GITHUB_REPOSITORY")
+    if not token:
+        missing.append("GH_TOKEN")
+    if not api_key:
+        missing.append("OPENAI_API_KEY")
+    if not model:
+        missing.append("OMNIA_SELFDEV_MODEL")
+    if not isinstance(number, int) or isinstance(number, bool) or number <= 0:
+        missing.append("PR_NUMBER")
+    return missing
+
+
 def is_auditable_branch(ref: str) -> bool:
     return ref.startswith(("omnia/selfdev-", "core/selfdev-"))
 
 
 def main() -> int:
-    repo = os.environ.get("GITHUB_REPOSITORY", "")
-    token = os.environ.get("GH_TOKEN", "")
-    api_key = os.environ.get("OPENAI_API_KEY", "")
-    model = os.environ.get("OMNIA_SELFDEV_MODEL", "")
+    repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
+    token = os.environ.get("GH_TOKEN", "").strip()
+    api_key = os.environ.get("OPENAI_API_KEY", "").strip()
+    model = os.environ.get("OMNIA_SELFDEV_MODEL", "").strip()
     number = int(os.environ.get("PR_NUMBER", "0"))
-    if not repo or not token or number <= 0:
-        raise ValueError("Missing repository, GitHub token, or pull request number")
+    missing = missing_audit_configuration(repo, token, api_key, model, number)
+    if missing:
+        print(
+            "Independent audit did not run; missing required configuration: "
+            + ", ".join(missing),
+            file=sys.stderr,
+        )
+        return 2
     pr, diff = fetch_pr_diff(repo, number, token)
     if pr.get("state") != "open" or not is_auditable_branch(str(pr.get("head", {}).get("ref", ""))):
         print("Not an open OMNIA self-development PR; no audit performed.")
@@ -198,9 +241,6 @@ def main() -> int:
             "The diff exceeds the audit size limit and was not sent to the model. Human review is required."
         ))
         raise ValueError("PR diff exceeds configured audit size limit")
-    if not api_key or not model:
-        print("Audit skipped safely: configure OPENAI_API_KEY and OMNIA_SELFDEV_MODEL.")
-        return 0
     audit = request_audit(model, api_key, pr, diff)
     upsert_comment(repo, number, token, render_comment(audit))
     print(f"Posted advisory audit for PR #{number}: {audit['verdict']}")
