@@ -135,3 +135,21 @@ def test_only_clean_no_findings_verdict_passes_audit_gate():
         "summary": "Inconsistent result.",
         "findings": [{"severity": "low"}],
     })
+
+
+def test_clean_audit_requires_summary_and_explicit_empty_findings():
+    assert not AUDITOR.is_clean_audit({"verdict": "no_blocking_findings"})
+    assert not AUDITOR.is_clean_audit({
+        "verdict": "no_blocking_findings",
+        "summary": "No issues.",
+    })
+    assert not AUDITOR.is_clean_audit({
+        "verdict": "no_blocking_findings",
+        "summary": "No issues.",
+        "findings": None,
+    })
+    assert not AUDITOR.is_clean_audit({
+        "verdict": "no_blocking_findings",
+        "summary": "   ",
+        "findings": [],
+    })
