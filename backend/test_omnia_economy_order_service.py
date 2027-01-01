@@ -9,8 +9,8 @@ class MemoryPersistence:
         self.commit = commit
         self.calls = []
 
-    def commit_transition(self, expected, updated, *, approval_id, approval_verifier):
-        self.calls.append((expected, updated, approval_id))
+    def commit_transition(self, expected, updated, *, approval_id, approval_verifier, payment_evidence_id):
+        self.calls.append((expected, updated, approval_id, payment_evidence_id))
         if approval_id is not None and not approval_verifier(
             expected.owner_id, approval_id, expected.order_id,
             updated.status, expected.revision
@@ -83,6 +83,36 @@ class OrderServiceTests(unittest.TestCase):
                 persistence=MemoryPersistence(),
             )
         self.assertEqual(called, [])
+
+
+    def test_paid_requires_verified_external_evidence(self):
+        store = MemoryPersistence()
+        current = OrderState("o1", "owner", "awaiting_payment", 4)
+        with self.assertRaisesRegex(OrderServiceError, "verified_payment_evidence_required"):
+            transition_order(
+                current, owner_id="owner", expected_revision=4,
+                next_status="paid", approval_id="approval",
+                verify_approval=lambda *args: True, persistence=store,
+            )
+        with self.assertRaisesRegex(OrderServiceError, "verified_payment_evidence_required"):
+            transition_order(
+                current, owner_id="owner", expected_revision=4,
+                next_status="paid", approval_id="approval",
+                verify_approval=lambda *args: True, persistence=store,
+                payment_evidence_id="receipt-1",
+                verify_payment_evidence=lambda *args: False,
+            )
+        result = transition_order(
+            current, owner_id="owner", expected_revision=4,
+            next_status="paid", approval_id="approval",
+            verify_approval=lambda *args: True, persistence=store,
+            payment_evidence_id="receipt-1",
+            verify_payment_evidence=lambda owner, evidence, order: (
+                owner == "owner" and evidence == "receipt-1" and order == "o1"
+            ),
+        )
+        self.assertEqual(result.state.status, "paid")
+        self.assertEqual(store.calls[-1][3], "receipt-1")
 
     def test_adapter_failure_does_not_report_success(self):
         class BrokenStore:
