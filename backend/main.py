@@ -8629,7 +8629,12 @@ def extract_attachment_text(filename: str, raw: bytes) -> str:
 
 
 @app.post("/v1/files/extract")
-async def extract_uploaded_file(
+async def attachment_extraction_was_truncated(extracted: str) -> bool:
+    """Report both character-budget truncation and explicit parser-limit notices."""
+    return len(extracted) >= MAX_ATTACHMENT_TEXT or PDF_PAGE_LIMIT_NOTICE in extracted
+
+
+def extract_uploaded_file(
     http_request: Request,
     file: UploadFile = File(...),
     _: None = Depends(require_session),
@@ -8647,7 +8652,7 @@ async def extract_uploaded_file(
     extracted = extract_attachment_text(filename, raw)
     if not extracted:
         raise HTTPException(status_code=422, detail="В файле не найден извлекаемый текст. Для сканированного PDF используйте изображение/фото.")
-    return {"filename": filename, "text": extracted, "truncated": len(extracted) >= MAX_ATTACHMENT_TEXT}
+    return {"filename": filename, "text": extracted, "truncated": attachment_extraction_was_truncated(extracted)}
 
 def memory_verifier_configured() -> bool:
     """Return whether the independent verifier can actually authenticate."""
