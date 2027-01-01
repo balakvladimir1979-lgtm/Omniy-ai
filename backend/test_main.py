@@ -53,6 +53,29 @@ def test_office_archive_expansion_limits_reject_too_many_members(monkeypatch):
             main.validate_office_archive_limits(archive)
 
 
+def test_open_bounded_image_rejects_excessive_decoded_pixels(monkeypatch):
+    class FakeImage:
+        size = (5000, 5000)
+        closed = False
+        loaded = False
+
+        def close(self):
+            self.closed = True
+
+        def load(self):
+            self.loaded = True
+
+    fake = FakeImage()
+    monkeypatch.setattr(main.Image, "open", lambda *args, **kwargs: fake)
+
+    with pytest.raises(HTTPException) as error:
+        main.open_bounded_image(b"image-header")
+
+    assert error.value.status_code == 413
+    assert fake.closed
+    assert not fake.loaded
+
+
 def memory_verifier_authorization(verifier_id="reviewer-1"):
     return "Bearer " + main.serializer().dumps({
         "scope": "memory-verifier", "verifier_id": verifier_id
