@@ -36,7 +36,7 @@ All issue proposals are unapproved suggestions. Implementation remains in a sepa
 
 ## Stage 2: issue-approved code-writing agent
 
-The second workflow, `.github/workflows/self-development-code-agent.yml`, implements a constrained code-writing cycle. During the initial staged rollout it is manual-dispatch only; the agent re-checks the open issue and `omnia-selfdev-approved` label through the GitHub API. Automatic label-triggered activation is intentionally deferred until the Docker-isolated runner hardening is merged and verified.
+The second workflow, `.github/workflows/self-development-code-agent.yml`, implements a constrained code-writing cycle. During the initial staged rollout the code-writing job is explicitly disabled. It cannot run by label or manual dispatch until the Docker-isolated runner hardening is merged and verified. The hardened stage then enables automatic label-triggered execution, with the agent re-checking the open issue and `omnia-selfdev-approved` label through the GitHub API.
 
 The agent receives only the selected issue, a bounded snapshot of tracked Python/Markdown source, the OpenAI API key, and a GitHub Actions token scoped by the workflow. It may propose a patch only under `backend/*.py`, `scripts/*.py`, and `docs/*.md`. It rejects workflow/configuration paths, path traversal, new/deleted/binary files, oversized patches, and camera/scanner or BQ-5520L tasks. It does not receive production credentials.
 
@@ -48,7 +48,7 @@ Before opening a Draft PR it must pass:
 
 It creates a new issue-specific branch and Draft PR, then comments on the issue. Existing branches are never overwritten. Failed checks stop the run before commit/PR creation. The generated code remains untrusted and requires full independent review and CI. The agent has no merge, deployment, database, or production permissions.
 
-The approval label is a human gate for each individual task. The reviewer workflow creates both the proposal and approval labels only after all reviewer prerequisites are configured. The reviewer can be started manually or runs on its weekly schedule. In this first rollout stage, code generation remains manual-dispatch only. The Docker-isolated runner stage restores automatic label-triggered code generation after its own CI has passed. OMNIA may research and propose work independently, but each code-writing task must be explicitly approved.
+The approval label is a human gate for each individual task. The reviewer workflow creates both the proposal and approval labels only after all reviewer prerequisites are configured. The reviewer can be started manually or runs on its weekly schedule. In this first rollout stage, code generation is disabled. The Docker-isolated runner stage restores automatic label-triggered code generation after its own CI has passed. OMNIA may research and propose work independently, but each code-writing task must be explicitly approved.
 
 ## Independent audit of generated PRs
 
