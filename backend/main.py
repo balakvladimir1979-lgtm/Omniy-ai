@@ -1967,9 +1967,20 @@ def history_connection():
         raise HTTPException(status_code=503, detail="Persistent history database is unavailable") from exc
 
 
+MAX_IMAGE_PIXELS = 40_000_000
+
+
+def validate_image_pixel_limit(image: Image.Image) -> None:
+    """Reject extreme decoded dimensions before Pillow allocates pixel buffers."""
+    width, height = image.size
+    if width <= 0 or height <= 0 or width * height > MAX_IMAGE_PIXELS:
+        raise ValueError("image_pixel_limit_exceeded")
+
+
 def compact_active_object_image(raw: bytes) -> bytes:
     """Keep a compact visual reference for follow-up questions without storing full uploads."""
     image = Image.open(BytesIO(raw))
+    validate_image_pixel_limit(image)
     image.load()
     image = ImageOps.exif_transpose(image).convert("RGB")
     image.thumbnail((1280, 1280), Image.Resampling.LANCZOS)
@@ -4469,6 +4480,7 @@ def prepare_image_variants(raw: bytes, mime_type: str) -> list[str]:
         raise HTTPException(status_code=415, detail=f"Формат изображения {mime_type or 'не определён'} не поддерживается.")
     try:
         image = Image.open(BytesIO(raw))
+        validate_image_pixel_limit(image)
         image.load()
         image = ImageOps.exif_transpose(image).convert("RGB")
         if max(image.size) > 3200:
