@@ -1435,6 +1435,9 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             "base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
         )
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+        if request.url.path.startswith("/v1/"):
+            response.headers["Cache-Control"] = "no-store"
+            response.headers["Pragma"] = "no-cache"
         return response
 
 
