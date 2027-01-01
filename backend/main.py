@@ -7086,7 +7086,7 @@ def mark_telegram_delivery_unknown(update_id: int, lease_owner: str) -> bool:
             """
                 UPDATE omnia_telegram_updates
                 SET status='delivery_unknown',updated_at=clock_timestamp()
-                WHERE update_id=%s AND status IN ('processing','delivery_unknown') AND lease_owner=%s
+                WHERE update_id=%s AND status='processing' AND lease_owner=%s
                   AND lease_expires_at > clock_timestamp()
             """,
             (update_id, lease_owner),
@@ -7101,7 +7101,7 @@ def complete_telegram_update(update_id: int, lease_owner: str) -> bool:
                 UPDATE omnia_telegram_updates
                 SET status='completed',lease_owner=NULL,lease_expires_at=NULL,
                     completed_at=clock_timestamp(),updated_at=clock_timestamp()
-                WHERE update_id=%s AND status='processing' AND lease_owner=%s
+                WHERE update_id=%s AND status IN ('processing','delivery_unknown') AND lease_owner=%s
                   AND lease_expires_at > clock_timestamp()
             """,
             (update_id, lease_owner),
@@ -7230,8 +7230,7 @@ async def telegram_webhook(request: Request, secret_token: str | None = Header(d
         raise HTTPException(status_code=503, detail="Telegram update is already being processed")
     if not available_providers():
         try:
-            if not telegram_lease_lost.is_set():
-                release_telegram_update(update_id, lease_owner)
+            release_telegram_update(update_id, lease_owner)
         except Exception as release_exc:
             # Preserve Telegram's retryable response without leaking DB details.
             logger.error(
