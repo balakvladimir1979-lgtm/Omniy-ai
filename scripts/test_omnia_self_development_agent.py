@@ -172,20 +172,22 @@ def test_source_snapshot_skips_symlinked_files(tmp_path, monkeypatch):
 
 def test_missing_runtime_configuration_lists_each_missing_prerequisite():
     assert AGENT.missing_runtime_configuration("", "", "", 0) == [
-        "GH_TOKEN", "OPENAI_API_KEY", "OMNIA_SELFDEV_MODEL", "ISSUE_NUMBER"
+        "GH_TOKEN", "OPENAI_API_KEY", "OMNIA_SELFDEV_MODEL",
+        "OMNIA_BRANCH_PROTECTION_TOKEN", "ISSUE_NUMBER"
     ]
 
 
 def test_complete_runtime_configuration_has_no_missing_prerequisites():
     assert AGENT.missing_runtime_configuration(
-        "github-token", "openai-key", "configured-model", 123
+        "github-token", "openai-key", "configured-model", 123, "branch-protection-read-token"
     ) == []
 
 
 def test_runtime_configuration_rejects_boolean_and_nonpositive_issue_numbers():
     for issue_number in (True, False, 0, -1):
         assert "ISSUE_NUMBER" in AGENT.missing_runtime_configuration(
-            "github-token", "openai-key", "configured-model", issue_number
+            "github-token", "openai-key", "configured-model", issue_number,
+            "branch-protection-read-token"
         )
 
 
