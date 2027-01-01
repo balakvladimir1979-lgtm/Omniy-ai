@@ -48,3 +48,10 @@ def test_code_agent_checkout_does_not_persist_write_token():
     assert "contents: write" in agent
     assert "pull-requests: write" in agent
     assert "issues: write" in agent
+
+
+def test_api_key_backed_audit_is_restricted_to_owner_or_agent_prs():
+    audit = read_workflow("self-development-audit.yml")
+    assert "github-actions[bot]" in audit
+    assert "github.repository_owner" in audit
+    assert "pull_request.head.repo.full_name == github.repository" in audit
