@@ -158,3 +158,35 @@ def test_stale_or_wrong_owner_order_is_rejected_before_verifier():
     )
     assert ok is False
     assert called == []
+
+def test_store_rejects_missing_approval_even_if_called_directly():
+    conn = FakeConnection({
+        "order_id": "o1", "owner_id": "owner", "status": "approved", "revision": 2,
+    })
+    called = []
+    store = PostgresOrderPersistence(conn)
+    ok = store.commit_transition(
+        OrderState("o1", "owner", "approved", 2),
+        OrderState("o1", "owner", "in_progress", 3),
+        approval_id=None, approval_verifier=lambda *args: called.append(args) or True,
+        payment_evidence_id=None, payment_evidence_verifier=None,
+    )
+    assert ok is False
+    assert called == []
+    assert conn.sql == []
+
+
+def test_store_rejects_nonsequential_revision_before_opening_transaction():
+    conn = FakeConnection({
+        "order_id": "o1", "owner_id": "owner", "status": "discovered", "revision": 0,
+    })
+    store = PostgresOrderPersistence(conn)
+    ok = store.commit_transition(
+        OrderState("o1", "owner", "discovered", 0),
+        OrderState("o1", "owner", "evaluated", 2),
+        approval_id=None, approval_verifier=lambda *args: True,
+        payment_evidence_id=None, payment_evidence_verifier=None,
+    )
+    assert ok is False
+    assert conn.sql == []
+
