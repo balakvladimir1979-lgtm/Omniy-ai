@@ -2619,17 +2619,21 @@ def test_reminder_receipt_loader_returns_persisted_endpoint_outcomes(monkeypatch
                  "subscription_fingerprint": main.push_subscription_fingerprint("key-a", "auth-a")},
                 {"endpoint": "https://push.example/b", "outcome": "gone",
                  "subscription_fingerprint": main.push_subscription_fingerprint("key-b", "auth-b")},
+                {"endpoint": "https://push.example/c", "outcome": "delivery_unknown",
+                 "subscription_fingerprint": main.push_subscription_fingerprint("key-c", "auth-c")},
             ]
 
     monkeypatch.setattr(main, "reminder_connection", FakeConnection)
     subscriptions = [
         {"endpoint": "https://push.example/a", "p256dh": "key-a", "auth": "auth-a"},
         {"endpoint": "https://push.example/b", "p256dh": "key-b", "auth": "auth-b"},
+        {"endpoint": "https://push.example/c", "p256dh": "key-c", "auth": "auth-c"},
     ]
     receipts = main.load_reminder_delivery_receipts(42, subscriptions)
     assert receipts == {
         "https://push.example/a": "delivered",
         "https://push.example/b": "gone",
+        "https://push.example/c": "delivery_unknown",
     }
     assert statements[0][1] == (42,)
     assert "WHERE reminder_id=%s" in statements[0][0]
@@ -2648,18 +2652,22 @@ def test_reminder_receipt_writer_is_idempotent_and_validates_outcome(monkeypatch
 
     monkeypatch.setattr(main, "reminder_connection", FakeConnection)
     main.record_reminder_delivery_receipt(
+        42, "https://push.example/a", "delivery_unknown", "key-a", "auth-a"
+    )
+    main.record_reminder_delivery_receipt(
         42, "https://push.example/a", "delivered", "key-a", "auth-a"
     )
-    query, params = statements[0]
+    query, params = statements[1]
     assert params == (
         42, "https://push.example/a", "delivered",
         main.push_subscription_fingerprint("key-a", "auth-a"),
     )
+    assert statements[0][1][2] == "delivery_unknown"
     assert "ON CONFLICT (reminder_id, endpoint) DO UPDATE" in query
     assert "subscription_fingerprint=EXCLUDED.subscription_fingerprint" in query
     with pytest.raises(ValueError, match="outcome"):
         main.record_reminder_delivery_receipt(
-            42, "https://push.example/a", "unknown", "key-a", "auth-a"
+            42, "https://push.example/a", "invalid", "key-a", "auth-a"
         )
 
 
@@ -2670,7 +2678,7 @@ def test_reminder_schema_creates_cascading_per_endpoint_receipts():
     assert "CREATE TABLE IF NOT EXISTS omnia_reminder_delivery_receipts" in source
     assert "REFERENCES omnia_reminders(id) ON DELETE CASCADE" in source
     assert "PRIMARY KEY (reminder_id, endpoint)" in source
-    assert "outcome IN ('delivered', 'gone')" in source
+    assert "outcome IN ('delivered', 'gone', 'delivery_unknown')" in source
     assert "ADD COLUMN IF NOT EXISTS subscription_fingerprint" in source
 
 
@@ -2744,6 +2752,13 @@ def test_reminder_delivered_count_ignores_unsubscribed_historical_endpoints():
         "https://push.example/current-b": "delivered",
     }
     assert main.count_delivered_reminder_subscriptions(subscriptions, receipts) == 1
+
+
+def test_reminder_unknown_receipt_blocks_retry_without_counting_as_resolved():
+    assert main.reminder_receipt_is_resolved("delivered") is True
+    assert main.reminder_receipt_is_resolved("gone") is True
+    assert main.reminder_receipt_is_resolved("delivery_unknown") is False
+    assert main.reminder_delivery_is_complete(1, 0, 0) is False
 
 
 def test_reminder_delivery_completes_only_after_all_subscriptions_resolve():
