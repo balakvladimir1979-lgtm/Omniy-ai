@@ -56,10 +56,11 @@ def test_auditor_accepts_only_generated_or_staged_self_development_branches():
 
 def test_http_error_diagnostics_include_provider_code_and_redact_credentials():
     headers = {"x-request-id": "req_test_123", "retry-after": "2"}
+    fake_token = "sk-" + "abcdefghijklmnopqrstuv"
     body = (
-        b'{"error":{"type":"rate_limit_error","code":"rate_limit_exceeded",'
-        b'"message":"Slow down; token sk-abcdefghijklmnopqrstuv must not leak"}}'
-    )
+        '{"error":{"type":"rate_limit_error","code":"rate_limit_exceeded",'
+        '"message":"Slow down; token ' + fake_token + ' must not leak"}}'
+    ).encode("utf-8")
     error = urllib.error.HTTPError(
         "https://api.openai.com/v1/responses", 429, "Too Many Requests", headers, io.BytesIO(body)
     )
@@ -71,7 +72,7 @@ def test_http_error_diagnostics_include_provider_code_and_redact_credentials():
     assert "rate_limit_exceeded" in message
     assert "req_test_123" in message
     assert "retry_after=2" in message
-    assert "sk-abcdefghijklmnopqrstuv" not in message
+    assert fake_token not in message
     assert "[REDACTED]" in message
 
 
