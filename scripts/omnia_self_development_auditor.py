@@ -145,11 +145,11 @@ def describe_http_error(error: urllib.error.HTTPError) -> str:
         details = {}
 
     def safe(value: object, limit: int = 500) -> str:
-        text = str(value or "").replace("\\n", " ").replace("\\r", " ")
-        text = re.sub(r"(?i)bearer\\s+\\S+", "Bearer [REDACTED]", text)
-        text = re.sub(r"\\bsk-[A-Za-z0-9_-]{8,}\\b", "[REDACTED]", text)
-        text = re.sub(r"\\bgh[pousr]_[A-Za-z0-9_]{12,}\\b", "[REDACTED]", text)
-        text = re.sub(r"\\bgithub_pat_[A-Za-z0-9_]{12,}\\b", "[REDACTED]", text)
+        text = str(value or "").replace("\n", " ").replace("\r", " ")
+        text = re.sub(r"(?i)bearer\s+\S+", "Bearer [REDACTED]", text)
+        text = re.sub(r"\bsk-[A-Za-z0-9_-]{8,}\b", "[REDACTED]", text)
+        text = re.sub(r"\bgh[pousr]_[A-Za-z0-9_]{12,}\b", "[REDACTED]", text)
+        text = re.sub(r"\bgithub_pat_[A-Za-z0-9_]{12,}\b", "[REDACTED]", text)
         return text[:limit]
 
     parts = [f"OpenAI API HTTP {error.code}"]
