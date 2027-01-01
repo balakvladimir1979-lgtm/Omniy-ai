@@ -14,6 +14,7 @@ from omnia_economy_order_lifecycle import OrderState, validate_transition
 
 
 ApprovalVerifier = Callable[[str, str, str, str, int], bool]
+PaymentEvidenceVerifier = Callable[[str, str, str], bool]
 
 
 class OrderPersistence(Protocol):
@@ -24,6 +25,7 @@ class OrderPersistence(Protocol):
         *,
         approval_id: str | None,
         approval_verifier: ApprovalVerifier,
+        payment_evidence_id: str | None,
     ) -> bool:
         """Atomically verify+consume approval (if required) and CAS-save state.
 
@@ -60,6 +62,8 @@ def transition_order(
     approval_id: str | None,
     verify_approval: ApprovalVerifier,
     persistence: OrderPersistence,
+    payment_evidence_id: str | None = None,
+    verify_payment_evidence: PaymentEvidenceVerifier | None = None,
 ) -> TransitionResult:
     """Validate first, then atomically authorize and persist the transition."""
     if not callable(verify_approval) or not callable(
@@ -74,12 +78,23 @@ def transition_order(
     # Structural validation precedes approval consumption. The approval flag
     # here only permits validation; the trusted persistence transaction below
     # remains responsible for actually verifying and consuming the approval.
+    payment_verified = False
+    if next_status == "paid":
+        if not payment_evidence_id or not callable(verify_payment_evidence):
+            raise OrderServiceError("verified_payment_evidence_required")
+        payment_verified = bool(verify_payment_evidence(
+            owner_id, payment_evidence_id, current.order_id
+        ))
+        if not payment_verified:
+            raise OrderServiceError("verified_payment_evidence_required")
+
     updated = validate_transition(
         current,
         owner_id=owner_id,
         expected_revision=expected_revision,
         next_status=next_status,
         owner_approval_verified=True,
+        payment_settlement_verified=payment_verified,
     )
 
     committed = persistence.commit_transition(
@@ -87,6 +102,7 @@ def transition_order(
         updated,
         approval_id=approval_id,
         approval_verifier=verify_approval,
+        payment_evidence_id=payment_evidence_id,
     )
     if not committed:
         raise OrderServiceError("approval_or_concurrent_update_rejected")
