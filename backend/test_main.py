@@ -1690,6 +1690,25 @@ def test_independent_web_search_uses_distinct_fallback_chain(monkeypatch):
     assert results[0]["search_backend"] == "startpage,wikipedia"
 
 
+def test_independent_web_search_uses_one_total_deadline_for_fallbacks(monkeypatch):
+    calls = []
+
+    async def slow_to_thread(func, *args, **kwargs):
+        calls.append(args[-1])
+        await main.asyncio.sleep(1.2)
+        return []
+
+    monkeypatch.setattr(main.asyncio, "to_thread", slow_to_thread)
+
+    async def scenario():
+        with pytest.raises(RuntimeError, match="all_independent_search_backends_failed"):
+            await main.independent_web_search("catalog object", max_results=3, timeout_seconds=1)
+
+    started = main.asyncio.get_running_loop().time() if main.asyncio.get_event_loop_policy() else None
+    main.asyncio.run(scenario())
+    assert calls == ["google,duckduckgo,mojeek,yandex,yahoo,bing,brave"]
+
+
 def test_independent_web_search_reports_total_backend_outage(monkeypatch):
     def broken_search(query, max_results, timeout_seconds, backend):
         raise RuntimeError("search backend unavailable")
