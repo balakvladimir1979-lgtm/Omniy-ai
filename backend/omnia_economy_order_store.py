@@ -22,6 +22,12 @@ _ORDER_STATUSES = (
     "paid", "payment_disputed", "rejected", "cancelled",
 )
 
+_APPROVAL_REQUIRED = frozenset({
+    "approved", "in_progress", "work_submitted", "verified",
+    "invoice_preparation_pending", "invoice_prepared",
+    "awaiting_payment", "paid", "cancelled", "payment_disputed",
+})
+
 
 class _AbortTransition(Exception):
     pass
@@ -144,6 +150,18 @@ class PostgresOrderPersistence:
         payment_evidence_verifier: Callable[..., bool] | None,
     ) -> bool:
         """Atomically authorize, append payment cash, CAS state and record history."""
+        if (
+            not isinstance(expected, OrderState)
+            or not isinstance(updated, OrderState)
+            or updated.order_id != expected.order_id
+            or updated.owner_id != expected.owner_id
+            or updated.revision != expected.revision + 1
+            or updated.status not in _ORDER_STATUSES
+        ):
+            return False
+        if updated.status in _APPROVAL_REQUIRED and not approval_id:
+            return False
+
         try:
             with self._conn.transaction():
                 with self._conn.cursor(row_factory=dict_row) as cur:
