@@ -46,34 +46,33 @@ def economy_db():
 def create_awaiting_payment_order(connect, order_id="order-1", owner_id="owner-1"):
     with connect() as conn:
         state = create_economy_order(conn, order_id=order_id, owner_id=owner_id)
-    store = PostgresOrderPersistence(conn)
-    approval_required = {
-        "approved", "in_progress", "work_submitted", "verified",
-        "invoice_preparation_pending", "invoice_prepared", "awaiting_payment",
-    }
-    for next_status in (
-        "evaluated", "awaiting_owner_approval", "approved", "in_progress",
-        "work_submitted", "verified", "invoice_preparation_pending",
-        "invoice_prepared", "awaiting_payment",
-    ):
-        updated = __import__(
-            "omnia_economy_order_lifecycle"
-        ).validate_transition(
-            state,
-            owner_id=owner_id,
-            expected_revision=state.revision,
-            next_status=next_status,
-            owner_approval_verified=next_status in approval_required,
-        )
-        assert store.commit_transition(
-            state,
-            updated,
-            approval_id=("approval-" + next_status) if next_status in approval_required else None,
-            approval_verifier=lambda *args: True,
-            payment_evidence_id=None,
-            payment_evidence_verifier=None,
-        )
-        state = updated
+        store = PostgresOrderPersistence(conn)
+        approval_required = {
+            "approved", "in_progress", "work_submitted", "verified",
+            "invoice_preparation_pending", "invoice_prepared", "awaiting_payment",
+        }
+        from omnia_economy_order_lifecycle import validate_transition
+        for next_status in (
+            "evaluated", "awaiting_owner_approval", "approved", "in_progress",
+            "work_submitted", "verified", "invoice_preparation_pending",
+            "invoice_prepared", "awaiting_payment",
+        ):
+            updated = validate_transition(
+                state,
+                owner_id=owner_id,
+                expected_revision=state.revision,
+                next_status=next_status,
+                owner_approval_verified=next_status in approval_required,
+            )
+            assert store.commit_transition(
+                state,
+                updated,
+                approval_id=("approval-" + next_status) if next_status in approval_required else None,
+                approval_verifier=lambda *args: True,
+                payment_evidence_id=None,
+                payment_evidence_verifier=None,
+            )
+            state = updated
     return state
 
 
