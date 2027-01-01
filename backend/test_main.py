@@ -14,6 +14,27 @@ import main
 client = TestClient(main.app)
 
 
+def test_bounded_int_env_uses_default_for_invalid_value(monkeypatch):
+    monkeypatch.setenv("OMNIA_TEST_INTEGER_SETTING", "not-an-integer")
+    assert main.bounded_int_env("OMNIA_TEST_INTEGER_SETTING", 1200, 64, 4096) == 1200
+
+
+@pytest.mark.parametrize(("raw", "expected"), [
+    ("1", 64),
+    ("1200", 1200),
+    ("999999", 4096),
+    ("-50", 64),
+])
+def test_bounded_int_env_clamps_values(monkeypatch, raw, expected):
+    monkeypatch.setenv("OMNIA_TEST_INTEGER_SETTING", raw)
+    assert main.bounded_int_env("OMNIA_TEST_INTEGER_SETTING", 1200, 64, 4096) == expected
+
+
+def test_max_output_tokens_is_bounded(monkeypatch):
+    monkeypatch.setenv("OMNIA_MAX_OUTPUT_TOKENS", "999999")
+    assert main.bounded_int_env("OMNIA_MAX_OUTPUT_TOKENS", 1200, 64, 4096) == 4096
+
+
 def test_uploaded_file_is_closed_when_read_fails(monkeypatch):
     from types import SimpleNamespace
 
