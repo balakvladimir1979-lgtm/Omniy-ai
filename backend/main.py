@@ -3501,6 +3501,18 @@ def canonical_evidence_url(value: str) -> str:
     return parsed._replace(scheme="https", netloc=netloc, path=path, fragment="").geturl()
 
 
+def canonical_evidence_origin(value: str) -> str:
+    """Return the normalized HTTPS hostname; distinct hosts are not proof of publisher independence."""
+    canonical = canonical_evidence_url(value)
+    if not canonical:
+        return ""
+    try:
+        hostname = urlsplit(canonical).hostname or ""
+    except ValueError:
+        return ""
+    return hostname.casefold()
+
+
 @app.post("/v1/memory/{memory_id}/verification")
 def record_memory_verification(
     memory_id: Annotated[int, PathParam(gt=0, le=MAX_POSTGRES_BIGINT)],
@@ -3524,10 +3536,16 @@ def record_memory_verification(
         if any(row["evidence_status"] == "rejected" for row in evidence_rows):
             raise HTTPException(status_code=422, detail="Rejected evidence cannot support verification")
         canonical_urls = [canonical_evidence_url(row["evidence_url"]) for row in evidence_rows]
+        canonical_origins = [canonical_evidence_origin(row["evidence_url"]) for row in evidence_rows]
         if not all(canonical_urls) or len(set(canonical_urls)) != len(canonical_urls):
             raise HTTPException(
                 status_code=422,
                 detail="Duplicate evidence URLs cannot be counted as separate corroborating records",
+            )
+        if not all(canonical_origins) or len(set(canonical_origins)) != len(canonical_origins):
+            raise HTTPException(
+                status_code=422,
+                detail="Evidence from the same hostname cannot be counted as independent corroboration",
             )
         conn.execute(
             "INSERT INTO omnia_memory_provenance (memory_id,verification_status) "
