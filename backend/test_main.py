@@ -284,7 +284,7 @@ def test_office_archive_expansion_limits_reject_too_many_members(monkeypatch):
             main.validate_office_archive_limits(archive)
 
 
-def test_xlsx_extraction_stops_all_sheets_at_text_limit(monkeypatch):
+def test_xlsx_extraction_discloses_text_limit_and_closes_workbook(monkeypatch):
     import openpyxl
 
     class FakeSheet:
@@ -292,12 +292,14 @@ def test_xlsx_extraction_stops_all_sheets_at_text_limit(monkeypatch):
             self.title = title
             self.rows = rows
             self.iterated = False
+            self.max_row = len(rows)
+            self.max_column = 1
 
         def iter_rows(self, **kwargs):
             self.iterated = True
             yield from self.rows
 
-    first = FakeSheet("first", [("x" * 500,) for _ in range(30)])
+    first = FakeSheet("first", [("x" * 600,) for _ in range(30)])
     second = FakeSheet("second", [("must-not-be-read",)])
     class FakeWorkbook:
         worksheets = [first, second]
@@ -316,10 +318,41 @@ def test_xlsx_extraction_stops_all_sheets_at_text_limit(monkeypatch):
     extracted = main.extract_attachment_text("sample.xlsx", archive_buffer.getvalue())
 
     assert len(extracted) <= main.MAX_ATTACHMENT_TEXT
+    assert main.XLSX_LIMIT_NOTICE in extracted
+    assert main.attachment_extraction_was_truncated(extracted)
     assert first.iterated
     assert not second.iterated
     assert workbook.closed
 
+
+def test_xlsx_extraction_discloses_sheet_and_dimension_limits(monkeypatch):
+    import openpyxl
+
+    class FakeSheet:
+        title = "large"
+        max_row = 501
+        max_column = 31
+
+        def iter_rows(self, **kwargs):
+            yield ("visible",)
+
+    class FakeWorkbook:
+        worksheets = [FakeSheet()] + [
+            FakeSheet() for _ in range(20)
+        ]
+        def close(self):
+            self.closed = True
+
+    workbook = FakeWorkbook()
+    monkeypatch.setattr(openpyxl, "load_workbook", lambda *args, **kwargs: workbook)
+    archive_buffer = __import__("io").BytesIO()
+    with main.ZipFile(archive_buffer, "w") as archive:
+        archive.writestr("xl/workbook.xml", "<workbook/>")
+
+    extracted = main.extract_attachment_text("sample.xlsx", archive_buffer.getvalue())
+    assert main.XLSX_LIMIT_NOTICE in extracted
+    assert main.attachment_extraction_was_truncated(extracted)
+    assert workbook.closed
 
 def memory_verifier_authorization(verifier_id="reviewer-1"):
     return "Bearer " + main.serializer().dumps({
