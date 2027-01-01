@@ -1142,7 +1142,7 @@ def test_local_rate_limit_bucket_registry_is_bounded(monkeypatch):
     monkeypatch.setattr(main, "RATE_LIMIT_MAX_BUCKETS", 1)
     monkeypatch.setattr(main, "RATE_LIMIT_BUCKETS", defaultdict(deque))
     main.enforce_rate_limit("chat:192.0.2.1", 10, 60)
-    with pytest.raises(HTTPException) as exc:
+    with pytest.raises(main.HTTPException) as exc:
         main.enforce_rate_limit("chat:192.0.2.2", 10, 60)
     assert exc.value.status_code == 503
     assert len(main.RATE_LIMIT_BUCKETS) == 1
