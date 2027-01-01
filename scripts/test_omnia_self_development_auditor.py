@@ -80,3 +80,20 @@ def test_http_error_diagnostics_handle_non_json_body():
         "https://api.openai.com/v1/responses", 503, "Unavailable", {}, io.BytesIO(b"not-json")
     )
     assert AUDITOR.describe_http_error(error) == "OpenAI API HTTP 503"
+
+
+def test_http_error_diagnostics_report_gateway_message_without_leaking_secrets():
+    body = b'{"message":"Resource not accessible by integration","status":"403"}'
+    error = urllib.error.HTTPError(
+        "https://api.github.com/repos/example/repo/issues/1/comments",
+        403,
+        "Forbidden",
+        {"content-type": "application/json", "server": "github.com"},
+        io.BytesIO(body),
+    )
+
+    message = AUDITOR.describe_http_error(error)
+
+    assert "HTTP 403" in message
+    assert "Resource not accessible by integration" in message
+    assert "server=github.com" in message
