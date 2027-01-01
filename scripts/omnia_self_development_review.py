@@ -118,13 +118,30 @@ def request_review(model: str, api_key: str, context: str) -> dict:
     return json.loads(output_text)
 
 
+def missing_review_configuration(github_token: str, api_key: str, model: str) -> list[str]:
+    """List all prerequisites so a scheduled run cannot report success without reviewing."""
+    missing = []
+    if not github_token:
+        missing.append("GH_TOKEN")
+    if not api_key:
+        missing.append("OPENAI_API_KEY")
+    if not model:
+        missing.append("OMNIA_SELFDEV_MODEL")
+    return missing
+
+
 def main() -> int:
     api_key = os.environ.get("OPENAI_API_KEY", "").strip()
     model = os.environ.get("OMNIA_SELFDEV_MODEL", "").strip()
     github_token = os.environ.get("GH_TOKEN", "").strip()
-    if not github_token:
-        print("Self-development cycle skipped: GH_TOKEN is unavailable.")
-        return 0
+    missing = missing_review_configuration(github_token, api_key, model)
+    if missing:
+        print(
+            "Self-development review did not run; missing required configuration: "
+            + ", ".join(missing),
+            file=sys.stderr,
+        )
+        return 2
 
     run([
         "gh", "label", "create", LABEL, "--color", "1D76DB",
@@ -136,12 +153,6 @@ def main() -> int:
         "--description", "Human approval required before OMNIA may write code for this issue",
         "--force",
     ])
-    if not api_key or not model:
-        print(
-            "Labels are ready. AI review skipped: configure OPENAI_API_KEY and "
-            "OMNIA_SELFDEV_MODEL (repository variable)."
-        )
-        return 0
 
     review = request_review(model, api_key, collect_context())
     if review.get("action") == "no_action":
