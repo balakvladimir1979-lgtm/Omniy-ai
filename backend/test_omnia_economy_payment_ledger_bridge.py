@@ -15,7 +15,7 @@ def test_payment_event_is_appended_only_after_same_connection_evidence_check():
 
     expected = {"created": True, "event": {"id": 7}}
     with patch(
-        "omnia_economy_payment_ledger_bridge.append_economic_event",
+        "omnia_economy_payment_ledger_bridge._append_economic_event",
         return_value=expected,
     ) as append:
         result = append_verified_order_payment(
@@ -41,7 +41,7 @@ def test_payment_event_is_appended_only_after_same_connection_evidence_check():
 
 def test_unverified_payment_never_reaches_ledger():
     conn = object()
-    with patch("omnia_economy_payment_ledger_bridge.append_economic_event") as append:
+    with patch("omnia_economy_payment_ledger_bridge._append_economic_event") as append:
         with pytest.raises(ValueError, match="economy_payment_evidence_rejected"):
             append_verified_order_payment(
                 conn,
