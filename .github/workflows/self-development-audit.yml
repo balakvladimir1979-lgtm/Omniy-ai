@@ -32,15 +32,10 @@ jobs:
           python-version: "3.12"
       - name: Compile independent auditor
         run: python -m py_compile scripts/omnia_self_development_auditor.py
-      - name: Verify audit prerequisites
+      - name: Verify GitHub audit permission
         env:
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          OMNIA_SELFDEV_MODEL: ${{ vars.OMNIA_SELFDEV_MODEL }}
           GH_TOKEN: ${{ github.token }}
-        run: |
-          test -n "$OPENAI_API_KEY" || { echo "Missing OPENAI_API_KEY" >&2; exit 1; }
-          test -n "$OMNIA_SELFDEV_MODEL" || { echo "Missing OMNIA_SELFDEV_MODEL" >&2; exit 1; }
-          test -n "$GH_TOKEN" || { echo "Missing GH_TOKEN" >&2; exit 1; }
+        run: test -n "$GH_TOKEN"
       - name: Audit generated PR without executing its code
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
