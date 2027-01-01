@@ -1407,6 +1407,10 @@ def test_memory_verifier_can_read_and_inspect_evidence_but_cannot_reject_it(monk
     assert inspected.json()["content_trust"] == "untrusted_external_source"
     assert inspected.json()["verification_status_changed"] is False
 
+    # The middleware exception is limited to the two read-only evidence endpoints.
+    review_events = client.get("/v1/memory/7/evidence-review-events", headers=headers)
+    assert review_events.status_code == 403
+
     # Verifiers may inspect sources and submit verification decisions, but cannot perform creator-only rejection.
     rejected = client.post("/v1/memory/7/evidence/11/reject", headers=headers, json={
         "rationale": "Источник не соответствует критериям проверки."

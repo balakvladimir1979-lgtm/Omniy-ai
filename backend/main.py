@@ -1676,6 +1676,18 @@ async def creator_only_api_access(request: Request, call_next):
     if require_creator_session in request.app.dependency_overrides:
         return await call_next(request)
 
+    # Only these two GET endpoints may be reached by a dedicated memory verifier.
+    # Their route-level dependency still validates creator or verifier credentials.
+    evidence_reader_path = (
+        request.method == "GET"
+        and (
+            re.fullmatch(r"/v1/memory/[1-9][0-9]*/evidence", path) is not None
+            or re.fullmatch(r"/v1/memory/[1-9][0-9]*/evidence/[1-9][0-9]*/inspect", path) is not None
+        )
+    )
+    if evidence_reader_path:
+        return await call_next(request)
+
     try:
         await require_creator_session(request.headers.get("authorization"))
     except HTTPException as exc:
