@@ -156,6 +156,34 @@ def test_pdf_extraction_stops_at_global_text_budget(monkeypatch):
     assert len(result) <= main.MAX_ATTACHMENT_TEXT
 
 
+def test_pdf_extraction_discloses_page_limit(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(main, "MAX_ATTACHMENT_TEXT", 128)
+
+    class FakePage:
+        def __init__(self, text):
+            self.text = text
+            self.extracted = False
+
+        def extract_text(self):
+            self.extracted = True
+            return self.text
+
+    pages = [FakePage("first page")]
+    pages.extend(FakePage("must-not-be-extracted") for _ in range(main.MAX_PDF_PAGES))
+    fake_reader = SimpleNamespace(pages=pages)
+    monkeypatch.setitem(sys.modules, "pypdf", SimpleNamespace(PdfReader=lambda _: fake_reader))
+
+    result = main.extract_attachment_text("long.pdf", b"fake-pdf")
+    assert result.startswith("first page")
+    assert main.PDF_PAGE_LIMIT_NOTICE in result
+    assert pages[0].extracted is True
+    assert all(not page.extracted for page in pages[main.MAX_PDF_PAGES:])
+    assert len(result) <= main.MAX_ATTACHMENT_TEXT
+
+
 def test_docx_extraction_stops_at_global_text_budget(monkeypatch):
     from io import BytesIO
 
