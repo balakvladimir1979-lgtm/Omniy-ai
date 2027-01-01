@@ -175,14 +175,35 @@ def run_tests_in_sandbox() -> None:
         )
 
 
+def missing_runtime_configuration(
+    token: str, api_key: str, model: str, issue_number: int
+) -> list[str]:
+    """List missing prerequisites so an unconfigured run cannot look successful."""
+    missing = []
+    if not token:
+        missing.append("GH_TOKEN")
+    if not api_key:
+        missing.append("OPENAI_API_KEY")
+    if not model:
+        missing.append("OMNIA_SELFDEV_MODEL")
+    if not isinstance(issue_number, int) or isinstance(issue_number, bool) or issue_number <= 0:
+        missing.append("ISSUE_NUMBER")
+    return missing
+
+
 def main() -> int:
     token = os.environ.get("GH_TOKEN", "").strip()
     api_key = os.environ.get("OPENAI_API_KEY", "").strip()
     model = os.environ.get("OMNIA_SELFDEV_MODEL", "").strip()
     issue_number = int(os.environ.get("ISSUE_NUMBER", "0"))
-    if not token or not api_key or not model or issue_number <= 0:
-        print("Skipped safely: configure GH_TOKEN, OPENAI_API_KEY, OMNIA_SELFDEV_MODEL and ISSUE_NUMBER.")
-        return 0
+    missing = missing_runtime_configuration(token, api_key, model, issue_number)
+    if missing:
+        print(
+            "Self-development agent did not run; missing required configuration: "
+            + ", ".join(missing),
+            file=sys.stderr,
+        )
+        return 2
     issue = approved_issue(issue_number, token)
     if re.search(r"camera|scanner|BQ-5520L", issue.get("title", "") + " " + (issue.get("body") or ""), re.IGNORECASE):
         raise ValueError("Camera/scanner and BQ-5520L tasks are outside the approved scope")
@@ -225,7 +246,7 @@ def main() -> int:
         f"## OMNIA-generated proposal for issue #{issue_number}\n\n{summary}\n\n"
         f"### Proposed tests\n{tests}\n\n### Risk notes\n{proposal.get('risk_notes', '')}\n\n"
         "### Automated checks before PR creation\n- Patch path/size allowlist\n- git apply --check\n"
-        "- Python compilation for changed Python files\n- pytest -q backend/test_main.py\n\n"
+        "- Python compilation for changed Python files\n- pytest -q (complete backend test suite)\n\n"
         "AI-generated, untrusted proposal. Review full diff and CI. Draft PR only; no merge or deploy."
     )
     url = run(["gh", "pr", "create", "--draft", "--base", "main", "--head", branch,
