@@ -8492,6 +8492,7 @@ MAX_ATTACHMENT_BYTES = 12 * 1024 * 1024
 MAX_ATTACHMENT_TEXT = 8000
 MAX_PDF_PAGES = 100
 PDF_PAGE_LIMIT_NOTICE = "[Часть PDF не обработана: превышен лимит 100 страниц.]"
+XLSX_LIMIT_NOTICE = "[Часть таблицы не обработана: превышен лимит листов, строк, столбцов или длины ячейки.]"
 MAX_OFFICE_ARCHIVE_MEMBERS = 1000
 MAX_OFFICE_ARCHIVE_MEMBER_BYTES = 32 * 1024 * 1024
 MAX_OFFICE_ARCHIVE_UNCOMPRESSED_BYTES = 64 * 1024 * 1024
@@ -8600,27 +8601,53 @@ def extract_attachment_text(filename: str, raw: bytes) -> str:
             workbook = load_workbook(BytesIO(raw), read_only=True, data_only=True)
             parts = []
             collected_chars = 0
+            truncated = False
+            output_budget = max(0, MAX_ATTACHMENT_TEXT - len(XLSX_LIMIT_NOTICE) - 1)
             try:
-                for sheet in workbook.worksheets[:20]:
-                    if collected_chars >= MAX_ATTACHMENT_TEXT:
+                sheets = workbook.worksheets
+                truncated = len(sheets) > 20
+                selected_sheets = sheets[:20]
+                for sheet in selected_sheets:
+                    if (sheet.max_row or 0) > 500 or (sheet.max_column or 0) > 30:
+                        truncated = True
+                for sheet in selected_sheets:
+                    if collected_chars >= output_budget:
+                        truncated = True
                         break
-                    sheet_label = ("Лист: " + sheet.title)[:MAX_ATTACHMENT_TEXT - collected_chars]
+                    sheet_label = ("Лист: " + sheet.title)[:output_budget - collected_chars]
                     parts.append(sheet_label)
                     collected_chars += len(sheet_label)
                     for row in sheet.iter_rows(max_row=500, max_col=30, values_only=True):
-                        if collected_chars >= MAX_ATTACHMENT_TEXT:
+                        if collected_chars >= output_budget:
+                            truncated = True
                             break
-                        values = [str(value)[:500] for value in row if value is not None]
+                        values = []
+                        for value in row:
+                            if value is None:
+                                continue
+                            cell_text = str(value)
+                            if len(cell_text) > 500:
+                                cell_text = cell_text[:500]
+                                truncated = True
+                            values.append(cell_text)
                         if values:
                             row_text = " | ".join(values)
-                            remaining = MAX_ATTACHMENT_TEXT - collected_chars
-                            row_text = row_text[:remaining]
+                            remaining = output_budget - collected_chars
+                            if len(row_text) > remaining:
+                                row_text = row_text[:remaining]
+                                truncated = True
                             if row_text:
                                 parts.append(row_text)
                                 collected_chars += len(row_text)
+                    if collected_chars >= output_budget:
+                        truncated = True
+                        break
             finally:
                 workbook.close()
-            return "\n".join(parts).strip()[:MAX_ATTACHMENT_TEXT]
+            result = "\\n".join(parts).strip()[:output_budget]
+            if truncated:
+                result = (result + "\\n" + XLSX_LIMIT_NOTICE).strip()
+            return result[:MAX_ATTACHMENT_TEXT]
     except (BadZipFile, KeyError, ValueError, OSError) as exc:
         raise HTTPException(status_code=400, detail="Не удалось прочитать файл. Проверьте, что документ не повреждён.") from exc
     except Exception as exc:
@@ -8630,7 +8657,7 @@ def extract_attachment_text(filename: str, raw: bytes) -> str:
 
 def attachment_extraction_was_truncated(extracted: str) -> bool:
     """Report both character-budget truncation and explicit parser-limit notices."""
-    return len(extracted) >= MAX_ATTACHMENT_TEXT or PDF_PAGE_LIMIT_NOTICE in extracted
+    return (len(extracted) >= MAX_ATTACHMENT_TEXT or PDF_PAGE_LIMIT_NOTICE in extracted\n            or XLSX_LIMIT_NOTICE in extracted)
 
 
 @app.post("/v1/files/extract")
