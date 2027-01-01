@@ -2,15 +2,22 @@
 """Independent, read-only audit of OMNIA-generated Draft PRs."""
 from __future__ import annotations
 
+import base64
+import difflib
+import hashlib
 import json
 import os
 import re
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
 API = "https://api.github.com"
 MAX_DIFF_CHARS = 55_000
+MAX_SOURCE_FILE_BYTES = 512_000
+MAX_PR_FILES = 3_000
+FILES_PER_PAGE = 100
 MARKER = "<!-- omnia-selfdev-audit -->"
 SECRET_PATTERNS = (
     re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b"),
@@ -40,27 +47,110 @@ def api_request(path: str, token: str, *, method: str = "GET", payload: dict | N
     return json.loads(raw.decode("utf-8")) if raw else {}
 
 
+def fetch_text_file(repo: str, path: str, ref: str, token: str) -> tuple[str, str] | None:
+    """Fetch one bounded UTF-8 Git blob and verify its Git object SHA."""
+    encoded_path = urllib.parse.quote(path, safe="/")
+    encoded_ref = urllib.parse.quote(ref, safe="")
+    try:
+        item = api_request(f"/repos/{repo}/contents/{encoded_path}?ref={encoded_ref}", token)
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return None
+        raise
+    if not isinstance(item, dict) or item.get("type") != "file":
+        raise RuntimeError(f"Cannot safely inspect non-regular file: {path}")
+    if item.get("encoding") != "base64" or not isinstance(item.get("content"), str):
+        raise RuntimeError(f"GitHub did not return bounded base64 content for: {path}")
+    declared_size = item.get("size")
+    if not isinstance(declared_size, int) or isinstance(declared_size, bool) or declared_size > MAX_SOURCE_FILE_BYTES:
+        raise RuntimeError(f"Changed file exceeds the local content inspection limit: {path}")
+    try:
+        raw = base64.b64decode(item["content"], validate=True)
+        source = raw.decode("utf-8")
+    except (ValueError, UnicodeDecodeError) as error:
+        raise RuntimeError(f"Changed file is not valid UTF-8 text: {path}") from error
+    if len(raw) != declared_size:
+        raise RuntimeError(f"GitHub returned a truncated file body: {path}")
+    actual_sha = hashlib.sha1(b"blob " + str(len(raw)).encode("ascii") + b"\0" + raw).hexdigest()
+    declared_sha = item.get("sha")
+    if not isinstance(declared_sha, str) or actual_sha != declared_sha:
+        raise RuntimeError(f"Git blob SHA verification failed: {path}")
+    return source, actual_sha
+
+
+def fetch_missing_patch(repo: str, item: dict, base_sha: str, head_sha: str, token: str) -> str:
+    """Reconstruct an omitted text patch from immutable base/head commit contents."""
+    filename = item.get("filename")
+    status = item.get("status")
+    if not isinstance(filename, str) or not filename or status not in {"added", "removed", "modified", "renamed"}:
+        raise RuntimeError("Cannot safely identify changed file for content fallback")
+    previous = item.get("previous_filename") if status == "renamed" else filename
+    if not isinstance(previous, str) or not previous:
+        raise RuntimeError(f"Renamed file has no valid previous path: {filename}")
+    old_entry = None if status == "added" else fetch_text_file(repo, previous, base_sha, token)
+    new_entry = None if status == "removed" else fetch_text_file(repo, filename, head_sha, token)
+    if status != "added" and old_entry is None:
+        raise RuntimeError(f"Base version is unavailable for changed file: {previous}")
+    if status != "removed" and new_entry is None:
+        raise RuntimeError(f"Head version is unavailable for changed file: {filename}")
+    if status == "added" and old_entry is not None:
+        raise RuntimeError(f"Added file unexpectedly exists in base commit: {filename}")
+    if status == "removed" and new_entry is not None:
+        raise RuntimeError(f"Removed file unexpectedly exists in head commit: {filename}")
+    if new_entry is not None and item.get("sha") != new_entry[1]:
+        raise RuntimeError(f"PR file SHA does not match the fetched head blob: {filename}")
+    old_text = old_entry[0] if old_entry is not None else ""
+    new_text = new_entry[0] if new_entry is not None else ""
+    patch_lines = difflib.unified_diff(
+        old_text.splitlines(keepends=True),
+        new_text.splitlines(keepends=True),
+        fromfile=f"a/{previous}" if old_entry is not None else "/dev/null",
+        tofile=f"b/{filename}" if new_entry is not None else "/dev/null",
+    )
+    return "".join(patch_lines)
+
+
 def fetch_pr_diff(repo: str, number: int, token: str) -> tuple[dict, str]:
     pr = api_request(f"/repos/{repo}/pulls/{number}", token)
+    expected_files = pr.get("changed_files")
+    if not isinstance(expected_files, int) or isinstance(expected_files, bool) or expected_files < 0:
+        raise RuntimeError("GitHub did not provide a valid changed-file count")
+    if expected_files > MAX_PR_FILES:
+        raise RuntimeError(f"PR has {expected_files} changed files; local audit limit is {MAX_PR_FILES}")
+    base_sha = pr.get("base", {}).get("sha")
+    head_sha = pr.get("head", {}).get("sha")
+    if expected_files and (not isinstance(base_sha, str) or not isinstance(head_sha, str)):
+        raise RuntimeError("GitHub did not provide immutable base/head commit SHAs")
     files = []
-    for page in range(1, 4):
+    page_count = (expected_files + FILES_PER_PAGE - 1) // FILES_PER_PAGE
+    for page in range(1, page_count + 1):
         page_files = api_request(
-            f"/repos/{repo}/pulls/{number}/files?per_page=100&page={page}", token
+            f"/repos/{repo}/pulls/{number}/files?per_page={FILES_PER_PAGE}&page={page}", token
         )
-        if not isinstance(page_files, list):
+        if not isinstance(page_files, list) or len(page_files) > FILES_PER_PAGE:
             raise RuntimeError("GitHub returned an invalid pull request files page")
+        remaining = expected_files - len(files)
+        expected_page_size = min(FILES_PER_PAGE, remaining)
+        if len(page_files) != expected_page_size:
+            raise RuntimeError("GitHub returned an incomplete pull request files page")
         files.extend(page_files)
-        if len(page_files) < 100:
-            break
+    if len(files) != expected_files:
+        raise RuntimeError(f"Incomplete pull request file listing: expected {expected_files}, received {len(files)}")
+    filenames = [item.get("filename") for item in files]
+    if any(not isinstance(name, str) or not name for name in filenames) or len(set(filenames)) != len(filenames):
+        raise RuntimeError("GitHub returned invalid or duplicate changed-file paths")
     chunks = []
     for item in files:
-        filename = str(item.get("filename", ""))
+        filename = item["filename"]
         status = str(item.get("status", "unknown"))
         patch = item.get("patch")
-        chunks.append(f"\n===== {filename} ({status}) =====\n{patch if patch is not None else '[patch unavailable]'}")
+        if not isinstance(patch, str):
+            patch = fetch_missing_patch(repo, item, base_sha, head_sha, token)
+        chunks.append(f"\n===== {filename} ({status}) =====\n{patch}")
     diff = "\n".join(chunks)
+    if len(diff) > MAX_DIFF_CHARS:
+        raise RuntimeError("Reconstructed pull request diff exceeds the local audit size limit")
     return pr, diff
-
 
 def contains_secret_like_value(text: str) -> bool:
     return any(pattern.search(text) for pattern in SECRET_PATTERNS)
