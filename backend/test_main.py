@@ -5997,6 +5997,46 @@ def test_team_model_diversity_reports_same_model_without_claiming_independence()
     assert different_model["reviewer_model_distinct_from_prior_agents"] is True
 
 
+def test_memory_temporal_status_requires_explicit_supersedes_relation():
+    items = [
+        {"id": 100, "text": "Старая версия", "relations": [
+            {"relation_type": "supersedes", "direction": "incoming", "related_memory_id": 101}
+        ]},
+        {"id": 101, "text": "Новая версия", "relations": [
+            {"relation_type": "supersedes", "direction": "outgoing", "related_memory_id": 100}
+        ]},
+        {"id": 102, "text": "Просто более новая запись", "relations": []},
+    ]
+    result = main.annotate_memory_temporal_status(items)
+    assert result[0]["temporal_status"] == "superseded"
+    assert result[0]["superseded_by"] == [101]
+    assert result[1]["temporal_status"] == "supersedes_prior"
+    assert result[1]["supersedes"] == [100]
+    assert result[2]["temporal_status"] == "not_established"
+    assert "temporal_status" not in items[0]
+
+
+def test_memory_temporal_status_discloses_incomplete_relation_graph():
+    result = main.annotate_memory_temporal_status([{
+        "id": 103, "relations": [], "relations_status": "degraded"
+    }])
+    assert result[0]["temporal_status"] == "not_established"
+    assert result[0]["temporal_analysis_truncated"] is True
+
+
+def test_memory_temporal_status_detects_explicit_supersession_chain():
+    result = main.annotate_memory_temporal_status([{
+        "id": 104,
+        "relations": [
+            {"relation_type": "supersedes", "direction": "incoming", "related_memory_id": 103},
+            {"relation_type": "supersedes", "direction": "outgoing", "related_memory_id": 105},
+        ],
+    }])
+    assert result[0]["temporal_status"] == "supersession_chain"
+    assert result[0]["superseded_by"] == [103]
+    assert result[0]["supersedes"] == [105]
+
+
 def test_memory_conflicts_are_flagged_conservatively_and_never_discarded():
     items = [
         {"id": 10, "text": "Объект найден камерой"},

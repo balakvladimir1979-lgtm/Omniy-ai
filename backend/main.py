@@ -2478,6 +2478,46 @@ def get_learning_maturity(_:None=Depends(require_creator_session))->dict[str,obj
 _MAX_MEMORY_CONFLICT_CLAUSES = 16
 
 
+
+def annotate_memory_temporal_status(items: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Expose only explicitly declared supersession links; never infer that newer means truer."""
+    annotated = [dict(item) for item in items]
+    for item in annotated:
+        relations = item.get("relations")
+        outgoing = []
+        incoming = []
+        if isinstance(relations, list):
+            for relation in relations:
+                if not isinstance(relation, dict) or relation.get("relation_type") != "supersedes":
+                    continue
+                related_id = relation.get("related_memory_id")
+                if not isinstance(related_id, int) or isinstance(related_id, bool) or related_id <= 0:
+                    continue
+                if relation.get("direction") == "outgoing":
+                    outgoing.append(related_id)
+                elif relation.get("direction") == "incoming":
+                    incoming.append(related_id)
+        outgoing = sorted(set(outgoing))
+        incoming = sorted(set(incoming))
+        if outgoing and incoming:
+            status = "supersession_chain"
+        elif incoming:
+            status = "superseded"
+        elif outgoing:
+            status = "supersedes_prior"
+        else:
+            status = "not_established"
+        item["temporal_status"] = status
+        item["superseded_by"] = incoming[:32]
+        item["supersedes"] = outgoing[:32]
+        item["temporal_analysis_truncated"] = (
+            item.get("relations_status") == "degraded"
+            or len(incoming) > 32
+            or len(outgoing) > 32
+        )
+    return annotated
+
+
 def annotate_memory_conflicts(items: list[dict[str, object]]) -> list[dict[str, object]]:
     """Flag near-identical clauses with opposite explicit negation; never delete either memory."""
     negation_pattern = re.compile(
@@ -2791,6 +2831,23 @@ def format_memory_for_prompt(item: dict[str, object]) -> str:
         "confidence": confidence_value,
         "verification_status": verification_status,
         "created_at": created_at,
+        "temporal_status": (
+            item.get("temporal_status")
+            if isinstance(item.get("temporal_status"), str)
+            and item.get("temporal_status") in {
+                "not_established", "superseded", "supersedes_prior", "supersession_chain"
+            }
+            else "not_established"
+        ),
+        "superseded_by": [
+            value for value in item.get("superseded_by", [])[:32]
+            if isinstance(value, int) and not isinstance(value, bool) and 0 < value <= 9_223_372_036_854_775_807
+        ] if isinstance(item.get("superseded_by"), list) else [],
+        "supersedes": [
+            value for value in item.get("supersedes", [])[:32]
+            if isinstance(value, int) and not isinstance(value, bool) and 0 < value <= 9_223_372_036_854_775_807
+        ] if isinstance(item.get("supersedes"), list) else [],
+        "temporal_analysis_truncated": item.get("temporal_analysis_truncated") is True,
         "task_id": task_id or None,
         "conflict_status": conflict_status,
         "conflicts_with": conflict_ids,
@@ -3077,6 +3134,7 @@ def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, obj
             )
             for item in selected:
                 item["relations_status"] = "degraded"
+    selected = annotate_memory_temporal_status(selected)
     return RetrievalResults(selected, candidate_window_truncated=candidate_window_truncated)
 
 
