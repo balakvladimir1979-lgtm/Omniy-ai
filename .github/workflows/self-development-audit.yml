@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   audit:
-    if: startsWith(github.event.pull_request.head.ref, 'omnia/selfdev-')
+    if: >-\n      startsWith(github.event.pull_request.head.ref, 'omnia/selfdev-') &&\n      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
