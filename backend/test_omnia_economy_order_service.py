@@ -9,10 +9,16 @@ class MemoryPersistence:
         self.commit = commit
         self.calls = []
 
-    def commit_transition(self, expected, updated, *, approval_id, approval_verifier, payment_evidence_id):
+    def commit_transition(self, expected, updated, *, approval_id, approval_verifier, payment_evidence_id, payment_evidence_verifier):
         self.calls.append((expected, updated, approval_id, payment_evidence_id))
+        if payment_evidence_id is not None and (
+            payment_evidence_verifier is None or not payment_evidence_verifier(
+                None, expected.owner_id, payment_evidence_id, expected.order_id
+            )
+        ):
+            return False
         if approval_id is not None and not approval_verifier(
-            expected.owner_id, approval_id, expected.order_id,
+            None, expected.owner_id, approval_id, expected.order_id,
             updated.status, expected.revision
         ):
             return False
@@ -94,7 +100,7 @@ class OrderServiceTests(unittest.TestCase):
                 next_status="paid", approval_id="approval",
                 verify_approval=lambda *args: True, persistence=store,
             )
-        with self.assertRaisesRegex(OrderServiceError, "verified_payment_evidence_required"):
+        with self.assertRaisesRegex(OrderServiceError, "approval_or_concurrent"):
             transition_order(
                 current, owner_id="owner", expected_revision=4,
                 next_status="paid", approval_id="approval",
@@ -107,8 +113,8 @@ class OrderServiceTests(unittest.TestCase):
             next_status="paid", approval_id="approval",
             verify_approval=lambda *args: True, persistence=store,
             payment_evidence_id="receipt-1",
-            verify_payment_evidence=lambda owner, evidence, order: (
-                owner == "owner" and evidence == "receipt-1" and order == "o1"
+            verify_payment_evidence=lambda conn, owner, evidence, order: (
+                conn is None and owner == "owner" and evidence == "receipt-1" and order == "o1"
             ),
         )
         self.assertEqual(result.state.status, "paid")
