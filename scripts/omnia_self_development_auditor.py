@@ -125,9 +125,12 @@ def request_audit(pr: dict, diff: str) -> dict:
         if len(findings) >= 12:
             break
     verdict = "findings" if findings else "insufficient_context"
+    patches_unavailable = "[patch unavailable]" in diff
     summary = (
         "Local rule-based checks found patterns requiring human review. This is not a complete security or correctness audit."
         if findings else
+        "One or more changed files have no text patch in the GitHub diff; the audit is incomplete and cannot rule out risky changes. Human review and CI remain required."
+        if patches_unavailable else
         "No configured high-risk pattern was detected, but local heuristics cannot establish correctness or safety. Human review and CI remain required."
     )
     return {"verdict": verdict, "summary": summary, "findings": findings}
