@@ -132,6 +132,37 @@ def request_audit(model: str, api_key: str, pr: dict, diff: str) -> dict:
     return json.loads(output)
 
 
+def describe_http_error(error: urllib.error.HTTPError) -> str:
+    """Return useful provider diagnostics without exposing request credentials."""
+    details: dict = {}
+    try:
+        raw = error.read(16_384).decode("utf-8", errors="replace")
+        parsed = json.loads(raw) if raw else {}
+        if isinstance(parsed, dict) and isinstance(parsed.get("error"), dict):
+            details = parsed["error"]
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        details = {}
+
+    def safe(value: object, limit: int = 500) -> str:
+        text = str(value or "").replace("\n", " ").replace("\r", " ")
+        text = re.sub(r"(?i)bearer\s+\S+", "Bearer [REDACTED]", text)
+        text = re.sub(r"\bsk-[A-Za-z0-9_-]{12,}\b", "[REDACTED]", text)
+        return text[:limit]
+
+    parts = [f"OpenAI API HTTP {error.code}"]
+    for key in ("type", "code", "param", "message"):
+        value = details.get(key)
+        if value:
+            parts.append(f"{key}={safe(value)}")
+    request_id = error.headers.get("x-request-id") if error.headers else None
+    if request_id:
+        parts.append(f"request_id={safe(request_id, 120)}")
+    retry_after = error.headers.get("retry-after") if error.headers else None
+    if retry_after:
+        parts.append(f"retry_after={safe(retry_after, 60)}")
+    return "; ".join(parts)
+
+
 def render_comment(audit: dict) -> str:
     verdict = audit["verdict"]
     lines = [MARKER, "## OMNIA independent code audit", "", f"**Result:** {verdict}", "",
@@ -214,6 +245,9 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
+    except urllib.error.HTTPError as exc:
+        print(f"Independent self-development audit stopped safely: {describe_http_error(exc)}", file=sys.stderr)
+        raise SystemExit(1)
     except (urllib.error.URLError, json.JSONDecodeError, ValueError, RuntimeError, KeyError) as exc:
         print(f"Independent self-development audit stopped safely: {exc}", file=sys.stderr)
         raise SystemExit(1)
