@@ -848,6 +848,17 @@ def test_session_issues_token(monkeypatch):
     assert response.json()["access_token"]
 
 
+def test_session_validation_requires_and_confirms_creator_token(monkeypatch):
+    monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct-password")
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    assert client.get("/v1/session").status_code == 401
+    login = client.post("/v1/session", json={"password": "correct-password"})
+    token = login.json()["access_token"]
+    response = client.get("/v1/session", headers={"Authorization": f"Bearer {token}"})
+    assert response.status_code == 200
+    assert response.json() == {"authenticated": True}
+
+
 
 def test_memory_verifier_login_uses_separate_secret_and_role(monkeypatch):
     monkeypatch.setattr(main, "LOGIN_PASSWORD", "creator-password-123")
