@@ -278,3 +278,30 @@ def test_agent_allows_environment_variable_references_in_model_context():
     AGENT.ensure_no_secret_like_values(
         'api_key = os.getenv("OPENAI_API_KEY")\\npassword = None'
     )
+
+
+def test_agent_rejects_pull_request_approval_bypass_actors(monkeypatch):
+    monkeypatch.setattr(AGENT.os, "environ", {"GITHUB_REPOSITORY": "owner/repo"})
+    def response(path, token):
+        if path.endswith("/branches/main"):
+            return {"protected": True}
+        return {
+            "required_pull_request_reviews": {
+                "required_approving_review_count": 1,
+                "bypass_pull_request_allowances": {
+                    "apps": [{"id": 1, "slug": "github-actions"}],
+                    "teams": [],
+                    "users": [],
+                },
+            },
+            "enforce_admins": {"enabled": True},
+            "allow_force_pushes": {"enabled": False},
+            "allow_deletions": {"enabled": False},
+        }
+    monkeypatch.setattr(AGENT, "github_json", response)
+    try:
+        AGENT.require_protected_main_branch("branch-protection-read-token")
+    except RuntimeError as error:
+        assert "no pull-request approval bypass actors" in str(error)
+    else:
+        raise AssertionError("approval bypass actor was accepted")
