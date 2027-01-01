@@ -1501,7 +1501,7 @@ async def require_creator_session(authorization: str | None = Header(default=Non
         raise HTTPException(status_code=403,detail="Creator approval required")
 
 
-async def require_memory_verifier_session(authorization: str | None = Header(default=None)) -> str:
+def require_memory_verifier_session(authorization: str | None = Header(default=None)) -> str:
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="Memory verifier sign-in required")
     try:
@@ -3619,7 +3619,7 @@ def assess_evidence_source_diversity(urls: list[str]) -> dict[str, object]:
 
 
 @app.post("/v1/memory/{memory_id}/verification")
-async def record_memory_verification(
+def record_memory_verification(
     memory_id: Annotated[int, PathParam(gt=0, le=MAX_POSTGRES_BIGINT)],
     request: MemoryVerificationDecision,
     verifier_authorization: str | None = Header(
@@ -3627,7 +3627,7 @@ async def record_memory_verification(
     ),
 ) -> dict[str, object]:
     """Record a verifier decision only when both creator and verifier credentials are supplied."""
-    verifier_id = await require_memory_verifier_session(verifier_authorization)
+    verifier_id = require_memory_verifier_session(verifier_authorization)
     with memory_connection() as conn:
         memory = conn.execute(
             "SELECT id FROM omnia_memory WHERE id=%s FOR UPDATE", (memory_id,)
