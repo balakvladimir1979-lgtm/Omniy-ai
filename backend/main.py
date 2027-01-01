@@ -8440,15 +8440,27 @@ def extract_attachment_text(filename: str, raw: bytes) -> str:
             from openpyxl import load_workbook
             workbook = load_workbook(BytesIO(raw), read_only=True, data_only=True)
             parts = []
-            for sheet in workbook.worksheets[:20]:
-                parts.append("Лист: " + sheet.title)
-                for row in sheet.iter_rows(max_row=500, max_col=30, values_only=True):
-                    values = [str(value)[:500] for value in row if value is not None]
-                    if values:
-                        parts.append(" | ".join(values))
-                    if sum(map(len, parts)) >= MAX_ATTACHMENT_TEXT:
+            collected_chars = 0
+            try:
+                for sheet in workbook.worksheets[:20]:
+                    if collected_chars >= MAX_ATTACHMENT_TEXT:
                         break
-            workbook.close()
+                    sheet_label = ("Лист: " + sheet.title)[:MAX_ATTACHMENT_TEXT - collected_chars]
+                    parts.append(sheet_label)
+                    collected_chars += len(sheet_label)
+                    for row in sheet.iter_rows(max_row=500, max_col=30, values_only=True):
+                        if collected_chars >= MAX_ATTACHMENT_TEXT:
+                            break
+                        values = [str(value)[:500] for value in row if value is not None]
+                        if values:
+                            row_text = " | ".join(values)
+                            remaining = MAX_ATTACHMENT_TEXT - collected_chars
+                            row_text = row_text[:remaining]
+                            if row_text:
+                                parts.append(row_text)
+                                collected_chars += len(row_text)
+            finally:
+                workbook.close()
             return "\n".join(parts).strip()[:MAX_ATTACHMENT_TEXT]
     except (BadZipFile, KeyError, ValueError, OSError) as exc:
         raise HTTPException(status_code=400, detail="Не удалось прочитать файл. Проверьте, что документ не повреждён.") from exc
