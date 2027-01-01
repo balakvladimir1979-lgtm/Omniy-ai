@@ -1314,6 +1314,42 @@ def test_untrusted_web_sources_are_bounded_json_and_escape_markup_injection():
     assert len(rendered) < 9000
 
 
+def test_fetch_search_page_has_hard_deadline_when_fetch_suppresses_cancellation(monkeypatch):
+    started = asyncio.Event()
+    cancellation_seen = asyncio.Event()
+    release = asyncio.Event()
+    finished = asyncio.Event()
+
+    async def cancellation_resistant_fetch(item, query, **kwargs):
+        started.set()
+        try:
+            await release.wait()
+        except asyncio.CancelledError:
+            cancellation_seen.set()
+            await release.wait()
+        finally:
+            finished.set()
+        return {"url": item["url"], "page_status": "page_readable", "page_text": "late"}
+
+    monkeypatch.setattr(main, "_fetch_search_page_impl", cancellation_resistant_fetch)
+    monkeypatch.setattr(main, "WEB_PAGE_FETCH_TIMEOUT_SECONDS", 0.01)
+
+    async def scenario():
+        result_task = asyncio.create_task(
+            main.fetch_search_page({"url": "https://example.org/page"}, "test")
+        )
+        await started.wait()
+        result = await asyncio.wait_for(result_task, timeout=0.5)
+        assert result["page_status"] == "fetch_timeout"
+        assert result["fetch_error"] == "TimeoutError"
+        assert cancellation_seen.is_set()
+        assert not finished.is_set()
+        release.set()
+        await asyncio.wait_for(finished.wait(), timeout=1)
+
+    asyncio.run(scenario())
+
+
 def test_fetch_search_sources_skips_malformed_and_duplicate_urls(monkeypatch):
     captured = []
 
