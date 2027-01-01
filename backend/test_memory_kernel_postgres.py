@@ -17,7 +17,9 @@ from fastapi.testclient import TestClient
 
 
 DATABASE_URL = os.getenv("DATABASE_URL", "")
-client = TestClient(main.app)\n\npytestmark = pytest.mark.skipif(
+client = TestClient(main.app)
+
+pytestmark = pytest.mark.skipif(
     not DATABASE_URL,
     reason="requires an isolated disposable PostgreSQL DATABASE_URL",
 )
