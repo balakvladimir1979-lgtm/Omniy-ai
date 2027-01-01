@@ -76,6 +76,18 @@ def test_open_bounded_image_rejects_excessive_decoded_pixels(monkeypatch):
     assert not fake.loaded
 
 
+def test_open_bounded_image_maps_pillow_decompression_bomb(monkeypatch):
+    def reject_image(*args, **kwargs):
+        raise main.Image.DecompressionBombError("pixel limit")
+
+    monkeypatch.setattr(main.Image, "open", reject_image)
+
+    with pytest.raises(HTTPException) as error:
+        main.open_bounded_image(b"image-header")
+
+    assert error.value.status_code == 413
+
+
 def memory_verifier_authorization(verifier_id="reviewer-1"):
     return "Bearer " + main.serializer().dumps({
         "scope": "memory-verifier", "verifier_id": verifier_id
