@@ -10,6 +10,7 @@ import psycopg
 import pytest
 
 from omnia_economy_ledger import append_economic_event, ensure_economy_ledger_schema
+from omnia_economy_payment_ledger_bridge import append_verified_order_payment
 from omnia_economy_order_lifecycle import OrderState
 from omnia_economy_order_store import (
     PostgresOrderPersistence,
@@ -191,17 +192,21 @@ def test_postgres_economy_ledger_rejects_update_delete_and_truncate(economy_db):
 def test_postgres_ledger_rejects_same_payment_receipt_twice(economy_db):
     connect = economy_db
     with connect() as conn:
-        append_economic_event(
-            conn, owner_id="owner-1", event_type="payment_received",
+        append_verified_order_payment(
+            conn, owner_id="owner-1", order_id="order-unique",
+            payment_evidence_id="provider-receipt-unique",
             amount="9.99", currency="EUR",
-            idempotency_key="payment_event_0001", reference="provider-receipt-unique",
+            idempotency_key="payment_event_0001",
+            verify_payment_evidence=lambda *_: True,
         )
     with connect() as conn:
         with pytest.raises(psycopg.errors.UniqueViolation):
-            append_economic_event(
-                conn, owner_id="owner-1", event_type="payment_received",
+            append_verified_order_payment(
+                conn, owner_id="owner-1", order_id="order-unique-2",
+                payment_evidence_id="provider-receipt-unique",
                 amount="9.99", currency="EUR",
-                idempotency_key="payment_event_0002", reference="provider-receipt-unique",
+                idempotency_key="payment_event_0002",
+                verify_payment_evidence=lambda *_: True,
             )
     with connect() as conn:
         count = conn.execute(

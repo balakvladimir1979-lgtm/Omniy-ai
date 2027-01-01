@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, Mapping
 
-from omnia_economy_ledger import append_economic_event
+from omnia_economy_ledger import _append_economic_event
 
 
 PaymentEvidenceVerifier = Callable[[Any, str, str, str], bool]
@@ -56,7 +56,7 @@ def append_verified_order_payment(
         "payment_evidence_id": payment_evidence_id,
         "evidence_verified": True,
     })
-    return append_economic_event(
+    return _append_economic_event(
         conn,
         owner_id=owner_id,
         event_type="payment_received",

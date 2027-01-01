@@ -43,8 +43,10 @@ The subsystem follows these rules:
   atomic order/history/ledger writes.
 - `backend/omnia_economy_ledger.py`: append-only PostgreSQL cash/event ledger,
   exact amounts, idempotency, owner-scoped reads and database mutation guards.
-- `backend/omnia_economy_payment_ledger_bridge.py`: records a payment receipt
-  only after a trusted verifier accepts owner/order-bound settlement evidence.
+- `backend/omnia_economy_payment_ledger_bridge.py`: the only public write path
+  for payment receipts; it records a receipt only after a trusted verifier
+  accepts owner/order-bound settlement evidence. The general ledger writer
+  rejects direct `payment_received` events.
 - `backend/omnia_economy_reporting.py`: reports verified receipts, refunds,
   expenses and payouts separately by currency; estimates and unpaid invoices
   are not counted as realized revenue.

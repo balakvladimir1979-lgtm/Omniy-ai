@@ -3,8 +3,8 @@ from decimal import Decimal
 import pytest
 
 from omnia_economy_ledger import (
-    _event_fingerprint, _normalise_event, ensure_economy_ledger_schema,
-    list_economic_events,
+    _event_fingerprint, _normalise_event, append_economic_event,
+    ensure_economy_ledger_schema, list_economic_events,
 )
 
 
@@ -96,3 +96,16 @@ def test_payment_evidence_has_owner_scoped_unique_index():
     assert "CREATE UNIQUE INDEX IF NOT EXISTS idx_omnia_economy_payment_evidence_unique" in statements
     assert "ON omnia_economy_ledger(owner_id, reference)" in statements
     assert "WHERE event_type = 'payment_received'" in statements
+
+
+def test_payment_receipts_cannot_bypass_the_verified_payment_bridge():
+    class Connection:
+        def cursor(self, **kwargs):
+            raise AssertionError("database write must not be attempted")
+
+    with pytest.raises(ValueError, match="verified_payment_bridge_required"):
+        append_economic_event(
+            Connection(), owner_id="owner-123", event_type="payment_received",
+            amount="10.00", currency="EUR",
+            idempotency_key="payment_event_12345", reference="unverified-receipt",
+        )

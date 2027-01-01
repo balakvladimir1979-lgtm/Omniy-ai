@@ -165,7 +165,7 @@ def ensure_economy_ledger_schema(conn: Any) -> None:
     """)
 
 
-def append_economic_event(
+def _append_economic_event(
     conn: Any,
     *,
     owner_id: str,
@@ -232,6 +232,33 @@ def append_economic_event(
     ):
         raise ValueError("ledger_idempotency_key_payload_mismatch")
     return {"created": False, "event": existing}
+
+
+
+def append_economic_event(
+    conn: Any,
+    *,
+    owner_id: str,
+    event_type: str,
+    amount: Any,
+    currency: str,
+    idempotency_key: str,
+    reference: str = "",
+    metadata: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Append a non-receipt event. Receipts must use the verified-payment bridge."""
+    if event_type == "payment_received":
+        raise ValueError("verified_payment_bridge_required")
+    return _append_economic_event(
+        conn,
+        owner_id=owner_id,
+        event_type=event_type,
+        amount=amount,
+        currency=currency,
+        idempotency_key=idempotency_key,
+        reference=reference,
+        metadata=metadata,
+    )
 
 
 def list_economic_events(
