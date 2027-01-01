@@ -64,7 +64,7 @@ def test_reconstructs_missing_patch_from_sha_verified_blobs(monkeypatch):
                 "head": {"sha": "head-sha"},
             }
         if "/pulls/8/files?" in path:
-            return [{"filename": "src/app.py", "status": "modified", "sha": new_blob["sha"]}]
+            return [{"filename": "src/app.py", "status": "modified", "sha": new_blob["sha"], "patch": ""}]
         if path.endswith("/contents/src/app.py?ref=base-sha"):
             return old_blob
         if path.endswith("/contents/src/app.py?ref=head-sha"):
@@ -135,3 +135,61 @@ def test_rejects_blob_sha_mismatch(monkeypatch):
         assert "Git blob SHA verification failed" in str(error)
     else:
         raise AssertionError("Content with a mismatched Git blob SHA was accepted")
+
+
+def test_rejects_fallback_source_reads_over_total_budget(monkeypatch):
+    old_blob = github_blob("old!!\n")
+    new_blob = github_blob("new!!!\n")
+
+    def fake_api_request(path, token):
+        if path.endswith("/pulls/12"):
+            return {
+                "state": "open",
+                "changed_files": 1,
+                "base": {"sha": "base-sha"},
+                "head": {"sha": "head-sha"},
+            }
+        if "/pulls/12/files?" in path:
+            return [{"filename": "budget.py", "status": "modified", "sha": new_blob["sha"], "patch": ""}]
+        if path.endswith("/contents/budget.py?ref=base-sha"):
+            return old_blob
+        if path.endswith("/contents/budget.py?ref=head-sha"):
+            return new_blob
+        raise AssertionError(f"Unexpected API request: {path}")
+
+    monkeypatch.setattr(AUDITOR, "MAX_TOTAL_SOURCE_BYTES", 1)
+    monkeypatch.setattr(AUDITOR, "api_request", fake_api_request)
+    try:
+        AUDITOR.fetch_pr_diff("owner/repo", 12, "token")
+    except RuntimeError as error:
+        assert "total local byte budget" in str(error)
+    else:
+        raise AssertionError("Fallback source reads exceeded the configured total byte budget")
+
+
+def test_rejects_metadata_only_change_when_fallback_has_no_text_diff(monkeypatch):
+    same_blob = github_blob("same = True\n")
+
+    def fake_api_request(path, token):
+        if path.endswith("/pulls/13"):
+            return {
+                "state": "open",
+                "changed_files": 1,
+                "base": {"sha": "base-sha"},
+                "head": {"sha": "head-sha"},
+            }
+        if "/pulls/13/files?" in path:
+            return [{"filename": "mode.py", "status": "modified", "sha": same_blob["sha"], "patch": ""}]
+        if path.endswith("/contents/mode.py?ref=base-sha"):
+            return same_blob
+        if path.endswith("/contents/mode.py?ref=head-sha"):
+            return same_blob
+        raise AssertionError(f"Unexpected API request: {path}")
+
+    monkeypatch.setattr(AUDITOR, "api_request", fake_api_request)
+    try:
+        AUDITOR.fetch_pr_diff("owner/repo", 13, "token")
+    except RuntimeError as error:
+        assert "metadata-only change" in str(error)
+    else:
+        raise AssertionError("Metadata-only change without an inspectable text diff was accepted")
