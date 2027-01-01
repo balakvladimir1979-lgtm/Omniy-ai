@@ -28,6 +28,7 @@ def test_event_normalization_and_fingerprint_are_deterministic():
     [
         ({"owner_id": ""}, "ledger_owner_invalid"),
         ({"event_type": "unknown"}, "ledger_event_type_invalid"),
+        ({"event_type": []}, "ledger_event_type_invalid"),
         ({"amount": -1}, "ledger_amount_invalid"),
         ({"amount": float("nan")}, "ledger_amount_invalid"),
         ({"amount": "1.00001"}, "ledger_amount_precision_exceeded"),
