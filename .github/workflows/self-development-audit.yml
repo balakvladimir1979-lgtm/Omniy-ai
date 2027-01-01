@@ -18,7 +18,7 @@ jobs:
     if: >-
       (startsWith(github.event.pull_request.head.ref, 'omnia/selfdev-') ||
        startsWith(github.event.pull_request.head.ref, 'core/selfdev-') ||
-       startsWith(github.event.pull_request.head.ref, 'core/omnia-self-development-cycle-')) &&
+       startsWith(github.event.pull_request.head.ref, 'core/omnia-self-development-cycle-') ||\n       startsWith(github.event.pull_request.head.ref, 'core/omnia-offline-audit-')) &&
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
