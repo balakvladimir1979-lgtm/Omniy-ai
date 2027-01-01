@@ -151,6 +151,11 @@ def request_audit(model: str, api_key: str, pr: dict, diff: str) -> dict:
     return json.loads(output)
 
 
+def is_clean_audit(audit: dict) -> bool:
+    """Only an explicit clean verdict with zero findings may pass the audit check."""
+    return audit.get("verdict") == "no_blocking_findings" and not audit.get("findings")
+
+
 def render_comment(audit: dict) -> str:
     verdict = audit["verdict"]
     lines = [MARKER, "## OMNIA independent code audit", "", f"**Result:** {verdict}", "",
@@ -244,6 +249,10 @@ def main() -> int:
     audit = request_audit(model, api_key, pr, diff)
     upsert_comment(repo, number, token, render_comment(audit))
     print(f"Posted advisory audit for PR #{number}: {audit['verdict']}")
+    if not is_clean_audit(audit):
+        raise RuntimeError(
+            "Independent audit did not return a clean no-findings verdict; human review is required"
+        )
     return 0
 
 
