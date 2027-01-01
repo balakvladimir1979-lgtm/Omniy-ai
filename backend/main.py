@@ -1474,7 +1474,8 @@ async def creator_only_api_access(request: Request, call_next):
     if (
         not path.startswith("/v1/")
         or request.method == "OPTIONS"
-        or path in {"/v1/session", "/v1/telegram/webhook"}
+        or (path == "/v1/session" and request.method == "POST")
+        or path == "/v1/telegram/webhook"
     ):
         return await call_next(request)
 
@@ -3925,6 +3926,12 @@ async def readiness():
     }
     return JSONResponse(status_code=200 if is_ready else 503, content=payload)
 
+
+
+@app.get("/v1/session")
+async def validate_creator_session(_: None = Depends(require_session)) -> dict[str, bool]:
+    """Confirm that a stored creator session is still valid on the server."""
+    return {"authenticated": True}
 
 
 @app.post("/v1/session")
