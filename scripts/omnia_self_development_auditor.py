@@ -42,7 +42,7 @@ def api_request(path: str, token: str, *, method: str = "GET", payload: dict | N
     return json.loads(raw.decode("utf-8")) if raw else {}
 
 
-def fetch_pr_diff(repo: str, number: int, token: str) -> tuple[dict, str]:
+def fetch_pr_diff(repo: str, number: int, token: str) -> tuple[dict, str, bool]:
     pr = api_request(f"/repos/{repo}/pulls/{number}", token)
     expected_files = pr.get("changed_files")
     if not isinstance(expected_files, int) or isinstance(expected_files, bool) or expected_files < 0:
@@ -71,6 +71,7 @@ def fetch_pr_diff(repo: str, number: int, token: str) -> tuple[dict, str]:
             f"Incomplete pull request file listing: expected {expected_files}, received {len(files)}"
         )
 
+    missing_patch = any(item.get("patch") is None for item in files)
     chunks = []
     for item in files:
         filename = str(item.get("filename", ""))
@@ -78,7 +79,7 @@ def fetch_pr_diff(repo: str, number: int, token: str) -> tuple[dict, str]:
         patch = item.get("patch")
         chunks.append(f"\n===== {filename} ({status}) =====\n{patch if patch is not None else '[patch unavailable]'}")
     diff = "\n".join(chunks)
-    return pr, diff
+    return pr, diff, missing_patch
 
 
 def contains_secret_like_value(text: str) -> bool:
@@ -216,7 +217,7 @@ def main() -> int:
     number = int(os.environ.get("PR_NUMBER", "0"))
     if not repo or not token or number <= 0:
         raise ValueError("Missing repository, GitHub token, or pull request number")
-    pr, diff = fetch_pr_diff(repo, number, token)
+    pr, diff, missing_patch = fetch_pr_diff(repo, number, token)
     if pr.get("state") != "open" or not is_auditable_branch(str(pr.get("head", {}).get("ref", ""))):
         print("Not an open OMNIA self-development PR; no audit performed.")
         return 0
@@ -227,7 +228,7 @@ def main() -> int:
             "The diff was **not** processed further. Remove the suspected credential and rotate it if it is real."
         ))
         raise ValueError("Potential secret detected in PR diff; audit blocked")
-    if "[patch unavailable]" in diff:
+    if missing_patch:
         upsert_comment(repo, number, token, (
             f"{MARKER}\n## OMNIA independent code audit\n\n"
             "**Incomplete diff: manual review required**\n\n"
