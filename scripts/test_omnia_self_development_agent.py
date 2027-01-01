@@ -255,3 +255,26 @@ def test_agent_rejects_protection_that_does_not_enforce_admins(monkeypatch):
         assert "enforce the rule for administrators" in str(error)
     else:
         raise AssertionError("non-enforced protection was accepted")
+
+
+def test_agent_blocks_secret_like_values_before_model_submission():
+    for value in (
+        "sk-" + "A" * 24,
+        "ghp_" + "b" * 30,
+        "github_pat_" + "c" * 30,
+        "AKIA1234567890ABCDEF",
+        "-----BEGIN RSA PRIVATE KEY-----",
+        'api_key="a-long-secret-value"',
+    ):
+        try:
+            AGENT.ensure_no_secret_like_values(value)
+        except ValueError as error:
+            assert "Secret-like" in str(error)
+        else:
+            raise AssertionError("secret-like value was accepted")
+
+
+def test_agent_allows_environment_variable_references_in_model_context():
+    AGENT.ensure_no_secret_like_values(
+        'api_key = os.getenv("OPENAI_API_KEY")\\npassword = None'
+    )
