@@ -2693,6 +2693,9 @@ def test_reminder_worker_persists_unknown_receipt_before_provider_send():
     assert marker < provider_call
     assert 'if reminder_receipt_is_resolved(prior_outcome)' in source
     assert 'delivery_unknown blocks replay but does not resolve delivery' in source
+    assert source.index('receipts[row["endpoint"]] = "delivery_unknown"') < source.index(
+        '_renew_worker_reminder_claim', source.index('receipts[row["endpoint"]] = "delivery_unknown"')
+    ) < provider_call
 
 
 def test_reminder_worker_logs_delivery_and_iteration_failures_without_sensitive_exception_text():
