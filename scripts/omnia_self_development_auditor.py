@@ -214,6 +214,7 @@ def is_auditable_branch(ref: str) -> bool:
         "core/selfdev-",
         "core/omnia-self-development-cycle-",
         "core/omnia-offline-audit-",
+        "core/omnia-audit-pagination-",
     ))
 
 
