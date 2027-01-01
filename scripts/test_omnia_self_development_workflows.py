@@ -55,4 +55,4 @@ def test_independent_audit_is_offline_and_has_no_paid_api_prerequisites():
     assert "OPENAI_API_KEY" not in audit
     assert "OMNIA_SELFDEV_MODEL" not in audit
     assert "core/omnia-offline-audit-" in audit
-    assert "\\\\n" not in audit
+    assert "\\n" not in audit
