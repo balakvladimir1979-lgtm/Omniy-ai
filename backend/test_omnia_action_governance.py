@@ -1,3 +1,5 @@
+import pytest
+
 from datetime import datetime, timezone
 
 from omnia_action_governance import action_fingerprint, authorize_action
@@ -128,3 +130,44 @@ def test_fingerprint_is_key_order_independent():
     assert action_fingerprint("file.prepare", {"a": 1, "b": 2}) == action_fingerprint(
         "file.prepare", {"b": 2, "a": 1}
     )
+
+
+
+@pytest.mark.parametrize("action_id", ["opportunity.search", "opportunity.evaluate"])
+def test_economy_discovery_and_evaluation_are_read_only(action_id):
+    result = authorize_action(
+        action_id, {"query": "legitimate software work"}, owner_id=OWNER, now=NOW
+    )
+    assert result["allowed"] is True
+    assert result["approval_required"] is False
+
+
+@pytest.mark.parametrize(
+    "action_id",
+    ["work.prepare", "work.execute", "invoice.prepare", "invoice.issue", "payment.request"],
+)
+def test_economy_external_commitments_require_exact_owner_approval(action_id):
+    args = {"reference": "task-42", "amount": "125.00"}
+    pending = authorize_action(action_id, args, owner_id=OWNER, now=NOW)
+    approved = authorize_action(
+        action_id, args, owner_id=OWNER,
+        approval=grant(action_id, args), now=NOW,
+    )
+    assert pending["allowed"] is False
+    assert pending["reason"] == "owner_approval_required"
+    assert approved["allowed"] is True
+    assert approved["consumption_required"] is True
+
+
+@pytest.mark.parametrize(
+    "action_id",
+    ["contract.accept", "funds.spend", "payout.execute", "financial.trade"],
+)
+def test_economy_legal_and_money_movement_actions_are_denied(action_id):
+    args = {"reference": "task-42", "amount": "125.00"}
+    result = authorize_action(
+        action_id, args, owner_id=OWNER,
+        approval=grant(action_id, args), now=NOW,
+    )
+    assert result["allowed"] is False
+    assert result["reason"] == "action_prohibited_by_policy"
