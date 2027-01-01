@@ -8450,7 +8450,7 @@ def extract_attachment_text(filename: str, raw: bytes) -> str:
                 if collected_chars >= MAX_ATTACHMENT_TEXT:
                     break
                 paragraph_text = "".join(paragraph.itertext())
-                separator = "\\n" if parts else ""
+                separator = "\n" if parts else ""
                 remaining = MAX_ATTACHMENT_TEXT - collected_chars - len(separator)
                 if remaining <= 0:
                     break
@@ -8462,7 +8462,7 @@ def extract_attachment_text(filename: str, raw: bytes) -> str:
         if suffix == ".pptx":
             with ZipFile(BytesIO(raw)) as archive:
                 validate_office_archive_limits(archive)
-                names = sorted((n for n in archive.namelist() if re.fullmatch(r"ppt/slides/slide[0-9]+\\.xml", n)),
+                names = sorted((n for n in archive.namelist() if re.fullmatch(r"ppt/slides/slide[0-9]+\.xml", n)),
                                key=lambda n: int(re.search(r"slide([0-9]+)", n).group(1)))
                 parts = []
                 collected_chars = 0
