@@ -8585,7 +8585,7 @@ def extract_attachment_text(filename: str, raw: bytes) -> str:
             if truncated:
                 result = (result + "\n" + DOCX_LIMIT_NOTICE).strip()
             return result[:MAX_ATTACHMENT_TEXT]
-                if suffix == ".pptx":
+        if suffix == ".pptx":
             with ZipFile(BytesIO(raw)) as archive:
                 validate_office_archive_limits(archive)
                 names = sorted((n for n in archive.namelist() if re.fullmatch(r"ppt/slides/slide[0-9]+\.xml", n)),
@@ -8623,7 +8623,7 @@ def extract_attachment_text(filename: str, raw: bytes) -> str:
             if slide_limit_exceeded or text_limit_exceeded:
                 result = (result + "\n" + notice).strip()
             return result[:MAX_ATTACHMENT_TEXT]
-                if suffix == ".xlsx":
+        if suffix == ".xlsx":
             from openpyxl import load_workbook
             with ZipFile(BytesIO(raw)) as archive:
                 validate_office_archive_limits(archive)
