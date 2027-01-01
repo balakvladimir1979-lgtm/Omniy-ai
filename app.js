@@ -2657,7 +2657,7 @@ if ("serviceWorker" in navigator) window.addEventListener("load", () =>
 );
 async function restoreSavedCreatorSession() {
   const savedToken = token();
-  const serverUrl = String(config().url || "").replace(/\\/$/, "");
+  const serverUrl = String(config().url || "").replace(/\/$/, "");
   if (!savedToken || !serverUrl) {
     showApplication(false);
     return;
