@@ -13,6 +13,22 @@ ALLOWED_PATH = re.compile(r"^(backend|scripts|docs)/[A-Za-z0-9_./-]+\.(py|md)$")
 FORBIDDEN_PARTS = {".", "..", ".github", ".git"}
 FORBIDDEN_FILES = {"omnia_self_development_agent.py", "omnia_self_development_review.py", "omnia_self_development_auditor.py", "test_omnia_self_development_agent.py", "test_omnia_self_development_auditor.py"}
 
+SECRET_PATTERNS = (
+    re.compile(r"\\bsk-[A-Za-z0-9_-]{20,}\\b"),
+    re.compile(r"\\bgh[pousr]_[A-Za-z0-9_]{20,}\\b"),
+    re.compile(r"\\bgithub_pat_[A-Za-z0-9_]{20,}\\b"),
+    re.compile(r"\\bAKIA[0-9A-Z]{16}\\b"),
+    re.compile(r"\\bAIza[0-9A-Za-z_-]{30,}\\b"),
+    re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
+    re.compile(r"""(?i)\\b(?:password|passwd|client_secret|api_key)\\s*[:=]\\s*['"][^'"]{8,}"""),
+)
+
+
+def ensure_no_secret_like_values(text: str) -> None:
+    """Block repository or issue context from being sent to the model if it resembles a secret."""
+    if any(pattern.search(text) for pattern in SECRET_PATTERNS):
+        raise ValueError("Secret-like value found in model context; source was not sent to OpenAI")
+
 def run(args: list[str], *, cwd: Path = ROOT, env: dict | None = None, timeout: int = 180) -> str:
     result = subprocess.run(args, cwd=cwd, env=env, text=True, capture_output=True, check=True, timeout=timeout)
     return result.stdout.strip()
@@ -325,7 +341,9 @@ def main() -> int:
     branch = f"omnia/selfdev-issue-{issue_number}"
     if run(["git", "ls-remote", "--heads", "origin", branch]):
         raise RuntimeError(f"Branch {branch} already exists; refusing to overwrite it")
-    proposal = request_patch(model, api_key, issue, collect_source_snapshot())
+    source_snapshot = collect_source_snapshot()
+    ensure_no_secret_like_values(source_snapshot + "\\n" + str(issue.get("title", "")) + "\\n" + str(issue.get("body") or ""))
+    proposal = request_patch(model, api_key, issue, source_snapshot)
     if proposal.get("action") == "no_action":
         print("OMNIA declined: task not sufficiently grounded or safe.")
         return 0
