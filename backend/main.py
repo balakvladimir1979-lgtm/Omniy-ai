@@ -1414,7 +1414,7 @@ def client_key(request: Request, action: str) -> str:
 def serializer():
     if len(SESSION_SECRET.encode("utf-8")) < 32:
         raise HTTPException(status_code=503, detail="Session signing secret must be at least 32 bytes")
-    return URLSafeTimedSerializer(SESSION_SECRET, salt="omnia-mobile-session")
+    return URLSafeTimedSerializer(SESSION_SECRET, salt="omnia-creator-session-v2")
 
 
 class LoginRequest(BaseModel):
