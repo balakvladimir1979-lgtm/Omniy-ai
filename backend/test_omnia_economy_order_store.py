@@ -190,3 +190,18 @@ def test_store_rejects_nonsequential_revision_before_opening_transaction():
     assert ok is False
     assert conn.sql == []
 
+
+def test_store_rejects_illegal_state_jump_even_if_revision_matches():
+    conn = FakeConnection({
+        "order_id": "o1", "owner_id": "owner", "status": "discovered", "revision": 0,
+    })
+    store = PostgresOrderPersistence(conn)
+    ok = store.commit_transition(
+        OrderState("o1", "owner", "discovered", 0),
+        OrderState("o1", "owner", "paid", 1),
+        approval_id="approval", approval_verifier=lambda *args: True,
+        payment_evidence_id="receipt", payment_evidence_verifier=lambda *args: True,
+    )
+    assert ok is False
+    assert conn.sql == []
+
