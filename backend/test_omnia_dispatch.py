@@ -1,0 +1,235 @@
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+
+from omnia_dispatch import (DedupeConflict, Dispatcher, LaunchRejected, LeaseLost, RunStatus,
+                            TaskQueue, normalize_scopes, scopes_overlap)
+
+
+class Clock:
+    now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+
+class FakeRunner:
+    """Idempotent by launch key, like run-automation's dedupeKey."""
+
+    def __init__(self):
+        self.runs = {}
+        self.statuses = {}
+        self.start_error = None
+        self.die_after_start = False
+
+    def start(self, launch_key, data):
+        if self.start_error:
+            raise self.start_error
+        handle = self.runs.setdefault(launch_key, f"run-{len(self.runs) + 1}")
+        if self.die_after_start:
+            self.die_after_start = False
+            raise KeyboardInterrupt  # process death: not caught by the dispatcher
+        return handle
+
+    def status(self, handle):
+        return self.statuses.get(handle, RunStatus("running"))
+
+
+@pytest.fixture
+def clock():
+    return Clock()
+
+
+@pytest.fixture
+def make_queue(tmp_path, clock):
+    def make(**kwargs):
+        return TaskQueue(str(tmp_path / "queue.db"), clock=clock, **kwargs)
+    return make
+
+
+def add(queue, key, *scopes, **kwargs):
+    return queue.enqueue(key, {"goal": key}, list(scopes or [f"topic:{key}"]), **kwargs)
+
+
+def test_resubmission_is_deduplicated_and_changed_work_is_rejected(make_queue):
+    queue = make_queue()
+    first = add(queue, "a", "path:backend/main.py")
+    assert add(queue, "a", "path:Backend/Main.py") == first
+    with pytest.raises(DedupeConflict):
+        add(queue, "a", "path:app.js")
+    assert [e["event"] for e in queue.journal(first)] == ["enqueued"]
+
+
+@pytest.mark.parametrize("scope", ["path:../x", "path:/etc", "path:backend/*.py", "path:", "topic: ", "main.py"])
+def test_ambiguous_scopes_are_rejected(scope):
+    with pytest.raises(ValueError):
+        normalize_scopes([scope])
+
+
+def test_scope_overlap_respects_path_segments():
+    assert scopes_overlap(["path:backend"], ["path:backend/main.py"])
+    assert not scopes_overlap(["path:back"], ["path:backend/main.py"])
+    assert not scopes_overlap(["path:lease"], ["topic:lease"])
+
+
+def test_oversized_payload_and_empty_scope_are_rejected(make_queue):
+    queue = make_queue()
+    with pytest.raises(ValueError):
+        queue.enqueue("big", {"x": "я" * 4000}, ["topic:big"])
+    with pytest.raises(ValueError):
+        queue.enqueue("none", {}, [])
+
+
+def test_parallel_claimers_respect_limit_and_never_share_a_task(make_queue):
+    queue = make_queue(max_concurrent=3)
+    for number in range(12):
+        add(queue, str(number))
+    barrier = threading.Barrier(12)
+
+    def claim(number):
+        barrier.wait()
+        return make_queue(max_concurrent=3).claim_next(f"d{number}")
+
+    with ThreadPoolExecutor(12) as pool:
+        claims = [c for c in pool.map(claim, range(12)) if c]
+    assert len(claims) == 3
+    assert len({c.task_id for c in claims}) == 3
+
+
+def test_overlapping_task_waits_and_is_not_starved(make_queue):
+    queue = make_queue(max_concurrent=5)
+    running = add(queue, "running", "path:backend/main.py")
+    assert queue.claim_next("d").task_id == running
+    add(queue, "broad", "path:backend/main.py", "path:app.js")
+    add(queue, "narrow", "path:app.js")
+    other = add(queue, "other", "path:docs")
+    assert queue.claim_next("d").task_id == other
+    assert queue.claim_next("d") is None
+
+
+def test_next_task_starts_in_the_tick_that_sees_completion(make_queue):
+    queue, runner = make_queue(), FakeRunner()
+    first, second = add(queue, "a"), add(queue, "b")
+    dispatcher = Dispatcher(queue, runner)
+    dispatcher.tick()
+    assert queue.task(second)["state"] == "queued"
+    runner.statuses["run-1"] = RunStatus("succeeded", "PR opened")
+    dispatcher.tick()
+    assert queue.task(first)["result"] == "PR opened"
+    assert queue.task(second)["handle"] == "run-2"
+
+
+def test_crash_between_launch_and_record_does_not_start_a_second_run(make_queue, clock):
+    queue, runner = make_queue(), FakeRunner()
+    task = add(queue, "a")
+    runner.die_after_start = True
+    with pytest.raises(KeyboardInterrupt):
+        Dispatcher(queue, runner, owner="dead").tick()
+    successor = Dispatcher(make_queue(), runner, owner="new")
+    successor.tick()
+    assert queue.task(task)["owner"] == "dead"  # lease still live
+    clock.now += 121
+    successor.tick()
+    assert queue.task(task)["owner"] == "new"
+    assert queue.task(task)["handle"] == "run-1"
+    assert len(runner.runs) == 1
+
+
+def test_superseded_dispatcher_cannot_write(make_queue, clock):
+    queue = make_queue()
+    add(queue, "a")
+    old = queue.claim_next("old")
+    clock.now += 121
+    with pytest.raises(LeaseLost):
+        queue.record_launch(old, "old", "run-1")
+    queue.heartbeat("new")
+    with pytest.raises(LeaseLost):
+        queue.finish(old, "old", succeeded=True, result="stale")
+
+
+def test_expired_lease_with_live_run_keeps_scope_locked(make_queue, clock):
+    queue, runner = make_queue(max_concurrent=2), FakeRunner()
+    add(queue, "a", "path:x")
+    Dispatcher(queue, runner).tick()
+    waiting = add(queue, "b", "path:x")
+    clock.now += 10_000
+    Dispatcher(queue, runner).tick()
+    assert queue.task(waiting)["state"] == "queued"
+    assert len(runner.runs) == 1
+
+
+def test_unknown_launch_outcome_backs_off_then_blocks_without_releasing(make_queue, clock):
+    queue, runner = make_queue(max_launch_errors=2), FakeRunner()
+    task, waiting = add(queue, "a"), add(queue, "b")
+    runner.start_error = TimeoutError("Bearer secret")
+    dispatcher = Dispatcher(queue, runner)
+    dispatcher.tick()
+    dispatcher.tick()  # inside backoff: no second attempt
+    assert queue.task(task)["launch_errors"] == 1
+    clock.now += 31
+    dispatcher.tick()
+    assert queue.task(task)["state"] == "blocked"
+    assert queue.task(waiting)["state"] == "queued"
+    assert "secret" not in str(queue.journal(task))
+    runner.start_error = None
+    queue.resolve_blocked(task, outcome="adopt", handle="run-9", note="found in run list")
+    runner.statuses["run-9"] = RunStatus("succeeded")
+    dispatcher.tick()
+    assert queue.task(task)["state"] == "succeeded"
+    assert queue.task(waiting)["state"] == "active"
+
+
+def test_abandoning_a_blocked_task_releases_its_slot(make_queue):
+    queue, runner = make_queue(max_launch_errors=1), FakeRunner()
+    task = add(queue, "a")
+    runner.start_error = TimeoutError()
+    Dispatcher(queue, runner).tick()
+    queue.resolve_blocked(task, outcome="abandon", note="cancelled by operator")
+    assert queue.task(task)["state"] == "failed"
+
+
+def test_failed_runs_back_off_with_new_keys_until_exhausted(make_queue, clock):
+    queue, runner = make_queue(), FakeRunner()
+    task = add(queue, "a", max_failures=2)
+    dispatcher = Dispatcher(queue, runner)
+    dispatcher.tick()
+    runner.statuses["run-1"] = RunStatus("failed", "gave up")
+    dispatcher.tick()
+    dispatcher.tick()
+    assert len(runner.runs) == 1
+    clock.now += 31
+    dispatcher.tick()
+    assert list(runner.runs) == ["omnia-task-1-run-1", "omnia-task-1-run-2"]
+    runner.statuses["run-2"] = RunStatus("failed")
+    dispatcher.tick()
+    assert queue.task(task)["state"] == "failed"
+
+
+def test_rejected_launch_reuses_the_key(make_queue, clock):
+    queue, runner = make_queue(), FakeRunner()
+    task = add(queue, "a")
+    runner.start_error = LaunchRejected("limit")
+    dispatcher = Dispatcher(queue, runner)
+    dispatcher.tick()
+    assert queue.task(task)["state"] == "queued"
+    runner.start_error = None
+    clock.now += 31
+    dispatcher.tick()
+    assert list(runner.runs) == ["omnia-task-1-run-1"]
+
+
+def test_run_forever_wakes_on_event(make_queue):
+    queue, runner = make_queue(), FakeRunner()
+    add(queue, "a")
+    stop, started = threading.Event(), threading.Event()
+    original = runner.start
+    runner.start = lambda *args: (started.set(), original(*args))[1]
+    dispatcher = Dispatcher(queue, runner)
+    thread = threading.Thread(target=dispatcher.run_forever, args=(stop, 30))
+    thread.start()
+    assert started.wait(5)
+    stop.set()
+    dispatcher.wake()
+    thread.join(5)
+    assert not thread.is_alive()
