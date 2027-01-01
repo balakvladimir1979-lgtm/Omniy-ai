@@ -823,6 +823,151 @@ def test_session_issues_token(monkeypatch):
 
 
 
+def test_delivery_operator_login_uses_dedicated_credentials(monkeypatch):
+    monkeypatch.setattr(main, "DELIVERY_OPERATOR_PASSWORD", "delivery-operator-password")
+    monkeypatch.setattr(main, "DELIVERY_OPERATOR_ID", "delivery-operator-1")
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    response = client.post("/v1/delivery/operator/session", json={"password": "delivery-operator-password"})
+    assert response.status_code == 200
+    body = response.json()
+    claims = main.serializer().loads(body["access_token"])
+    assert body["role"] == "delivery-operator"
+    assert claims == {"scope": "delivery-operator", "operator_id": "delivery-operator-1"}
+
+
+def test_delivery_operator_login_rejects_creator_credentials(monkeypatch):
+    monkeypatch.setattr(main, "LOGIN_PASSWORD", "creator-password-123")
+    monkeypatch.setattr(main, "DELIVERY_OPERATOR_PASSWORD", "different-delivery-password")
+    monkeypatch.setattr(main, "DELIVERY_OPERATOR_ID", "delivery-operator-1")
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    response = client.post("/v1/delivery/operator/session", json={"password": "creator-password-123"})
+    assert response.status_code == 401
+
+
+def test_delivery_operator_role_rejects_creator_session(monkeypatch):
+    monkeypatch.setattr(main, "LOGIN_PASSWORD", "creator-password-123")
+    monkeypatch.setattr(main, "DELIVERY_OPERATOR_ID", "delivery-operator-1")
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    creator_login = client.post("/v1/session", json={"password": "creator-password-123"})
+    token = creator_login.json()["access_token"]
+    with pytest.raises(main.HTTPException) as exc:
+        asyncio.run(main.require_delivery_operator_session(f"Bearer {token}"))
+    assert exc.value.status_code == 403
+
+
+def test_delivery_review_requires_dedicated_operator_role(monkeypatch):
+    monkeypatch.setattr(main, "LOGIN_PASSWORD", "creator-password-123")
+    monkeypatch.setattr(main, "DELIVERY_OPERATOR_ID", "delivery-operator-1")
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    creator_login = client.post("/v1/session", json={"password": "creator-password-123"})
+    response = client.post(
+        "/v1/delivery/reviews/telegram/123",
+        json={
+            "decision": "unable_to_determine",
+            "note": "Provider response remains ambiguous.",
+            "idempotency_key": "review-key-123456789",
+        },
+        headers={"Authorization": f"Bearer {creator_login.json()['access_token']}"},
+    )
+    assert response.status_code == 403
+
+
+def test_delivery_review_event_is_idempotent_and_does_not_change_delivery_state(monkeypatch):
+    from datetime import datetime, timezone
+
+    monkeypatch.setattr(main, "DELIVERY_OPERATOR_PASSWORD", "delivery-operator-password")
+    monkeypatch.setattr(main, "DELIVERY_OPERATOR_ID", "delivery-operator-1")
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    now = datetime(2027, 1, 1, tzinfo=timezone.utc)
+    stored = {}
+
+    class Connection:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, query, params=None):
+            if query.lstrip().startswith("INSERT INTO omnia_delivery_review_events"):
+                key = (params[4], params[5])
+                if key in stored:
+                    return Cursor(None)
+                row = {
+                    "id": 91, "channel": params[0], "delivery_id": params[1],
+                    "decision": params[2], "note": params[3], "operator_id": params[4],
+                    "idempotency_key": params[5], "created_at": now,
+                }
+                stored[key] = row
+                return Cursor(row)
+            if "FROM omnia_delivery_review_events" in query:
+                return Cursor(stored.get((params[0], params[1])))
+            raise AssertionError("Unexpected query")
+
+    class Cursor:
+        def __init__(self, row): self.row = row
+        def fetchone(self): return self.row
+
+    monkeypatch.setattr(main, "reminder_connection", Connection)
+    login = client.post("/v1/delivery/operator/session", json={"password": "delivery-operator-password"})
+    token = login.json()["access_token"]
+    payload = {
+        "decision": "unable_to_determine",
+        "note": "Provider response remains ambiguous.",
+        "idempotency_key": "review-key-123456789",
+    }
+    headers = {"Authorization": f"Bearer {token}"}
+    first = client.post("/v1/delivery/reviews/telegram/123", json=payload, headers=headers)
+    replay = client.post("/v1/delivery/reviews/telegram/123", json=payload, headers=headers)
+    assert first.status_code == 200
+    assert first.json()["created"] is True
+    assert replay.status_code == 200
+    assert replay.json()["created"] is False
+    assert replay.json()["delivery_state_changed"] is False
+    assert replay.json()["delivery_retried"] is False
+    assert len(stored) == 1
+
+
+def test_delivery_review_idempotency_key_cannot_be_reused_for_different_review(monkeypatch):
+    from datetime import datetime, timezone
+
+    monkeypatch.setattr(main, "DELIVERY_OPERATOR_PASSWORD", "delivery-operator-password")
+    monkeypatch.setattr(main, "DELIVERY_OPERATOR_ID", "delivery-operator-1")
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    now = datetime(2027, 1, 1, tzinfo=timezone.utc)
+    stored = {}
+
+    class Cursor:
+        def __init__(self, row): self.row = row
+        def fetchone(self): return self.row
+
+    class Connection:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, query, params=None):
+            key = (params[4], params[5]) if query.lstrip().startswith("INSERT") else (params[0], params[1])
+            if query.lstrip().startswith("INSERT"):
+                if key in stored: return Cursor(None)
+                stored[key] = {
+                    "id": 92, "channel": params[0], "delivery_id": params[1],
+                    "decision": params[2], "note": params[3], "operator_id": params[4],
+                    "idempotency_key": params[5], "created_at": now,
+                }
+                return Cursor(stored[key])
+            return Cursor(stored.get(key))
+
+    monkeypatch.setattr(main, "reminder_connection", Connection)
+    token = client.post("/v1/delivery/operator/session", json={"password": "delivery-operator-password"}).json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    first = client.post("/v1/delivery/reviews/telegram/123", json={
+        "decision": "unable_to_determine", "note": "Still no reliable provider result.",
+        "idempotency_key": "review-key-123456789",
+    }, headers=headers)
+    conflict = client.post("/v1/delivery/reviews/push/456", json={
+        "decision": "provider_confirmed_delivered", "note": "Provider dashboard confirms it.",
+        "idempotency_key": "review-key-123456789",
+    }, headers=headers)
+    assert first.status_code == 200
+    assert conflict.status_code == 409
+    assert len(stored) == 1
+
+
 def test_memory_verifier_login_uses_separate_secret_and_role(monkeypatch):
     monkeypatch.setattr(main, "MEMORY_VERIFIER_PASSWORD", "verifier-password-123")
     monkeypatch.setattr(main, "MEMORY_VERIFIER_ID", "independent-reviewer-1")
