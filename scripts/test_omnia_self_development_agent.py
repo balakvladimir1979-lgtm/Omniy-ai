@@ -151,3 +151,32 @@ def test_source_snapshot_skips_symlinked_files(tmp_path, monkeypatch):
 
     assert "SAFE_REPOSITORY_CONTENT" in snapshot
     assert "PRIVATE_OUTSIDE_CONTENT" not in snapshot
+
+
+def test_missing_runtime_configuration_lists_each_missing_prerequisite():
+    assert AGENT.missing_runtime_configuration("", "", "", 0) == [
+        "GH_TOKEN", "OPENAI_API_KEY", "OMNIA_SELFDEV_MODEL", "ISSUE_NUMBER"
+    ]
+
+
+def test_complete_runtime_configuration_has_no_missing_prerequisites():
+    assert AGENT.missing_runtime_configuration(
+        "github-token", "openai-key", "configured-model", 123
+    ) == []
+
+
+def test_runtime_configuration_rejects_boolean_and_nonpositive_issue_numbers():
+    for issue_number in (True, False, 0, -1):
+        assert "ISSUE_NUMBER" in AGENT.missing_runtime_configuration(
+            "github-token", "openai-key", "configured-model", issue_number
+        )
+
+
+def test_main_returns_failure_before_github_side_effects_when_unconfigured(monkeypatch):
+    monkeypatch.setattr(AGENT.os, "environ", {})
+    monkeypatch.setattr(
+        AGENT,
+        "approved_issue",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("GitHub lookup must not run")),
+    )
+    assert AGENT.main() == 2
