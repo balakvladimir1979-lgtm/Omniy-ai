@@ -49,7 +49,7 @@ class OrderServiceTests(unittest.TestCase):
             next_status="in_progress", approval_id="approval-1",
             verify_approval=verify, persistence=store,
         )
-        self.assertEqual(seen, [("owner", "approval-1", "o1", "in_progress", 1)])
+        self.assertEqual(seen, [(None, "owner", "approval-1", "o1", "in_progress", 1)])
         self.assertEqual(result.state.revision, 2)
 
     def test_missing_or_rejected_approval_fails_closed(self):
