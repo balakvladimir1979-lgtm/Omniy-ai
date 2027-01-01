@@ -8129,6 +8129,9 @@ def test_memory_context_policy_requires_conflict_aware_reasoning_and_discloses_t
     assert "ОБРАБОТКА ПРОТИВОРЕЧИЙ" in policy
     assert "не выбирай одну из конфликтующих записей как установленную истину" in policy
     assert "не отменяет конфликт автоматически" in policy
+    assert "evidence_status=rejected" in policy
+    assert "Статус reviewed означает только" in policy
+    assert "submitted-свидетельство является заявленным материалом" in policy
     assert "conflict_analysis_truncated" in policy
     assert "candidate_window_truncated" in policy
     assert "воздержись от категоричного вывода" in policy
