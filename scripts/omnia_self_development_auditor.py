@@ -133,7 +133,8 @@ def request_audit(model: str, api_key: str, pr: dict, diff: str) -> dict:
 
 
 def describe_http_error(error: urllib.error.HTTPError) -> str:
-    """Return useful provider diagnostics without exposing request credentials."""
+    """Return provider diagnostics without exposing request credentials."""
+    raw = ""
     details: dict = {}
     try:
         raw = error.read(16_384).decode("utf-8", errors="replace")
@@ -144,22 +145,29 @@ def describe_http_error(error: urllib.error.HTTPError) -> str:
         details = {}
 
     def safe(value: object, limit: int = 500) -> str:
-        text = str(value or "").replace("\n", " ").replace("\r", " ")
-        text = re.sub(r"(?i)bearer\s+\S+", "Bearer [REDACTED]", text)
-        text = re.sub(r"\bsk-[A-Za-z0-9_-]{12,}\b", "[REDACTED]", text)
+        text = str(value or "").replace("\\n", " ").replace("\\r", " ")
+        text = re.sub(r"(?i)bearer\\s+\\S+", "Bearer [REDACTED]", text)
+        text = re.sub(r"\\bsk-[A-Za-z0-9_-]{8,}\\b", "[REDACTED]", text)
+        text = re.sub(r"\\bgh[pousr]_[A-Za-z0-9_]{12,}\\b", "[REDACTED]", text)
+        text = re.sub(r"\\bgithub_pat_[A-Za-z0-9_]{12,}\\b", "[REDACTED]", text)
         return text[:limit]
 
     parts = [f"OpenAI API HTTP {error.code}"]
+    if error.reason:
+        parts.append(f"reason={safe(error.reason, 120)}")
     for key in ("type", "code", "param", "message"):
         value = details.get(key)
         if value:
             parts.append(f"{key}={safe(value)}")
-    request_id = error.headers.get("x-request-id") if error.headers else None
-    if request_id:
-        parts.append(f"request_id={safe(request_id, 120)}")
-    retry_after = error.headers.get("retry-after") if error.headers else None
-    if retry_after:
-        parts.append(f"retry_after={safe(retry_after, 60)}")
+    if not details and raw.strip():
+        parts.append(f"body={safe(raw.strip(), 700)}")
+    elif not raw.strip():
+        parts.append("response_body=empty_or_unavailable")
+    headers = error.headers or {}
+    for key in ("x-request-id", "retry-after", "content-type", "www-authenticate", "server", "via", "cf-ray"):
+        value = headers.get(key)
+        if value:
+            parts.append(f"{key}={safe(value, 160)}")
     return "; ".join(parts)
 
 
