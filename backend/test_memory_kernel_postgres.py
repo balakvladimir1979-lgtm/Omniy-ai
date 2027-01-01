@@ -16,6 +16,11 @@ import main
 
 
 DATABASE_URL = os.getenv("DATABASE_URL", "")
+
+def memory_verifier_authorization(verifier_id="postgres-integration-verifier"):
+    return "Bearer " + main.serializer().dumps({
+        "scope": "memory-verifier", "verifier_id": verifier_id
+    })
 pytestmark = pytest.mark.skipif(
     not DATABASE_URL,
     reason="requires an isolated disposable PostgreSQL DATABASE_URL",
@@ -25,6 +30,8 @@ pytestmark = pytest.mark.skipif(
 @pytest.fixture(autouse=True)
 def isolated_omnia_data_stores():
     main.DATABASE_URL = DATABASE_URL
+    main.SESSION_SECRET = "postgres-integration-session-secret-at-least-32-bytes"
+    main.MEMORY_VERIFIER_ID = "postgres-integration-verifier"
     main._memory_schema_ready = False
     main._kernel_schema_ready = False
     main._learning_schema_ready = False
@@ -1237,7 +1244,7 @@ def test_rejected_memory_evidence_cannot_be_reused_for_verification():
                 evidence_ids=[rejected["item"]["id"], accepted_candidate["item"]["id"]],
                 rationale="This decision must be rejected because one source was rejected.",
             ),
-            "postgres-integration-verifier",
+            memory_verifier_authorization("postgres-integration-verifier"),
         )
     assert blocked.value.status_code == 422
 
