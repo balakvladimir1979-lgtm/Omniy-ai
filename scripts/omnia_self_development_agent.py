@@ -117,22 +117,23 @@ def run_tests_in_sandbox() -> None:
         test_root = Path(temporary) / "project"
         test_root.mkdir()
         tracked = run(["git", "ls-files", "-z"])
-        for relative in tracked.split("\\0"):
+        for relative in tracked.split("\0"):
             if not relative:
                 continue
             source = ROOT / relative
             destination = test_root / relative
             if source.is_symlink():
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                destination.symlink_to(os.readlink(source))
-            elif source.is_file():
+                continue
+            if source.is_file():
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, destination)
 
         test_env = {
-            key: value for key, value in os.environ.items()
-            if not any(marker in key.upper() for marker in ("TOKEN", "SECRET", "PASSWORD", "API_KEY", "CREDENTIAL"))
+            key: os.environ[key]
+            for key in ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT", "WINDIR")
+            if key in os.environ
         }
+        test_env["PYTHONNOUSERSITE"] = "1"
         run(
             [sys.executable, "-m", "pytest", "-q", "test_main.py"],
             cwd=test_root / "backend",
