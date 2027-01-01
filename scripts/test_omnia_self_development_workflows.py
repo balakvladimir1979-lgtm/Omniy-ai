@@ -30,14 +30,14 @@ def test_ci_workflows_use_read_only_tokens_and_do_not_persist_checkout_credentia
         assert_read_only_checkout(name)
 
 
-def test_self_development_reviewer_and_auditor_use_read_only_repo_permissions():
+def test_self_development_reviewer_is_limited_and_auditor_can_publish_findings():
     review = read_workflow("self-development-review.yml")
     assert "permissions:\n  contents: read\n  issues: write" in review
     assert "persist-credentials: false" in review
 
     audit = read_workflow("self-development-audit.yml")
     assert "contents: read" in audit
-    assert "pull-requests: read" in audit
+    assert "pull-requests: write" in audit
     assert "issues: write" in audit
     assert "persist-credentials: false" in audit
 
