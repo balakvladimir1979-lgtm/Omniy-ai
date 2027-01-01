@@ -253,9 +253,10 @@ def test_docx_extraction_stops_at_global_text_budget(monkeypatch):
     from io import BytesIO
 
     monkeypatch.setattr(main, "MAX_ATTACHMENT_TEXT", 128)
+    long_text = "a" * 200
     document = (
         '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
-        '<w:body><w:p><w:r><w:t>${"a".repeat(200)}</w:t></w:r></w:p>'
+        '<w:body><w:p><w:r><w:t>' + long_text + '</w:t></w:r></w:p>'
         '<w:p><w:r><w:t>must-not-appear</w:t></w:r></w:p></w:body></w:document>'
     )
     buffer = BytesIO()
@@ -272,17 +273,18 @@ def test_pptx_extraction_stops_at_global_text_budget(monkeypatch):
     from io import BytesIO
 
     monkeypatch.setattr(main, "MAX_ATTACHMENT_TEXT", 128)
+    long_text = "a" * 200
     slide = (
         '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
         'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
-        '<p:sp><p:txBody><a:p><a:r><a:t>${"a".repeat(200)}</a:t></a:r></a:p></p:txBody></p:sp></p:sld>'
+        '<p:sp><p:txBody><a:p><a:r><a:t>' + long_text + '</a:t></a:r></a:p></p:txBody></p:sp></p:sld>'
     )
     buffer = BytesIO()
     with main.ZipFile(buffer, "w") as archive:
         archive.writestr("ppt/slides/slide1.xml", slide)
-        archive.writestr("ppt/slides/slide2.xml", slide.replace("abcdefghijk", "must-not-appear"))
+        archive.writestr("ppt/slides/slide2.xml", slide.replace(long_text, "must-not-appear"))
     result = main.extract_attachment_text("sample.pptx", buffer.getvalue())
-    assert result.startswith("abcdefgh")
+    assert result.startswith("a")
     assert main.PPTX_TEXT_LIMIT_NOTICE in result
     assert "must-not-appear" not in result
     assert len(result) <= main.MAX_ATTACHMENT_TEXT
