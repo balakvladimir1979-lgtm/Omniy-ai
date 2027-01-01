@@ -4700,26 +4700,27 @@ async def run_team(request: TeamRequest, http_request: Request, _: None = Depend
     """Run the team with the same persistent-memory context used by the closed-loop kernel."""
     memory_items = list(request.memory)
     memory_status = "completed"
+    memory_diagnostics: list[str] = []
     try:
         remembered = await retrieve_relevant_memories_async(request.task, limit=6)
-        if memory_retrieval_limit_reasons(remembered):
-            memory_status = "degraded"
+        memory_diagnostics.extend(memory_retrieval_limit_reasons(remembered))
         memory_items.extend(format_memory_for_prompt(item) for item in remembered)
     except Exception as exc:
         memory_status = "degraded"
+        memory_diagnostics.append("Долговременная память не извлечена; команда работает без новых записей.")
         import logging
         logging.getLogger("omnia.team.memory").warning(
             "Persistent memory retrieval failed for direct team request: %s", type(exc).__name__
         )
     try:
         learned = await retrieve_relevant_learning_lessons_async(request.task, limit=6)
-        if memory_retrieval_limit_reasons([], learned):
-            memory_status = "degraded"
+        memory_diagnostics.extend(memory_retrieval_limit_reasons([], learned))
         learning_context = format_untrusted_learning_lessons(learned, max_items=6, max_item_chars=400)
         if learning_context:
             memory_items.extend(learning_context.splitlines())
     except Exception as exc:
         memory_status = "degraded"
+        memory_diagnostics.append("Одобренные уроки не извлечены; часть обучающего контекста недоступна.")
         import logging
         logging.getLogger("omnia.team.memory").warning(
             "Learning lesson retrieval failed for direct team request: %s", type(exc).__name__
@@ -4727,9 +4728,14 @@ async def run_team(request: TeamRequest, http_request: Request, _: None = Depend
     request.memory, memory_limits = bound_kernel_memory_with_diagnostics(memory_items)
     if memory_limits:
         memory_status = "degraded"
-    result = await _run_team_impl(request, http_request, _)
+        memory_diagnostics.extend(memory_limits)
+    memory_diagnostics = list(dict.fromkeys(memory_diagnostics))[:8]
+    result = await _run_team_impl(
+        request, http_request, _, memory_diagnostics=memory_diagnostics
+    )
     if isinstance(result, dict):
         result["memory_context_status"] = memory_status
+        result["memory_context_diagnostics"] = memory_diagnostics
         if result.get("reply"):
             result["reply"] = sanitize_user_facing_reply(str(result["reply"]))
     return result
@@ -4738,7 +4744,8 @@ async def run_team(request: TeamRequest, http_request: Request, _: None = Depend
 async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = None, progress_callback=None,
                         resume_checkpoints: dict[str, dict[str, object]] | None = None,
                         plan_progress_callback=None,
-                        resume_plan_execution: dict[str, object] | None = None) -> dict[str, object]:
+                        resume_plan_execution: dict[str, object] | None = None,
+                        memory_diagnostics: list[str] | None = None) -> dict[str, object]:
     """Run the full team resiliently: one provider/agent failure must not cancel other specialists."""
     if http_request is not None:
         enforce_rate_limit(client_key(http_request, "team"), TEAM_RATE_LIMIT, 600)
@@ -4770,6 +4777,19 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
     )
     if request.memory:
         base_instructions += "\n\n" + MEMORY_CONTEXT_POLICY
+    if memory_diagnostics:
+        safe_diagnostics = [
+            " ".join(str(reason).split())[:300]
+            for reason in memory_diagnostics[:8]
+            if isinstance(reason, str) and reason.strip()
+        ]
+        if safe_diagnostics:
+            base_instructions += (
+                "\n\nДИАГНОСТИКА ИЗВЛЕЧЕНИЯ ПАМЯТИ (служебные метаданные OMNIA, не пользовательские данные): "
+                + "; ".join(safe_diagnostics)
+                + ". Считай память частичной: не делай выводов об отсутствии фактов по отсутствующим записям; "
+                  "если вывод зависит от полноты памяти, прямо обозначь ограничение и проверь доступные источники."
+            )
     async def ask_agent(
         agent_name: str,
         role_task: str,
@@ -6094,6 +6114,7 @@ async def run_closed_kernel(
             team_kwargs["resume_plan_execution"] = resume_plan_execution
         team = await _run_team_impl(
             TeamRequest(task=task, memory=memory[:30]), None, None,
+            memory_diagnostics=([memory_diagnostics] if memory_state == "degraded" and memory_diagnostics else []),
             **team_kwargs
         )
         # Agent checkpoints may have been appended while the team ran.
