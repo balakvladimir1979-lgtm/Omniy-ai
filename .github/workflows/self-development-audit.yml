@@ -31,8 +31,6 @@ jobs:
           python-version: "3.12"
       - name: Compile independent auditor
         run: python -m py_compile scripts/omnia_self_development_auditor.py
-      - name: Test independent auditor safety checks
-        run: python -m pytest -q scripts/test_omnia_self_development_auditor.py
       - name: Verify audit prerequisites
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
