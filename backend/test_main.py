@@ -2001,6 +2001,33 @@ def test_memory_retrieval_caps_distinct_full_text_terms_at_32(monkeypatch):
     assert terms[32] not in query_terms
 
 
+def test_memory_retrieval_deduplicates_before_applying_distinct_term_limit(monkeypatch):
+    captured = {}
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            captured["params"] = params
+
+            class Result:
+                def fetchall(self):
+                    return []
+
+            return Result()
+
+    monkeypatch.setattr(main, "memory_connection", lambda: FakeConnection())
+    query = "repeat " * 40 + "important context"
+
+    assert main.retrieve_relevant_memories(query) == []
+
+    query_terms = captured["params"][0].split(" | ")
+    assert set(query_terms) == {"repeat", "important", "context"}
+    assert len(query_terms) == 3
+
+
 def test_memory_retrieval_keeps_russian_stemmed_matches_without_exact_token_overlap(monkeypatch):
     from datetime import datetime, timezone
 
