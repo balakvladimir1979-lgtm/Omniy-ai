@@ -75,27 +75,24 @@ def transition_order(
     if needs_approval and not approval_id:
         raise OrderServiceError("owner_approval_invalid_or_unavailable")
 
-    # Structural validation precedes approval consumption. The approval flag
-    # here only permits validation; the trusted persistence transaction below
-    # remains responsible for actually verifying and consuming the approval.
-    payment_verified = False
-    if next_status == "paid":
-        if not payment_evidence_id or not callable(verify_payment_evidence):
-            raise OrderServiceError("verified_payment_evidence_required")
-        payment_verified = bool(verify_payment_evidence(
-            owner_id, payment_evidence_id, current.order_id
-        ))
-        if not payment_verified:
-            raise OrderServiceError("verified_payment_evidence_required")
-
+    # First reject structurally invalid transitions without consuming any
+    # approval or querying a payment provider. The pure validator's evidence
+    # flag only permits constructing the candidate state; trusted evidence is
+    # checked immediately afterwards and before the transactional commit.
     updated = validate_transition(
         current,
         owner_id=owner_id,
         expected_revision=expected_revision,
         next_status=next_status,
         owner_approval_verified=True,
-        payment_settlement_verified=payment_verified,
+        payment_settlement_verified=(next_status == "paid"),
     )
+
+    if next_status == "paid":
+        if not payment_evidence_id or not callable(verify_payment_evidence):
+            raise OrderServiceError("verified_payment_evidence_required")
+        if not verify_payment_evidence(owner_id, payment_evidence_id, current.order_id):
+            raise OrderServiceError("verified_payment_evidence_required")
 
     committed = persistence.commit_transition(
         current,
