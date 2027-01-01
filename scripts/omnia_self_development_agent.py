@@ -86,7 +86,9 @@ def require_protected_main_branch(token: str) -> None:
         raise RuntimeError(
             "Code-writing is disabled: main must require at least one pull-request approval, "
             "enforce the rule for administrators, require strict status checks, disallow "
-            "force-pushes and branch deletion, have no pull-request approval bypass actors, and require all OMNIA CI and independent-audit checks."
+            "force-pushes and branch deletion, have no pull-request approval bypass actors, "
+            "and require all OMNIA CI and independent-audit checks. Missing required checks: "
+            + ", ".join(sorted(missing_checks))
         )
 
 def collect_source_snapshot() -> str:
