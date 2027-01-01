@@ -141,9 +141,10 @@ def test_fetch_pr_diff_paginates_beyond_three_full_pages(monkeypatch):
         raise AssertionError(f"Unexpected pagination request: {path}")
 
     monkeypatch.setattr(AUDITOR, "api_request", fake_api_request)
-    pr, diff = AUDITOR.fetch_pr_diff("owner/repo", 7, "token")
+    pr, diff, missing_patch = AUDITOR.fetch_pr_diff("owner/repo", 7, "token")
 
     assert pr["changed_files"] == 201
+    assert missing_patch is False
     assert "file_2_99.py" in diff
     assert "last.py" in diff
     assert len([path for path in calls if "/files?" in path]) == 3
@@ -199,6 +200,25 @@ def test_fetch_pr_diff_marks_missing_patch_as_unavailable(monkeypatch):
         return [{"filename": "binary.dat", "status": "added"}]
 
     monkeypatch.setattr(AUDITOR, "api_request", fake_api_request)
-    _, diff = AUDITOR.fetch_pr_diff("owner/repo", 11, "token")
+    _, diff, missing_patch = AUDITOR.fetch_pr_diff("owner/repo", 11, "token")
 
+    assert missing_patch is True
     assert "[patch unavailable]" in diff
+
+
+
+def test_patch_text_may_contain_the_missing_patch_placeholder_without_being_incomplete(monkeypatch):
+    def fake_api_request(path, token):
+        if path.endswith("/pulls/12"):
+            return {"state": "open", "changed_files": 1}
+        return [{
+            "filename": "test_fixture.py",
+            "status": "modified",
+            "patch": '+example = "[patch unavailable]"',
+        }]
+
+    monkeypatch.setattr(AUDITOR, "api_request", fake_api_request)
+    _, diff, missing_patch = AUDITOR.fetch_pr_diff("owner/repo", 12, "token")
+
+    assert missing_patch is False
+    assert '[patch unavailable]' in diff
