@@ -27,7 +27,7 @@ The agent may:
 - Create one labelled issue, unless an equivalent open issue already exists.
 
 The agent may not:
-- Read GitHub secrets or environment variables other than the explicitly supplied model key.
+- Read any repository secrets other than the explicitly supplied `OPENAI_API_KEY` and narrowly scoped `GH_TOKEN` needed for GitHub issue operations.
 - Write source files, create commits or branches, or open pull requests.
 - Merge pull requests, change production, deploy, restart services, or alter databases.
 - Work on the paused camera/scanner scope or BQ-5520L device target.
