@@ -753,6 +753,14 @@ async def _fetch_search_page_impl(item: dict[str,str], query: str, max_bytes: in
 
 
 WEB_PAGE_FETCH_TIMEOUT_SECONDS = 20.0
+WEB_PAGE_FETCH_MAX_IN_FLIGHT = 4
+_web_page_fetch_tasks: set[asyncio.Task] = set()
+
+
+def _finish_web_page_fetch_task(task: asyncio.Task) -> None:
+    """Release capacity and consume late exceptions from timed-out fetches."""
+    _web_page_fetch_tasks.discard(task)
+    _consume_app_background_task_result(task)
 
 
 async def fetch_search_page(
@@ -761,20 +769,34 @@ async def fetch_search_page(
     max_bytes: int = 650_000,
     require_https: bool = False,
 ) -> dict[str, object]:
-    """Fetch one page with a hard caller deadline, even if cancellation is suppressed."""
+    """Fetch one page with a caller deadline and a cap on cancellation-resistant leftovers."""
+    for completed_task in tuple(_web_page_fetch_tasks):
+        if completed_task.done():
+            _web_page_fetch_tasks.discard(completed_task)
+            _consume_app_background_task_result(completed_task)
+    if len(_web_page_fetch_tasks) >= WEB_PAGE_FETCH_MAX_IN_FLIGHT:
+        return {
+            **item,
+            "page_status": "fetch_deferred",
+            "fetch_error": "InFlightLimit",
+            "page_text": "",
+            "fetch_max_in_flight": WEB_PAGE_FETCH_MAX_IN_FLIGHT,
+        }
     task = asyncio.create_task(
         _fetch_search_page_impl(item, query, max_bytes=max_bytes, require_https=require_https)
     )
+    _web_page_fetch_tasks.add(task)
     done, _pending = await asyncio.wait(
         {task}, timeout=WEB_PAGE_FETCH_TIMEOUT_SECONDS
     )
     if task in done:
+        _web_page_fetch_tasks.discard(task)
         try:
             return task.result()
         except Exception as exc:
             return {**item, "page_status": "fetch_failed", "fetch_error": type(exc).__name__, "page_text": ""}
     task.cancel()
-    task.add_done_callback(_consume_app_background_task_result)
+    task.add_done_callback(_finish_web_page_fetch_task)
     return {
         **item,
         "page_status": "fetch_timeout",

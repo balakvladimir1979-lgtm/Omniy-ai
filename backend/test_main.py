@@ -1314,6 +1314,49 @@ def test_untrusted_web_sources_are_bounded_json_and_escape_markup_injection():
     assert len(rendered) < 9000
 
 
+def test_fetch_search_page_caps_cancellation_resistant_orphan_tasks(monkeypatch):
+    started = asyncio.Event()
+    release = asyncio.Event()
+    finished = asyncio.Event()
+
+    async def cancellation_resistant_fetch(item, query, **kwargs):
+        started.set()
+        try:
+            await release.wait()
+        except asyncio.CancelledError:
+            await release.wait()
+        finally:
+            finished.set()
+        return {"url": item["url"], "page_status": "page_readable", "page_text": "late"}
+
+    monkeypatch.setattr(main, "_fetch_search_page_impl", cancellation_resistant_fetch)
+    monkeypatch.setattr(main, "WEB_PAGE_FETCH_TIMEOUT_SECONDS", 0.01)
+    monkeypatch.setattr(main, "WEB_PAGE_FETCH_MAX_IN_FLIGHT", 1)
+    main._web_page_fetch_tasks.clear()
+
+    async def scenario():
+        first = asyncio.create_task(
+            main.fetch_search_page({"url": "https://example.org/slow"}, "test")
+        )
+        await started.wait()
+        first_result = await asyncio.wait_for(first, timeout=0.5)
+        assert first_result["page_status"] == "fetch_timeout"
+        assert len(main._web_page_fetch_tasks) == 1
+
+        deferred = await main.fetch_search_page(
+            {"url": "https://example.org/second"}, "test"
+        )
+        assert deferred["page_status"] == "fetch_deferred"
+        assert deferred["fetch_error"] == "InFlightLimit"
+
+        release.set()
+        await asyncio.wait_for(finished.wait(), timeout=1)
+        await asyncio.sleep(0)
+        assert not main._web_page_fetch_tasks
+
+    asyncio.run(scenario())
+
+
 def test_fetch_search_page_has_hard_deadline_when_fetch_suppresses_cancellation(monkeypatch):
     started = asyncio.Event()
     cancellation_seen = asyncio.Event()
