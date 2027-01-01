@@ -2497,7 +2497,8 @@ def annotate_memory_conflicts(items: list[dict[str, object]]) -> list[dict[str, 
     )
     token_pattern = re.compile(r"[a-zа-яё0-9]{3,}")
     negation_token_pattern = re.compile(
-        r"\b(?:не|нет|not|no|isn|aren|wasn|weren|doesn|don|didn|hasn|haven|hadn|"
+        r"\b(?:не|нет|not|no)\b|"
+        r"\b(?:isn|aren|wasn|weren|doesn|don|didn|hasn|haven|hadn|"
         r"can|couldn|won|wouldn|shouldn|mustn)'t\b",
         re.IGNORECASE,
     )
