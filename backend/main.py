@@ -8443,7 +8443,7 @@ def extract_attachment_text(filename: str, raw: bytes) -> str:
                 if collected_chars >= MAX_ATTACHMENT_TEXT:
                     break
                 page_text = page.extract_text() or ""
-                separator = "\\n" if parts else ""
+                separator = "\n" if parts else ""
                 remaining = MAX_ATTACHMENT_TEXT - collected_chars - len(separator)
                 if remaining <= 0:
                     break
