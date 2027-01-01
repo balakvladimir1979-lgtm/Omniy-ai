@@ -55,3 +55,9 @@ def test_api_key_backed_audit_is_restricted_to_owner_or_agent_prs():
     assert "github-actions[bot]" in audit
     assert "github.repository_owner" in audit
     assert "pull_request.head.repo.full_name == github.repository" in audit
+
+
+def test_code_writing_workflow_requires_repository_owner_activation():
+    agent = read_workflow("self-development-code-agent.yml")
+    assert "github.actor == github.repository_owner" in agent
+    assert "github.event.label.name == 'omnia-selfdev-approved'" in agent
