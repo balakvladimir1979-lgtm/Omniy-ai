@@ -6522,7 +6522,11 @@ async def kernel_run_heartbeat(run_id: str, worker_id: str, lease_safety_window:
     while True:
         await asyncio.sleep(retry_delay)
         try:
-            remaining_safety_window = lease_safety_window - (loop.time() - last_confirmed_at)
+            attempt_started_at = loop.time()
+            # The database may stamp the renewed lease before the response
+            # reaches this worker. Start the local safety window conservatively
+            # at request start so network latency cannot overstate lease validity.
+            remaining_safety_window = lease_safety_window - (attempt_started_at - last_confirmed_at)
             if remaining_safety_window <= 0:
                 raise KernelLeaseLost(
                     f"Kernel worker could not confirm lease before safety deadline for run {run_id}"
@@ -6533,7 +6537,7 @@ async def kernel_run_heartbeat(run_id: str, worker_id: str, lease_safety_window:
             )
             if not renewed:
                 raise KernelLeaseLost(f"Kernel worker lease lost for run {run_id}")
-            last_confirmed_at = loop.time()
+            last_confirmed_at = attempt_started_at
             retry_delay = 30
         except asyncio.CancelledError:
             raise
