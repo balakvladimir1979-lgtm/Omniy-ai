@@ -1207,6 +1207,7 @@ def test_provider_order_includes_configured_groq_fallback(monkeypatch):
     monkeypatch.setattr(main, "API_KEY", "openai-test-key")
     monkeypatch.setattr(main, "MODEL", "configured-test-model")
     monkeypatch.setitem(main.PROVIDER_CONFIG["groq"], "key", "groq-test-key")
+    monkeypatch.setitem(main.PROVIDER_CONFIG["groq"], "model", "configured-groq-test-model")
     provider_ids = [item["id"] for item in main.available_providers()]
     assert "openai" in provider_ids
     assert "groq" in provider_ids
@@ -11421,4 +11422,47 @@ def test_openai_provider_uses_only_explicitly_configured_model(monkeypatch):
 
     openai = next(item for item in providers if item["id"] == "openai")
     assert openai["model"] == "configured-test-model"
+
+
+
+@pytest.mark.parametrize("provider_id", ["gemini", "anthropic", "groq", "mistral", "deepseek"])
+def test_static_provider_is_not_advertised_without_explicit_model(monkeypatch, provider_id):
+    original = {key: value.copy() for key, value in main.PROVIDER_CONFIG.items()}
+    for config in original.values():
+        config["key"] = ""
+        config["model"] = ""
+    original[provider_id]["key"] = "test-provider-key"
+    monkeypatch.setattr(main, "PROVIDER_CONFIG", original)
+    monkeypatch.setattr(main, "PROVIDER_ORDER", [provider_id])
+    monkeypatch.setattr(main, "API_KEY", "")
+    monkeypatch.setattr(main, "MODEL", "")
+    for key in (
+        "OPENROUTER_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY",
+        "GROQ_API_KEY", "MISTRAL_API_KEY", "DEEPSEEK_API_KEY",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+    providers = main.available_providers()
+
+    assert not any(item["id"] == provider_id for item in providers)
+
+
+@pytest.mark.parametrize("provider_id", ["gemini", "anthropic", "groq", "mistral", "deepseek"])
+def test_static_provider_is_advertised_with_explicit_key_and_model(monkeypatch, provider_id):
+    original = {key: value.copy() for key, value in main.PROVIDER_CONFIG.items()}
+    for config in original.values():
+        config["key"] = ""
+        config["model"] = ""
+    original[provider_id]["key"] = "test-provider-key"
+    original[provider_id]["model"] = f"configured-{provider_id}-model"
+    monkeypatch.setattr(main, "PROVIDER_CONFIG", original)
+    monkeypatch.setattr(main, "PROVIDER_ORDER", [provider_id])
+    monkeypatch.setattr(main, "API_KEY", "")
+    monkeypatch.setattr(main, "MODEL", "")
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+
+    providers = main.available_providers()
+
+    configured = next(item for item in providers if item["id"] == provider_id)
+    assert configured["model"] == f"configured-{provider_id}-model"
 

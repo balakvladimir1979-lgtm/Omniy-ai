@@ -71,12 +71,12 @@ API_KEY = os.getenv("OPENAI_API_KEY", "")
 PROVIDER_ORDER = [x.strip().lower() for x in os.getenv("OMNIA_PROVIDER_ORDER", "openai,groq,gemini,openrouter,anthropic,mistral,deepseek").split(",") if x.strip()]
 PROVIDER_CONFIG = {
     "openai": {"key": API_KEY, "model": MODEL, "kind": "responses"},
-    "openrouter": {"key": os.getenv("OPENROUTER_API_KEY", ""), "model": os.getenv("OPENROUTER_MODEL", "anthropic/claude-sonnet-4.6"), "base_url": "https://openrouter.ai/api/v1"},
-    "gemini": {"key": os.getenv("GEMINI_API_KEY", ""), "model": os.getenv("GEMINI_MODEL", "gemini-3.8-flash"), "kind": "gemini"},
-    "anthropic": {"key": os.getenv("ANTHROPIC_API_KEY", ""), "model": os.getenv("ANTHROPIC_MODEL", "claude-sonnet-5-6"), "kind": "anthropic"},
-    "groq": {"key": os.getenv("GROQ_API_KEY", ""), "model": os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"), "base_url": "https://api.groq.com/openai/v1"},
-    "mistral": {"key": os.getenv("MISTRAL_API_KEY", ""), "model": os.getenv("MISTRAL_MODEL", "mistral-large-latest"), "base_url": "https://api.mistral.ai/openai/v1"},
-    "deepseek": {"key": os.getenv("DEEPSEEK_API_KEY", ""), "model": os.getenv("DEEPSEEK_MODEL", "deepseek-flash"), "base_url": "https://api.deepseek.com"},
+    "openrouter": {"key": os.getenv("OPENROUTER_API_KEY", ""), "model": os.getenv("OPENROUTER_MODEL", "").strip(), "base_url": "https://openrouter.ai/api/v1"},
+    "gemini": {"key": os.getenv("GEMINI_API_KEY", ""), "model": os.getenv("GEMINI_MODEL", "").strip(), "kind": "gemini"},
+    "anthropic": {"key": os.getenv("ANTHROPIC_API_KEY", ""), "model": os.getenv("ANTHROPIC_MODEL", "").strip(), "kind": "anthropic"},
+    "groq": {"key": os.getenv("GROQ_API_KEY", ""), "model": os.getenv("GROQ_MODEL", "").strip(), "base_url": "https://api.groq.com/openai/v1"},
+    "mistral": {"key": os.getenv("MISTRAL_API_KEY", ""), "model": os.getenv("MISTRAL_MODEL", "").strip(), "base_url": "https://api.mistral.ai/openai/v1"},
+    "deepseek": {"key": os.getenv("DEEPSEEK_API_KEY", ""), "model": os.getenv("DEEPSEEK_MODEL", "").strip(), "base_url": "https://api.deepseek.com"},
 }
 
 
