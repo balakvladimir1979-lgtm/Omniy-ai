@@ -9222,7 +9222,7 @@ def test_pinned_network_backend_rejects_a_different_connection_hostname():
 def test_search_fetch_pins_each_redirect_hop_without_rewriting_the_url():
     import inspect
 
-    source = inspect.getsource(main.fetch_search_page)
+    source = inspect.getsource(main._fetch_search_page_impl)
     assert "validated_addresses = await _resolve_public_http_target(current_url)" in source
     assert "_PinnedAsyncHTTPTransport(hostname, validated_addresses)" in source
     assert 'client.stream("GET", current_url)' in source
