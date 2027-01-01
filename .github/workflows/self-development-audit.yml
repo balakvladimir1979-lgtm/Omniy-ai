@@ -48,7 +48,7 @@ jobs:
           [ -n "$OMNIA_SELFDEV_MODEL" ] || missing+=("OMNIA_SELFDEV_MODEL")
           [ -n "$GH_TOKEN" ] || missing+=("GH_TOKEN")
           if [ "${#missing[@]}" -gt 0 ]; then
-            printf 'Missing audit configuration: %s\\n' "${missing[*]}" >&2
+            printf 'Missing audit configuration: %s\n' "${missing[*]}" >&2
             exit 1
           fi
       - name: Audit generated PR without executing its code
