@@ -1,0 +1,50 @@
+name: OMNIA Self-Development Independent Audit
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: read
+  issues: write
+
+concurrency:
+  group: omnia-self-development-audit-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  audit:
+    if: >-
+      (startsWith(github.event.pull_request.head.ref, 'omnia/selfdev-') ||
+       startsWith(github.event.pull_request.head.ref, 'core/selfdev-')) &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.ref }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile independent auditor
+        run: python -m py_compile scripts/omnia_self_development_auditor.py
+      - name: Verify audit prerequisites
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OMNIA_SELFDEV_MODEL: ${{ vars.OMNIA_SELFDEV_MODEL }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test -n "$OPENAI_API_KEY" || { echo "Missing OPENAI_API_KEY" >&2; exit 1; }
+          test -n "$OMNIA_SELFDEV_MODEL" || { echo "Missing OMNIA_SELFDEV_MODEL" >&2; exit 1; }
+          test -n "$GH_TOKEN" || { echo "Missing GH_TOKEN" >&2; exit 1; }
+      - name: Audit generated PR without executing its code
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OMNIA_SELFDEV_MODEL: ${{ vars.OMNIA_SELFDEV_MODEL }}
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: python scripts/omnia_self_development_auditor.py
