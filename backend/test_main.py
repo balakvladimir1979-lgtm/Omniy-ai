@@ -6293,8 +6293,9 @@ def test_memory_prompt_discloses_degraded_relation_window_for_contradictions():
         "relations": [],
         "relations_status": "degraded",
     })
-    assert '"status":"no_explicit_contradiction_recorded"' in rendered
+    assert '"status":"incomplete_relation_window"' in rendered
     assert '"truncated":true' in rendered
+    assert "absence of a visible contradiction" in rendered
 
 
 def test_memory_prompt_defaults_to_unverified_even_when_kind_is_fact():
