@@ -1328,7 +1328,8 @@ LOGIN_PASSWORD = os.getenv("OMNIA_LOGIN_PASSWORD", "")
 MEMORY_VERIFIER_PASSWORD = os.getenv("OMNIA_MEMORY_VERIFIER_PASSWORD", "")
 MEMORY_VERIFIER_ID = os.getenv("OMNIA_MEMORY_VERIFIER_ID", "").strip()
 SESSION_SECRET = os.getenv("OMNIA_SESSION_SECRET", "")
-SESSION_MAX_AGE = int(os.getenv("OMNIA_SESSION_MAX_AGE", "604800"))
+
+
 def bounded_int_env(name: str, default: int, minimum: int, maximum: int) -> int:
     """Read an integer environment setting with safe fallback and explicit bounds."""
     try:
@@ -1339,6 +1340,7 @@ def bounded_int_env(name: str, default: int, minimum: int, maximum: int) -> int:
     return min(maximum, max(minimum, value))
 
 
+SESSION_MAX_AGE = bounded_int_env("OMNIA_SESSION_MAX_AGE", 604800, 300, 2592000)
 MAX_OUTPUT_TOKENS = bounded_int_env("OMNIA_MAX_OUTPUT_TOKENS", 1200, 64, 4096)
 LOGIN_RATE_LIMIT = int(os.getenv("OMNIA_LOGIN_RATE_LIMIT", "5"))
 CHAT_RATE_LIMIT = int(os.getenv("OMNIA_CHAT_RATE_LIMIT", "30"))
