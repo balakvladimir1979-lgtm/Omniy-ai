@@ -1,0 +1,66 @@
+name: OMNIA Self-Development Code Agent
+
+on:
+  issues:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: Open issue carrying the omnia-selfdev-approved label
+        required: true
+        type: number
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: omnia-self-development-code-agent
+  cancel-in-progress: false
+
+jobs:
+  implement-approved-task:
+    if: >-
+      (github.event_name == 'workflow_dispatch') ||
+      (github.event.label.name == 'omnia-selfdev-approved')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Select approved issue
+        id: task
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_ISSUE: ${{ inputs.issue_number }}
+          EVENT_ISSUE: ${{ github.event.issue.number }}
+          EVENT_LABEL: ${{ github.event.label.name }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "number=$INPUT_ISSUE" >> "$GITHUB_OUTPUT"
+          elif [ "$EVENT_LABEL" = "omnia-selfdev-approved" ]; then
+            echo "number=$EVENT_ISSUE" >> "$GITHUB_OUTPUT"
+          else
+            echo "No approved task label; stopping."
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install backend test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r backend/requirements.txt pytest
+      - name: Compile code agent
+        run: python -m py_compile scripts/omnia_self_development_agent.py
+      - name: Run approved, constrained code-writing cycle
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OMNIA_SELFDEV_MODEL: ${{ vars.OMNIA_SELFDEV_MODEL }}
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          ISSUE_NUMBER: ${{ steps.task.outputs.number }}
+        run: python scripts/omnia_self_development_agent.py
