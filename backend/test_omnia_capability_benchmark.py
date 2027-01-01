@@ -13,7 +13,7 @@ def test_capability_benchmark_scores_multiple_evaluator_types():
         {"case_id": "language-1", "capability": "language", "evaluator": "normalized_text", "expected": "Привет, мир"},
         {"case_id": "math-1", "capability": "math", "evaluator": "numeric_tolerance", "expected": 3.14159, "tolerance": 0.001},
     ]
-    baseline = {"logic-1": {"answer": 42}, "language-1": "привет   МИР", "math-1": 3.14}
+    baseline = {"logic-1": {"answer": 42}, "language-1": "привет   МИР", "math-1": 3.141}
     candidate = {"logic-1": {"answer": 42}, "language-1": "Привет, мир", "math-1": 3.1416}
 
     result = compare_capability_predictions(cases, baseline, candidate)
