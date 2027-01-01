@@ -131,7 +131,7 @@ def test_fetch_pr_diff_paginates_all_changed_files(monkeypatch):
     def fake_api_request(path, token):
         calls.append(path)
         if path.endswith("/pulls/7"):
-            return {"state": "open"}
+            return {"state": "open", "changed_files": 101}
         if "page=1" in path:
             return [{"filename": f"file_{i}.py", "status": "modified", "patch": "@@ -1 +1 @@\n+pass"} for i in range(100)]
         if "page=2" in path:
@@ -150,10 +150,59 @@ def test_fetch_pr_diff_paginates_all_changed_files(monkeypatch):
 def test_fetch_pr_diff_marks_missing_patch_as_unavailable(monkeypatch):
     def fake_api_request(path, token):
         if path.endswith("/pulls/8"):
-            return {"state": "open"}
+            return {"state": "open", "changed_files": 1}
         return [{"filename": "binary.dat", "status": "added"}]
 
     monkeypatch.setattr(AUDITOR, "api_request", fake_api_request)
     _, diff = AUDITOR.fetch_pr_diff("owner/repo", 8, "token")
 
     assert "[patch unavailable]" in diff
+
+
+
+def test_fetch_pr_diff_collects_more_than_three_hundred_files(monkeypatch):
+    calls = []
+
+    def fake_api_request(path, token):
+        if path.endswith("/pulls/9"):
+            return {"state": "open", "changed_files": 301}
+        page = int(path.rsplit("page=", 1)[1])
+        calls.append(page)
+        count = 100 if page <= 3 else 1
+        return [
+            {"filename": f"file_{(page - 1) * 100 + index}.py", "status": "modified", "patch": "+pass"}
+            for index in range(count)
+        ]
+
+    monkeypatch.setattr(AUDITOR, "api_request", fake_api_request)
+    _, diff = AUDITOR.fetch_pr_diff("owner/repo", 9, "token")
+
+    assert len(calls) == 4
+    assert "file_300.py" in diff
+
+
+def test_fetch_pr_diff_fails_closed_when_api_pages_are_incomplete(monkeypatch):
+    def fake_api_request(path, token):
+        if path.endswith("/pulls/10"):
+            return {"state": "open", "changed_files": 201}
+        page = int(path.rsplit("page=", 1)[1])
+        if page == 1:
+            return [{"filename": f"file_{i}.py", "status": "modified", "patch": "+pass"} for i in range(100)]
+        return [{"filename": "file_100.py", "status": "modified", "patch": "+pass"}]
+
+    monkeypatch.setattr(AUDITOR, "api_request", fake_api_request)
+    import pytest
+    with pytest.raises(RuntimeError, match="incomplete or inconsistent"):
+        AUDITOR.fetch_pr_diff("owner/repo", 10, "token")
+
+
+def test_fetch_pr_diff_rejects_more_than_github_file_api_limit(monkeypatch):
+    def fake_api_request(path, token):
+        if path.endswith("/pulls/11"):
+            return {"state": "open", "changed_files": 3001}
+        raise AssertionError("File pagination must not start for unsupported PR size")
+
+    monkeypatch.setattr(AUDITOR, "api_request", fake_api_request)
+    import pytest
+    with pytest.raises(RuntimeError, match="unsupported changed_files"):
+        AUDITOR.fetch_pr_diff("owner/repo", 11, "token")
