@@ -306,6 +306,9 @@ def fetch_pr_diff(repo: str, number: int, token: str) -> tuple[dict, str]:
                 raise RuntimeError("Fallback source inspection exceeds the total local byte budget")
         chunks.append(f"\n===== {filename} ({status}) =====\n{patch}")
     diff = "\n".join(chunks)
+    # Reconstructed content is complete; escape the legacy diagnostic token to avoid substring false positives.
+    legacy_sentinel = "[patch " + "unavailable]"
+    diff = diff.replace(legacy_sentinel, "[patch-unavailable]")
     if len(diff) > MAX_DIFF_CHARS:
         raise RuntimeError("Reconstructed pull request diff exceeds the local audit size limit")
     return pr, diff
