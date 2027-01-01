@@ -10319,7 +10319,7 @@ def test_kernel_run_reports_combined_retrieved_memory_budget_truncation(monkeypa
 
     assert any("Итоговый объединённый контекст был ограничен" in prompt for prompt in prompts)
     assert team_kwargs["memory_diagnostics"] == [
-        "Контекст долговременной памяти: извлечение завершено успешно. Итоговый объединённый контекст был ограничен: общий бюджет контекста памяти превышен."
+        "Контекст долговременной памяти: извлечение завершено успешно. Итоговый объединённый контекст был ограничен: общий бюджет контекста 12000 символов исчерпан; оставшаяся часть пропущена."
     ]
     assert any(
         step["step"] == "memory_retrieval"
