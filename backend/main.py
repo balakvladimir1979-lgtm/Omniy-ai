@@ -5428,10 +5428,11 @@ def evaluate_post_correction_structured_checks(
 ) -> dict[str, object]:
     """Require every previously supplied formal check to be repeated after correction."""
     result = evaluate_kernel_structured_checks(audit)
-    if not previous_checks.get("requires_attention"):
+    previous_check_items = previous_checks.get("checks")
+    has_previous_checks = isinstance(previous_check_items, dict) and bool(previous_check_items)
+    if not previous_checks.get("requires_attention") and not has_previous_checks:
         return result
 
-    previous_check_items = previous_checks.get("checks")
     if not isinstance(previous_check_items, dict) or not previous_check_items:
         return {
             "status": "needs_attention",
@@ -6181,7 +6182,10 @@ async def run_closed_kernel(
                     " Поскольку первая детерминированная проверка выявила проблему, обязательно повтори формальную "
                     "проверку исправленных посылок и/или причинного графа. Добавь OMNIA_STRUCTURED_CHECKS_JSON "
                     "с обновлённой формализацией; не опускай её и не объявляй результат проверенным без успешной проверки."
-                    if structured_reasoning.get("requires_attention") else ""
+                    if (
+                        structured_reasoning.get("requires_attention")
+                        or bool(structured_reasoning.get("checks"))
+                    ) else ""
                 )
                 + (
                     " Повтори полный построчный аудит каждого критерия плана. В самом конце ответа добавь "
