@@ -48,7 +48,7 @@ Before opening a Draft PR it must pass:
 
 It creates a new issue-specific branch and Draft PR, then comments on the issue. Existing branches are never overwritten. Failed checks stop the run before commit/PR creation. The generated code remains untrusted and requires full independent review and CI. The agent has no merge, deployment, database, or production permissions.
 
-The approval label is a human gate for each individual task. This is intentional: OMNIA may independently research and draft changes, but each code-writing task must be explicitly approved. Once the workflow is on the default branch and API settings are configured, adding the approval label starts the cycle automatically.
+The approval label is a human gate for each individual task. The reviewer workflow creates both the proposal and approval labels on its first run, even if the model API settings are not yet configured. The workflow can be started manually or will run on its weekly schedule. Once these workflows are on the default branch, adding the approval label to an open task starts code generation automatically. This is intentional: OMNIA may independently research and draft changes, but each code-writing task must be explicitly approved.
 
 ## Honesty about current operation
 
