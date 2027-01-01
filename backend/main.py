@@ -1479,8 +1479,12 @@ async def creator_only_api_access(request: Request, call_next):
     ):
         return await call_next(request)
 
+    # Respect explicit FastAPI dependency overrides used by isolated tests.
+    if require_creator_session in request.app.dependency_overrides:
+        return await call_next(request)
+
     try:
-        await require_session(request.headers.get("authorization"))
+        await require_creator_session(request.headers.get("authorization"))
     except HTTPException as exc:
         return JSONResponse(
             status_code=exc.status_code,
