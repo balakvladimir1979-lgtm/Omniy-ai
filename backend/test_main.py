@@ -11369,6 +11369,71 @@ def test_kernel_run_diagnostics_reports_interrupted_and_exhausted_recovery():
 
 
 
+def test_delivery_outcome_review_queue_requires_creator_session():
+    response = client.get("/v1/diagnostics/delivery-outcomes")
+    assert response.status_code == 401
+
+
+def test_delivery_outcome_review_queue_is_bounded_and_excludes_private_endpoints(monkeypatch):
+    from datetime import datetime, timezone
+
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    monkeypatch.setattr(main, "DATABASE_URL", "postgresql://test/db")
+    now = datetime(2027, 1, 1, tzinfo=timezone.utc)
+
+    class Result:
+        def __init__(self, rows): self.rows = rows
+        def fetchall(self): return self.rows
+
+    class Connection:
+        def __init__(self, rows): self.rows = rows
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, query, params=None):
+            assert params == (3,)
+            assert "delivery_unknown" in query
+            return Result(self.rows)
+
+    telegram_rows = [
+        {"update_id": 101, "attempts": 2, "created_at": now, "updated_at": now},
+        {"update_id": 102, "attempts": 1, "created_at": now, "updated_at": now},
+        {"update_id": 103, "attempts": 1, "created_at": now, "updated_at": now},
+    ]
+    push_rows = [
+        {"reminder_id": 201, "recorded_at": now},
+        {"reminder_id": 202, "recorded_at": now},
+        {"reminder_id": 203, "recorded_at": now},
+    ]
+    monkeypatch.setattr(main, "telegram_update_connection", lambda: Connection(telegram_rows))
+    monkeypatch.setattr(main, "reminder_connection", lambda: Connection(push_rows))
+    token = main.serializer().dumps({"scope": "mobile-chat"})
+    response = client.get(
+        "/v1/diagnostics/delivery-outcomes?limit=2",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["telegram"]["ready"] is True
+    assert [row["update_id"] for row in payload["telegram"]["items"]] == [101, 102]
+    assert payload["telegram"]["truncated"] is True
+    assert payload["push"]["ready"] is True
+    assert [row["reminder_id"] for row in payload["push"]["items"]] == [201, 202]
+    assert payload["push"]["truncated"] is True
+    assert "endpoint" not in str(payload)
+    assert "fingerprint" not in str(payload)
+
+
+def test_delivery_outcome_review_queue_rejects_unbounded_limit(monkeypatch):
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    token = main.serializer().dumps({"scope": "mobile-chat"})
+    response = client.get(
+        "/v1/diagnostics/delivery-outcomes?limit=1000",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert response.status_code == 422
+
+
 def test_kernel_worker_activity_is_not_marked_when_lease_commit_fails(monkeypatch):
     class Cursor:
         rowcount = 1
