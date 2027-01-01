@@ -8444,17 +8444,46 @@ def extract_attachment_text(filename: str, raw: bytes) -> str:
                 validate_office_archive_limits(archive)
                 root = ET.fromstring(archive.read("word/document.xml"))
             ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
-            return "\n".join("".join(node.itertext()) for node in root.findall(".//w:p", ns)).strip()[:MAX_ATTACHMENT_TEXT]
+            parts = []
+            collected_chars = 0
+            for paragraph in root.findall(".//w:p", ns):
+                if collected_chars >= MAX_ATTACHMENT_TEXT:
+                    break
+                paragraph_text = "".join(paragraph.itertext())
+                separator = "\\n" if parts else ""
+                remaining = MAX_ATTACHMENT_TEXT - collected_chars - len(separator)
+                if remaining <= 0:
+                    break
+                paragraph_text = paragraph_text[:remaining]
+                if paragraph_text:
+                    parts.append(separator + paragraph_text)
+                    collected_chars += len(separator) + len(paragraph_text)
+            return "".join(parts).strip()[:MAX_ATTACHMENT_TEXT]
         if suffix == ".pptx":
             with ZipFile(BytesIO(raw)) as archive:
                 validate_office_archive_limits(archive)
-                names = sorted((n for n in archive.namelist() if re.fullmatch(r"ppt/slides/slide[0-9]+\.xml", n)),
+                names = sorted((n for n in archive.namelist() if re.fullmatch(r"ppt/slides/slide[0-9]+\\.xml", n)),
                                key=lambda n: int(re.search(r"slide([0-9]+)", n).group(1)))
                 parts = []
+                collected_chars = 0
                 for name in names[:100]:
+                    if collected_chars >= MAX_ATTACHMENT_TEXT:
+                        break
                     root = ET.fromstring(archive.read(name))
-                    parts.append(" ".join(node.text or "" for node in root.iter() if node.tag.endswith("}t")))
-            return "\n".join(parts).strip()[:MAX_ATTACHMENT_TEXT]
+                    for node in root.iter():
+                        if not node.tag.endswith("}t") or not node.text:
+                            continue
+                        separator = " " if parts else ""
+                        remaining = MAX_ATTACHMENT_TEXT - collected_chars - len(separator)
+                        if remaining <= 0:
+                            break
+                        value = node.text[:remaining]
+                        if value:
+                            parts.append(separator + value)
+                            collected_chars += len(separator) + len(value)
+                    if collected_chars >= MAX_ATTACHMENT_TEXT:
+                        break
+            return "".join(parts).strip()[:MAX_ATTACHMENT_TEXT]
         if suffix == ".xlsx":
             from openpyxl import load_workbook
             with ZipFile(BytesIO(raw)) as archive:
