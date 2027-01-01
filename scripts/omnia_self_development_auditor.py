@@ -169,6 +169,10 @@ def upsert_comment(repo: str, number: int, token: str, body: str) -> None:
         )
 
 
+def is_auditable_branch(ref: str) -> bool:
+    return ref.startswith(("omnia/selfdev-", "core/selfdev-"))
+
+
 def main() -> int:
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     token = os.environ.get("GH_TOKEN", "")
@@ -178,7 +182,7 @@ def main() -> int:
     if not repo or not token or number <= 0:
         raise ValueError("Missing repository, GitHub token, or pull request number")
     pr, diff = fetch_pr_diff(repo, number, token)
-    if pr.get("state") != "open" or not str(pr.get("head", {}).get("ref", "")).startswith("omnia/selfdev-"):
+    if pr.get("state") != "open" or not is_auditable_branch(str(pr.get("head", {}).get("ref", ""))):
         print("Not an open OMNIA self-development PR; no audit performed.")
         return 0
     if contains_secret_like_value(diff):
