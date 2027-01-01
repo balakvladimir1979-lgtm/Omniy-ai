@@ -14,6 +14,32 @@ import main
 client = TestClient(main.app)
 
 
+def test_uploaded_file_is_closed_when_read_fails(monkeypatch):
+    from types import SimpleNamespace
+
+    class BrokenUpload:
+        filename = "broken.txt"
+        closed = False
+
+        async def read(self, _limit):
+            raise OSError("simulated upload read failure")
+
+        async def close(self):
+            self.closed = True
+
+    upload = BrokenUpload()
+    request = SimpleNamespace(
+        client=SimpleNamespace(host="192.0.2.10"),
+        headers={},
+    )
+    monkeypatch.setattr(main, "enforce_rate_limit", lambda *args, **kwargs: None)
+
+    with pytest.raises(OSError, match="simulated upload read failure"):
+        asyncio.run(main.extract_uploaded_file(request, upload, None))
+
+    assert upload.closed
+
+
 def test_pdf_extraction_stops_at_global_text_budget(monkeypatch):
     import sys
     from types import SimpleNamespace
