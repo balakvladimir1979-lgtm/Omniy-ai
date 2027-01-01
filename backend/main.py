@@ -8431,6 +8431,8 @@ def extract_attachment_text(filename: str, raw: bytes) -> str:
     if suffix in {".txt", ".md", ".csv", ".json", ".xml", ".html", ".htm", ".rtf"}:
         value = raw.decode("utf-8-sig", errors="replace")
         if suffix in {".html", ".htm"}:
+            value = re.sub(r"(?is)<(script|style)\b[^>]*>.*?</\1\s*>", " ", value)
+            value = re.sub(r"(?is)<!--.*?-->", " ", value)
             value = re.sub(r"<[^>]+>", " ", value)
         return re.sub(r"[ \t]+", " ", value).strip()[:MAX_ATTACHMENT_TEXT]
     try:
