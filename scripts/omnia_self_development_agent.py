@@ -284,7 +284,8 @@ def run_tests_in_sandbox() -> None:
 
 
 def missing_runtime_configuration(
-    token: str, api_key: str, model: str, issue_number: int
+    token: str, api_key: str, model: str, issue_number: int,
+    branch_protection_token: str = "",
 ) -> list[str]:
     """List missing prerequisites so an unconfigured run cannot look successful."""
     missing = []
@@ -294,6 +295,8 @@ def missing_runtime_configuration(
         missing.append("OPENAI_API_KEY")
     if not model:
         missing.append("OMNIA_SELFDEV_MODEL")
+    if not branch_protection_token:
+        missing.append("OMNIA_BRANCH_PROTECTION_TOKEN")
     if not isinstance(issue_number, int) or isinstance(issue_number, bool) or issue_number <= 0:
         missing.append("ISSUE_NUMBER")
     return missing
@@ -303,8 +306,11 @@ def main() -> int:
     token = os.environ.get("GH_TOKEN", "").strip()
     api_key = os.environ.get("OPENAI_API_KEY", "").strip()
     model = os.environ.get("OMNIA_SELFDEV_MODEL", "").strip()
+    branch_protection_token = os.environ.get("OMNIA_BRANCH_PROTECTION_TOKEN", "").strip()
     issue_number = int(os.environ.get("ISSUE_NUMBER", "0"))
-    missing = missing_runtime_configuration(token, api_key, model, issue_number)
+    missing = missing_runtime_configuration(
+        token, api_key, model, issue_number, branch_protection_token
+    )
     if missing:
         print(
             "Self-development agent did not run; missing required configuration: "
@@ -312,7 +318,7 @@ def main() -> int:
             file=sys.stderr,
         )
         return 2
-    require_protected_main_branch(token)
+    require_protected_main_branch(branch_protection_token)
     issue = approved_issue(issue_number, token)
     if re.search(r"camera|scanner|BQ-5520L", issue.get("title", "") + " " + (issue.get("body") or ""), re.IGNORECASE):
         raise ValueError("Camera/scanner and BQ-5520L tasks are outside the approved scope")
