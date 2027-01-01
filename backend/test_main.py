@@ -6944,6 +6944,44 @@ def test_kernel_heartbeat_stops_work_when_lease_refresh_stalls(monkeypatch):
     assert time.monotonic() - started < 1.0
 
 
+def test_kernel_heartbeat_counts_safety_window_from_renewal_start(monkeypatch):
+    import asyncio
+
+    elapsed = [0.0]
+    refresh_calls = []
+    real_sleep = asyncio.sleep
+
+    async def delayed_refresh(run_id, worker_id):
+        refresh_calls.append((run_id, worker_id))
+        elapsed[0] += 40.0
+        if len(refresh_calls) == 1:
+            return True
+        raise RuntimeError("database response failed after a slow renewal")
+
+    async def immediate_sleep(_delay):
+        await real_sleep(0)
+
+    monkeypatch.setattr(main, "refresh_kernel_lease_async", delayed_refresh)
+    monkeypatch.setattr(main.asyncio, "sleep", immediate_sleep)
+
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        real_time = loop.time
+        monkeypatch.setattr(loop, "time", lambda: real_time() + elapsed[0])
+        with pytest.raises(main.KernelLeaseLost, match="could not confirm lease"):
+            await main.kernel_run_heartbeat(
+                "run-slow-renewal", "worker-slow-renewal", lease_safety_window=75.0
+            )
+
+    asyncio.run(scenario())
+    # The first renewal consumed 40s. The next failed attempt crosses the
+    # conservative deadline, so no third provider/DB attempt may be started.
+    assert refresh_calls == [
+        ("run-slow-renewal", "worker-slow-renewal"),
+        ("run-slow-renewal", "worker-slow-renewal"),
+    ]
+
+
 def test_symbolic_logic_entails_conclusion_and_returns_no_counterexample():
     result = main.evaluate_argument(["A", "A -> B"], "B")
     assert result["status"] == "entailed"
