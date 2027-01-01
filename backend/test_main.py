@@ -1731,6 +1731,17 @@ def test_memory_search_reports_exact_lexical_and_russian_fts_method(monkeypatch)
     result = main.search_memory("редкие монеты", limit=5, _=None)
     assert result["method"] == "postgres_simple_and_russian_full_text_plus_keyword_ranking"
     assert result["items"] == []
+    assert result["diagnostics"] == []
+    assert result["completeness"] == "complete_within_configured_limits"
+
+
+def test_memory_search_exposes_truncated_query_diagnostic(monkeypatch):
+    items = main.RetrievalResults([], query_terms_truncated=True)
+    monkeypatch.setattr(main, "retrieve_relevant_memories", lambda query, limit=8: items)
+    result = main.search_memory("много терминов", limit=5, _=None)
+    assert result["items"] == []
+    assert result["completeness"] == "partial"
+    assert any("32 уникальными терминами" in reason for reason in result["diagnostics"])
 
 
 
