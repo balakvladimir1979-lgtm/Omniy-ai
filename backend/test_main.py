@@ -10264,7 +10264,7 @@ def test_direct_team_marks_memory_context_degraded_when_input_budget_is_exceeded
     async def no_memories(*args, **kwargs):
         return []
 
-    async def fake_team(request, http_request, dependency):
+    async def fake_team(request, http_request, dependency, **kwargs):
         return {"reply": "Командный результат"}
 
     monkeypatch.setattr(main, "retrieve_relevant_memories_async", no_memories)
