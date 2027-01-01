@@ -108,8 +108,12 @@ def validate_patch(patch: str) -> None:
             or path.name in FORBIDDEN_FILES
         ):
             raise ValueError(f"Patch attempts to modify a disallowed path: {name}")
-    if re.search(r"^(?:---|\\+\\+\\+) /dev/null$", patch, flags=re.MULTILINE) or "GIT binary patch" in patch:
-        raise ValueError("New, deleted, or binary files are not accepted in this first code-writing stage")
+    if (
+        re.search(r"^(?:---|\\+\\+) /dev/null$", patch, flags=re.MULTILINE)
+        or "GIT binary patch" in patch
+        or re.search(r"^(?:new file mode|deleted file mode|old mode|new mode|rename from|rename to|copy from|copy to) ", patch, flags=re.MULTILINE)
+    ):
+        raise ValueError("New, deleted, renamed, binary, or mode-changing files are not accepted in this first code-writing stage")
 
 def run_tests_in_sandbox() -> None:
     """Run tests on a disposable source copy without Git metadata or credentials."""
@@ -133,6 +137,9 @@ def run_tests_in_sandbox() -> None:
             for key in ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT", "WINDIR")
             if key in os.environ
         }
+        sandbox_home = Path(temporary) / "home"
+        sandbox_home.mkdir()
+        test_env["HOME"] = str(sandbox_home)
         test_env["PYTHONNOUSERSITE"] = "1"
         run(
             [sys.executable, "-m", "pytest", "-q", "test_main.py"],
