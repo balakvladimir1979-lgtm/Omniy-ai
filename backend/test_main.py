@@ -3442,7 +3442,7 @@ def test_direct_team_endpoint_injects_shared_persistent_memory_and_lessons(monke
         assert query == "Проверь архитектуру ядра OMNIA"
         return [{"category": "agents", "lesson": "Сначала проверять план координатора."}]
 
-    async def fake_team(request, http_request, session):
+    async def fake_team(request, http_request, session, **kwargs):
         captured["memory"] = list(request.memory)
         return {"reply": "Проверка завершена."}
 
