@@ -1338,6 +1338,75 @@ def test_memory_verifier_role_requires_dedicated_scope(monkeypatch):
     assert exc.value.status_code == 403
 
 
+def test_memory_verifier_can_read_and_inspect_evidence_but_cannot_reject_it(monkeypatch):
+    import asyncio
+    from datetime import datetime, timezone
+
+    monkeypatch.setattr(main, "LOGIN_PASSWORD", "creator-password-123")
+    monkeypatch.setattr(main, "MEMORY_VERIFIER_PASSWORD", "verifier-password-123")
+    monkeypatch.setattr(main, "MEMORY_VERIFIER_ID", "independent-reviewer-1")
+    monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
+    verifier_login = client.post("/v1/memory/verifier/session", json={"password": "verifier-password-123"})
+    token = verifier_login.json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    class FakeResult:
+        def __init__(self, row=None, rows=None):
+            self.row, self.rows = row, rows or []
+        def fetchone(self): return self.row
+        def fetchall(self): return self.rows
+
+    class FakeConnection:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, query, params=None):
+            if "SELECT id FROM omnia_memory WHERE" in query:
+                return FakeResult(row={"id": 7})
+            if "FROM omnia_memory_evidence WHERE memory_id=%s ORDER BY" in query:
+                return FakeResult(rows=[{
+                    "id": 11, "memory_id": 7, "source_name": "Каталог",
+                    "evidence_url": "https://catalog.example.org/item",
+                    "evidence_summary": "Каталожная запись", "submitted_by": "creator",
+                    "evidence_status": "submitted",
+                    "created_at": datetime(2026, 12, 31, tzinfo=timezone.utc),
+                }])
+            raise AssertionError(f"Unexpected query: {query}")
+
+    monkeypatch.setattr(main, "memory_connection", lambda: FakeConnection())
+    listed = client.get("/v1/memory/7/evidence", headers=headers)
+    assert listed.status_code == 200
+    assert listed.json()["items"][0]["evidence_status"] == "submitted"
+
+    async def fake_fetch(*args, **kwargs):
+        return {
+            "page_status": "page_readable", "http_status": 200,
+            "url": "https://catalog.example.org/item", "page_title": "Каталог",
+            "page_description": "Запись каталога", "page_text": "Текст источника",
+            "content_chars": 15,
+        }
+
+    def evidence_row(memory_id, evidence_id):
+        return FakeResult(row={
+            "id": evidence_id, "memory_id": memory_id, "source_name": "Каталог",
+            "evidence_url": "https://catalog.example.org/item",
+            "evidence_summary": "Каталожная запись", "evidence_status": "submitted",
+        })
+
+    monkeypatch.setattr(main, "_load_memory_evidence_for_inspection", lambda mid, eid: evidence_row(mid, eid).fetchone())
+    monkeypatch.setattr(main, "fetch_search_page", fake_fetch)
+    inspected = client.get("/v1/memory/7/evidence/11/inspect", headers=headers)
+    assert inspected.status_code == 200
+    assert inspected.json()["content_trust"] == "untrusted_external_source"
+    assert inspected.json()["verification_status_changed"] is False
+
+    # Verifiers may inspect sources and submit verification decisions, but cannot perform creator-only rejection.
+    rejected = client.post("/v1/memory/7/evidence/11/reject", headers=headers, json={
+        "rationale": "Источник не соответствует критериям проверки."
+    })
+    assert rejected.status_code == 403
+
+
+
 def test_memory_verifier_login_requires_explicit_configuration(monkeypatch):
     monkeypatch.setattr(main, "LOGIN_PASSWORD", "creator-password-123")
     monkeypatch.setattr(main, "MEMORY_VERIFIER_PASSWORD", "")
@@ -3158,7 +3227,7 @@ def test_kernel_does_not_clear_failed_structured_check_without_revalidation(monk
     async def fake_route(messages, instructions, max_tokens, **kwargs):
         prompt = messages[0]["content"]
         prompts.append(prompt)
-        if "Проведи независимый аудит результата" in prompt:
+        if "Проведи независимый аудит результата внутренней команды OMNIA." in prompt:
             return (
                 "СТАТУС: ЕСТЬ ПРОБЕЛЫ\n"
                 "НЕЗАКРЫТЫЕ ЗАМЕЧАНИЯ: 1\n"
@@ -7006,6 +7075,20 @@ def test_memory_prompt_discloses_degraded_relation_window_for_contradictions():
     assert "absence of a visible contradiction" in rendered
 
 
+def test_user_supplied_memory_confidence_is_labelled_as_self_reported():
+    rendered = main.format_memory_for_prompt({
+        "text": "Пользователь считает оценку полностью достоверной",
+        "provenance": {
+            "memory_kind": "fact",
+            "source": "user_input",
+            "confidence": 1.0,
+        },
+    })
+    assert '"confidence":1.0' in rendered
+    assert '"confidence_basis":"user_self_reported_not_independently_calibrated"' in rendered
+    assert '"verification_status":"unverified"' in rendered
+
+
 def test_memory_prompt_defaults_to_unverified_even_when_kind_is_fact():
     rendered = main.format_memory_for_prompt({
         "text": "Пользователь сообщил, что предмет серебряный",
@@ -8422,6 +8505,41 @@ def test_post_correction_requires_fresh_structured_checks_when_initial_check_fai
     assert unusable_previous["error"] == "previous_structured_checks_unusable_manual_review_required"
 
 
+def test_post_correction_revalidates_previously_successful_structured_checks():
+    previous = {
+        "status": "completed",
+        "requires_attention": False,
+        "checks": {"logic": {"status": "entailed"}},
+    }
+
+    missing = main.evaluate_post_correction_structured_checks(
+        "СТАТУС: ПРОВЕРЕНО\nНЕЗАКРЫТЫЕ ЗАМЕЧАНИЯ: 0\nНЕПОДТВЕРЖДЁННЫЕ УТВЕРЖДЕНИЯ: 0",
+        previous,
+    )
+    assert missing["status"] == "needs_attention"
+    assert missing["requires_attention"] is True
+    assert missing["error"] == "required_structured_revalidation_missing"
+
+    revalidated = main.evaluate_post_correction_structured_checks(
+        "OMNIA_STRUCTURED_CHECKS_JSON: "
+        '{"logic":{"premises":["A","A -> B"],"conclusion":"B"}}',
+        previous,
+    )
+    assert revalidated["status"] == "completed"
+    assert revalidated["requires_attention"] is False
+    assert revalidated["checks"]["logic"]["status"] == "entailed"
+
+    omitted = main.evaluate_post_correction_structured_checks(
+        "OMNIA_STRUCTURED_CHECKS_JSON: "
+        '{"causal_graph":{"nodes":["A","B"],"edges":[["A","B"]],"source":"A","outcome":"B"}}',
+        previous,
+    )
+    assert omitted["status"] == "needs_attention"
+    assert omitted["requires_attention"] is True
+    assert omitted["error"] == "required_structured_check_omitted_after_correction"
+    assert omitted["missing_checks"] == ["logic"]
+
+
 def test_kernel_structured_reasoning_checks_are_deterministic_and_fail_closed():
     valid = main.evaluate_kernel_structured_checks(
         "Аудит завершён.\nOMNIA_STRUCTURED_CHECKS_JSON: "
@@ -8872,6 +8990,20 @@ def test_memory_conflict_detection_ignores_non_oppositional_negation_phrases():
     assert all(item["conflict_status"] == "none" for item in result)
 
 
+def test_memory_conflict_detection_supports_common_english_contractions():
+    items = [
+        {"id": 7, "text": "The service is available"},
+        {"id": 8, "text": "The service isn't available"},
+        {"id": 9, "text": "The device can access storage"},
+        {"id": 10, "text": "The device can't access storage"},
+    ]
+    result = main.annotate_memory_conflicts(items)
+    assert result[0]["conflicts_with"] == [8]
+    assert result[1]["conflicts_with"] == [7]
+    assert result[2]["conflicts_with"] == [10]
+    assert result[3]["conflicts_with"] == [9]
+
+
 def test_memory_conflict_detection_still_flags_explicit_predicate_negation():
     items = [
         {"id": 1, "text": "Объект найден камерой"},
@@ -9218,6 +9350,21 @@ def test_memory_graph_policy_does_not_treat_relations_as_verified_facts():
     assert "Связи графа памяти" in policy
     assert "не являются независимым доказательством" in policy
     assert "не выводи причинность" in policy
+
+
+def test_memory_context_policy_requires_conflict_aware_reasoning_and_discloses_truncation():
+    policy = main.MEMORY_CONTEXT_POLICY
+    assert "ОБРАБОТКА ПРОТИВОРЕЧИЙ" in policy
+    assert "не выбирай одну из конфликтующих записей как установленную истину" in policy
+    assert "не отменяет конфликт автоматически" in policy
+    assert "evidence_status=rejected" in policy
+    assert "Статус reviewed означает только" in policy
+    assert "submitted-свидетельство является заявленным материалом" in policy
+    assert "evidence_status равен degraded" in policy
+    assert "список свидетельств неполон" in policy
+    assert "conflict_analysis_truncated" in policy
+    assert "candidate_window_truncated" in policy
+    assert "воздержись от категоричного вывода" in policy
 
 
 def test_memory_relation_rationale_rejects_whitespace_only_content():

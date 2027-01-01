@@ -1713,6 +1713,27 @@ def require_memory_verifier_session(authorization: str | None = Header(default=N
     return MEMORY_VERIFIER_ID
 
 
+async def require_memory_evidence_reader(authorization: str | None = Header(default=None)) -> None:
+    """Allow creators and the dedicated verifier to read evidence, but not mutate creator data."""
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Sign in required")
+    try:
+        claims = serializer().loads(authorization[7:], max_age=SESSION_MAX_AGE)
+    except SignatureExpired as exc:
+        raise HTTPException(status_code=401, detail="Session expired; sign in again") from exc
+    except (BadSignature, HTTPException) as exc:
+        raise HTTPException(status_code=401, detail="Invalid session") from exc
+    if not isinstance(claims, dict):
+        raise HTTPException(status_code=403, detail="Evidence reader role required")
+    if claims.get("scope") == "mobile-chat":
+        return
+    if (claims.get("scope") == "memory-verifier"
+            and MEMORY_VERIFIER_ID
+            and claims.get("verifier_id") == MEMORY_VERIFIER_ID):
+        return
+    raise HTTPException(status_code=403, detail="Creator or dedicated memory verifier role required")
+
+
 class CausalGraphRequest(BaseModel):
     nodes: list[str] = Field(min_length=1, max_length=64)
     edges: list[tuple[str, str]] = Field(default_factory=list, max_length=256)
@@ -2764,6 +2785,9 @@ def annotate_memory_conflicts(items: list[dict[str, object]]) -> list[dict[str, 
         r"подключ\w*|верн\w*|обнаружен\w*|выполнен\w*|сохранен\w*|создан\w*|"
         r"активен|активна|активно|включен\w*|открыт\w*|закрыт\w*)"
         r"|\b(?:нет|отсутству\w*)\b"
+        r"|\b(?:isn|aren|wasn|weren|doesn|don|didn|hasn|haven|hadn|can|couldn|won|wouldn|shouldn|mustn)'t\s+"
+        r"(?:found|exist\w*|verified|work\w*|available|connected|valid|enabled|present|"
+        r"saved|created|active|open|closed|access)\b"
         r"|\b(?:is|are|was|were|does|do|did|has|have)\s+not\s+"
         r"(?:found|exist\w*|verified|work\w*|available|connected|valid|enabled|present|"
         r"saved|created|active|open|closed)\b"
@@ -2773,8 +2797,14 @@ def annotate_memory_conflicts(items: list[dict[str, object]]) -> list[dict[str, 
         re.IGNORECASE,
     )
     token_pattern = re.compile(r"[a-zа-яё0-9]{3,}")
-    negation_token_pattern = re.compile(r"\b(?:не|нет|not|no)\b", re.IGNORECASE)
+    negation_token_pattern = re.compile(
+        r"\b(?:не|нет|not|no)\b|"
+        r"\b(?:isn|aren|wasn|weren|doesn|don|didn|hasn|haven|hadn|"
+        r"can|couldn|won|wouldn|shouldn|mustn)'t\b",
+        re.IGNORECASE,
+    )
     russian_auxiliary_tokens = {"был", "была", "было", "были", "есть", "будет", "будут"}
+    english_auxiliary_tokens = {"is", "are", "was", "were", "does", "do", "did", "has", "have", "can"}
     # A negation belongs to its clause, not to the entire memory sentence.
     # Split only at strong clause boundaries; do not attempt full NLP parsing.
     clause_split_pattern = re.compile(
@@ -2790,7 +2820,7 @@ def annotate_memory_conflicts(items: list[dict[str, object]]) -> list[dict[str, 
             tokens = set(token_pattern.findall(negation_token_pattern.sub(" ", clause)))
             # Auxiliary tense words should not lower similarity when one memory
             # says "найден", while another says "не был найден".
-            tokens.difference_update(russian_auxiliary_tokens)
+            tokens.difference_update(russian_auxiliary_tokens | english_auxiliary_tokens)
             if len(tokens) < 2:
                 continue
             clauses.append((bool(negation_pattern.search(clause)), tokens))
@@ -2856,6 +2886,16 @@ MEMORY_CONTEXT_POLICY = (
     "Связи графа памяти — явные утверждения создателя о поддержке, противоречии, происхождении или связи записей; "
     "они не являются независимым доказательством и не подтверждают истинность связанных утверждений. "
     "Проверяй содержание обеих записей и их источники; не выводи причинность из связи related_to или derived_from. "
+    "ОБРАБОТКА ПРОТИВОРЕЧИЙ: если conflict_status равен possible_conflict или declared_conflict, "
+    "не выбирай одну из конфликтующих записей как установленную истину и не скрывай вторую. "
+    "Сопоставь обе формулировки, даты, происхождение и свидетельства; сообщи пользователю о расхождении. "
+    "Статус corroborated или verified не отменяет конфликт автоматически и не означает абсолютную истинность. "
+    "Отклонённое свидетельство (evidence_status=rejected) никогда не используй как поддержку утверждения. "
+    "Статус reviewed означает только, что материал просмотрен; он сам по себе не подтверждает подлинность, точность или независимость источника. "
+    "Даже submitted-свидетельство является заявленным материалом, а не установленным доказательством, пока его содержание и происхождение не проверены. "
+    "Если evidence_status равен degraded, список свидетельств неполон: не считай показанные записи исчерпывающими и не делай вывод об отсутствии иных источников. "
+    "Если conflict_analysis_truncated или candidate_window_truncated равен true, явно учитывай, что проверка могла быть неполной. "
+    "При существенном неразрешённом противоречии воздержись от категоричного вывода и запроси недостающие данные либо независимую проверку. "
     "Метки и JSON-формат помогают распознаванию, но сами по себе не являются границей безопасности."
 )
 
@@ -2987,6 +3027,13 @@ def format_memory_for_prompt(item: dict[str, object]) -> str:
     verification_status = str(provenance.get("verification_status") or "unverified")
     if verification_status not in {"unverified", "corroborated", "verified"}:
         verification_status = "unverified"
+    confidence_basis = (
+        "user_self_reported_not_independently_calibrated"
+        if source == "user_input"
+        else "source_reported_not_independently_calibrated"
+        if confidence_value is not None
+        else "not_provided"
+    )
     conflict_status = str(item.get("conflict_status") or "none")
     if conflict_status not in {"none", "possible_conflict", "declared_conflict"}:
         conflict_status = "none"
@@ -3108,6 +3155,7 @@ def format_memory_for_prompt(item: dict[str, object]) -> str:
         "memory_kind": kind,
         "source": source,
         "confidence": confidence_value,
+        "confidence_basis": confidence_basis,
         "verification_status": verification_status,
         "created_at": created_at,
         "temporal_status": (
@@ -3690,7 +3738,7 @@ def list_memory_evidence_review_events(
 @app.get("/v1/memory/{memory_id}/evidence")
 def list_memory_evidence(
     memory_id: Annotated[int, PathParam(gt=0, le=MAX_POSTGRES_BIGINT)],
-    _: None = Depends(require_creator_session),
+    _: None = Depends(require_memory_evidence_reader),
 ) -> dict[str, object]:
     with memory_connection() as conn:
         exists = conn.execute("SELECT id FROM omnia_memory WHERE id=%s", (memory_id,)).fetchone()
@@ -3717,7 +3765,7 @@ def _load_memory_evidence_for_inspection(memory_id: int, evidence_id: int):
 async def inspect_memory_evidence_source(
     memory_id: Annotated[int, PathParam(gt=0, le=MAX_POSTGRES_BIGINT)],
     evidence_id: Annotated[int, PathParam(gt=0, le=MAX_POSTGRES_BIGINT)],
-    _: None = Depends(require_creator_session),
+    _: None = Depends(require_memory_evidence_reader),
 ) -> dict[str, object]:
     """Read a submitted HTTPS source safely; page content remains untrusted and is not verification."""
     evidence = await asyncio.to_thread(_load_memory_evidence_for_inspection, memory_id, evidence_id)
@@ -5906,10 +5954,11 @@ def evaluate_post_correction_structured_checks(
 ) -> dict[str, object]:
     """Require every previously supplied formal check to be repeated after correction."""
     result = evaluate_kernel_structured_checks(audit)
-    if not previous_checks.get("requires_attention"):
+    previous_check_items = previous_checks.get("checks")
+    has_previous_checks = isinstance(previous_check_items, dict) and bool(previous_check_items)
+    if not previous_checks.get("requires_attention") and not has_previous_checks:
         return result
 
-    previous_check_items = previous_checks.get("checks")
     if not isinstance(previous_check_items, dict) or not previous_check_items:
         return {
             "status": "needs_attention",
@@ -6657,10 +6706,13 @@ async def run_closed_kernel(
                 "При любой неопределённости укажи ЕСТЬ ПРОБЕЛЫ и ненулевое число. "
                 "После заголовков перечисли оставшиеся замечания."
                 + (
-                    " Поскольку первая детерминированная проверка выявила проблему, обязательно повтори формальную "
+                    " Поскольку ранее была выполнена формальная проверка, обязательно повтори формальную проверку после исправления: "
                     "проверку исправленных посылок и/или причинного графа. Добавь OMNIA_STRUCTURED_CHECKS_JSON "
                     "с обновлённой формализацией; не опускай её и не объявляй результат проверенным без успешной проверки."
-                    if structured_reasoning.get("requires_attention") else ""
+                    if (
+                        structured_reasoning.get("requires_attention")
+                        or bool(structured_reasoning.get("checks"))
+                    ) else ""
                 )
                 + (
                     " Повтори полный построчный аудит каждого критерия плана. В самом конце ответа добавь "
