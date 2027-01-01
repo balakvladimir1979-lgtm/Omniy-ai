@@ -53,6 +53,39 @@ def test_office_archive_expansion_limits_reject_too_many_members(monkeypatch):
             main.validate_office_archive_limits(archive)
 
 
+def test_xlsx_extraction_stops_all_sheets_at_text_limit(monkeypatch):
+    import openpyxl
+
+    class FakeSheet:
+        def __init__(self, title, rows):
+            self.title = title
+            self.rows = rows
+            self.iterated = False
+
+        def iter_rows(self, **kwargs):
+            self.iterated = True
+            yield from self.rows
+
+    first = FakeSheet("first", [("x" * 500,) for _ in range(30)])
+    second = FakeSheet("second", [("must-not-be-read",)])
+    class FakeWorkbook:
+        worksheets = [first, second]
+        closed = False
+
+        def close(self):
+            self.closed = True
+
+    workbook = FakeWorkbook()
+    monkeypatch.setattr(openpyxl, "load_workbook", lambda *args, **kwargs: workbook)
+
+    extracted = main.extract_attachment_text("sample.xlsx", b"placeholder")
+
+    assert len(extracted) <= main.MAX_ATTACHMENT_TEXT
+    assert first.iterated
+    assert not second.iterated
+    assert workbook.closed
+
+
 def memory_verifier_authorization(verifier_id="reviewer-1"):
     return "Bearer " + main.serializer().dumps({
         "scope": "memory-verifier", "verifier_id": verifier_id
