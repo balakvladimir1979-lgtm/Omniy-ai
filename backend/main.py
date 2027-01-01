@@ -8559,8 +8559,10 @@ async def extract_uploaded_file(
 ) -> dict[str, object]:
     enforce_rate_limit(client_key(http_request, "file-extract"), 10, 60)
     filename = Path(file.filename or "attachment").name[:180]
-    raw = await file.read(MAX_ATTACHMENT_BYTES + 1)
-    await file.close()
+    try:
+        raw = await file.read(MAX_ATTACHMENT_BYTES + 1)
+    finally:
+        await file.close()
     if not raw:
         raise HTTPException(status_code=400, detail="Файл пуст.")
     if len(raw) > MAX_ATTACHMENT_BYTES:
