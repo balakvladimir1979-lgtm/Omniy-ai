@@ -38,8 +38,6 @@ jobs:
         run: test -n "$GH_TOKEN"
       - name: Audit generated PR without executing its code
         env:
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          OMNIA_SELFDEV_MODEL: ${{ vars.OMNIA_SELFDEV_MODEL }}
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
