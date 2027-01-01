@@ -55,7 +55,7 @@ def _normalise_event(
 ) -> dict[str, Any]:
     if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 160:
         raise ValueError("ledger_owner_invalid")
-    if event_type not in _EVENT_TYPES:
+    if not isinstance(event_type, str) or event_type not in _EVENT_TYPES:
         raise ValueError("ledger_event_type_invalid")
     if not isinstance(currency, str) or not _CURRENCY.fullmatch(currency):
         raise ValueError("ledger_currency_invalid")
@@ -185,7 +185,8 @@ def append_economic_event(
         metadata=metadata,
     )
     fingerprint = _event_fingerprint(event)
-    ensure_economy_ledger_schema(conn)
+    # Schema setup is an explicit one-time startup/migration step; never run
+    # DDL or acquire a schema lock for each ledger write.
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             """
