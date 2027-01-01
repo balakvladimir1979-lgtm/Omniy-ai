@@ -123,6 +123,11 @@ def validate_patch(patch: str) -> None:
     ):
         raise ValueError("New, deleted, renamed, binary, or mode-changing files are not accepted in this first code-writing stage")
 
+def sandbox_test_command() -> list[str]:
+    """Run the complete backend test suite, not only the FastAPI entrypoint tests."""
+    return [sys.executable, "-m", "pytest", "-q"]
+
+
 def run_tests_in_sandbox() -> None:
     """Run tests on a disposable source copy without Git metadata or credentials."""
     with tempfile.TemporaryDirectory(prefix="omnia-selfdev-tests-") as temporary:
@@ -150,7 +155,7 @@ def run_tests_in_sandbox() -> None:
         test_env["HOME"] = str(sandbox_home)
         test_env["PYTHONNOUSERSITE"] = "1"
         run(
-            [sys.executable, "-m", "pytest", "-q", "test_main.py"],
+            sandbox_test_command(),
             cwd=test_root / "backend",
             env=test_env,
             timeout=600,
