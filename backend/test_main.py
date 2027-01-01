@@ -1057,6 +1057,7 @@ def test_chat_rejects_oversized_combined_history(monkeypatch):
 
 def test_provider_registry_lists_only_configured_provider_names(monkeypatch):
     monkeypatch.setattr(main, "API_KEY", "test-openai-key")
+    monkeypatch.setattr(main, "MODEL", "configured-test-model")
     providers = main.available_providers()
     assert providers
     assert any(provider["id"] == "openai" for provider in providers)
@@ -1120,6 +1121,7 @@ def test_kernel_tool_registry_does_not_label_readable_web_pages_as_verified_fact
 
 def test_tools_status_reports_agent_execution_mode_honestly(monkeypatch):
     monkeypatch.setattr(main, "API_KEY", "test-key")
+    monkeypatch.setattr(main, "MODEL", "configured-test-model")
     status = main.build_tools_status()
     assert status["team_orchestration"] is True
     assert status["agent_execution_mode"] == "coordinator → dependency-aware plan steps (sequential) or fallback parallel specialists (2 concurrent) → analyst"
@@ -1203,6 +1205,7 @@ def test_tools_status_exposes_runtime_metrics_as_non_durable_observations():
 def test_provider_order_includes_configured_groq_fallback(monkeypatch):
     monkeypatch.setattr(main, "PROVIDER_ORDER", ["openai"])
     monkeypatch.setattr(main, "API_KEY", "openai-test-key")
+    monkeypatch.setattr(main, "MODEL", "configured-test-model")
     monkeypatch.setitem(main.PROVIDER_CONFIG["groq"], "key", "groq-test-key")
     provider_ids = [item["id"] for item in main.available_providers()]
     assert "openai" in provider_ids
@@ -1410,6 +1413,7 @@ def test_prepare_image_variants_preserves_full_image_and_adds_detail_crops():
 
 def test_image_analysis_rejects_invalid_base64(monkeypatch):
     monkeypatch.setattr(main, "API_KEY", "test-provider-key")
+    monkeypatch.setattr(main, "MODEL", "configured-test-model")
     monkeypatch.setattr(main, "LOGIN_PASSWORD", "correct-password")
     monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
     login = client.post("/v1/session", json={"password": "correct-password"})
@@ -3152,6 +3156,7 @@ def test_kernel_idempotency_rejects_non_uuid_key(monkeypatch):
 
 def test_closed_kernel_is_reported_separately_from_team_orchestration(monkeypatch):
     monkeypatch.setattr(main, "API_KEY", "test-key")
+    monkeypatch.setattr(main, "MODEL", "configured-test-model")
     monkeypatch.setattr(main, "DATABASE_URL", "postgresql://unused")
     status = main.build_tools_status()
     assert status["closed_agent_kernel"] is True
@@ -11392,3 +11397,28 @@ def test_kernel_worker_activity_is_not_marked_when_lease_commit_fails(monkeypatc
         main.refresh_kernel_lease("commit-failure-run", "commit-failure-worker")
 
     assert main.app.state.kernel_worker_last_activity_at == 123.0
+
+def test_openai_provider_is_not_advertised_without_explicit_model(monkeypatch):
+    original = {key: value.copy() for key, value in main.PROVIDER_CONFIG.items()}
+    monkeypatch.setattr(main, "PROVIDER_CONFIG", original)
+    monkeypatch.setattr(main, "API_KEY", "test-openai-key")
+    monkeypatch.setattr(main, "MODEL", "")
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+
+    providers = main.available_providers()
+
+    assert not any(item["id"] == "openai" for item in providers)
+
+
+def test_openai_provider_uses_only_explicitly_configured_model(monkeypatch):
+    original = {key: value.copy() for key, value in main.PROVIDER_CONFIG.items()}
+    monkeypatch.setattr(main, "PROVIDER_CONFIG", original)
+    monkeypatch.setattr(main, "API_KEY", "test-openai-key")
+    monkeypatch.setattr(main, "MODEL", "configured-test-model")
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+
+    providers = main.available_providers()
+
+    openai = next(item for item in providers if item["id"] == "openai")
+    assert openai["model"] == "configured-test-model"
+
