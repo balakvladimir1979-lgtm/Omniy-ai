@@ -48,6 +48,11 @@ _ALLOWED: dict[str, FrozenSet[str]] = {
 _OWNER_APPROVAL_REQUIRED: FrozenSet[tuple[str, str]] = frozenset({
     ("awaiting_owner_approval", "approved"),
     ("approved", "in_progress"),
+    ("approved", "cancelled"),
+    ("in_progress", "cancelled"),
+    ("awaiting_payment", "payment_disputed"),
+    ("payment_disputed", "awaiting_payment"),
+    ("payment_disputed", "cancelled"),
     ("in_progress", "work_submitted"),
     ("work_submitted", "verified"),
     ("verified", "invoice_preparation_pending"),
