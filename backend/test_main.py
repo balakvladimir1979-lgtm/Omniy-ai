@@ -68,7 +68,7 @@ def test_open_bounded_image_rejects_excessive_decoded_pixels(monkeypatch):
     fake = FakeImage()
     monkeypatch.setattr(main.Image, "open", lambda *args, **kwargs: fake)
 
-    with pytest.raises(HTTPException) as error:
+    with pytest.raises(main.HTTPException) as error:
         main.open_bounded_image(b"image-header")
 
     assert error.value.status_code == 413
@@ -82,7 +82,7 @@ def test_open_bounded_image_maps_pillow_decompression_bomb(monkeypatch):
 
     monkeypatch.setattr(main.Image, "open", reject_image)
 
-    with pytest.raises(HTTPException) as error:
+    with pytest.raises(main.HTTPException) as error:
         main.open_bounded_image(b"image-header")
 
     assert error.value.status_code == 413
