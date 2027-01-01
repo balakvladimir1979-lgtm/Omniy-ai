@@ -77,7 +77,7 @@ def fetch_pr_diff(repo: str, number: int, token: str) -> tuple[dict, str, bool]:
         filename = str(item.get("filename", ""))
         status = str(item.get("status", "unknown"))
         patch = item.get("patch")
-        chunks.append(f"\n===== {filename} ({status}) =====\n{patch if patch is not None else '[patch unavailable]'}")
+        chunks.append(f"\n===== {filename} ({status}) =====\n{patch if patch is not None else '<PATCH_CONTENT_NOT_RETURNED>'}")
     diff = "\n".join(chunks)
     return pr, diff, missing_patch
 
