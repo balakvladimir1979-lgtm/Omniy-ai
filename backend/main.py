@@ -2484,6 +2484,9 @@ def annotate_memory_conflicts(items: list[dict[str, object]]) -> list[dict[str, 
         r"подключ\w*|верн\w*|обнаружен\w*|выполнен\w*|сохранен\w*|создан\w*|"
         r"активен|активна|активно|включен\w*|открыт\w*|закрыт\w*)"
         r"|\b(?:нет|отсутству\w*)\b"
+        r"|\b(?:isn|aren|wasn|weren|doesn|don|didn|hasn|haven|hadn|can|couldn|won|wouldn|shouldn|mustn)'t\s+"
+        r"(?:found|exist\w*|verified|work\w*|available|connected|valid|enabled|present|"
+        r"saved|created|active|open|closed|access)\b"
         r"|\b(?:is|are|was|were|does|do|did|has|have)\s+not\s+"
         r"(?:found|exist\w*|verified|work\w*|available|connected|valid|enabled|present|"
         r"saved|created|active|open|closed)\b"
@@ -2493,8 +2496,13 @@ def annotate_memory_conflicts(items: list[dict[str, object]]) -> list[dict[str, 
         re.IGNORECASE,
     )
     token_pattern = re.compile(r"[a-zа-яё0-9]{3,}")
-    negation_token_pattern = re.compile(r"\b(?:не|нет|not|no)\b", re.IGNORECASE)
+    negation_token_pattern = re.compile(
+        r"\b(?:не|нет|not|no|isn|aren|wasn|weren|doesn|don|didn|hasn|haven|hadn|"
+        r"can|couldn|won|wouldn|shouldn|mustn)'t\b",
+        re.IGNORECASE,
+    )
     russian_auxiliary_tokens = {"был", "была", "было", "были", "есть", "будет", "будут"}
+    english_auxiliary_tokens = {"is", "are", "was", "were", "does", "do", "did", "has", "have", "can"}
     # A negation belongs to its clause, not to the entire memory sentence.
     # Split only at strong clause boundaries; do not attempt full NLP parsing.
     clause_split_pattern = re.compile(
@@ -2510,7 +2518,7 @@ def annotate_memory_conflicts(items: list[dict[str, object]]) -> list[dict[str, 
             tokens = set(token_pattern.findall(negation_token_pattern.sub(" ", clause)))
             # Auxiliary tense words should not lower similarity when one memory
             # says "найден", while another says "не был найден".
-            tokens.difference_update(russian_auxiliary_tokens)
+            tokens.difference_update(russian_auxiliary_tokens | english_auxiliary_tokens)
             if len(tokens) < 2:
                 continue
             clauses.append((bool(negation_pattern.search(clause)), tokens))
