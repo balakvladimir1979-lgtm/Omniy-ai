@@ -2232,6 +2232,60 @@ def test_kernel_heartbeat_retries_transient_database_errors_quickly(monkeypatch)
     assert delays == [30, 5, 30]
 
 
+def test_kernel_heartbeat_bounds_a_stalled_lease_renewal(monkeypatch):
+    import asyncio
+
+    async def stalled_refresh(run_id, worker_id):
+        await asyncio.Event().wait()
+
+    async def immediate_sleep(seconds):
+        await asyncio.sleep(0)
+
+    monkeypatch.setattr(main, "refresh_kernel_lease_async", stalled_refresh)
+    monkeypatch.setattr(main.asyncio, "sleep", immediate_sleep)
+    with pytest.raises(main.KernelLeaseLost, match="could not confirm lease"):
+        asyncio.run(main.kernel_run_heartbeat("run-123", "worker-1", lease_safety_window=0.05))
+
+
+def test_kernel_heartbeat_counts_safety_window_from_renewal_start(monkeypatch):
+    import asyncio
+
+    elapsed = [0.0]
+    timeouts = []
+    calls = [0]
+    real_sleep = asyncio.sleep
+
+    async def immediate_sleep(seconds):
+        await real_sleep(0)
+
+    async def slow_refresh(run_id, worker_id):
+        calls[0] += 1
+        elapsed[0] += 40.0
+        if calls[0] == 1:
+            return True
+        if calls[0] == 2:
+            raise RuntimeError("temporary database outage")
+        return False
+
+    async def record_wait_for(awaitable, timeout):
+        timeouts.append(timeout)
+        return await awaitable
+
+    monkeypatch.setattr(main, "refresh_kernel_lease_async", slow_refresh)
+    monkeypatch.setattr(main.asyncio, "sleep", immediate_sleep)
+    monkeypatch.setattr(main.asyncio, "wait_for", record_wait_for)
+
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        real_time = loop.time
+        monkeypatch.setattr(loop, "time", lambda: real_time() + elapsed[0])
+        with pytest.raises(main.KernelLeaseLost):
+            await main.kernel_run_heartbeat("run-123", "worker-1", lease_safety_window=75.0)
+
+    asyncio.run(scenario())
+    assert timeouts[:2] == [75.0, 35.0]
+
+
 def test_kernel_persistence_requires_worker_identity_before_database_access(monkeypatch):
     def unexpected_connection():
         raise AssertionError("database must not be touched without a worker identity")
