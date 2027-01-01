@@ -73,6 +73,26 @@ class OrderLifecycleTests(unittest.TestCase):
         )
         self.assertEqual((paid.status, paid.revision), ("paid", 8))
 
+
+    def test_cancellation_and_payment_disputes_require_owner_approval(self):
+        cases = [
+            (OrderState("o1", "owner", "approved", 1), "cancelled"),
+            (OrderState("o1", "owner", "in_progress", 1), "cancelled"),
+            (OrderState("o1", "owner", "awaiting_payment", 1), "payment_disputed"),
+            (OrderState("o1", "owner", "payment_disputed", 1), "awaiting_payment"),
+        ]
+        for current, target in cases:
+            with self.assertRaisesRegex(OrderTransitionError, "owner_approval_required"):
+                validate_transition(
+                    current, owner_id="owner", expected_revision=1,
+                    next_status=target,
+                )
+            updated = validate_transition(
+                current, owner_id="owner", expected_revision=1,
+                next_status=target, owner_approval_verified=True,
+            )
+            self.assertEqual(updated.status, target)
+
     def test_terminal_states_cannot_be_reopened(self):
         with self.assertRaisesRegex(OrderTransitionError, "transition_not_allowed"):
             validate_transition(
