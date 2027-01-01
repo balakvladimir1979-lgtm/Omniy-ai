@@ -48,6 +48,8 @@ def append_verified_order_payment(
     if verified is not True:
         raise ValueError("economy_payment_evidence_rejected")
 
+    if metadata is not None and not isinstance(metadata, Mapping):
+        raise ValueError("economy_payment_metadata_invalid")
     event_metadata = dict(metadata or {})
     event_metadata.update({
         "order_id": order_id,
