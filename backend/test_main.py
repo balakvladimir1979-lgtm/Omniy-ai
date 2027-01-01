@@ -252,7 +252,7 @@ def test_pdf_extraction_discloses_page_limit(monkeypatch):
 def test_docx_extraction_stops_at_global_text_budget(monkeypatch):
     from io import BytesIO
 
-    monkeypatch.setattr(main, "MAX_ATTACHMENT_TEXT", 8)
+    monkeypatch.setattr(main, "MAX_ATTACHMENT_TEXT", 128)
     document = (
         '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
         '<w:body><w:p><w:r><w:t>abcdefghijk</w:t></w:r></w:p>'
@@ -262,14 +262,16 @@ def test_docx_extraction_stops_at_global_text_budget(monkeypatch):
     with main.ZipFile(buffer, "w") as archive:
         archive.writestr("word/document.xml", document)
     result = main.extract_attachment_text("sample.docx", buffer.getvalue())
-    assert result == "abcdefgh"
+    assert result.startswith("abcdefgh")
+    assert main.DOCX_LIMIT_NOTICE in result
+    assert "must-not-appear" not in result
     assert len(result) <= main.MAX_ATTACHMENT_TEXT
 
 
 def test_pptx_extraction_stops_at_global_text_budget(monkeypatch):
     from io import BytesIO
 
-    monkeypatch.setattr(main, "MAX_ATTACHMENT_TEXT", 8)
+    monkeypatch.setattr(main, "MAX_ATTACHMENT_TEXT", 128)
     slide = (
         '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
         'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
@@ -280,7 +282,9 @@ def test_pptx_extraction_stops_at_global_text_budget(monkeypatch):
         archive.writestr("ppt/slides/slide1.xml", slide)
         archive.writestr("ppt/slides/slide2.xml", slide.replace("abcdefghijk", "must-not-appear"))
     result = main.extract_attachment_text("sample.pptx", buffer.getvalue())
-    assert result == "abcdefgh"
+    assert result.startswith("abcdefgh")
+    assert main.PPTX_TEXT_LIMIT_NOTICE in result
+    assert "must-not-appear" not in result
     assert len(result) <= main.MAX_ATTACHMENT_TEXT
 
 
