@@ -43,9 +43,14 @@ jobs:
           OMNIA_SELFDEV_MODEL: ${{ vars.OMNIA_SELFDEV_MODEL }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          test -n "$OPENAI_API_KEY" || { echo "Missing OPENAI_API_KEY" >&2; exit 1; }
-          test -n "$OMNIA_SELFDEV_MODEL" || { echo "Missing OMNIA_SELFDEV_MODEL" >&2; exit 1; }
-          test -n "$GH_TOKEN" || { echo "Missing GH_TOKEN" >&2; exit 1; }
+          missing=()
+          [ -n "$OPENAI_API_KEY" ] || missing+=("OPENAI_API_KEY")
+          [ -n "$OMNIA_SELFDEV_MODEL" ] || missing+=("OMNIA_SELFDEV_MODEL")
+          [ -n "$GH_TOKEN" ] || missing+=("GH_TOKEN")
+          if [ "${#missing[@]}" -gt 0 ]; then
+            printf 'Missing audit configuration: %s\\n' "${missing[*]}" >&2
+            exit 1
+          fi
       - name: Audit generated PR without executing its code
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
