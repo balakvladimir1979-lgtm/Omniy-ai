@@ -78,3 +78,5 @@ The adapter does not open its own connection, commit transactions, expose an
 HTTP route, or move funds. The caller must provide an authenticated owner
 context, a transaction, and verified evidence. API integration and real
 PostgreSQL trigger tests remain separate required stages.
+
+Schema creation is an explicit startup/migration operation via `ensure_economy_ledger_schema(conn)`; ledger writes do not run DDL or take schema locks per event. The caller owns schema lifecycle and the transaction boundary.
