@@ -8,13 +8,13 @@ executes paid work, accepts contracts, issues invoices or moves money.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Callable, Protocol
+from typing import Any, Callable, Protocol
 
 from omnia_economy_order_lifecycle import OrderState, validate_transition
 
 
-ApprovalVerifier = Callable[[str, str, str, str, int], bool]
-PaymentEvidenceVerifier = Callable[[str, str, str], bool]
+ApprovalVerifier = Callable[[Any, str, str, str, str, int], bool]
+PaymentEvidenceVerifier = Callable[[Any, str, str, str], bool]
 
 
 class OrderPersistence(Protocol):
@@ -26,11 +26,14 @@ class OrderPersistence(Protocol):
         approval_id: str | None,
         approval_verifier: ApprovalVerifier,
         payment_evidence_id: str | None,
+        payment_evidence_verifier: PaymentEvidenceVerifier | None,
     ) -> bool:
         """Atomically verify+consume approval (if required) and CAS-save state.
 
-        Implementations MUST perform approval verification/consumption and
-        owner/order/revision compare-and-swap in the same DB transaction.
+        Implementations MUST perform approval verification/consumption,
+        payment-evidence verification/claim (when required), and owner/order/
+        revision compare-and-swap in the same DB transaction. Verifiers receive
+        the transaction connection so they cannot silently use another store.
         Return False without consuming approval if the state CAS cannot commit.
         """
         ...
@@ -75,10 +78,9 @@ def transition_order(
     if needs_approval and not approval_id:
         raise OrderServiceError("owner_approval_invalid_or_unavailable")
 
-    # First reject structurally invalid transitions without consuming any
-    # approval or querying a payment provider. The pure validator's evidence
-    # flag only permits constructing the candidate state; trusted evidence is
-    # checked immediately afterwards and before the transactional commit.
+    # Reject structurally invalid transitions before persistence. Approval
+    # and payment evidence are verified/consumed by the adapter inside its
+    # transaction to prevent time-of-check/time-of-use races.
     updated = validate_transition(
         current,
         owner_id=owner_id,
@@ -91,8 +93,6 @@ def transition_order(
     if next_status == "paid":
         if not payment_evidence_id or not callable(verify_payment_evidence):
             raise OrderServiceError("verified_payment_evidence_required")
-        if not verify_payment_evidence(owner_id, payment_evidence_id, current.order_id):
-            raise OrderServiceError("verified_payment_evidence_required")
 
     committed = persistence.commit_transition(
         current,
@@ -100,6 +100,7 @@ def transition_order(
         approval_id=approval_id,
         approval_verifier=verify_approval,
         payment_evidence_id=payment_evidence_id,
+        payment_evidence_verifier=verify_payment_evidence,
     )
     if not committed:
         raise OrderServiceError("approval_or_concurrent_update_rejected")
