@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Issue-approved, branch-only OMNIA code-writing agent."""
 from __future__ import annotations
-import json, os, re, subprocess, sys, urllib.error, urllib.request
+import json, os, re, shutil, subprocess, sys, tempfile, urllib.error, urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -11,6 +11,7 @@ MAX_INPUT_CHARS = 72_000
 MAX_PATCH_CHARS = 24_000
 ALLOWED_PATH = re.compile(r"^(backend|scripts|docs)/[A-Za-z0-9_./-]+\.(py|md)$")
 FORBIDDEN_PARTS = {".", "..", ".github", ".git"}
+FORBIDDEN_FILES = {"omnia_self_development_agent.py", "omnia_self_development_review.py", "test_omnia_self_development_agent.py"}
 
 def run(args: list[str], *, cwd: Path = ROOT, env: dict | None = None, timeout: int = 180) -> str:
     result = subprocess.run(args, cwd=cwd, env=env, text=True, capture_output=True, check=True, timeout=timeout)
@@ -104,10 +105,41 @@ def validate_patch(patch: str) -> None:
             not ALLOWED_PATH.fullmatch(name)
             or any(part in FORBIDDEN_PARTS for part in path.parts)
             or path.is_absolute()
+            or path.name in FORBIDDEN_FILES
         ):
             raise ValueError(f"Patch attempts to modify a disallowed path: {name}")
     if re.search(r"^(?:---|\\+\\+\\+) /dev/null$", patch, flags=re.MULTILINE) or "GIT binary patch" in patch:
         raise ValueError("New, deleted, or binary files are not accepted in this first code-writing stage")
+
+def run_tests_in_sandbox() -> None:
+    """Run tests on a disposable source copy without Git metadata or credentials."""
+    with tempfile.TemporaryDirectory(prefix="omnia-selfdev-tests-") as temporary:
+        test_root = Path(temporary) / "project"
+        test_root.mkdir()
+        tracked = run(["git", "ls-files", "-z"])
+        for relative in tracked.split("\\0"):
+            if not relative:
+                continue
+            source = ROOT / relative
+            destination = test_root / relative
+            if source.is_symlink():
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.symlink_to(os.readlink(source))
+            elif source.is_file():
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, destination)
+
+        test_env = {
+            key: value for key, value in os.environ.items()
+            if not any(marker in key.upper() for marker in ("TOKEN", "SECRET", "PASSWORD", "API_KEY", "CREDENTIAL"))
+        }
+        run(
+            [sys.executable, "-m", "pytest", "-q", "test_main.py"],
+            cwd=test_root / "backend",
+            env=test_env,
+            timeout=600,
+        )
+
 
 def main() -> int:
     token = os.environ.get("GH_TOKEN", "").strip()
@@ -144,7 +176,7 @@ def main() -> int:
     py_files = [name for name in changed if name.endswith(".py")]
     if py_files:
         run([sys.executable, "-m", "py_compile", *py_files], timeout=120)
-    run([sys.executable, "-m", "pytest", "-q", "test_main.py"], cwd=ROOT / "backend", timeout=600)
+    run_tests_in_sandbox()
     run(["git", "checkout", "-b", branch])
     run(["git", "config", "user.name", "OMNIA Self-Development"])
     run(["git", "config", "user.email", "omnia-self-development[bot]@users.noreply.github.com"])
