@@ -212,7 +212,7 @@ def test_agent_requires_enforced_human_review_and_no_force_push_or_deletion(monk
             "enforce_admins": {"enabled": True},
             "allow_force_pushes": {"enabled": False},
             "allow_deletions": {"enabled": False},
-            "required_status_checks": {"strict": True, "contexts": ["Backend checks"], "checks": []},
+            "required_status_checks": {"strict": True, "contexts": list(AGENT.REQUIRED_MAIN_CHECKS), "checks": []},
         }
     monkeypatch.setattr(AGENT, "github_json", response)
     AGENT.require_protected_main_branch("github-token")
@@ -228,7 +228,7 @@ def test_agent_rejects_protection_without_required_approval(monkeypatch):
             "enforce_admins": {"enabled": True},
             "allow_force_pushes": {"enabled": False},
             "allow_deletions": {"enabled": False},
-            "required_status_checks": {"strict": True, "contexts": ["Backend checks"], "checks": []},
+            "required_status_checks": {"strict": True, "contexts": list(AGENT.REQUIRED_MAIN_CHECKS), "checks": []},
         }
     monkeypatch.setattr(AGENT, "github_json", response)
     try:
@@ -249,7 +249,7 @@ def test_agent_rejects_protection_that_does_not_enforce_admins(monkeypatch):
             "enforce_admins": {"enabled": False},
             "allow_force_pushes": {"enabled": False},
             "allow_deletions": {"enabled": False},
-            "required_status_checks": {"strict": True, "contexts": ["Backend checks"], "checks": []},
+            "required_status_checks": {"strict": True, "contexts": list(AGENT.REQUIRED_MAIN_CHECKS), "checks": []},
         }
     monkeypatch.setattr(AGENT, "github_json", response)
     try:
@@ -300,7 +300,7 @@ def test_agent_rejects_pull_request_approval_bypass_actors(monkeypatch):
             "enforce_admins": {"enabled": True},
             "allow_force_pushes": {"enabled": False},
             "allow_deletions": {"enabled": False},
-            "required_status_checks": {"strict": True, "contexts": ["Backend checks"], "checks": []},
+            "required_status_checks": {"strict": True, "contexts": list(AGENT.REQUIRED_MAIN_CHECKS), "checks": []},
         }
     monkeypatch.setattr(AGENT, "github_json", response)
     try:
@@ -321,7 +321,7 @@ def test_agent_rejects_missing_or_non_strict_required_status_checks(monkeypatch)
             "enforce_admins": {"enabled": True},
             "allow_force_pushes": {"enabled": False},
             "allow_deletions": {"enabled": False},
-            "required_status_checks": {"strict": False, "contexts": ["Backend checks"], "checks": []},
+            "required_status_checks": {"strict": False, "contexts": list(AGENT.REQUIRED_MAIN_CHECKS), "checks": []},
         }
     monkeypatch.setattr(AGENT, "github_json", response)
     try:
@@ -330,3 +330,24 @@ def test_agent_rejects_missing_or_non_strict_required_status_checks(monkeypatch)
         assert "require strict status checks" in str(error)
     else:
         raise AssertionError("non-strict required status checks were accepted")
+
+
+def test_agent_rejects_branch_protection_missing_omnia_required_checks(monkeypatch):
+    monkeypatch.setattr(AGENT.os, "environ", {"GITHUB_REPOSITORY": "owner/repo"})
+    def response(path, token):
+        if path.endswith("/branches/main"):
+            return {"protected": True}
+        return {
+            "required_pull_request_reviews": {"required_approving_review_count": 1},
+            "enforce_admins": {"enabled": True},
+            "allow_force_pushes": {"enabled": False},
+            "allow_deletions": {"enabled": False},
+            "required_status_checks": {"strict": True, "contexts": ["Backend checks"], "checks": []},
+        }
+    monkeypatch.setattr(AGENT, "github_json", response)
+    try:
+        AGENT.require_protected_main_branch("branch-protection-read-token")
+    except RuntimeError as error:
+        assert "OMNIA backend tests" in str(error)
+    else:
+        raise AssertionError("incomplete required CI check set was accepted")
