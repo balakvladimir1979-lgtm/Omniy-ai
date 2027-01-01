@@ -31,3 +31,13 @@ def test_partial_review_configuration_fails_closed():
     assert REVIEWER.missing_review_configuration(
         "github-token", "openai-key", ""
     ) == ["OMNIA_SELFDEV_MODEL"]
+
+
+def test_main_returns_failure_before_github_side_effects_when_unconfigured(monkeypatch):
+    monkeypatch.setattr(REVIEWER.os, "environ", {})
+    monkeypatch.setattr(
+        REVIEWER,
+        "run",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("GitHub command must not run")),
+    )
+    assert REVIEWER.main() == 2
