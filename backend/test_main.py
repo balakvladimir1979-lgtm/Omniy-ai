@@ -176,6 +176,77 @@ def test_pptx_extraction_discloses_slide_limit(monkeypatch):
     assert len(result) <= main.MAX_ATTACHMENT_TEXT
 
 
+def test_xlsx_extraction_discloses_text_limit_and_closes_workbook(monkeypatch):
+    import openpyxl
+    from io import BytesIO
+
+    class FakeSheet:
+        def __init__(self, title, rows):
+            self.title = title
+            self.rows = rows
+            self.iterated = False
+            self.max_row = len(rows)
+            self.max_column = 1
+
+        def iter_rows(self, **kwargs):
+            self.iterated = True
+            yield from self.rows
+
+    first = FakeSheet("first", [("x" * 600,) for _ in range(30)])
+    second = FakeSheet("second", [("must-not-be-read",)])
+
+    class FakeWorkbook:
+        worksheets = [first, second]
+        closed = False
+
+        def close(self):
+            self.closed = True
+
+    workbook = FakeWorkbook()
+    monkeypatch.setattr(openpyxl, "load_workbook", lambda *args, **kwargs: workbook)
+    payload = BytesIO()
+    with main.ZipFile(payload, "w") as archive:
+        archive.writestr("xl/workbook.xml", "<workbook/>")
+
+    extracted = main.extract_attachment_text("sample.xlsx", payload.getvalue())
+    assert len(extracted) <= main.MAX_ATTACHMENT_TEXT
+    assert main.XLSX_LIMIT_NOTICE in extracted
+    assert main.attachment_extraction_was_truncated(extracted)
+    assert first.iterated
+    assert not second.iterated
+    assert workbook.closed
+
+
+def test_xlsx_extraction_discloses_sheet_and_dimension_limits(monkeypatch):
+    import openpyxl
+    from io import BytesIO
+
+    class FakeSheet:
+        title = "large"
+        max_row = 501
+        max_column = 31
+
+        def iter_rows(self, **kwargs):
+            yield ("visible",)
+
+    class FakeWorkbook:
+        worksheets = [FakeSheet()] + [FakeSheet() for _ in range(20)]
+
+        def close(self):
+            self.closed = True
+
+    workbook = FakeWorkbook()
+    monkeypatch.setattr(openpyxl, "load_workbook", lambda *args, **kwargs: workbook)
+    payload = BytesIO()
+    with main.ZipFile(payload, "w") as archive:
+        archive.writestr("xl/workbook.xml", "<workbook/>")
+
+    extracted = main.extract_attachment_text("sample.xlsx", payload.getvalue())
+    assert main.XLSX_LIMIT_NOTICE in extracted
+    assert main.attachment_extraction_was_truncated(extracted)
+    assert workbook.closed
+
+
 def test_attachment_extraction_truncation_flag_includes_pdf_page_notice(monkeypatch):
     monkeypatch.setattr(main, "MAX_ATTACHMENT_TEXT", 8000)
     partial_pdf_text = "first page\\n" + main.PDF_PAGE_LIMIT_NOTICE
