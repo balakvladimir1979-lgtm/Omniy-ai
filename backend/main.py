@@ -2764,8 +2764,17 @@ def format_memory_for_prompt(item: dict[str, object]) -> str:
             "submitted_by": str(record.get("submitted_by") or "unknown")[:80],
             "trust_boundary": "submitted_source_metadata_not_independent_proof",
         })
+    created_at = item.get("created_at")
+    if isinstance(created_at, datetime):
+        created_at_value = created_at.isoformat()
+    elif isinstance(created_at, str):
+        created_at_value = created_at.strip()[:80]
+    else:
+        created_at_value = ""
+
     return _encode_untrusted_memory_payload({
         "record_type": "retrieved_memory",
+        "created_at": created_at_value,
         "memory_kind": kind,
         "source": source,
         "confidence": confidence_value,
