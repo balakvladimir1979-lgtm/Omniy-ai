@@ -8137,6 +8137,29 @@ def test_memory_graph_diagnostics_report_relation_count(monkeypatch):
     assert diagnostics["memory"]["relation_count"] == 7
 
 
+def test_system_diagnostics_reports_unresolved_delivery_counts(monkeypatch):
+    class Result:
+        def __init__(self, count): self.row = {"count": count}
+        def fetchone(self): return self.row
+
+    class Connection:
+        def __init__(self, count): self.count = count
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, query, params=None):
+            assert "delivery_unknown" in query
+            return Result(self.count)
+
+    monkeypatch.setattr(main, "DATABASE_URL", "postgresql://test/db")
+    monkeypatch.setattr(main, "telegram_update_connection", lambda: Connection(3))
+    monkeypatch.setattr(main, "reminder_connection", lambda: Connection(2))
+    diagnostics = main.system_diagnostics(None)
+    assert diagnostics["delivery_outcomes"] == {
+        "telegram": {"ready": True, "unknown_count": 3},
+        "push": {"ready": True, "unknown_count": 2},
+    }
+
+
 def test_memory_graph_controls_are_available_in_creator_memory_ui():
     app_js = (main.STATIC_DIR / "app.js").read_text(encoding="utf-8")
     styles = (main.STATIC_DIR / "styles.css").read_text(encoding="utf-8")
