@@ -1,0 +1,57 @@
+name: Build OMNIA source bundle
+
+on:
+  push:
+    branches:
+      - bundle/omnia-source-export-20270101
+
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: main
+      - name: Fetch every repository branch
+        run: |
+          git fetch origin '+refs/heads/*:refs/remotes/origin/*' --prune
+          git fetch origin '+refs/pull/*/head:refs/remotes/origin/pr/*' || true
+      - name: Create and verify Git bundle
+        run: |
+          mkdir -p dist
+          git bundle create dist/omnia-ai-all-sources.bundle --all
+          git bundle verify dist/omnia-ai-all-sources.bundle
+          {
+            echo "# OMNIA AI source bundle"
+            echo
+            echo "Repository: https://github.com/balakvladimir1979-lgtm/Omniy-ai"
+            echo "Main checkpoint: $(git rev-parse refs/remotes/origin/main)"
+            echo
+            echo "This bundle preserves Git history and all fetched branch refs."
+            echo "Open PR work remains in its own branch; no PR was merged for this export."
+            echo
+            echo "## Included refs"
+            git for-each-ref --format='- %(refname:short) %(objectname)' refs/remotes/origin refs/heads
+            echo
+            echo "## Restore"
+            echo 'git clone omnia-ai-all-sources.bundle OMNIA-AI'
+            echo 'cd OMNIA-AI'
+            echo 'git branch -a'
+          } > dist/README-RESTORE.md
+      - name: Package archive
+        run: |
+          cd dist
+          zip -9 omnia-ai-source-archive.zip omnia-ai-all-sources.bundle README-RESTORE.md
+          sha256sum omnia-ai-source-archive.zip > SHA256SUMS.txt
+      - name: Upload source archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: omnia-ai-source-archive
+          path: dist/omnia-ai-source-archive.zip
+          if-no-files-found: error
+          retention-days: 30
