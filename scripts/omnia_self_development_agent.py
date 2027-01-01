@@ -59,14 +59,22 @@ def require_protected_main_branch(token: str) -> None:
     approvals = reviews.get("required_approving_review_count", 0)
     bypass = reviews.get("bypass_pull_request_allowances") or {}
     bypass_actors = sum(len(bypass.get(key) or []) for key in ("apps", "teams", "users"))
+    status_checks = protection.get("required_status_checks") or {}
+    required_contexts = status_checks.get("contexts") or []
+    required_check_apps = status_checks.get("checks") or []
+    has_required_checks = bool(required_contexts or required_check_apps)
+    strict_checks = status_checks.get("strict") is True
     enforce_admins = (protection.get("enforce_admins") or {}).get("enabled") is True
     force_pushes = (protection.get("allow_force_pushes") or {}).get("enabled") is True
     deletions = (protection.get("allow_deletions") or {}).get("enabled") is True
-    if approvals < 1 or not enforce_admins or force_pushes or deletions or bypass_actors:
+    if (
+        approvals < 1 or not enforce_admins or force_pushes or deletions
+        or bypass_actors or not has_required_checks or not strict_checks
+    ):
         raise RuntimeError(
             "Code-writing is disabled: main must require at least one pull-request approval, "
-            "enforce the rule for administrators, disallow force-pushes and branch deletion, "
-            "and have no pull-request approval bypass actors."
+            "enforce the rule for administrators, require strict status checks, disallow "
+            "force-pushes and branch deletion, and have no pull-request approval bypass actors."
         )
 
 def collect_source_snapshot() -> str:
