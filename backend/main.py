@@ -64,7 +64,7 @@ except ImportError:
 logger = logging.getLogger("omnia")
 
 APP_NAME = "OMNIA AI API"
-MODEL = os.getenv("OPENAI_MODEL", "gpt-6-luna")
+MODEL = os.getenv("OPENAI_MODEL", "").strip()
 API_KEY = os.getenv("OPENAI_API_KEY", "")
 
 # Multi-provider model router. Credentials are read only from server environment.
@@ -329,7 +329,9 @@ def available_providers() -> list[dict[str, str]]:
                     _provider_cooldowns.pop(old_id, None)
             continue
         config = PROVIDER_CONFIG.get(name)
-        if config and config.get("key"):
+        # A configured key without an explicit model is not a usable route.
+        # Never advertise a guessed or placeholder model identifier.
+        if config and config.get("key") and config.get("model"):
             available.append({"id": name, "name": labels.get(name, name), "model": config["model"]})
     return available
 
