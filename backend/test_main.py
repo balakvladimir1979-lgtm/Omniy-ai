@@ -6706,15 +6706,18 @@ def test_memory_retention_cleanup_preserves_items_with_verification_events():
 
 
 def test_memory_verifier_token_cannot_access_standard_creator_api(monkeypatch):
+    monkeypatch.setattr(main, "LOGIN_PASSWORD", "creator-password-123")
     monkeypatch.setattr(main, "MEMORY_VERIFIER_PASSWORD", "verifier-password-123")
     monkeypatch.setattr(main, "MEMORY_VERIFIER_ID", "independent-reviewer-1")
     monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
-    login = client.post("/v1/memory/verifier/session", json={"password": "verifier-password-123"})
+    creator = client.post("/v1/session", json={"password": "creator-password-123"})
+    verifier = client.post("/v1/memory/verifier/session", headers={
+        "Authorization": f"Bearer {creator.json()['access_token']}"
+    }, json={"password": "verifier-password-123"})
     response = client.get("/v1/tools", headers={
-        "Authorization": f"Bearer {login.json()['access_token']}"
+        "Authorization": f"Bearer {verifier.json()['access_token']}"
     })
     assert response.status_code == 403
-
 
 def test_memory_verification_audit_history_requires_creator_session():
     response = client.get("/v1/memory/1/verification-events")
@@ -6779,19 +6782,24 @@ def test_memory_verification_requires_dedicated_verifier_session():
 
 
 def test_memory_verification_requires_two_unique_evidence_ids(monkeypatch):
+    monkeypatch.setattr(main, "LOGIN_PASSWORD", "creator-password-123")
     monkeypatch.setattr(main, "MEMORY_VERIFIER_PASSWORD", "verifier-password-123")
     monkeypatch.setattr(main, "MEMORY_VERIFIER_ID", "independent-reviewer-1")
     monkeypatch.setattr(main, "SESSION_SECRET", "test-session-secret-that-is-at-least-32-bytes")
-    login = client.post("/v1/memory/verifier/session", json={"password": "verifier-password-123"})
+    creator = client.post("/v1/session", json={"password": "creator-password-123"})
+    creator_token = creator.json()["access_token"]
+    verifier = client.post("/v1/memory/verifier/session", headers={
+        "Authorization": f"Bearer {creator_token}"
+    }, json={"password": "verifier-password-123"})
     response = client.post("/v1/memory/1/verification", headers={
-        "Authorization": f"Bearer {login.json()['access_token']}"
+        "Authorization": f"Bearer {creator_token}",
+        "X-OMNIA-Memory-Verifier-Authorization": f"Bearer {verifier.json()['access_token']}",
     }, json={
         "verification_status": "verified",
         "evidence_ids": [1, 1],
         "rationale": "Проверены два источника и сопоставлены исходные сведения."
     })
     assert response.status_code == 422
-
 
 def test_memory_verification_records_auditable_decision_atomically(monkeypatch):
     from datetime import datetime, timezone
