@@ -3197,7 +3197,7 @@ def search_memory(q: str = "", limit: int = 8, _: None = Depends(require_session
         "items": items,
         "method": "postgres_simple_and_russian_full_text_plus_keyword_ranking",
         "diagnostics": diagnostics,
-        "completeness": "partial" if diagnostics else "complete",
+        "completeness": "partial" if diagnostics else "complete_within_configured_limits",
     }
 
 
