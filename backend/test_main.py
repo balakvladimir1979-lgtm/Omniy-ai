@@ -76,6 +76,19 @@ def test_pptx_extraction_stops_at_global_text_budget(monkeypatch):
     assert len(result) <= main.MAX_ATTACHMENT_TEXT
 
 
+def test_html_extraction_omits_script_and_style_content():
+    html = (
+        "<html><head><style>body { display: none }</style>"
+        "<script>stealCredentials()</script></head>"
+        "<body><p>Visible document text</p><!-- hidden comment --></body></html>"
+    )
+    result = main.extract_attachment_text("sample.html", html.encode())
+    assert "Visible document text" in result
+    assert "stealCredentials" not in result
+    assert "display: none" not in result
+    assert "hidden comment" not in result
+
+
 def test_office_archive_expansion_limits_reject_oversized_member(monkeypatch):
     from io import BytesIO
 
