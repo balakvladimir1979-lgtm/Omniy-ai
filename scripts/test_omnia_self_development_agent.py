@@ -1,0 +1,153 @@
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+
+MODULE_PATH = Path(__file__).with_name("omnia_self_development_agent.py")
+SPEC = importlib.util.spec_from_file_location("omnia_self_development_agent", MODULE_PATH)
+assert SPEC and SPEC.loader
+AGENT = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(AGENT)
+
+
+def patch_for(path: str) -> str:
+    return (
+        f"diff --git a/{path} b/{path}\n"
+        f"--- a/{path}\n+++ b/{path}\n"
+        "@@ -1 +1 @@\n-old\n+new\n"
+    )
+
+
+def test_accepts_patch_inside_backend_python_scope():
+    AGENT.validate_patch(patch_for("backend/omnia_logic.py"))
+
+
+def test_rejects_workflow_or_configuration_changes():
+    for path in (".github/workflows/release.yml", "backend/.env", "README.md", "pyproject.toml"):
+        try:
+            AGENT.validate_patch(patch_for(path))
+        except ValueError:
+            continue
+        raise AssertionError(f"disallowed path accepted: {path}")
+
+
+def test_rejects_parent_path_traversal():
+    try:
+        AGENT.validate_patch(patch_for("backend/../../.github/workflows/x.yml"))
+    except ValueError:
+        return
+    raise AssertionError("path traversal patch was accepted")
+
+
+def test_rejects_new_files_in_initial_stage():
+    patch = (
+        "diff --git a/backend/new_module.py b/backend/new_module.py\n"
+        "--- /dev/null\n+++ b/backend/new_module.py\n"
+        "@@ -0,0 +1 @@\n+print('new')\n"
+    )
+    try:
+        AGENT.validate_patch(patch)
+    except ValueError:
+        return
+    raise AssertionError("new-file patch was accepted")
+
+
+def test_rejects_empty_and_oversized_patches():
+    for patch in ("", "x" * (AGENT.MAX_PATCH_CHARS + 1)):
+        try:
+            AGENT.validate_patch(patch)
+        except ValueError:
+            continue
+        raise AssertionError("invalid patch was accepted")
+
+def test_rejects_self_modification_of_agent_and_guard_tests():
+    for path in (
+        "scripts/omnia_self_development_agent.py",
+        "scripts/omnia_self_development_review.py",
+        "scripts/test_omnia_self_development_agent.py",
+    ):
+        try:
+            AGENT.validate_patch(patch_for(path))
+        except ValueError:
+            continue
+        raise AssertionError(f"protected self-development file accepted: {path}")
+
+
+def test_rejects_file_deletions():
+    patch = (
+        "diff --git a/backend/omnia_logic.py b/backend/omnia_logic.py\\n"
+        "--- a/backend/omnia_logic.py\\n+++ /dev/null\\n"
+        "@@ -1 +0,0 @@\\n-old\\n"
+    )
+    try:
+        AGENT.validate_patch(patch)
+    except ValueError:
+        return
+    raise AssertionError("file deletion patch was accepted")
+
+def test_rejects_mode_changes_and_renames():
+    for header in (
+        "new mode 120000\n",
+        "rename from backend/omnia_logic.py\nrename to docs/renamed.md\n",
+        "old mode 100644\nnew mode 100755\n",
+    ):
+        patch = patch_for("backend/omnia_logic.py").replace(
+            "@@ -1 +1 @@\n", header + "@@ -1 +1 @@\n"
+        )
+        try:
+            AGENT.validate_patch(patch)
+        except ValueError:
+            continue
+        raise AssertionError(f"mode/rename header accepted: {header!r}")
+
+
+def test_rejects_symlink_paths_and_nonexistent_targets(tmp_path, monkeypatch):
+    root = tmp_path / "repo"
+    backend = root / "backend"
+    backend.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "target.py").write_text("value = 1\n", encoding="utf-8")
+    (backend / "linked").symlink_to(outside, target_is_directory=True)
+    (backend / "safe.py").write_text("value = 1\n", encoding="utf-8")
+    monkeypatch.setattr(AGENT, "ROOT", root)
+
+    try:
+        AGENT.validate_patch(patch_for("backend/linked/target.py"))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("symlink traversal was accepted")
+
+    try:
+        AGENT.validate_patch(patch_for("backend/not_created.py"))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("new target path was accepted")
+
+
+def test_sandbox_runs_complete_backend_suite():
+    assert AGENT.sandbox_test_command() == [
+        AGENT.sys.executable, "-m", "pytest", "-q"
+    ]
+
+
+def test_source_snapshot_skips_symlinked_files(tmp_path, monkeypatch):
+    root = tmp_path / "repo"
+    scripts = root / "scripts"
+    scripts.mkdir(parents=True)
+    outside = tmp_path / "outside.md"
+    outside.write_text("PRIVATE_OUTSIDE_CONTENT", encoding="utf-8")
+    (scripts / "linked.md").symlink_to(outside)
+    (scripts / "safe.md").write_text("SAFE_REPOSITORY_CONTENT", encoding="utf-8")
+    monkeypatch.setattr(AGENT, "ROOT", root)
+    monkeypatch.setattr(
+        AGENT, "run",
+        lambda args, **kwargs: "scripts/linked.md\nscripts/safe.md"
+    )
+
+    snapshot = AGENT.collect_source_snapshot()
+
+    assert "SAFE_REPOSITORY_CONTENT" in snapshot
+    assert "PRIVATE_OUTSIDE_CONTENT" not in snapshot
