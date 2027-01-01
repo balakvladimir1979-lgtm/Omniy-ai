@@ -8406,6 +8406,8 @@ async def mobile_assets(asset_path: str):
     if asset_path not in allowed and not asset_path.startswith("icons/"):
         raise HTTPException(status_code=404, detail="Not found")
     target = (STATIC_DIR / asset_path).resolve()
-    if STATIC_DIR not in target.parents or not target.is_file():
+    # The prefix check above is textual; "icons/../" must not escape after resolving.
+    public_root = STATIC_DIR if asset_path in allowed else STATIC_DIR / "icons"
+    if public_root not in target.parents or not target.is_file():
         raise HTTPException(status_code=404, detail="Not found")
     return FileResponse(target)

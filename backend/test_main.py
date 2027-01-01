@@ -11588,3 +11588,20 @@ def test_static_provider_is_advertised_with_explicit_key_and_model(monkeypatch, 
     configured = next(item for item in providers if item["id"] == provider_id)
     assert configured["model"] == f"configured-{provider_id}-model"
 
+@pytest.mark.parametrize("escape_path", [
+    "/icons/%2e%2e/backend/main.py",
+    "/icons/..%2fbackend%2fmain.py",
+    "/icons/%2e%2e/.git/config",
+])
+def test_public_icon_route_cannot_read_files_outside_icons(monkeypatch, tmp_path, escape_path):
+    # The route is unauthenticated, and STATIC_DIR may be the repository root.
+    for name in ("icons/icon.svg", "backend/main.py", ".git/config"):
+        target = tmp_path / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("content of " + name)
+    monkeypatch.setattr(main, "STATIC_DIR", tmp_path.resolve())
+
+    assert client.get("/icons/icon.svg").status_code == 200
+    response = client.get(escape_path)
+    assert response.status_code == 404
+    assert "content of" not in response.text
