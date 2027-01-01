@@ -43,3 +43,65 @@ def test_audit_comment_is_advisory_and_contains_findings():
     assert "HIGH" in body
     assert "backend/main.py" in body
     assert "does not approve the PR" in body
+
+
+def test_missing_audit_configuration_lists_every_missing_value():
+    assert AUDITOR.missing_audit_configuration("", "", "", "", 0) == [
+        "GITHUB_REPOSITORY",
+        "GH_TOKEN",
+        "OPENAI_API_KEY",
+        "OMNIA_SELFDEV_MODEL",
+        "PR_NUMBER",
+    ]
+
+
+def test_complete_audit_configuration_is_accepted():
+    assert AUDITOR.missing_audit_configuration(
+        "owner/repo", "github-token", "openai-key", "configured-model", 12
+    ) == []
+
+
+def test_audit_configuration_rejects_boolean_and_nonpositive_pr_numbers():
+    for number in (True, False, 0, -1):
+        assert "PR_NUMBER" in AUDITOR.missing_audit_configuration(
+            "owner/repo", "github-token", "openai-key", "configured-model", number
+        )
+
+
+def test_rejects_missing_changed_file_patch():
+    try:
+        AUDITOR.validate_complete_file_patches([
+            {"filename": "backend/main.py", "patch": "@@ -1 +1 @@\\n-old\\n+new"}
+        ])
+    except RuntimeError:
+        raise AssertionError("valid patch unexpectedly rejected")
+    try:
+        AUDITOR.validate_complete_file_patches([
+            {"filename": "backend/large.py", "patch": None}
+        ])
+    except RuntimeError as error:
+        assert "large.py" in str(error)
+    else:
+        raise AssertionError("missing patch was accepted")
+
+
+def test_rejects_file_listing_at_pagination_boundary():
+    try:
+        AUDITOR.validate_complete_file_patches([
+            {"filename": f"backend/file_{index}.py", "patch": "@@ -1 +1 @@\\n-old\\n+new"}
+            for index in range(100)
+        ])
+    except RuntimeError as error:
+        assert "pagination" in str(error)
+    else:
+        raise AssertionError("100-file response was treated as complete")
+
+
+def test_main_returns_failure_before_network_when_unconfigured(monkeypatch):
+    monkeypatch.setattr(AUDITOR.os, "environ", {})
+    monkeypatch.setattr(
+        AUDITOR,
+        "fetch_pr_diff",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("GitHub API must not be called")),
+    )
+    assert AUDITOR.main() == 2
