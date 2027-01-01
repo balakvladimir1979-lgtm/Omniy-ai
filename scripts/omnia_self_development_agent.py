@@ -95,15 +95,19 @@ def request_patch(model: str, api_key: str, issue: dict, snapshot: str) -> dict:
 def validate_patch(patch: str) -> None:
     if not patch or len(patch) > MAX_PATCH_CHARS:
         raise ValueError("Patch is empty or exceeds configured size limit")
-    paths = re.findall(r"^\+\+\+ b/(.+)$", patch, flags=re.MULTILINE)
+    paths = re.findall(r"^(?:--- a/|\\+\\+\\+ b/)(.+)$", patch, flags=re.MULTILINE)
     if not paths:
         raise ValueError("Patch contains no file changes")
     for name in paths:
         path = Path(name)
-        if not ALLOWED_PATH.fullmatch(name) or any(part in FORBIDDEN_PARTS for part in path.parts) or path.is_absolute():
+        if (
+            not ALLOWED_PATH.fullmatch(name)
+            or any(part in FORBIDDEN_PARTS for part in path.parts)
+            or path.is_absolute()
+        ):
             raise ValueError(f"Patch attempts to modify a disallowed path: {name}")
-    if re.search(r"^\+\+\+ /dev/null$", patch, flags=re.MULTILINE):
-        raise ValueError("New files are not accepted in this first code-writing stage")
+    if re.search(r"^(?:---|\\+\\+\\+) /dev/null$", patch, flags=re.MULTILINE) or "GIT binary patch" in patch:
+        raise ValueError("New, deleted, or binary files are not accepted in this first code-writing stage")
 
 def main() -> int:
     token = os.environ.get("GH_TOKEN", "").strip()
