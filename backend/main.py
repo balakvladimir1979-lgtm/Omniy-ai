@@ -4816,6 +4816,41 @@ async def run_team(request: TeamRequest, http_request: Request, _: None = Depend
     return result
 
 
+SPECIALIST_TASK_CANCEL_TIMEOUT_SECONDS = 1.0
+
+
+def _consume_specialist_task_result(task: asyncio.Task) -> None:
+    """Retrieve a detached specialist task's eventual exception."""
+    try:
+        task.exception()
+    except (asyncio.CancelledError, Exception):
+        pass
+
+
+async def _cancel_specialist_tasks_bounded(tasks: list[asyncio.Task]) -> None:
+    """Cancel specialist siblings together without unbounded cleanup waits."""
+    import logging
+
+    pending = set()
+    for task in tasks:
+        if task.done():
+            _consume_specialist_task_result(task)
+            continue
+        task.cancel()
+        task.add_done_callback(_consume_specialist_task_result)
+        pending.add(task)
+    if not pending:
+        return
+    _done, still_running = await asyncio.wait(
+        pending, timeout=SPECIALIST_TASK_CANCEL_TIMEOUT_SECONDS
+    )
+    if still_running:
+        logging.getLogger("omnia.team.executor").error(
+            "%d specialist task(s) did not stop within %.1f seconds after cancellation",
+            len(still_running), SPECIALIST_TASK_CANCEL_TIMEOUT_SECONDS,
+        )
+
+
 async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = None, progress_callback=None,
                         resume_checkpoints: dict[str, dict[str, object]] | None = None,
                         plan_progress_callback=None,
@@ -5119,10 +5154,7 @@ async def _run_team_impl(request: TeamRequest, http_request: Request, _: None = 
         except BaseException:
             # A failed durable checkpoint or caller cancellation must not leave
             # sibling specialist calls running after the kernel has aborted.
-            for specialist_task in specialist_tasks:
-                if not specialist_task.done():
-                    specialist_task.cancel()
-            await asyncio.gather(*specialist_tasks, return_exceptions=True)
+            await _cancel_specialist_tasks_bounded(specialist_tasks)
             raise
     team_stages = [coordinator, *specialist_results]
     successful = [item for item in team_stages if item["status"] == "completed"]
