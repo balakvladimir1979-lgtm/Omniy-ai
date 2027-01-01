@@ -108,6 +108,14 @@ def validate_patch(patch: str) -> None:
             or path.name in FORBIDDEN_FILES
         ):
             raise ValueError(f"Patch attempts to modify a disallowed path: {name}")
+        candidate = ROOT / path
+        cursor = ROOT
+        for part in path.parts:
+            cursor = cursor / part
+            if cursor.is_symlink():
+                raise ValueError(f"Patch path traverses a symbolic link: {name}")
+        if not candidate.is_file():
+            raise ValueError(f"Patch may modify existing files only: {name}")
     if (
         re.search(r"^(?:---|\+\+) /dev/null$", patch, flags=re.MULTILINE)
         or "GIT binary patch" in patch
