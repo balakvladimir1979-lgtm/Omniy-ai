@@ -52,6 +52,7 @@ def test_auditor_accepts_only_generated_or_staged_self_development_branches():
     assert AUDITOR.is_auditable_branch("core/selfdev-audit-fail-closed-20270101")
     assert AUDITOR.is_auditable_branch("core/omnia-self-development-cycle-20270101")
     assert AUDITOR.is_auditable_branch("core/omnia-offline-audit-20270101")
+    assert AUDITOR.is_auditable_branch("core/omnia-audit-pagination-completeness-20270101")
     assert not AUDITOR.is_auditable_branch("feature/unrelated")
 
 
