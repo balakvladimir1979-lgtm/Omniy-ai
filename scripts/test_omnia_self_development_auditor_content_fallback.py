@@ -193,3 +193,29 @@ def test_rejects_metadata_only_change_when_fallback_has_no_text_diff(monkeypatch
         assert "metadata-only change" in str(error)
     else:
         raise AssertionError("Metadata-only change without an inspectable text diff was accepted")
+
+
+def test_escapes_legacy_incomplete_patch_sentinel_from_verified_diff(monkeypatch):
+    legacy_sentinel = "[patch " + "unavailable]"
+
+    def fake_api_request(path, token):
+        if path.endswith("/pulls/14"):
+            return {
+                "state": "open",
+                "changed_files": 1,
+                "base": {"sha": "base-sha"},
+                "head": {"sha": "head-sha"},
+            }
+        if "/pulls/14/files?" in path:
+            return [{
+                "filename": "literal.py",
+                "status": "modified",
+                "patch": f"+value = {legacy_sentinel!r}",
+            }]
+        raise AssertionError(f"Unexpected API request: {path}")
+
+    monkeypatch.setattr(AUDITOR, "api_request", fake_api_request)
+    _, diff = AUDITOR.fetch_pr_diff("owner/repo", 14, "token")
+
+    assert legacy_sentinel not in diff
+    assert "[patch-unavailable]" in diff
