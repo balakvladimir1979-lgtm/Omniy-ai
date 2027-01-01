@@ -8358,6 +8358,27 @@ def system_diagnostics(_: None = Depends(require_session)) -> dict[str, object]:
                 memory_status["relation_count"] = relation_row["count"]
         except Exception:
             memory_status["ready"] = False
+    delivery_status = {
+        "telegram": {"ready": False, "unknown_count": None},
+        "push": {"ready": False, "unknown_count": None},
+    }
+    if DATABASE_URL:
+        try:
+            with telegram_update_connection() as conn:
+                row = conn.execute(
+                    "SELECT COUNT(*) AS count FROM omnia_telegram_updates WHERE status='delivery_unknown'"
+                ).fetchone()
+                delivery_status["telegram"] = {"ready": True, "unknown_count": row["count"]}
+        except Exception:
+            pass
+        try:
+            with reminder_connection() as conn:
+                row = conn.execute(
+                    "SELECT COUNT(*) AS count FROM omnia_reminder_delivery_receipts WHERE outcome='delivery_unknown'"
+                ).fetchone()
+                delivery_status["push"] = {"ready": True, "unknown_count": row["count"]}
+        except Exception:
+            pass
     telegram_missing = [
         name for name, present in (
             ("TELEGRAM_BOT_TOKEN", bool(TELEGRAM_BOT_TOKEN)),
@@ -8382,6 +8403,7 @@ def system_diagnostics(_: None = Depends(require_session)) -> dict[str, object]:
         "closed_kernel": {"configured": bool(available_providers() and DATABASE_URL), "mode": "plan_execute_audit_correct", "external_side_effects": "disabled_until_creator_confirmation"},
         "controlled_learning": {"storage_ready": bool(DATABASE_URL), "approval_required": True, "self_activation": False},
         "telegram": {"ready": not telegram_missing, "missing_variable_names": telegram_missing},
+        "delivery_outcomes": delivery_status,
         "local_model": {"ready": False, "reason": "No on-device inference runtime is configured."},
         "scanner": {
             "macro_control": (STATIC_DIR / "index.html").is_file(),
