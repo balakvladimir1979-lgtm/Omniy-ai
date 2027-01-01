@@ -196,6 +196,20 @@ def test_d_separation_rejects_cyclic_graphs():
         )
 
 
+
+@pytest.mark.parametrize("group_name", ["sources", "outcomes", "conditioned"])
+def test_d_separation_rejects_groups_larger_than_the_graph_node_limit(group_name):
+    nodes = [f"N{i}" for i in range(64)]
+    oversized_group = ["N0"] * 65
+    groups = {
+        "sources": (oversized_group, ["N1"], []),
+        "outcomes": (["N0"], oversized_group, []),
+        "conditioned": (["N0"], ["N1"], oversized_group),
+    }
+
+    with pytest.raises(CausalGraphError, match="cannot exceed the 64-node graph limit"):
+        check_d_separation(nodes, [], *groups[group_name])
+
 def test_d_separation_reports_its_limited_graphical_scope():
     result = check_d_separation(["A", "B"], [("A", "B")], ["A"], ["B"])
 
