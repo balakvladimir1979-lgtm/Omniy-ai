@@ -6213,6 +6213,70 @@ def test_memory_prompt_does_not_invent_unknown_or_timezone_naive_timestamp(creat
     assert '"created_at":null' in rendered
 
 
+def test_memory_prompt_reports_explicit_contradiction_without_deciding_truth():
+    rendered = main.format_memory_for_prompt({
+        "id": 41,
+        "text": "Первая запись",
+        "relations": [
+            {
+                "relation_type": "contradicts",
+                "direction": "outgoing",
+                "related_memory_id": 42,
+                "related_text": "Вторая запись",
+                "rationale": "Записи содержат несовместимые даты.",
+            }
+        ],
+    })
+    assert '"status":"declared_contradiction"' in rendered
+    assert '"related_memory_ids":[42]' in rendered
+    assert "not proof" in rendered
+
+
+def test_memory_prompt_does_not_infer_contradiction_from_similar_text_or_supports_edge():
+    rendered = main.format_memory_for_prompt({
+        "text": "Запись без явного конфликта",
+        "relations": [
+            {
+                "relation_type": "supports",
+                "direction": "incoming",
+                "related_memory_id": 51,
+                "related_text": "Связанная запись",
+                "rationale": "Сведения согласуются по одному признаку.",
+            }
+        ],
+    })
+    assert '"status":"no_explicit_contradiction_recorded"' in rendered
+    assert '"relation_count":0' in rendered
+
+
+def test_memory_prompt_bounds_contradiction_ids_and_discloses_truncation():
+    rendered = main.format_memory_for_prompt({
+        "text": "Запись",
+        "relations": [
+            {
+                "relation_type": "contradicts",
+                "direction": "outgoing",
+                "related_memory_id": index,
+                "related_text": "Связанная запись",
+                "rationale": "Есть явное расхождение в данных.",
+            }
+            for index in range(1, 11)
+        ],
+    })
+    assert '"related_memory_ids":[1,2,3,4,5,6,7,8]' in rendered
+    assert '"truncated":true' in rendered
+
+
+def test_memory_prompt_discloses_degraded_relation_window_for_contradictions():
+    rendered = main.format_memory_for_prompt({
+        "text": "Запись с неполным графом",
+        "relations": [],
+        "relations_status": "degraded",
+    })
+    assert '"status":"no_explicit_contradiction_recorded"' in rendered
+    assert '"truncated":true' in rendered
+
+
 def test_memory_prompt_defaults_to_unverified_even_when_kind_is_fact():
     rendered = main.format_memory_for_prompt({
         "text": "Пользователь сообщил, что предмет серебряный",
