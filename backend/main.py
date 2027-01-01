@@ -8492,6 +8492,7 @@ MAX_ATTACHMENT_BYTES = 12 * 1024 * 1024
 MAX_ATTACHMENT_TEXT = 8000
 MAX_PDF_PAGES = 100
 PDF_PAGE_LIMIT_NOTICE = "[Часть PDF не обработана: превышен лимит 100 страниц.]"
+PPTX_SLIDE_LIMIT_NOTICE = "[Часть презентации не обработана: превышен лимит 100 слайдов.]"
 MAX_OFFICE_ARCHIVE_MEMBERS = 1000
 MAX_OFFICE_ARCHIVE_MEMBER_BYTES = 32 * 1024 * 1024
 MAX_OFFICE_ARCHIVE_UNCOMPRESSED_BYTES = 64 * 1024 * 1024
@@ -8573,26 +8574,33 @@ def extract_attachment_text(filename: str, raw: bytes) -> str:
                 validate_office_archive_limits(archive)
                 names = sorted((n for n in archive.namelist() if re.fullmatch(r"ppt/slides/slide[0-9]+\.xml", n)),
                                key=lambda n: int(re.search(r"slide([0-9]+)", n).group(1)))
+                slide_limit_exceeded = len(names) > 100
+                output_budget = MAX_ATTACHMENT_TEXT
+                if slide_limit_exceeded:
+                    output_budget = max(0, output_budget - len(PPTX_SLIDE_LIMIT_NOTICE) - 1)
                 parts = []
                 collected_chars = 0
                 for name in names[:100]:
-                    if collected_chars >= MAX_ATTACHMENT_TEXT:
+                    if collected_chars >= output_budget:
                         break
                     root = ET.fromstring(archive.read(name))
                     for node in root.iter():
                         if not node.tag.endswith("}t") or not node.text:
                             continue
                         separator = " " if parts else ""
-                        remaining = MAX_ATTACHMENT_TEXT - collected_chars - len(separator)
+                        remaining = output_budget - collected_chars - len(separator)
                         if remaining <= 0:
                             break
                         value = node.text[:remaining]
                         if value:
                             parts.append(separator + value)
                             collected_chars += len(separator) + len(value)
-                    if collected_chars >= MAX_ATTACHMENT_TEXT:
+                    if collected_chars >= output_budget:
                         break
-            return "".join(parts).strip()[:MAX_ATTACHMENT_TEXT]
+            result = "".join(parts).strip()[:output_budget]
+            if slide_limit_exceeded and len(result) < MAX_ATTACHMENT_TEXT:
+                result = (result + "\n" + PPTX_SLIDE_LIMIT_NOTICE).strip()
+            return result[:MAX_ATTACHMENT_TEXT]
         if suffix == ".xlsx":
             from openpyxl import load_workbook
             with ZipFile(BytesIO(raw)) as archive:
@@ -8630,7 +8638,8 @@ def extract_attachment_text(filename: str, raw: bytes) -> str:
 
 def attachment_extraction_was_truncated(extracted: str) -> bool:
     """Report both character-budget truncation and explicit parser-limit notices."""
-    return len(extracted) >= MAX_ATTACHMENT_TEXT or PDF_PAGE_LIMIT_NOTICE in extracted
+    return (len(extracted) >= MAX_ATTACHMENT_TEXT or PDF_PAGE_LIMIT_NOTICE in extracted
+            or PPTX_SLIDE_LIMIT_NOTICE in extracted)
 
 
 @app.post("/v1/files/extract")
