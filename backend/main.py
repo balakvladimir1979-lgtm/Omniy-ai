@@ -309,6 +309,9 @@ def available_providers() -> list[dict[str, str]]:
     # A single OpenRouter key represents one account/balance, not one quota per model.
     PROVIDER_CONFIG["openai"]["key"] = API_KEY
     PROVIDER_CONFIG["openai"]["model"] = MODEL
+    PROVIDER_CONFIG["local"]["key"] = os.getenv("OMNIA_LOCAL_MODEL_API_KEY", "").strip() or "local-runtime"
+    PROVIDER_CONFIG["local"]["model"] = os.getenv("OMNIA_LOCAL_MODEL_NAME", "").strip()
+    PROVIDER_CONFIG["local"]["base_url"] = os.getenv("OMNIA_LOCAL_MODEL_BASE_URL", "").strip()
     labels = {"openai": "OpenAI", "gemini": "Google Gemini",
               "anthropic": "Anthropic Claude", "groq": "Groq",
               "mistral": "Mistral", "deepseek": "DeepSeek"}
