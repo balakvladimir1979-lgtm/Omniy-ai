@@ -3491,7 +3491,7 @@ def search_memory(q: str = "", limit: int = 8, _: None = Depends(require_session
     diagnostics = memory_retrieval_limit_reasons(items)
     return {
         "items": items,
-        "method": "postgres_simple_and_russian_full_text_plus_keyword_ranking",
+        "method": "postgres_simple_russian_english_full_text_plus_keyword_ranking",
         "diagnostics": diagnostics,
         "completeness": "partial" if diagnostics else "complete_within_configured_limits",
     }
