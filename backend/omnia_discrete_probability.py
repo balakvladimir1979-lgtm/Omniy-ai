@@ -303,9 +303,14 @@ def compare_finite_discrete_intervention_effect(
             "intervention_variable must be a declared variable with a finite domain"
         )
     states = domains[intervention_variable]
+    # Bound the domain before scanning it or doing membership checks. The
+    # inference engine supports at most four states per variable.
+    if not isinstance(states, list) or not 2 <= len(states) <= _MAX_STATES_PER_NODE:
+        raise DiscreteCausalInferenceError(
+            f"intervention variable domain must contain 2 to {_MAX_STATES_PER_NODE} states"
+        )
     if (
-        not isinstance(states, list)
-        or any(not isinstance(state, str) for state in states)
+        any(not isinstance(state, str) for state in states)
         or not isinstance(baseline_state, str)
         or not isinstance(intervention_state, str)
         or baseline_state not in states

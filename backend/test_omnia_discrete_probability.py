@@ -357,3 +357,16 @@ def test_discrete_intervention_comparison_rejects_malformed_identifiers_and_stat
             NODES, malformed_domains, EDGES, CPTS, "Traffic",
             "Weather", "sunny", "rainy",
         )
+
+
+def test_discrete_intervention_comparison_bounds_domain_before_scanning_states():
+    oversized_domains = {
+        "Weather": ["sunny", "rainy", "cloudy", "snowy", "windy"],
+        "Traffic": ["heavy", "light"],
+    }
+
+    with pytest.raises(DiscreteCausalInferenceError, match="2 to 4 states"):
+        compare_finite_discrete_intervention_effect(
+            NODES, oversized_domains, EDGES, CPTS, "Traffic",
+            "Weather", "sunny", "rainy",
+        )
