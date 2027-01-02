@@ -12775,6 +12775,7 @@ def test_local_model_is_text_only_and_never_claims_web_search(monkeypatch):
 
 
 def test_local_model_registry_reports_configured_not_live_verified(monkeypatch):
+    monkeypatch.setattr(main, "DATABASE_URL", "")
     monkeypatch.setenv("OMNIA_LOCAL_MODEL_BASE_URL", "http://127.0.0.1:11434/v1")
     monkeypatch.setenv("OMNIA_LOCAL_MODEL_NAME", "qwen2.5:7b")
     status = main.build_tools_status()
