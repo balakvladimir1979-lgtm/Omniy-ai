@@ -268,3 +268,48 @@ def test_postgres_telegram_retention_skips_rows_locked_by_live_worker_transition
             (update_id,),
         ).fetchone()
     assert row == ("processing", "worker-b")
+
+
+
+def test_postgres_telegram_delivery_unknown_is_not_reclaimed_or_released():
+    update_id = new_update_id()
+    assert main.claim_telegram_update(update_id, "worker-a") == "claimed"
+    assert main.mark_telegram_delivery_unknown(update_id, "worker-a") is True
+
+    with psycopg.connect(DATABASE_URL) as conn:
+        row = conn.execute(
+            "SELECT status, lease_owner FROM omnia_telegram_updates WHERE update_id=%s",
+            (update_id,),
+        ).fetchone()
+    assert row == ("delivery_unknown", "worker-a")
+
+    # Even after the lease expires, a second webhook delivery must not resend blindly.
+    with psycopg.connect(DATABASE_URL) as conn:
+        conn.execute(
+            "UPDATE omnia_telegram_updates SET lease_expires_at=clock_timestamp()-INTERVAL '1 second' WHERE update_id=%s",
+            (update_id,),
+        )
+    assert main.claim_telegram_update(update_id, "worker-b") == "delivery_unknown"
+    main.release_telegram_update(update_id, "worker-a")
+    with psycopg.connect(DATABASE_URL) as conn:
+        row = conn.execute(
+            "SELECT status, lease_owner FROM omnia_telegram_updates WHERE update_id=%s",
+            (update_id,),
+        ).fetchone()
+    assert row == ("delivery_unknown", "worker-a")
+
+
+def test_postgres_telegram_delivery_unknown_can_be_completed_after_provider_ack():
+    update_id = new_update_id()
+    assert main.claim_telegram_update(update_id, "worker-a") == "claimed"
+    assert main.mark_telegram_delivery_unknown(update_id, "worker-a") is True
+    assert main.complete_telegram_update(update_id, "worker-a") is True
+    assert main.claim_telegram_update(update_id, "worker-b") == "completed"
+
+
+def test_postgres_telegram_delivery_unknown_is_owner_fenced():
+    update_id = new_update_id()
+    assert main.claim_telegram_update(update_id, "worker-a") == "claimed"
+    assert main.mark_telegram_delivery_unknown(update_id, "worker-a") is True
+    assert main.complete_telegram_update(update_id, "worker-b") is False
+    assert main.mark_telegram_delivery_unknown(update_id, "worker-b") is False
