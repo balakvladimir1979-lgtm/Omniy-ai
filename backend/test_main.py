@@ -2449,6 +2449,28 @@ def test_memory_search_exposes_truncated_query_diagnostic(monkeypatch):
     assert any("32 уникальными терминами" in reason for reason in result["diagnostics"])
 
 
+@pytest.mark.parametrize(("requested_limit", "expected_truncated"), [(20, False), (21, True)])
+def test_memory_retrieval_discloses_result_limit_cap(monkeypatch, requested_limit, expected_truncated):
+    class FakeConnection:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def execute(self, query, params=None):
+            class Result:
+                def fetchall(self):
+                    return []
+            return Result()
+
+    monkeypatch.setattr(main, "memory_connection", lambda: FakeConnection())
+    items = main.retrieve_relevant_memories("память", limit=requested_limit)
+
+    assert items == []
+    assert items.result_limit_truncated is expected_truncated
+    reasons = main.memory_retrieval_limit_reasons(items)
+    assert any("запрошенный лимит был выше" in reason for reason in reasons) is expected_truncated
+
+
 
 def test_memory_retrieval_uses_postgres_fulltext_and_keyword_ranking(monkeypatch):
     from datetime import datetime, timezone
