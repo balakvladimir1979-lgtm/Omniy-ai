@@ -9049,8 +9049,10 @@ async def compare_discrete_causal_intervention_effect(
 @app.get("/v1/diagnostics")
 def system_diagnostics(_: None = Depends(require_session)) -> dict[str, object]:
     now = time.monotonic()
+    configured_providers = available_providers()
+    local_model_configured = any(item["id"] == "local" for item in configured_providers)
     provider_status = []
-    for item in available_providers():
+    for item in configured_providers:
         provider_id = item["id"]
         group = str(PROVIDER_CONFIG.get(provider_id, {}).get("account_group") or "openrouter") if provider_id.startswith("openrouter_") else provider_id
         remaining = max(0, int(provider_cooldown_until(provider_id) - now))
@@ -9086,7 +9088,7 @@ def system_diagnostics(_: None = Depends(require_session)) -> dict[str, object]:
     return {
         "service": "ok",
         "providers": provider_status,
-        "vision_provider_ids": [item["id"] for item in available_providers() if is_image_capable_provider(item)],
+        "vision_provider_ids": [item["id"] for item in configured_providers if is_image_capable_provider(item)],
         "router_note": "Configured is not the same as live-probed; provider APIs are not called by this diagnostic.",
         "web_search": {"enabled": bool(WEB_SEARCH_ENABLED), "independent_fallbacks": ["auto", "bing", "brave"], "page_fetch_verification": True, "max_pages_per_query": 6},
         "memory": memory_status,
@@ -9096,15 +9098,15 @@ def system_diagnostics(_: None = Depends(require_session)) -> dict[str, object]:
             "status": "ready" if memory_verifier_configured() else "credentials_missing",
         },
         "agents": {"execution_mode": "coordinator_then_parallel_specialists_then_analyst", "max_parallel_specialists": 2, "available_specialists": list(AGENT_INSTRUCTIONS.keys())},
-        "closed_kernel": {"configured": bool(available_providers() and DATABASE_URL), "mode": "plan_execute_audit_correct", "external_side_effects": "disabled_until_creator_confirmation"},
+        "closed_kernel": {"configured": bool(configured_providers and DATABASE_URL), "mode": "plan_execute_audit_correct", "external_side_effects": "disabled_until_creator_confirmation"},
         "controlled_learning": {"storage_ready": bool(DATABASE_URL), "approval_required": True, "self_activation": False},
         "telegram": {"ready": not telegram_missing, "missing_variable_names": telegram_missing},
         "local_model": {
-            "configured": any(item["id"] == "local" for item in available_providers()),
+            "configured": local_model_configured,
             "ready": False,
             "reason": (
                 "Configured endpoint; runtime connectivity has not been probed."
-                if any(item["id"] == "local" for item in available_providers())
+                if local_model_configured
                 else "No local inference endpoint and model are configured."
             ),
             "provider_id": "local",
