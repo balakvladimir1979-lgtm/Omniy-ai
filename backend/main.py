@@ -68,7 +68,7 @@ MODEL = os.getenv("OPENAI_MODEL", "").strip()
 API_KEY = os.getenv("OPENAI_API_KEY", "")
 
 # Multi-provider model router. Credentials are read only from server environment.
-SUPPORTED_PROVIDER_IDS = ("openai", "groq", "gemini", "openrouter", "anthropic", "mistral", "deepseek")
+SUPPORTED_PROVIDER_IDS = ("openai", "groq", "gemini", "openrouter", "anthropic", "mistral", "deepseek", "local")
 MAX_PROVIDER_ORDER_ITEMS = len(SUPPORTED_PROVIDER_IDS)
 
 
@@ -99,6 +99,10 @@ PROVIDER_CONFIG = {
     "groq": {"key": os.getenv("GROQ_API_KEY", ""), "model": os.getenv("GROQ_MODEL", "").strip(), "base_url": "https://api.groq.com/openai/v1"},
     "mistral": {"key": os.getenv("MISTRAL_API_KEY", ""), "model": os.getenv("MISTRAL_MODEL", "").strip(), "base_url": "https://api.mistral.ai/openai/v1"},
     "deepseek": {"key": os.getenv("DEEPSEEK_API_KEY", ""), "model": os.getenv("DEEPSEEK_MODEL", "").strip(), "base_url": "https://api.deepseek.com"},
+    # Optional OpenAI-compatible local runtime (for example, Ollama).
+    "local": {"key": os.getenv("OMNIA_LOCAL_MODEL_API_KEY", "").strip() or "local-runtime",
+              "model": os.getenv("OMNIA_LOCAL_MODEL_NAME", "").strip(),
+              "base_url": os.getenv("OMNIA_LOCAL_MODEL_BASE_URL", "").strip()},
 }
 
 
@@ -313,7 +317,7 @@ def available_providers() -> list[dict[str, str]]:
     # configured provider so quota failures can fall through to a working key.
     provider_order = list(dict.fromkeys([
         *PROVIDER_ORDER, "openai", "groq", "gemini", "openrouter",
-        "anthropic", "mistral", "deepseek",
+        "anthropic", "mistral", "deepseek", "local",
     ]))
     for name in provider_order:
         if name == "openrouter":
@@ -369,6 +373,22 @@ def available_providers() -> list[dict[str, str]]:
                     _provider_cooldowns.pop(old_id, None)
             continue
         config = PROVIDER_CONFIG.get(name)
+        # A local endpoint is administrator-supplied. Require an explicit
+        # HTTP(S) URL without embedded credentials, query, or fragment.
+        if name == "local" and config:
+            endpoint = str(config.get("base_url") or "").strip()
+            try:
+                parsed = urlsplit(endpoint)
+                valid_endpoint = (
+                    parsed.scheme in {"http", "https"} and bool(parsed.hostname)
+                    and parsed.username is None and parsed.password is None
+                    and not parsed.query and not parsed.fragment
+                )
+            except ValueError:
+                valid_endpoint = False
+            if config.get("model") and valid_endpoint:
+                available.append({"id": "local", "name": "Local model", "model": config["model"]})
+            continue
         # A configured key without an explicit model is not a usable route.
         # Never advertise a guessed or placeholder model identifier.
         if config and config.get("key") and config.get("model"):
@@ -8890,7 +8910,7 @@ def build_tools_status() -> dict[str, object]:
         "controlled_self_improvement": bool(DATABASE_URL),
         "learning_change_control": "creator_approval_required; versioned_tested_deployment_only",
         "persistent_chat_history": bool(DATABASE_URL),
-        "local_model": False,
+        "local_model": any(item["id"] == "local" for item in providers),
     }
 
 
@@ -9076,7 +9096,16 @@ def system_diagnostics(_: None = Depends(require_session)) -> dict[str, object]:
         "closed_kernel": {"configured": bool(available_providers() and DATABASE_URL), "mode": "plan_execute_audit_correct", "external_side_effects": "disabled_until_creator_confirmation"},
         "controlled_learning": {"storage_ready": bool(DATABASE_URL), "approval_required": True, "self_activation": False},
         "telegram": {"ready": not telegram_missing, "missing_variable_names": telegram_missing},
-        "local_model": {"ready": False, "reason": "No on-device inference runtime is configured."},
+        "local_model": {
+            "configured": any(item["id"] == "local" for item in available_providers()),
+            "ready": False,
+            "reason": (
+                "Configured endpoint; runtime connectivity has not been probed."
+                if any(item["id"] == "local" for item in available_providers())
+                else "No local inference endpoint and model are configured."
+            ),
+            "provider_id": "local",
+        },
         "scanner": {
             "macro_control": (STATIC_DIR / "index.html").is_file(),
             "frontend_script": (STATIC_DIR / "app.js").is_file(),
