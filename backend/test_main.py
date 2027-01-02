@@ -12779,7 +12779,50 @@ def test_local_model_registry_reports_configured_not_live_verified(monkeypatch):
     monkeypatch.setenv("OMNIA_LOCAL_MODEL_NAME", "qwen2.5:7b")
     status = main.build_tools_status()
     assert status["local_model"] is True
-    diagnostic = main.health()["local_model"]
+    diagnostic = main.system_diagnostics()["local_model"]
     assert diagnostic["configured"] is True
     assert diagnostic["ready"] is False
     assert "not been probed" in diagnostic["reason"]
+
+
+def test_local_model_route_uses_openai_compatible_runtime_without_web_search(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(main, "available_providers", lambda: [
+        {"id": "local", "name": "Local model", "model": "qwen2.5:7b"}
+    ])
+    monkeypatch.setitem(main.PROVIDER_CONFIG, "local", {
+        "key": "local-runtime", "model": "qwen2.5:7b",
+        "base_url": "http://127.0.0.1:11434/v1",
+    })
+    calls = {}
+
+    class FakeCompletions:
+        async def create(self, **kwargs):
+            calls["request"] = kwargs
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(
+                content="Ответ локальной модели", model_extra={}, annotations=[]
+            ))])
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            calls["client"] = kwargs
+            self.chat = SimpleNamespace(completions=FakeCompletions())
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+    monkeypatch.setattr(main, "AsyncOpenAI", FakeClient)
+    reply, provider = main.asyncio.run(main.route_ai_request(
+        [{"role": "user", "content": "Проверка локального режима"}],
+        "Отвечай кратко", 128, preferred_provider="local",
+    ))
+
+    assert reply == "Ответ локальной модели"
+    assert provider == "local:qwen2.5:7b"
+    assert calls["client"]["base_url"] == "http://127.0.0.1:11434/v1"
+    assert calls["request"]["model"] == "qwen2.5:7b"
+    assert calls["request"]["messages"][0]["role"] == "system"
