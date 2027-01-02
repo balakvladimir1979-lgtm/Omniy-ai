@@ -12744,3 +12744,86 @@ def test_public_icon_route_cannot_read_files_outside_icons(monkeypatch, tmp_path
     response = client.get(escape_path)
     assert response.status_code == 404
     assert "content of" not in response.text
+
+
+def test_local_model_provider_is_opt_in_and_requires_valid_endpoint(monkeypatch):
+    monkeypatch.setattr(main, "API_KEY", "")
+    monkeypatch.setenv("OMNIA_LOCAL_MODEL_BASE_URL", "http://127.0.0.1:11434/v1")
+    monkeypatch.setenv("OMNIA_LOCAL_MODEL_NAME", "qwen2.5:7b")
+    providers = main.available_providers()
+    local = next(item for item in providers if item["id"] == "local")
+    assert local == {"id": "local", "name": "Local model", "model": "qwen2.5:7b"}
+    assert "key" not in local
+
+    monkeypatch.setenv("OMNIA_LOCAL_MODEL_BASE_URL", "http://user:password@localhost:11434/v1")
+    assert all(item["id"] != "local" for item in main.available_providers())
+    monkeypatch.setenv("OMNIA_LOCAL_MODEL_BASE_URL", "file:///tmp/model")
+    assert all(item["id"] != "local" for item in main.available_providers())
+
+
+def test_local_model_is_text_only_and_never_claims_web_search(monkeypatch):
+    monkeypatch.setenv("OMNIA_LOCAL_MODEL_BASE_URL", "http://127.0.0.1:11434/v1")
+    monkeypatch.setenv("OMNIA_LOCAL_MODEL_NAME", "qwen2.5:7b")
+    providers = main.available_providers()
+    local = next(item for item in providers if item["id"] == "local")
+    profile = main.model_capability_profile(local)
+    assert profile["input_modalities"] == ["text"]
+    assert "image_understanding" not in profile["capabilities"]
+    assert main.is_search_capable_provider("local") is False
+    selected = main.select_request_providers(providers, preferred_provider="local")
+    assert selected[0]["id"] == "local"
+
+
+def test_local_model_registry_reports_configured_not_live_verified(monkeypatch):
+    monkeypatch.setattr(main, "DATABASE_URL", "")
+    monkeypatch.setenv("OMNIA_LOCAL_MODEL_BASE_URL", "http://127.0.0.1:11434/v1")
+    monkeypatch.setenv("OMNIA_LOCAL_MODEL_NAME", "qwen2.5:7b")
+    status = main.build_tools_status()
+    assert status["local_model"] is True
+    diagnostic = main.system_diagnostics()["local_model"]
+    assert diagnostic["configured"] is True
+    assert diagnostic["ready"] is False
+    assert "not been probed" in diagnostic["reason"]
+
+
+def test_local_model_route_uses_openai_compatible_runtime_without_web_search(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(main, "available_providers", lambda: [
+        {"id": "local", "name": "Local model", "model": "qwen2.5:7b"}
+    ])
+    monkeypatch.setitem(main.PROVIDER_CONFIG, "local", {
+        "key": "local-runtime", "model": "qwen2.5:7b",
+        "base_url": "http://127.0.0.1:11434/v1",
+    })
+    calls = {}
+
+    class FakeCompletions:
+        async def create(self, **kwargs):
+            calls["request"] = kwargs
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(
+                content="Ответ локальной модели", model_extra={}, annotations=[]
+            ))])
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            calls["client"] = kwargs
+            self.chat = SimpleNamespace(completions=FakeCompletions())
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+    monkeypatch.setattr(main, "AsyncOpenAI", FakeClient)
+    reply, provider = main.asyncio.run(main.route_ai_request(
+        [{"role": "user", "content": "Проверка локального режима"}],
+        "Отвечай кратко", 128, preferred_provider="local",
+    ))
+
+    assert reply == "Ответ локальной модели"
+    assert provider == "local:qwen2.5:7b"
+    assert calls["client"]["base_url"] == "http://127.0.0.1:11434/v1"
+    assert calls["request"]["model"] == "qwen2.5:7b"
+    assert calls["request"]["messages"][0]["role"] == "system"
