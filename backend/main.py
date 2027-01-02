@@ -2549,10 +2549,11 @@ class RetrievalResults(list):
     """List-compatible retrieval output carrying diagnostics even when no item survives ranking."""
 
     def __init__(self, items=(), *, candidate_window_truncated: bool = False,
-                 query_terms_truncated: bool = False):
+                 query_terms_truncated: bool = False, result_limit_truncated: bool = False):
         super().__init__(items)
         self.candidate_window_truncated = bool(candidate_window_truncated)
         self.query_terms_truncated = bool(query_terms_truncated)
+        self.result_limit_truncated = bool(result_limit_truncated)
 
 
 def _finite_nonnegative_score(value: object) -> float:
@@ -3002,6 +3003,8 @@ def memory_retrieval_limit_reasons(
         or any(item.get("query_terms_truncated") is True for item in memories if isinstance(item, dict))
     ):
         reasons.append("поисковый запрос памяти ограничен первыми 32 уникальными терминами; часть запроса не участвовала в поиске")
+    if getattr(memories, "result_limit_truncated", False):
+        reasons.append("число возвращаемых записей памяти ограничено 20; запрошенный лимит был выше")
     if any(item.get("conflict_analysis_truncated") is True for item in memories if isinstance(item, dict)):
         reasons.append("анализ отдельных длинных записей памяти ограничен выборкой фрагментов")
     if any(item.get("relations_status") == "degraded" for item in memories if isinstance(item, dict)):
@@ -3480,6 +3483,7 @@ def retrieve_relevant_memories(query: str, limit: int = 8) -> list[dict[str, obj
         selected,
         candidate_window_truncated=candidate_window_truncated,
         query_terms_truncated=query_terms_truncated,
+        result_limit_truncated=limit > 20,
     )
 
 
