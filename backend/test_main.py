@@ -9398,6 +9398,8 @@ def test_memory_context_policy_requires_conflict_aware_reasoning_and_discloses_t
     assert "список свидетельств неполон" in policy
     assert "conflict_analysis_truncated" in policy
     assert "candidate_window_truncated" in policy
+    assert "temporal_analysis_truncated" in policy
+    assert "цепочка актуальности" in policy
     assert "воздержись от категоричного вывода" in policy
 
 
