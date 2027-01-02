@@ -7901,12 +7901,14 @@ def reminder_connection():
                         CREATE TABLE IF NOT EXISTS omnia_reminder_delivery_receipts (
                             reminder_id BIGINT NOT NULL REFERENCES omnia_reminders(id) ON DELETE CASCADE,
                             endpoint TEXT NOT NULL,
-                            outcome TEXT NOT NULL CHECK (outcome IN ('delivered', 'gone')),
+                            outcome TEXT NOT NULL CHECK (outcome IN ('delivered', 'gone', 'delivery_unknown')),
                             subscription_fingerprint TEXT NOT NULL DEFAULT '',
                             recorded_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
                             PRIMARY KEY (reminder_id, endpoint)
                         )
                     """)
+                    conn.execute("ALTER TABLE omnia_reminder_delivery_receipts DROP CONSTRAINT IF EXISTS omnia_reminder_delivery_receipts_outcome_check")
+                    conn.execute("ALTER TABLE omnia_reminder_delivery_receipts ADD CONSTRAINT omnia_reminder_delivery_receipts_outcome_check CHECK (outcome IN ('delivered', 'gone', 'delivery_unknown'))")
                     conn.execute("ALTER TABLE omnia_reminder_delivery_receipts ADD COLUMN IF NOT EXISTS subscription_fingerprint TEXT NOT NULL DEFAULT ''")
                     conn.execute("CREATE INDEX IF NOT EXISTS idx_omnia_reminder_delivery_receipts_recorded ON omnia_reminder_delivery_receipts (recorded_at)")
                     conn.execute("CREATE INDEX IF NOT EXISTS idx_omnia_reminders_claimable ON omnia_reminders (due_at, delivery_lease_expires_at) WHERE sent_at IS NULL")
@@ -8063,7 +8065,10 @@ def load_reminder_delivery_receipts(
     return {
         row["endpoint"]: row["outcome"]
         for row in rows
-        if current_fingerprints.get(row["endpoint"]) == row["subscription_fingerprint"]
+        if (
+            current_fingerprints.get(row["endpoint"]) == row["subscription_fingerprint"]
+            or row["outcome"] in {"delivered", "delivery_unknown"}
+        )
     }
 
 
@@ -8073,11 +8078,21 @@ def record_reminder_delivery_receipt(
     outcome: str,
     p256dh: str,
     auth: str,
-) -> None:
-    if outcome not in {"delivered", "gone"}:
+) -> bool:
+    """Persist a receipt only while the endpoint still has the exact key pair used by this attempt."""
+    if outcome not in {"delivered", "gone", "delivery_unknown"}:
         raise ValueError("Unsupported reminder delivery receipt outcome")
     fingerprint = push_subscription_fingerprint(p256dh, auth)
     with reminder_connection() as conn:
+        current = conn.execute(
+            "SELECT p256dh, auth FROM omnia_push_subscriptions WHERE endpoint = %s FOR UPDATE",
+            (endpoint,),
+        ).fetchone()
+        if (
+            current is None
+            or push_subscription_fingerprint(current["p256dh"], current["auth"]) != fingerprint
+        ):
+            return False
         conn.execute(
             """INSERT INTO omnia_reminder_delivery_receipts
                    (reminder_id, endpoint, outcome, subscription_fingerprint)
@@ -8088,6 +8103,7 @@ def record_reminder_delivery_receipt(
                    recorded_at=clock_timestamp()""",
             (reminder_id, endpoint, outcome, fingerprint),
         )
+    return True
 
 
 def _release_worker_reminder_claims(worker_id: str, reminder_ids: list[int]) -> int:
@@ -8161,6 +8177,11 @@ def count_delivered_reminder_subscriptions(
     return sum(1 for row in subscriptions if receipts.get(row["endpoint"]) == "delivered")
 
 
+def reminder_receipt_is_resolved(outcome: str | None) -> bool:
+    """An ambiguous external outcome is persisted but never treated as resolved."""
+    return outcome in {"delivered", "gone"}
+
+
 def reminder_delivery_is_complete(subscription_count: int, resolved_count: int, delivered_count: int) -> bool:
     """Only complete a reminder after every subscription has a resolved outcome."""
     return (
@@ -8200,7 +8221,9 @@ async def reminder_worker():
                             for row in subscriptions:
                                 prior_outcome = receipts.get(row["endpoint"])
                                 if prior_outcome is not None:
-                                    resolved += 1
+                                    if reminder_receipt_is_resolved(prior_outcome):
+                                        resolved += 1
+                                    # delivery_unknown blocks replay but does not resolve delivery.
                                     continue
                                 # Do not send after lease expiry or after another worker reclaimed this reminder.
                                 owns_live_claim = await asyncio.to_thread(
@@ -8222,6 +8245,27 @@ async def reminder_worker():
                                         stale.append(row)
                                         resolved += 1
                                         continue
+                                    # Persist the ambiguity fence before the external request.
+                                    # A crash after this write must not trigger a blind resend.
+                                    marker_recorded = await asyncio.to_thread(
+                                        record_reminder_delivery_receipt,
+                                        reminder["id"], row["endpoint"], "delivery_unknown",
+                                        row["p256dh"], row["auth"],
+                                    )
+                                    if not marker_recorded:
+                                        # Subscription keys changed since the worker snapshot; do not send
+                                        # to the stale browser subscription.
+                                        continue
+                                    receipts[row["endpoint"]] = "delivery_unknown"
+                                    # The durable marker may have taken long enough for the claim to expire.
+                                    # Recheck ownership before issuing the external request.
+                                    owns_live_claim = await asyncio.to_thread(
+                                        _renew_worker_reminder_claim,
+                                        reminder["id"],
+                                        REMINDER_WORKER_ID,
+                                    )
+                                    if not owns_live_claim:
+                                        break
                                     push_lease_lost = asyncio.Event()
                                     push_heartbeat_task = asyncio.create_task(
                                         reminder_claim_lease_heartbeat(
@@ -9052,6 +9096,27 @@ def system_diagnostics(_: None = Depends(require_session)) -> dict[str, object]:
                 memory_status["relation_count"] = relation_row["count"]
         except Exception:
             memory_status["ready"] = False
+    delivery_status = {
+        "telegram": {"ready": False, "unknown_count": None},
+        "push": {"ready": False, "unknown_count": None},
+    }
+    if DATABASE_URL:
+        try:
+            with telegram_update_connection() as conn:
+                row = conn.execute(
+                    "SELECT COUNT(*) AS count FROM omnia_telegram_updates WHERE status='delivery_unknown'"
+                ).fetchone()
+                delivery_status["telegram"] = {"ready": True, "unknown_count": row["count"]}
+        except Exception:
+            pass
+        try:
+            with reminder_connection() as conn:
+                row = conn.execute(
+                    "SELECT COUNT(*) AS count FROM omnia_reminder_delivery_receipts WHERE outcome='delivery_unknown'"
+                ).fetchone()
+                delivery_status["push"] = {"ready": True, "unknown_count": row["count"]}
+        except Exception:
+            pass
     telegram_missing = [
         name for name, present in (
             ("TELEGRAM_BOT_TOKEN", bool(TELEGRAM_BOT_TOKEN)),
@@ -9076,6 +9141,7 @@ def system_diagnostics(_: None = Depends(require_session)) -> dict[str, object]:
         "closed_kernel": {"configured": bool(available_providers() and DATABASE_URL), "mode": "plan_execute_audit_correct", "external_side_effects": "disabled_until_creator_confirmation"},
         "controlled_learning": {"storage_ready": bool(DATABASE_URL), "approval_required": True, "self_activation": False},
         "telegram": {"ready": not telegram_missing, "missing_variable_names": telegram_missing},
+        "delivery_outcomes": delivery_status,
         "local_model": {"ready": False, "reason": "No on-device inference runtime is configured."},
         "scanner": {
             "macro_control": (STATIC_DIR / "index.html").is_file(),

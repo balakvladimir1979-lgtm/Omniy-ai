@@ -3410,64 +3410,92 @@ def test_kernel_schema_migrations_run_once_per_process(monkeypatch):
     second.close()
 
 
-def test_reminder_receipt_loader_returns_persisted_endpoint_outcomes(monkeypatch):
+def test_reminder_receipt_loader_keeps_delivered_and_unknown_across_key_rotation(monkeypatch):
     statements = []
 
     class FakeConnection:
-        def __enter__(self):
-            return self
-        def __exit__(self, *args):
-            return False
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
         def execute(self, query, params=None):
             statements.append((query, params))
             return self
         def fetchall(self):
             return [
                 {"endpoint": "https://push.example/a", "outcome": "delivered",
-                 "subscription_fingerprint": main.push_subscription_fingerprint("key-a", "auth-a")},
+                 "subscription_fingerprint": main.push_subscription_fingerprint("old-a", "old-auth-a")},
                 {"endpoint": "https://push.example/b", "outcome": "gone",
-                 "subscription_fingerprint": main.push_subscription_fingerprint("key-b", "auth-b")},
+                 "subscription_fingerprint": main.push_subscription_fingerprint("old-b", "old-auth-b")},
+                {"endpoint": "https://push.example/c", "outcome": "delivery_unknown",
+                 "subscription_fingerprint": main.push_subscription_fingerprint("old-c", "old-auth-c")},
             ]
 
     monkeypatch.setattr(main, "reminder_connection", FakeConnection)
     subscriptions = [
-        {"endpoint": "https://push.example/a", "p256dh": "key-a", "auth": "auth-a"},
-        {"endpoint": "https://push.example/b", "p256dh": "key-b", "auth": "auth-b"},
+        {"endpoint": "https://push.example/a", "p256dh": "new-a", "auth": "new-auth-a"},
+        {"endpoint": "https://push.example/b", "p256dh": "new-b", "auth": "new-auth-b"},
+        {"endpoint": "https://push.example/c", "p256dh": "new-c", "auth": "new-auth-c"},
     ]
     receipts = main.load_reminder_delivery_receipts(42, subscriptions)
     assert receipts == {
         "https://push.example/a": "delivered",
-        "https://push.example/b": "gone",
+        "https://push.example/c": "delivery_unknown",
     }
     assert statements[0][1] == (42,)
     assert "WHERE reminder_id=%s" in statements[0][0]
 
 
-def test_reminder_receipt_writer_is_idempotent_and_validates_outcome(monkeypatch):
+def test_reminder_receipt_writer_locks_and_checks_current_subscription_keys(monkeypatch):
     statements = []
 
     class FakeConnection:
-        def __enter__(self):
-            return self
-        def __exit__(self, *args):
-            return False
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
         def execute(self, query, params=None):
             statements.append((query, params))
+            if query.startswith("SELECT p256dh"):
+                return Cursor({"p256dh": "key-a", "auth": "auth-a"})
+            return Cursor(None)
+
+    class Cursor:
+        def __init__(self, row): self.row = row
+        def fetchone(self): return self.row
 
     monkeypatch.setattr(main, "reminder_connection", FakeConnection)
-    main.record_reminder_delivery_receipt(
-        42, "https://push.example/a", "delivered", "key-a", "auth-a"
-    )
-    query, params = statements[0]
+    assert main.record_reminder_delivery_receipt(
+        42, "https://push.example/a", "delivery_unknown", "key-a", "auth-a"
+    ) is True
+    assert "FOR UPDATE" in statements[0][0]
+    query, params = statements[1]
     assert params == (
-        42, "https://push.example/a", "delivered",
+        42, "https://push.example/a", "delivery_unknown",
         main.push_subscription_fingerprint("key-a", "auth-a"),
     )
     assert "ON CONFLICT (reminder_id, endpoint) DO UPDATE" in query
     assert "subscription_fingerprint=EXCLUDED.subscription_fingerprint" in query
+
+
+def test_reminder_receipt_writer_rejects_stale_subscription_snapshot(monkeypatch):
+    statements = []
+
+    class FakeConnection:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, query, params=None):
+            statements.append((query, params))
+            return Cursor({"p256dh": "rotated-key", "auth": "rotated-auth"})
+
+    class Cursor:
+        def __init__(self, row): self.row = row
+        def fetchone(self): return self.row
+
+    monkeypatch.setattr(main, "reminder_connection", FakeConnection)
+    assert main.record_reminder_delivery_receipt(
+        42, "https://push.example/a", "delivery_unknown", "old-key", "old-auth"
+    ) is False
+    assert len(statements) == 1
     with pytest.raises(ValueError, match="outcome"):
         main.record_reminder_delivery_receipt(
-            42, "https://push.example/a", "unknown", "key-a", "auth-a"
+            42, "https://push.example/a", "invalid", "old-key", "old-auth"
         )
 
 
@@ -3478,8 +3506,24 @@ def test_reminder_schema_creates_cascading_per_endpoint_receipts():
     assert "CREATE TABLE IF NOT EXISTS omnia_reminder_delivery_receipts" in source
     assert "REFERENCES omnia_reminders(id) ON DELETE CASCADE" in source
     assert "PRIMARY KEY (reminder_id, endpoint)" in source
-    assert "outcome IN ('delivered', 'gone')" in source
+    assert "outcome IN ('delivered', 'gone', 'delivery_unknown')" in source
+    assert "DROP CONSTRAINT IF EXISTS omnia_reminder_delivery_receipts_outcome_check" in source
+    assert "ADD CONSTRAINT omnia_reminder_delivery_receipts_outcome_check" in source
     assert "ADD COLUMN IF NOT EXISTS subscription_fingerprint" in source
+
+
+def test_reminder_worker_persists_unknown_receipt_before_provider_send():
+    import inspect
+
+    source = inspect.getsource(main.reminder_worker)
+    marker = source.index('"delivery_unknown"')
+    provider_call = source.index('webpush, subscription_info=subscription')
+    assert marker < provider_call
+    assert 'if reminder_receipt_is_resolved(prior_outcome)' in source
+    assert 'delivery_unknown blocks replay but does not resolve delivery' in source
+    assert "marker_recorded = await asyncio.to_thread(" in source
+    assert source.index("if not marker_recorded:") < provider_call
+    assert "do not send" in source
 
 
 def test_reminder_worker_logs_delivery_and_iteration_failures_without_sensitive_exception_text():
@@ -3552,6 +3596,13 @@ def test_reminder_delivered_count_ignores_unsubscribed_historical_endpoints():
         "https://push.example/current-b": "delivered",
     }
     assert main.count_delivered_reminder_subscriptions(subscriptions, receipts) == 1
+
+
+def test_reminder_unknown_receipt_blocks_retry_without_counting_as_resolved():
+    assert main.reminder_receipt_is_resolved("delivered") is True
+    assert main.reminder_receipt_is_resolved("gone") is True
+    assert main.reminder_receipt_is_resolved("delivery_unknown") is False
+    assert main.reminder_delivery_is_complete(1, 0, 0) is False
 
 
 def test_reminder_delivery_completes_only_after_all_subscriptions_resolve():
@@ -7943,7 +7994,7 @@ def test_history_reminder_and_push_schema_ddl_runs_once_per_process(monkeypatch)
 
     cases = [
         (main.history_connection, "CREATE TABLE IF NOT EXISTS omnia_chat_messages", 2),
-        (main.reminder_connection, "CREATE TABLE IF NOT EXISTS omnia_reminders", 10),
+        (main.reminder_connection, "CREATE TABLE IF NOT EXISTS omnia_reminders", 12),
         (main.push_connection, "CREATE TABLE IF NOT EXISTS omnia_push_subscriptions", 2),
     ]
     for connect, expected_ddl, expected_statements in cases:
@@ -9344,6 +9395,29 @@ def test_memory_graph_diagnostics_report_relation_count(monkeypatch):
     assert diagnostics["memory"]["ready"] is True
     assert diagnostics["memory"]["saved_note_count"] == 12
     assert diagnostics["memory"]["relation_count"] == 7
+
+
+def test_system_diagnostics_reports_unresolved_delivery_counts(monkeypatch):
+    class Result:
+        def __init__(self, count): self.row = {"count": count}
+        def fetchone(self): return self.row
+
+    class Connection:
+        def __init__(self, count): self.count = count
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, query, params=None):
+            assert "delivery_unknown" in query
+            return Result(self.count)
+
+    monkeypatch.setattr(main, "DATABASE_URL", "postgresql://test/db")
+    monkeypatch.setattr(main, "telegram_update_connection", lambda: Connection(3))
+    monkeypatch.setattr(main, "reminder_connection", lambda: Connection(2))
+    diagnostics = main.system_diagnostics(None)
+    assert diagnostics["delivery_outcomes"] == {
+        "telegram": {"ready": True, "unknown_count": 3},
+        "push": {"ready": True, "unknown_count": 2},
+    }
 
 
 def test_memory_graph_controls_are_available_in_creator_memory_ui():
